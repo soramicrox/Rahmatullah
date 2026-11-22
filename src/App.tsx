@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {MotionConfig} from 'motion/react';
 import {TopNav} from './components/TopNav';
 import {HomeView} from './components/HomeView';
+import {PlaygroundView} from './components/PlaygroundView';
 import {SectionPlaceholder} from './components/SectionPlaceholder';
 import {Footer} from './components/Footer';
 import {NAV_ITEMS, type NavSection} from './types/navigation';
@@ -40,6 +41,8 @@ export default function App() {
         <main className="flex-1">
           {activeSection === 'Home' ? (
             <HomeView />
+          ) : activeSection === 'Playground' ? (
+            <PlaygroundView />
           ) : (
             <SectionPlaceholder
               section={activeSection}
