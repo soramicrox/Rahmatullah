@@ -26,7 +26,7 @@ export function HomeView() {
               Hello, I&apos;m Rahmatullah.
             </h1>
             <p className="mt-6 max-w-[36ch] text-lg leading-[1.65] text-[#2a3240] sm:text-xl lg:text-[1.3rem]">
-              I build simple, fast, and easy-to-use websites.
+              Driven by curiosity, guided by purpose, and committed to continuous growth.
             </p>
           </motion.div>
 
@@ -69,7 +69,7 @@ export function HomeView() {
       >
         <div aria-hidden="true" className="mx-auto mb-10 h-[1.5px] w-12 bg-[#0f2447]/25" />
         <blockquote className="font-[var(--font-display)] text-[clamp(1.5rem,2.7vw,2.25rem)] font-medium leading-[1.45] tracking-[-0.015em] text-[#0f2447] text-balance">
-          &ldquo;Defined not only by what I have achieved, but by what I continue to become.&rdquo;
+          &ldquo;I believe that who we become matters just as much as what we achieve. Every experience is a lesson, every challenge is an opportunity, and every step forward is part of a journey that never truly ends.&rdquo;
         </blockquote>
       </motion.section>
     </div>
