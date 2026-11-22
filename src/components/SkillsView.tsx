@@ -207,7 +207,9 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
   const [showContactCard, setShowContactCard] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
 
-  const contactEmail = 'hello@rahmatullah.dev';
+  const contactEmail = 'rahmatullah.surel@gmail.com';
+  const gmailComposeUrl =
+    'https://mail.google.com/mail/?view=cm&fs=1&to=rahmatullah.surel@gmail.com&su=Kerja%20Sama%20-%20Portfolio';
 
   const handleCopyEmail = async () => {
     try {
@@ -470,16 +472,18 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
             <div className="min-w-0">
               <p className="text-xs font-medium text-[#4b5565]">Direct Email</p>
               <a
-                href={`mailto:${contactEmail}`}
+                href={`mailto:${contactEmail}?subject=Kerja%20Sama%20-%20Portfolio`}
                 className="mt-0.5 inline-block break-all text-base font-semibold text-[#0f2447] underline decoration-[#28018a]/35 underline-offset-4 transition-colors hover:text-[#28018a]"
               >
                 {contactEmail}
               </a>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <a
-                href={`mailto:${contactEmail}`}
-                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[11px] bg-[#28018a] px-4 py-2 text-xs font-medium text-white transition-all duration-[250ms] ease-out hover:bg-[#1e016b]"
+                href={gmailComposeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[11px] bg-[#28018a] px-4 py-2 text-xs font-medium whitespace-nowrap text-white transition-all duration-[250ms] ease-out hover:bg-[#1e016b]"
               >
                 <Mail className="h-3.5 w-3.5" strokeWidth={1.75} />
                 <span>Send Email</span>
@@ -487,12 +491,13 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
               <button
                 type="button"
                 onClick={handleCopyEmail}
-                className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#dfe4ec] bg-[#f7f8fa] px-3.5 py-2 text-xs font-medium text-[#0f2447] transition-all duration-[250ms] ease-out hover:border-[#28018a] hover:bg-[#28018a] hover:text-white"
+                aria-live="polite"
+                className="inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-[11px] border border-[#dfe4ec] bg-[#f7f8fa] px-3.5 py-2 text-xs font-medium whitespace-nowrap text-[#0f2447] transition-all duration-[250ms] ease-out hover:border-[#28018a] hover:bg-[#28018a] hover:text-white"
               >
                 {copiedEmail ? (
                   <>
                     <Check className="h-3.5 w-3.5" strokeWidth={2} />
-                    <span>Copied</span>
+                    <span>Email copied</span>
                   </>
                 ) : (
                   <>
