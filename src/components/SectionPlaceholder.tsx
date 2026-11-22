@@ -35,7 +35,7 @@ export function SectionPlaceholder({section, onBackHome}: SectionPlaceholderProp
         <button
           type="button"
           onClick={onBackHome}
-          className="mt-8 inline-flex min-h-[44px] items-center gap-2 text-[15px] font-medium text-[#0f2447] transition-opacity duration-150 hover:opacity-75"
+          className="mt-8 inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[11px] px-4 py-2.5 text-[15px] font-medium text-[#0f2447] transition-all duration-[250ms] ease-out hover:bg-[#28018a] hover:text-[#FFFFFF]"
         >
           <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
           <span>Back to Home</span>

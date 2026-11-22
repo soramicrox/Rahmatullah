@@ -38,8 +38,8 @@
   }
 
   :focus-visible {
-    outline: 2px solid #0f2447;
+    outline: 2px solid #28018a;
     outline-offset: 3px;
-    border-radius: 4px;
+    border-radius: 11px;
   }
 }
