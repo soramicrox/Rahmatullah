@@ -1,4 +1,25 @@
-export type BodyKind = 'sun' | 'planet' | 'asteroid' | 'blackhole';
+export type BodyKind = 'sun' | 'planet' | 'asteroid' | 'blackhole' | 'rocket';
+
+export type PlanetTextureKind =
+  | 'sun'
+  | 'mercury'
+  | 'venus'
+  | 'earth'
+  | 'mars'
+  | 'jupiter'
+  | 'saturn'
+  | 'uranus'
+  | 'neptune'
+  | 'rock'
+  | 'custom'
+  | 'blackhole'
+  | 'rocket';
+
+export interface TrailPoint {
+  x: number;
+  y: number;
+  z: number;
+}
 
 export interface CelestialBody {
   id: string;
@@ -6,22 +27,38 @@ export interface CelestialBody {
   kind: BodyKind;
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   mass: number;
+  baseMass: number;
   radius: number;
+  baseRadius: number;
+  diameterKm: number;
+  baseDiameterKm: number;
+  temperatureC: number;
+  baseTemperatureC: number;
+  gravityMs2: number;
+  baseGravityMs2: number;
+  rotationPeriodHours: number;
+  rotationRate: number;
   color: string;
   glowColor: string;
+  textureKind: PlanetTextureKind;
   hasRings?: boolean;
-  trail: Array<{x: number; y: number}>;
+  axialTiltRad: number;
+  trail: TrailPoint[];
 }
 
 export interface DebrisParticle {
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
-  radius: number;
+  vz: number;
+  size: number;
   color: string;
   life: number;
   maxLife: number;
@@ -30,15 +67,32 @@ export interface DebrisParticle {
 export interface Shockwave {
   x: number;
   y: number;
+  z: number;
   radius: number;
   maxRadius: number;
   color: string;
   alpha: number;
+  isStarburst?: boolean;
+}
+
+export interface SimSnapshot {
+  simYears: number;
+  bodies: CelestialBody[];
+  particles: DebrisParticle[];
+  shockwaves: Shockwave[];
 }
 
 export const G_CONST = 1.0;
-export const SOFTENING_SQ = 16; // epsilon^2 = 4^2
-export const AU_IN_WORLD_PX = 118; // Earth orbital radius = 1.00 AU
+export const SOFTENING_SQ = 12;
+export const AU_IN_WORLD_UNITS = 118;
+export const SUN_MASS = 10000;
+
+// Earth orbital period in simulation units: T = 2 * pi * sqrt(118^3 / 10000) = ~80.54
+export const EARTH_ORBIT_SIM_TIME =
+  2 * Math.PI * Math.sqrt(Math.pow(AU_IN_WORLD_UNITS, 3) / (G_CONST * SUN_MASS));
+
+// At 1x speed, simulation advances 0.05 Earth years per real second -> at 10000x = 500 years/sec
+export const YEARS_PER_REAL_SEC_AT_1X = 0.05;
 
 interface InitialPlanetSpec {
   id: string;
@@ -46,9 +100,16 @@ interface InitialPlanetSpec {
   distance: number;
   mass: number;
   radius: number;
+  diameterKm: number;
+  temperatureC: number;
+  gravityMs2: number;
+  rotationPeriodHours: number;
   color: string;
   glowColor: string;
+  textureKind: PlanetTextureKind;
   angle: number;
+  inclinationDeg: number;
+  axialTiltDeg: number;
   hasRings?: boolean;
 }
 
@@ -58,60 +119,102 @@ const INITIAL_PLANETS: InitialPlanetSpec[] = [
     name: 'Merkurius',
     distance: 54,
     mass: 0.055,
-    radius: 4.2,
+    radius: 3.1,
+    diameterKm: 4879,
+    temperatureC: 167,
+    gravityMs2: 3.7,
+    rotationPeriodHours: 1407.6,
     color: '#b8b2a6',
-    glowColor: 'rgba(184, 178, 166, 0.35)',
+    glowColor: '#d6d3d1',
+    textureKind: 'mercury',
     angle: 0.6,
+    inclinationDeg: 5.5,
+    axialTiltDeg: 0.03,
   },
   {
     id: 'venus',
     name: 'Venus',
     distance: 82,
     mass: 0.815,
-    radius: 6,
+    radius: 4.6,
+    diameterKm: 12104,
+    temperatureC: 464,
+    gravityMs2: 8.87,
+    rotationPeriodHours: -5832.5,
     color: '#eab676',
-    glowColor: 'rgba(234, 182, 118, 0.4)',
+    glowColor: '#fdba74',
+    textureKind: 'venus',
     angle: 2.1,
+    inclinationDeg: 2.8,
+    axialTiltDeg: 177.4,
   },
   {
     id: 'earth',
     name: 'Bumi',
     distance: 118,
     mass: 1.0,
-    radius: 6.5,
+    radius: 5.0,
+    diameterKm: 12742,
+    temperatureC: 15,
+    gravityMs2: 9.81,
+    rotationPeriodHours: 23.9,
     color: '#38bdf8',
-    glowColor: 'rgba(56, 189, 248, 0.45)',
+    glowColor: '#60a5fa',
+    textureKind: 'earth',
     angle: 3.6,
+    inclinationDeg: 0.0,
+    axialTiltDeg: 23.4,
   },
   {
     id: 'mars',
     name: 'Mars',
     distance: 156,
     mass: 0.107,
-    radius: 5,
+    radius: 3.8,
+    diameterKm: 6779,
+    temperatureC: -65,
+    gravityMs2: 3.72,
+    rotationPeriodHours: 24.6,
     color: '#f87171',
-    glowColor: 'rgba(248, 113, 113, 0.4)',
+    glowColor: '#fb7185',
+    textureKind: 'mars',
     angle: 5.0,
+    inclinationDeg: 1.85,
+    axialTiltDeg: 25.2,
   },
   {
     id: 'jupiter',
     name: 'Jupiter',
     distance: 228,
     mass: 317.8,
-    radius: 13.5,
+    radius: 10.6,
+    diameterKm: 139820,
+    temperatureC: -110,
+    gravityMs2: 24.79,
+    rotationPeriodHours: 9.9,
     color: '#f59e0b',
-    glowColor: 'rgba(245, 158, 11, 0.4)',
+    glowColor: '#fbbf24',
+    textureKind: 'jupiter',
     angle: 1.2,
+    inclinationDeg: 1.3,
+    axialTiltDeg: 3.1,
   },
   {
     id: 'saturn',
     name: 'Saturnus',
     distance: 304,
     mass: 95.2,
-    radius: 11.5,
+    radius: 9.0,
+    diameterKm: 116460,
+    temperatureC: -140,
+    gravityMs2: 10.44,
+    rotationPeriodHours: 10.7,
     color: '#fcd34d',
-    glowColor: 'rgba(252, 211, 77, 0.38)',
+    glowColor: '#fde68a',
+    textureKind: 'saturn',
     angle: 4.2,
+    inclinationDeg: 2.5,
+    axialTiltDeg: 26.7,
     hasRings: true,
   },
   {
@@ -119,24 +222,37 @@ const INITIAL_PLANETS: InitialPlanetSpec[] = [
     name: 'Uranus',
     distance: 374,
     mass: 14.5,
-    radius: 8.8,
+    radius: 6.8,
+    diameterKm: 50724,
+    temperatureC: -195,
+    gravityMs2: 8.69,
+    rotationPeriodHours: -17.2,
     color: '#22d3ee',
-    glowColor: 'rgba(34, 211, 238, 0.38)',
+    glowColor: '#67e8f9',
+    textureKind: 'uranus',
     angle: 2.9,
+    inclinationDeg: 0.8,
+    axialTiltDeg: 97.8,
+    hasRings: true,
   },
   {
     id: 'neptune',
     name: 'Neptunus',
     distance: 440,
     mass: 17.1,
-    radius: 8.5,
+    radius: 6.6,
+    diameterKm: 49244,
+    temperatureC: -200,
+    gravityMs2: 11.15,
+    rotationPeriodHours: 16.1,
     color: '#60a5fa',
-    glowColor: 'rgba(96, 165, 250, 0.4)',
+    glowColor: '#93c5fd',
+    textureKind: 'neptune',
     angle: 5.7,
+    inclinationDeg: 1.77,
+    axialTiltDeg: 28.3,
   },
 ];
-
-const SUN_MASS = 10000;
 
 export function createInitialSolarSystem(): CelestialBody[] {
   const sun: CelestialBody = {
@@ -145,22 +261,39 @@ export function createInitialSolarSystem(): CelestialBody[] {
     kind: 'sun',
     x: 0,
     y: 0,
+    z: 0,
     vx: 0,
     vy: 0,
+    vz: 0,
     mass: SUN_MASS,
-    radius: 22,
+    baseMass: SUN_MASS,
+    radius: 17,
+    baseRadius: 17,
+    diameterKm: 1392700,
+    baseDiameterKm: 1392700,
+    temperatureC: 5500,
+    baseTemperatureC: 5500,
+    gravityMs2: 274,
+    baseGravityMs2: 274,
+    rotationPeriodHours: 609.1,
+    rotationRate: 1.0,
     color: '#fbbf24',
-    glowColor: 'rgba(251, 191, 36, 0.65)',
+    glowColor: '#f59e0b',
+    textureKind: 'sun',
+    axialTiltRad: (7.25 * Math.PI) / 180,
     trail: [],
   };
 
   const planets: CelestialBody[] = INITIAL_PLANETS.map((spec) => {
+    const incRad = (spec.inclinationDeg * Math.PI) / 180;
     const x = Math.cos(spec.angle) * spec.distance;
-    const y = Math.sin(spec.angle) * spec.distance;
-    // Circular orbital velocity v = sqrt(G * M_sun / r) tangent counter-clockwise
+    const z = Math.sin(spec.angle) * spec.distance * Math.cos(incRad);
+    const y = Math.sin(spec.angle) * spec.distance * Math.sin(incRad);
+
     const speed = Math.sqrt((G_CONST * SUN_MASS) / spec.distance);
     const vx = -Math.sin(spec.angle) * speed;
-    const vy = Math.cos(spec.angle) * speed;
+    const vz = Math.cos(spec.angle) * speed * Math.cos(incRad);
+    const vy = Math.cos(spec.angle) * speed * Math.sin(incRad);
 
     return {
       id: spec.id,
@@ -168,13 +301,27 @@ export function createInitialSolarSystem(): CelestialBody[] {
       kind: 'planet',
       x,
       y,
+      z,
       vx,
       vy,
+      vz,
       mass: spec.mass,
+      baseMass: spec.mass,
       radius: spec.radius,
+      baseRadius: spec.radius,
+      diameterKm: spec.diameterKm,
+      baseDiameterKm: spec.diameterKm,
+      temperatureC: spec.temperatureC,
+      baseTemperatureC: spec.temperatureC,
+      gravityMs2: spec.gravityMs2,
+      baseGravityMs2: spec.gravityMs2,
+      rotationPeriodHours: spec.rotationPeriodHours,
+      rotationRate: 1.0,
       color: spec.color,
       glowColor: spec.glowColor,
+      textureKind: spec.textureKind,
       hasRings: spec.hasRings,
+      axialTiltRad: (spec.axialTiltDeg * Math.PI) / 180,
       trail: [],
     };
   });
@@ -182,146 +329,341 @@ export function createInitialSolarSystem(): CelestialBody[] {
   return [sun, ...planets];
 }
 
-export function spawnExplosion(
+export function computeSurfaceGravity(body: CelestialBody): number {
+  const massRatio = body.mass / Math.max(0.0001, body.baseMass);
+  const radiusRatio = body.radius / Math.max(0.1, body.baseRadius);
+  return body.baseGravityMs2 * (massRatio / (radiusRatio * radiusRatio));
+}
+
+export function spawnExplosion3D(
   particles: DebrisParticle[],
   shockwaves: Shockwave[],
   x: number,
   y: number,
+  z: number,
   baseVx: number,
   baseVy: number,
+  baseVz: number,
   color: string,
   radius: number,
-  count = 42,
+  count = 56,
+  isSupernova = false,
 ): void {
   shockwaves.push({
     x,
     y,
-    radius: Math.max(4, radius * 0.6),
-    maxRadius: Math.max(48, radius * 5.2),
-    color,
-    alpha: 0.95,
+    z,
+    radius: Math.max(4, radius * 0.65),
+    maxRadius: isSupernova ? 480 : Math.max(55, radius * 7.5),
+    color: isSupernova ? '#fde047' : color,
+    alpha: 1.0,
+    isStarburst: isSupernova,
   });
 
+  if (isSupernova) {
+    shockwaves.push({
+      x,
+      y,
+      z,
+      radius: Math.max(6, radius * 0.9),
+      maxRadius: 320,
+      color: '#fb7185',
+      alpha: 0.95,
+      isStarburst: true,
+    });
+  }
+
+  const blastColors = isSupernova
+    ? ['#ffffff', '#fef08a', '#fb923c', '#ef4444', '#c084fc']
+    : ['#fef08a', '#fb923c', '#ef4444', color];
+
   for (let i = 0; i < count; i++) {
-    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
-    const blastSpeed = 1.6 + Math.random() * 5.5;
-    const life = 0.9 + Math.random() * 1.1;
+    // Fibonacci-like spherical distribution with jitter
+    const u = Math.random() * 2 - 1;
+    const theta = Math.random() * Math.PI * 2;
+    const s = Math.sqrt(1 - u * u);
+    const dirX = s * Math.cos(theta);
+    const dirY = u * (isSupernova ? 0.65 : 0.85);
+    const dirZ = s * Math.sin(theta);
+
+    const blastSpeed = isSupernova
+      ? 6 + Math.random() * 18
+      : 2.2 + Math.random() * 7.2;
+    const life = isSupernova ? 1.8 + Math.random() * 1.9 : 1.0 + Math.random() * 1.3;
+
     particles.push({
-      x: x + Math.cos(angle) * radius * 0.35,
-      y: y + Math.sin(angle) * radius * 0.35,
-      vx: baseVx * 0.55 + Math.cos(angle) * blastSpeed,
-      vy: baseVy * 0.55 + Math.sin(angle) * blastSpeed,
-      radius: 1.3 + Math.random() * 2.6,
-      color: i % 3 === 0 ? '#fde68a' : color,
+      x: x + dirX * radius * 0.4,
+      y: y + dirY * radius * 0.4,
+      z: z + dirZ * radius * 0.4,
+      vx: baseVx * 0.45 + dirX * blastSpeed,
+      vy: baseVy * 0.45 + dirY * blastSpeed,
+      vz: baseVz * 0.45 + dirZ * blastSpeed,
+      size: isSupernova ? 2.4 + Math.random() * 4.5 : 1.3 + Math.random() * 2.8,
+      color: blastColors[i % blastColors.length],
       life,
       maxLife: life,
     });
   }
 }
 
-function computeAccelerations(bodies: CelestialBody[]): Array<{ax: number; ay: number}> {
-  const n = bodies.length;
-  const acc = Array.from({length: n}, () => ({ax: 0, ay: 0}));
-
-  for (let i = 0; i < n; i++) {
-    const bi = bodies[i];
-    for (let j = i + 1; j < n; j++) {
-      const bj = bodies[j];
-      const dx = bj.x - bi.x;
-      const dy = bj.y - bi.y;
-      const distSq = dx * dx + dy * dy + SOFTENING_SQ;
-      const invDist = 1 / Math.sqrt(distSq);
-      const invDistCube = invDist * invDist * invDist;
-
-      const forceMagI = G_CONST * bj.mass * invDistCube;
-      const forceMagJ = G_CONST * bi.mass * invDistCube;
-
-      acc[i].ax += dx * forceMagI;
-      acc[i].ay += dy * forceMagI;
-      acc[j].ax -= dx * forceMagJ;
-      acc[j].ay -= dy * forceMagJ;
-    }
-  }
-
-  return acc;
-}
-
-export interface StepResult {
-  removedIds: Set<string>;
-  absorbedOrMergedCount: number;
-}
-
-/**
- * Velocity-Verlet N-Body integrator with optional collision merging / black hole consumption.
- */
-export function stepNBodyPhysics(
+export function triggerStarExplosion3D(
   bodies: CelestialBody[],
   particles: DebrisParticle[],
   shockwaves: Shockwave[],
-  dt: number,
+): {explodedName: string} {
+  let star = bodies.find((b) => b.kind === 'sun');
+
+  // If star was already destroyed earlier, conjure a massive Red Supergiant at origin first
+  if (!star) {
+    star = {
+      id: `supergiant-${Date.now()}`,
+      name: 'Bintang Superraksasa',
+      kind: 'sun',
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      mass: SUN_MASS,
+      baseMass: SUN_MASS,
+      radius: 24,
+      baseRadius: 24,
+      diameterKm: 2800000,
+      baseDiameterKm: 2800000,
+      temperatureC: 12000,
+      baseTemperatureC: 12000,
+      gravityMs2: 180,
+      baseGravityMs2: 180,
+      rotationPeriodHours: 420,
+      rotationRate: 2.5,
+      color: '#fb7185',
+      glowColor: '#f97316',
+      textureKind: 'sun',
+      axialTiltRad: 0.12,
+      trail: [],
+    };
+    bodies.unshift(star);
+  }
+
+  const sx = star.x;
+  const sy = star.y;
+  const sz = star.z;
+  const svx = star.vx;
+  const svy = star.vy;
+  const svz = star.vz;
+  const explodedName = star.name;
+
+  spawnExplosion3D(
+    particles,
+    shockwaves,
+    sx,
+    sy,
+    sz,
+    svx,
+    svy,
+    svz,
+    '#fbbf24',
+    star.radius,
+    220,
+    true,
+  );
+
+  // Blast radial shock impulse and scorch temperatures of nearby planets
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+    if (b.id === star.id || b.kind === 'blackhole') continue;
+    const dx = b.x - sx;
+    const dy = b.y - sy;
+    const dz = b.z - sz;
+    const dist = Math.max(25, Math.hypot(dx, dy, dz));
+    const blastImpulse = Math.min(18, 2200 / (dist * dist + 180));
+    b.vx += (dx / dist) * blastImpulse;
+    b.vy += (dy / dist) * blastImpulse * 0.4 + (Math.random() - 0.5) * 1.2;
+    b.vz += (dz / dist) * blastImpulse;
+    const heatSpike = Math.round(Math.min(2600, 180000 / Math.max(40, dist)));
+    b.temperatureC = Math.min(3500, b.temperatureC + heatSpike);
+  }
+
+  // Transform exploded star into a compact white-dwarf / neutron remnant with reduced gravity
+  star.name = 'Katai Putih (Sisa Supernova)';
+  star.mass = 1200;
+  star.radius = 4.8;
+  star.diameterKm = 18000;
+  star.temperatureC = 28000;
+  star.color = '#e0f2fe';
+  star.glowColor = '#7dd3fc';
+  star.rotationRate = 8.0;
+
+  return {explodedName};
+}
+
+// Pre-allocated flat typed buffers to prevent per-frame GC allocation during high sub-stepping
+const MAX_FLAT_BODIES = 128;
+const bufX = new Float64Array(MAX_FLAT_BODIES);
+const bufY = new Float64Array(MAX_FLAT_BODIES);
+const bufZ = new Float64Array(MAX_FLAT_BODIES);
+const bufVx = new Float64Array(MAX_FLAT_BODIES);
+const bufVy = new Float64Array(MAX_FLAT_BODIES);
+const bufVz = new Float64Array(MAX_FLAT_BODIES);
+const bufMass = new Float64Array(MAX_FLAT_BODIES);
+const bufAx0 = new Float64Array(MAX_FLAT_BODIES);
+const bufAy0 = new Float64Array(MAX_FLAT_BODIES);
+const bufAz0 = new Float64Array(MAX_FLAT_BODIES);
+const bufAx1 = new Float64Array(MAX_FLAT_BODIES);
+const bufAy1 = new Float64Array(MAX_FLAT_BODIES);
+const bufAz1 = new Float64Array(MAX_FLAT_BODIES);
+
+function computeFlatAcc(
+  n: number,
+  outAx: Float64Array,
+  outAy: Float64Array,
+  outAz: Float64Array,
+): void {
+  outAx.fill(0, 0, n);
+  outAy.fill(0, 0, n);
+  outAz.fill(0, 0, n);
+
+  for (let i = 0; i < n; i++) {
+    const xi = bufX[i];
+    const yi = bufY[i];
+    const zi = bufZ[i];
+    const mi = bufMass[i];
+
+    for (let j = i + 1; j < n; j++) {
+      const dx = bufX[j] - xi;
+      const dy = bufY[j] - yi;
+      const dz = bufZ[j] - zi;
+      const distSq = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
+      const invDist = 1 / Math.sqrt(distSq);
+      const invDistCube = invDist * invDist * invDist;
+
+      const fI = G_CONST * bufMass[j] * invDistCube;
+      const fJ = G_CONST * mi * invDistCube;
+
+      outAx[i] += dx * fI;
+      outAy[i] += dy * fI;
+      outAz[i] += dz * fI;
+      outAx[j] -= dx * fJ;
+      outAy[j] -= dy * fJ;
+      outAz[j] -= dz * fJ;
+    }
+  }
+}
+
+export interface StepBatchResult {
+  removedIds: Set<string>;
+  collisionIntensity: number;
+  lastEventMessage: string | null;
+}
+
+/**
+ * Multi-substep 3D Velocity-Verlet N-Body physics + collisions + particles + shockwaves.
+ */
+export function stepPhysicsBatch3D(
+  bodies: CelestialBody[],
+  particles: DebrisParticle[],
+  shockwaves: Shockwave[],
+  totalSimDt: number,
+  visualDt: number,
+  substeps: number,
   collisionsEnabled: boolean,
-): StepResult {
+): StepBatchResult {
   const removedIds = new Set<string>();
-  let absorbedOrMergedCount = 0;
+  let collisionIntensity = 0;
+  let lastEventMessage: string | null = null;
 
-  if (bodies.length === 0 || dt === 0) {
-    return {removedIds, absorbedOrMergedCount};
+  const n = Math.min(bodies.length, MAX_FLAT_BODIES);
+  if (n > 0 && totalSimDt !== 0) {
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i];
+      bufX[i] = b.x;
+      bufY[i] = b.y;
+      bufZ[i] = b.z;
+      bufVx[i] = b.vx;
+      bufVy[i] = b.vy;
+      bufVz[i] = b.vz;
+      bufMass[i] = b.mass;
+    }
+
+    const safeSub = Math.max(1, substeps);
+    const dt = totalSimDt / safeSub;
+    const halfDt = 0.5 * dt;
+    const halfDtSq = 0.5 * dt * dt;
+
+    computeFlatAcc(n, bufAx0, bufAy0, bufAz0);
+
+    for (let s = 0; s < safeSub; s++) {
+      for (let i = 0; i < n; i++) {
+        bufX[i] += bufVx[i] * dt + bufAx0[i] * halfDtSq;
+        bufY[i] += bufVy[i] * dt + bufAy0[i] * halfDtSq;
+        bufZ[i] += bufVz[i] * dt + bufAz0[i] * halfDtSq;
+      }
+
+      computeFlatAcc(n, bufAx1, bufAy1, bufAz1);
+
+      for (let i = 0; i < n; i++) {
+        bufVx[i] += (bufAx0[i] + bufAx1[i]) * halfDt;
+        bufVy[i] += (bufAy0[i] + bufAy1[i]) * halfDt;
+        bufVz[i] += (bufAz0[i] + bufAz1[i]) * halfDt;
+        bufAx0[i] = bufAx1[i];
+        bufAy0[i] = bufAy1[i];
+        bufAz0[i] = bufAz1[i];
+      }
+    }
+
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i];
+      b.x = bufX[i];
+      b.y = bufY[i];
+      b.z = bufZ[i];
+      b.vx = bufVx[i];
+      b.vy = bufVy[i];
+      b.vz = bufVz[i];
+    }
   }
 
-  // 1. Velocity-Verlet position & velocity update
-  const acc0 = computeAccelerations(bodies);
-  const halfDtSq = 0.5 * dt * dt;
-
-  for (let i = 0; i < bodies.length; i++) {
-    const b = bodies[i];
-    b.x += b.vx * dt + acc0[i].ax * halfDtSq;
-    b.y += b.vy * dt + acc0[i].ay * halfDtSq;
-  }
-
-  const acc1 = computeAccelerations(bodies);
-  const halfDt = 0.5 * dt;
-
-  for (let i = 0; i < bodies.length; i++) {
-    const b = bodies[i];
-    b.vx += (acc0[i].ax + acc1[i].ax) * halfDt;
-    b.vy += (acc0[i].ay + acc1[i].ay) * halfDt;
-  }
-
-  // 2. Update debris particles (affected by dominant gravity)
-  const absDt = Math.abs(dt);
+  // Update 3D debris particles using real-time-paced visualDt so explosions stay cinematic even at 10000x
+  const pDt = Math.min(0.05, Math.max(0.004, visualDt));
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    p.life -= absDt * 0.25;
+    p.life -= pDt * 0.65;
     if (p.life <= 0) {
       particles.splice(i, 1);
       continue;
     }
-    // Pull gently toward massive bodies (Sun / Black Holes)
+
     for (let j = 0; j < bodies.length; j++) {
       const b = bodies[j];
-      if (b.mass < 50) continue;
+      if (b.mass < 80) continue;
       const dx = b.x - p.x;
       const dy = b.y - p.y;
-      const dSq = dx * dx + dy * dy + 64;
+      const dz = b.z - p.z;
+      const dSq = dx * dx + dy * dy + dz * dz + 80;
       const invD3 = 1 / (dSq * Math.sqrt(dSq));
-      p.vx += dx * G_CONST * b.mass * invD3 * absDt;
-      p.vy += dy * G_CONST * b.mass * invD3 * absDt;
+      const gPull = G_CONST * b.mass * invD3 * pDt * 0.25;
+      p.vx += dx * gPull;
+      p.vy += dy * gPull;
+      p.vz += dz * gPull;
     }
-    p.x += p.vx * absDt;
-    p.y += p.vy * absDt;
+
+    p.x += p.vx * pDt * 3.8;
+    p.y += p.vy * pDt * 3.8;
+    p.z += p.vz * pDt * 3.8;
   }
 
-  // 3. Update shockwaves
+  // Update 3D shockwaves
   for (let i = shockwaves.length - 1; i >= 0; i--) {
     const sw = shockwaves[i];
-    sw.radius += (sw.maxRadius - sw.radius) * Math.min(1, absDt * 2.2);
-    sw.alpha -= absDt * 0.8;
+    const rate = sw.isStarburst ? 2.1 : 3.2;
+    sw.radius += (sw.maxRadius - sw.radius) * Math.min(1, pDt * rate);
+    sw.alpha -= pDt * (sw.isStarburst ? 0.42 : 0.72);
     if (sw.alpha <= 0.02) {
       shockwaves.splice(i, 1);
     }
   }
 
-  // 4. Collisions & Black Hole Event Horizon Consumption
+  // Check 3D collisions & Black Hole event horizon consumption
   for (let i = 0; i < bodies.length; i++) {
     const a = bodies[i];
     if (removedIds.has(a.id)) continue;
@@ -332,20 +674,21 @@ export function stepNBodyPhysics(
 
       const dx = b.x - a.x;
       const dy = b.y - a.y;
-      const dist = Math.hypot(dx, dy);
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dy, dz);
 
       const isBlackHolePair = a.kind === 'blackhole' || b.kind === 'blackhole';
-      // Black hole event horizon always consumes regardless of collision toggle
-      if (!collisionsEnabled && !isBlackHolePair) continue;
+      const isRocketPair = a.kind === 'rocket' || b.kind === 'rocket';
+      if (!collisionsEnabled && !isBlackHolePair && !isRocketPair) continue;
 
       const triggerDist = isBlackHolePair
-        ? Math.max(a.radius, b.radius) * 0.92 + Math.min(a.radius, b.radius) * 0.35
+        ? Math.max(a.radius, b.radius) * 1.05 + Math.min(a.radius, b.radius) * 0.35
         : (a.radius + b.radius) * 0.9;
 
       if (dist < triggerDist) {
-        // Determine survivor: Black hole > heavier body
         let survivor = a;
         let victim = b;
+
         if (b.kind === 'blackhole' && a.kind !== 'blackhole') {
           survivor = b;
           victim = a;
@@ -360,33 +703,91 @@ export function stepNBodyPhysics(
         const totalMass = survivor.mass + victim.mass;
         survivor.vx = (survivor.vx * survivor.mass + victim.vx * victim.mass) / totalMass;
         survivor.vy = (survivor.vy * survivor.mass + victim.vy * victim.mass) / totalMass;
+        survivor.vz = (survivor.vz * survivor.mass + victim.vz * victim.mass) / totalMass;
         survivor.mass = totalMass;
 
-        if (survivor.kind !== 'blackhole' && survivor.kind !== 'sun') {
-          survivor.radius = Math.min(26, Math.hypot(survivor.radius, victim.radius * 0.72));
+        if (survivor.kind === 'planet') {
+          survivor.radius = Math.min(
+            24,
+            Math.hypot(survivor.radius, victim.radius * 0.55),
+          );
+          survivor.diameterKm = Math.round(
+            survivor.baseDiameterKm * (survivor.radius / survivor.baseRadius),
+          );
+          survivor.gravityMs2 = computeSurfaceGravity(survivor);
+          survivor.temperatureC = Math.min(2800, survivor.temperatureC + 420);
         } else if (survivor.kind === 'blackhole') {
           survivor.radius = Math.min(34, survivor.radius + victim.radius * 0.14);
         }
 
         const cx = (a.x + b.x) * 0.5;
         const cy = (a.y + b.y) * 0.5;
-        spawnExplosion(
+        const cz = (a.z + b.z) * 0.5;
+
+        spawnExplosion3D(
           particles,
           shockwaves,
           cx,
           cy,
+          cz,
           survivor.vx,
           survivor.vy,
-          survivor.kind === 'blackhole' ? '#a855f7' : victim.color,
+          survivor.vz,
+          survivor.kind === 'blackhole' ? '#c084fc' : victim.color,
           victim.radius,
-          isBlackHolePair ? 32 : 46,
+          victim.kind === 'planet' ? 64 : 36,
+          false,
         );
 
         removedIds.add(victim.id);
-        absorbedOrMergedCount++;
+        collisionIntensity = Math.max(
+          collisionIntensity,
+          victim.kind === 'planet' ? 1.2 : 0.65,
+        );
+
+        lastEventMessage =
+          survivor.kind === 'blackhole'
+            ? `${victim.name} tersedot masuk ke ${survivor.name}!`
+            : victim.kind === 'rocket'
+              ? `${victim.name} menabrak ${survivor.name}!`
+              : `${victim.name} bertabrakan dengan ${survivor.name}!`;
       }
     }
   }
 
-  return {removedIds, absorbedOrMergedCount};
+  return {removedIds, collisionIntensity, lastEventMessage};
+}
+
+export function createSnapshot(
+  bodies: CelestialBody[],
+  particles: DebrisParticle[],
+  shockwaves: Shockwave[],
+  simYears: number,
+): SimSnapshot {
+  return {
+    simYears,
+    bodies: bodies.map((b) => ({
+      ...b,
+      trail: b.trail.slice(-36).map((pt) => ({...pt})),
+    })),
+    particles: particles.slice(0, 140).map((p) => ({...p})),
+    shockwaves: shockwaves.map((s) => ({...s})),
+  };
+}
+
+export function restoreSnapshot(snapshot: SimSnapshot): {
+  bodies: CelestialBody[];
+  particles: DebrisParticle[];
+  shockwaves: Shockwave[];
+  simYears: number;
+} {
+  return {
+    simYears: snapshot.simYears,
+    bodies: snapshot.bodies.map((b) => ({
+      ...b,
+      trail: b.trail.map((pt) => ({...pt})),
+    })),
+    particles: snapshot.particles.map((p) => ({...p})),
+    shockwaves: snapshot.shockwaves.map((s) => ({...s})),
+  };
 }

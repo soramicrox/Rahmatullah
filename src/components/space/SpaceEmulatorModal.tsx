@@ -117,7 +117,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
         type="button"
         onClick={() => void restoreOrientationAndExit()}
         aria-label="Keluar dari Space Emulator"
-        className="fixed top-3 right-3 z-[80] inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/90 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition-colors hover:border-rose-400 hover:bg-rose-600 sm:top-4 sm:right-4 sm:text-sm"
+        className="fixed top-3 right-3 z-[80] inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:border-rose-400 hover:bg-rose-600 sm:top-4 sm:right-4 sm:text-sm"
       >
         <X className="h-4 w-4" strokeWidth={2.2} />
         <span>Keluar</span>

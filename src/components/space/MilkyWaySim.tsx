@@ -1,97 +1,27 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type PointerEvent,
-  type WheelEvent,
-} from 'react';
+import {useEffect, useRef, useState} from 'react';
+import * as THREE from 'three';
+import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {Compass, Minus, Pause, Play, Plus, RotateCcw, Sun} from 'lucide-react';
+import {createGlowTexture, detectSoftwareWebGL} from './threeSpaceHelpers';
 
 interface MilkyWaySimProps {
   onBackToModes: () => void;
   onEnterSolarSystem: () => void;
 }
 
-interface GalaxyStar {
-  x: number;
-  y: number;
-  z: number;
-  size: number;
-  color: string;
-  alpha: number;
-}
-
-function generateMilkyWayStars(count: number): GalaxyStar[] {
-  const stars: GalaxyStar[] = [];
-  const arms = 4;
-  const armColors = [
-    '#e0e7ff',
-    '#c4b5fd',
-    '#93c5fd',
-    '#fde68a',
-    '#f8fafc',
-  ];
-
-  for (let i = 0; i < count; i++) {
-    const isCore = i < count * 0.22;
-    if (isCore) {
-      // Galactic central bar / bulge
-      const r = Math.pow(Math.random(), 1.8) * 95;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = (Math.random() - 0.5) * Math.PI;
-      stars.push({
-        x: Math.cos(theta) * Math.cos(phi) * r * 1.25,
-        y: Math.sin(phi) * r * 0.42,
-        z: Math.sin(theta) * Math.cos(phi) * r,
-        size: 0.9 + Math.random() * 1.8,
-        color: i % 3 === 0 ? '#fde68a' : '#fef3c7',
-        alpha: 0.45 + Math.random() * 0.55,
-      });
-    } else {
-      // 4 logarithmic spiral arms + scattered disk
-      const armIdx = i % arms;
-      const radius = 35 + Math.pow(Math.random(), 0.78) * 320;
-      const spinAngle = radius * 0.0175;
-      const baseAngle = (armIdx / arms) * Math.PI * 2;
-      const spread = (Math.random() - 0.5) * (0.42 + radius * 0.0014);
-      const angle = baseAngle + spinAngle + spread;
-
-      const diskThickness = 18 * Math.exp(-radius / 210) + 4;
-      const y = (Math.random() - 0.5) * 2 * diskThickness;
-
-      stars.push({
-        x: Math.cos(angle) * radius,
-        y,
-        z: Math.sin(angle) * radius,
-        size: 0.65 + Math.random() * 1.6,
-        color: armColors[i % armColors.length],
-        alpha: 0.35 + Math.random() * 0.65,
-      });
-    }
-  }
-
-  return stars;
-}
-
-// Sun location in the Orion Spur (~54% radial distance from galactic core)
-const SUN_POS = {x: 148, y: 3, z: -112};
+const SUN_MARKER_POS = new THREE.Vector3(142, 3, -108);
 
 export function MilkyWaySim({
   onBackToModes,
   onEnterSolarSystem,
 }: MilkyWaySimProps) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const starsRef = useRef<GalaxyStar[]>(generateMilkyWayStars(3600));
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const labelRef = useRef<HTMLButtonElement | null>(null);
+  const cameraApiRef = useRef<{
+    zoomBy: (factor: number) => void;
+    resetView: () => void;
+  } | null>(null);
 
-  const viewRef = useRef({
-    yaw: 0.55,
-    pitch: 0.62,
-    zoom: 1.05,
-    spinOffset: 0,
-  });
-
-  const pointersRef = useRef<Map<number, {x: number; y: number}>>(new Map());
-  const pinchDistRef = useRef<number | null>(null);
   const [autoRotate, setAutoRotate] = useState(true);
   const autoRotateRef = useRef(autoRotate);
 
@@ -100,285 +30,396 @@ export function MilkyWaySim({
   }, [autoRotate]);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const container = mountRef.current;
+    if (!container) return;
 
-    let animationId = 0;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#03050c');
+
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
+
+    const camera = new THREE.PerspectiveCamera(52, width / height, 0.5, 3200);
+    camera.position.set(0, 210, 390);
+
+    // Probe or create renderer and detect software rasterizer
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    const isSoftwareGl = detectSoftwareWebGL(renderer.getContext());
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.minDistance = 26;
+    controls.maxDistance = 760;
+    controls.target.set(0, 0, 0);
+    controls.update();
+
+    const galaxyGroup = new THREE.Group();
+    scene.add(galaxyGroup);
+
+    const disposables: Array<{dispose: () => void}> = [];
+
+    const starTexture = createGlowTexture(
+      'rgba(255,255,255,1)',
+      'rgba(216,180,254,0.42)',
+      'rgba(0,0,0,0)',
+      64,
+    );
+    const nebulaTexture = createGlowTexture(
+      'rgba(167,139,250,0.45)',
+      'rgba(59,130,246,0.16)',
+      'rgba(0,0,0,0)',
+      128,
+    );
+    const coreTexture = createGlowTexture(
+      'rgba(254,243,199,0.95)',
+      'rgba(251,191,36,0.35)',
+      'rgba(0,0,0,0)',
+      128,
+    );
+    disposables.push(starTexture, nebulaTexture, coreTexture);
+
+    // 1. Spiral Galaxy Stars
+    const starCount = isSoftwareGl ? 5500 : 14000;
+    const positions = new Float32Array(starCount * 3);
+    const colors = new Float32Array(starCount * 3);
+
+    const arms = 4;
+    const coreColor = new THREE.Color('#fef3c7');
+    const innerArmColor = new THREE.Color('#c4b5fd');
+    const outerArmColor = new THREE.Color('#60a5fa');
+    const warmAccent = new THREE.Color('#fde68a');
+    const tempColor = new THREE.Color();
+
+    for (let i = 0; i < starCount; i++) {
+      const idx = i * 3;
+      const randRole = Math.random();
+
+      if (randRole < 0.22) {
+        // Central galactic bar & bulge
+        const r = Math.pow(Math.random(), 1.9) * 85;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = (Math.random() - 0.5) * Math.PI;
+        positions[idx] = Math.cos(theta) * Math.cos(phi) * r * 1.32;
+        positions[idx + 1] = Math.sin(phi) * r * 0.36;
+        positions[idx + 2] = Math.sin(theta) * Math.cos(phi) * r * 0.88;
+
+        tempColor.copy(coreColor).lerp(warmAccent, Math.random() * 0.45);
+      } else if (randRole < 0.92) {
+        // 4 logarithmic spiral arms
+        const armIndex = i % arms;
+        const radius = 26 + Math.pow(Math.random(), 0.78) * 290;
+        const spin = radius * 0.021;
+        const branchAngle = (armIndex / arms) * Math.PI * 2;
+        const scatter = (Math.random() - 0.5) * (0.48 + radius * 0.0014);
+        const angle = branchAngle + spin + scatter;
+
+        const thickness = 16 * Math.exp(-radius / 180) + 3.5;
+        positions[idx] = Math.cos(angle) * radius;
+        positions[idx + 1] = (Math.random() - 0.5) * 2 * thickness;
+        positions[idx + 2] = Math.sin(angle) * radius;
+
+        const t = Math.min(1, radius / 280);
+        tempColor.copy(innerArmColor).lerp(outerArmColor, t);
+        if (Math.random() < 0.16) {
+          tempColor.lerp(warmAccent, 0.7);
+        }
+      } else {
+        // Globular star clusters in outer halo
+        const clusterCount = 8;
+        const cIdx = i % clusterCount;
+        const cAngle = (cIdx / clusterCount) * Math.PI * 2 + 0.4;
+        const cDist = 140 + (cIdx % 3) * 55;
+        const cx = Math.cos(cAngle) * cDist;
+        const cy = (cIdx % 2 === 0 ? 1 : -1) * (35 + (cIdx % 3) * 18);
+        const cz = Math.sin(cAngle) * cDist;
+
+        const rLocal = Math.pow(Math.random(), 2.2) * 18;
+        const aLocal = Math.random() * Math.PI * 2;
+        const pLocal = Math.acos(2 * Math.random() - 1);
+        positions[idx] = cx + Math.sin(pLocal) * Math.cos(aLocal) * rLocal;
+        positions[idx + 1] = cy + Math.cos(pLocal) * rLocal;
+        positions[idx + 2] = cz + Math.sin(pLocal) * Math.sin(aLocal) * rLocal;
+        tempColor.set('#fde68a').lerp(innerArmColor, Math.random() * 0.4);
+      }
+
+      colors[idx] = tempColor.r;
+      colors[idx + 1] = tempColor.g;
+      colors[idx + 2] = tempColor.b;
+    }
+
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const starMat = new THREE.PointsMaterial({
+      size: 3.1,
+      map: starTexture,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+    });
+    const galaxyPoints = new THREE.Points(starGeo, starMat);
+    galaxyGroup.add(galaxyPoints);
+    disposables.push(starGeo, starMat);
+
+    // 2. Nebula Dust Clouds along Spiral Arms
+    const nebulaCount = isSoftwareGl ? 140 : 320;
+    const nebPos = new Float32Array(nebulaCount * 3);
+    const nebCol = new Float32Array(nebulaCount * 3);
+    const nebPurple = new THREE.Color('#7c3aed');
+    const nebBlue = new THREE.Color('#2563eb');
+    const nebRose = new THREE.Color('#db2777');
+
+    for (let i = 0; i < nebulaCount; i++) {
+      const idx = i * 3;
+      const armIndex = i % arms;
+      const radius = 45 + Math.random() * 245;
+      const angle = (armIndex / arms) * Math.PI * 2 + radius * 0.021 + (Math.random() - 0.5) * 0.35;
+      nebPos[idx] = Math.cos(angle) * radius;
+      nebPos[idx + 1] = (Math.random() - 0.5) * 10;
+      nebPos[idx + 2] = Math.sin(angle) * radius;
+
+      tempColor.copy(i % 5 === 0 ? nebRose : i % 2 === 0 ? nebPurple : nebBlue);
+      nebCol[idx] = tempColor.r;
+      nebCol[idx + 1] = tempColor.g;
+      nebCol[idx + 2] = tempColor.b;
+    }
+
+    const nebGeo = new THREE.BufferGeometry();
+    nebGeo.setAttribute('position', new THREE.BufferAttribute(nebPos, 3));
+    nebGeo.setAttribute('color', new THREE.BufferAttribute(nebCol, 3));
+    const nebMat = new THREE.PointsMaterial({
+      size: 36,
+      map: nebulaTexture,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+    });
+    const nebulaPoints = new THREE.Points(nebGeo, nebMat);
+    galaxyGroup.add(nebulaPoints);
+    disposables.push(nebGeo, nebMat);
+
+    // 3. Galactic Core Glow Sprite
+    const coreSpriteMat = new THREE.SpriteMaterial({
+      map: coreTexture,
+      color: '#fde68a',
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreSprite = new THREE.Sprite(coreSpriteMat);
+    coreSprite.scale.set(165, 115, 1);
+    galaxyGroup.add(coreSprite);
+    disposables.push(coreSpriteMat);
+
+    // 4. Deep Space Background Star Sphere
+    const bgCount = isSoftwareGl ? 600 : 1600;
+    const bgPos = new Float32Array(bgCount * 3);
+    for (let i = 0; i < bgCount; i++) {
+      const r = 900 + Math.random() * 550;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      bgPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      bgPos[i * 3 + 1] = r * Math.cos(phi);
+      bgPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const bgGeo = new THREE.BufferGeometry();
+    bgGeo.setAttribute('position', new THREE.BufferAttribute(bgPos, 3));
+    const bgMat = new THREE.PointsMaterial({
+      size: 2.8,
+      color: '#cbd5e1',
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    scene.add(new THREE.Points(bgGeo, bgMat));
+    disposables.push(bgGeo, bgMat);
+
+    // 5. Highlighted Sun (Matahari) Marker in Orion Spur
+    const sunGroup = new THREE.Group();
+    sunGroup.position.copy(SUN_MARKER_POS);
+    galaxyGroup.add(sunGroup);
+
+    const sunCoreGeo = new THREE.SphereGeometry(2.4, 16, 16);
+    const sunCoreMat = new THREE.MeshBasicMaterial({color: '#fef08a'});
+    const sunCoreMesh = new THREE.Mesh(sunCoreGeo, sunCoreMat);
+    sunGroup.add(sunCoreMesh);
+
+    const sunGlowMat = new THREE.SpriteMaterial({
+      map: coreTexture,
+      color: '#fbbf24',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sunGlowSprite = new THREE.Sprite(sunGlowMat);
+    sunGlowSprite.scale.set(22, 22, 1);
+    sunGroup.add(sunGlowSprite);
+
+    const ringGeo = new THREE.RingGeometry(4.8, 5.8, 36);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#fbbf24',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const reticleRing = new THREE.Mesh(ringGeo, ringMat);
+    reticleRing.rotation.x = Math.PI / 2;
+    sunGroup.add(reticleRing);
+    disposables.push(sunCoreGeo, sunCoreMat, sunGlowMat, ringGeo, ringMat);
+
+    const tmpWorldPos = new THREE.Vector3();
+    const tmpOffset = new THREE.Vector3();
+
+    cameraApiRef.current = {
+      zoomBy: (factor: number) => {
+        tmpOffset.copy(camera.position).sub(controls.target);
+        const currentLen = tmpOffset.length();
+        const nextLen = Math.max(
+          controls.minDistance,
+          Math.min(controls.maxDistance, currentLen * factor),
+        );
+        tmpOffset.setLength(nextLen);
+        camera.position.copy(controls.target).add(tmpOffset);
+        controls.update();
+      },
+      resetView: () => {
+        controls.target.set(0, 0, 0);
+        camera.position.set(0, 210, 390);
+        controls.update();
+      },
+    };
+
+    const handleResize = () => {
+      if (!container) return;
+      const w = Math.max(1, container.clientWidth);
+      const h = Math.max(1, container.clientHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', handleResize);
+
+    let animId = 0;
     let lastTime = performance.now();
+    let timerId: number | null = null;
+    let disposed = false;
 
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const rect = canvas.getBoundingClientRect();
-      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const scheduleNext = () => {
+      if (disposed) return;
+      if (isSoftwareGl) {
+        timerId = window.setTimeout(() => {
+          if (!disposed) {
+            animId = window.requestAnimationFrame(tick);
+          }
+        }, 16);
+      } else {
+        animId = window.requestAnimationFrame(tick);
+      }
     };
 
-    resize();
-    window.addEventListener('resize', resize);
-
-    const project = (
-      px: number,
-      py: number,
-      pz: number,
-      cx: number,
-      cy: number,
-      cosY: number,
-      sinY: number,
-      cosP: number,
-      sinP: number,
-      zoom: number,
-    ) => {
-      // Rotate around Y (yaw)
-      const x1 = px * cosY - pz * sinY;
-      const z1 = px * sinY + pz * cosY;
-      // Rotate around X (pitch)
-      const y2 = py * cosP - z1 * sinP;
-      const z2 = py * sinP + z1 * cosP;
-
-      const fov = 760;
-      const depth = fov + z2;
-      if (depth <= 40) return null;
-      const scale = (fov / depth) * zoom;
-      return {
-        sx: cx + x1 * scale,
-        sy: cy + y2 * scale,
-        scale,
-        z: z2,
-      };
-    };
-
-    const render = (now: number) => {
-      const delta = (now - lastTime) * 0.001;
+    const tick = (now: number) => {
+      if (disposed) return;
+      const dt = Math.min(0.05, (now - lastTime) * 0.001);
       lastTime = now;
 
       if (autoRotateRef.current) {
-        viewRef.current.spinOffset += delta * 0.08;
+        galaxyGroup.rotation.y += dt * 0.07;
       }
 
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      const cx = width / 2;
-      const cy = height / 2;
-      const {yaw, pitch, zoom, spinOffset} = viewRef.current;
+      const pulse = 1 + 0.18 * Math.sin(now * 0.004);
+      reticleRing.scale.set(pulse, pulse, 1);
+      reticleRing.lookAt(camera.position);
 
-      const totalYaw = yaw + spinOffset;
-      const cosY = Math.cos(totalYaw);
-      const sinY = Math.sin(totalYaw);
-      const cosP = Math.cos(pitch);
-      const sinP = Math.sin(pitch);
+      controls.update();
+      renderer.render(scene, camera);
 
-      // Deep cosmos backdrop
-      ctx.fillStyle = '#03050c';
-      ctx.fillRect(0, 0, width, height);
+      // Update projected 2D DOM label over Sun marker
+      const labelEl = labelRef.current;
+      if (labelEl) {
+        sunGroup.getWorldPosition(tmpWorldPos);
+        tmpWorldPos.project(camera);
 
-      // Soft galactic core glow projected at origin
-      const coreProj = project(0, 0, 0, cx, cy, cosY, sinY, cosP, sinP, zoom);
-      if (coreProj) {
-        const coreR = Math.max(40, 145 * coreProj.scale);
-        const coreGrad = ctx.createRadialGradient(
-          coreProj.sx,
-          coreProj.sy,
-          2,
-          coreProj.sx,
-          coreProj.sy,
-          coreR,
-        );
-        coreGrad.addColorStop(0, 'rgba(254, 243, 199, 0.72)');
-        coreGrad.addColorStop(0.25, 'rgba(196, 181, 253, 0.34)');
-        coreGrad.addColorStop(0.6, 'rgba(99, 102, 241, 0.10)');
-        coreGrad.addColorStop(1, 'rgba(3, 5, 12, 0)');
-        ctx.fillStyle = coreGrad;
-        ctx.beginPath();
-        ctx.arc(coreProj.sx, coreProj.sy, coreR, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Draw 3,600 spiral stars
-      const stars = starsRef.current;
-      for (let i = 0; i < stars.length; i++) {
-        const st = stars[i];
-        const p = project(
-          st.x,
-          st.y,
-          st.z,
-          cx,
-          cy,
-          cosY,
-          sinY,
-          cosP,
-          sinP,
-          zoom,
-        );
-        if (!p) continue;
-        if (p.sx < -10 || p.sx > width + 10 || p.sy < -10 || p.sy > height + 10) {
-          continue;
+        if (tmpWorldPos.z > -1 && tmpWorldPos.z < 1) {
+          const sx = (tmpWorldPos.x * 0.5 + 0.5) * container.clientWidth;
+          const sy = (-tmpWorldPos.y * 0.5 + 0.5) * container.clientHeight;
+          labelEl.style.opacity = '1';
+          labelEl.style.pointerEvents = 'auto';
+          labelEl.style.transform = `translate3d(${sx + 14}px, ${sy - 18}px, 0)`;
+        } else {
+          labelEl.style.opacity = '0';
+          labelEl.style.pointerEvents = 'none';
         }
-        const radius = Math.max(0.55, st.size * p.scale * 0.85);
-        ctx.globalAlpha = Math.min(1, st.alpha * (0.65 + 0.35 * p.scale));
-        ctx.fillStyle = st.color;
-        ctx.fillRect(p.sx - radius * 0.5, p.sy - radius * 0.5, radius, radius);
-      }
-      ctx.globalAlpha = 1;
-
-      // Project & highlight our Sun (Matahari)
-      const sunProj = project(
-        SUN_POS.x,
-        SUN_POS.y,
-        SUN_POS.z,
-        cx,
-        cy,
-        cosY,
-        sinY,
-        cosP,
-        sinP,
-        zoom,
-      );
-      if (sunProj) {
-        const pulse = 1 + 0.18 * Math.sin(now * 0.004);
-
-        const sunGlow = ctx.createRadialGradient(
-          sunProj.sx,
-          sunProj.sy,
-          1,
-          sunProj.sx,
-          sunProj.sy,
-          22 * pulse,
-        );
-        sunGlow.addColorStop(0, 'rgba(254, 240, 138, 1)');
-        sunGlow.addColorStop(0.45, 'rgba(251, 191, 36, 0.45)');
-        sunGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
-        ctx.fillStyle = sunGlow;
-        ctx.beginPath();
-        ctx.arc(sunProj.sx, sunProj.sy, 22 * pulse, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Target reticle
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.arc(sunProj.sx, sunProj.sy, 11 * pulse, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.fillStyle = '#fef08a';
-        ctx.beginPath();
-        ctx.arc(sunProj.sx, sunProj.sy, 3.6, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Callout line + Matahari label
-        const labelX = sunProj.sx + 18;
-        const labelY = sunProj.sy - 18;
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(sunProj.sx + 7, sunProj.sy - 7);
-        ctx.lineTo(labelX, labelY);
-        ctx.lineTo(labelX + 8, labelY);
-        ctx.stroke();
-
-        ctx.font = '600 12px "Plus Jakarta Sans", sans-serif';
-        const text = 'Matahari (Tata Surya)';
-        const textW = ctx.measureText(text).width;
-        ctx.fillStyle = 'rgba(11, 16, 34, 0.88)';
-        ctx.strokeStyle = 'rgba(251, 191, 36, 0.6)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(labelX + 8, labelY - 13, textW + 16, 24, 8);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#fef08a';
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = 'left';
-        ctx.fillText(text, labelX + 16, labelY - 1);
       }
 
-      animationId = window.requestAnimationFrame(render);
+      scheduleNext();
     };
 
-    animationId = window.requestAnimationFrame(render);
+    animId = window.requestAnimationFrame(tick);
 
     return () => {
-      window.removeEventListener('resize', resize);
-      window.cancelAnimationFrame(animationId);
+      disposed = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      window.cancelAnimationFrame(animId);
+      window.removeEventListener('resize', handleResize);
+      controls.dispose();
+      for (const item of disposables) {
+        item.dispose();
+      }
+      renderer.dispose();
+      cameraApiRef.current = null;
     };
   }, []);
 
-  const handlePointerDown = (e: PointerEvent<HTMLCanvasElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
-    pointersRef.current.set(e.pointerId, {x: e.clientX, y: e.clientY});
-    if (pointersRef.current.size === 2) {
-      const pts = Array.from(pointersRef.current.values());
-      pinchDistRef.current = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    }
-  };
-
-  const handlePointerMove = (e: PointerEvent<HTMLCanvasElement>) => {
-    const prev = pointersRef.current.get(e.pointerId);
-    if (!prev) return;
-
-    const dx = e.clientX - prev.x;
-    const dy = e.clientY - prev.y;
-    pointersRef.current.set(e.pointerId, {x: e.clientX, y: e.clientY});
-
-    if (pointersRef.current.size === 1) {
-      viewRef.current.yaw += dx * 0.0065;
-      viewRef.current.pitch = Math.max(
-        -1.35,
-        Math.min(1.45, viewRef.current.pitch + dy * 0.0065),
-      );
-    } else if (pointersRef.current.size === 2) {
-      const pts = Array.from(pointersRef.current.values());
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      if (pinchDistRef.current) {
-        const ratio = dist / pinchDistRef.current;
-        viewRef.current.zoom = Math.max(
-          0.42,
-          Math.min(4.8, viewRef.current.zoom * ratio),
-        );
-      }
-      pinchDistRef.current = dist;
-    }
-  };
-
-  const handlePointerUp = (e: PointerEvent<HTMLCanvasElement>) => {
-    pointersRef.current.delete(e.pointerId);
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    if (pointersRef.current.size < 2) {
-      pinchDistRef.current = null;
-    }
-  };
-
-  const handleWheel = (e: WheelEvent<HTMLCanvasElement>) => {
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    viewRef.current.zoom = Math.max(
-      0.42,
-      Math.min(4.8, viewRef.current.zoom * factor),
-    );
-  };
-
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#03050c] text-white select-none">
-      <canvas
-        ref={canvasRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onWheel={handleWheel}
-        className="h-full w-full cursor-grab touch-none active:cursor-grabbing"
+      {/* Dedicated Empty WebGL Mount */}
+      <div
+        ref={mountRef}
+        className="h-full w-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* Top-Left Mode & Info */}
+      {/* Projected 3D Sun Callout Badge */}
+      <button
+        ref={labelRef}
+        type="button"
+        onClick={onEnterSolarSystem}
+        style={{opacity: 0, transform: 'translate3d(-999px, -999px, 0)'}}
+        className="fixed top-0 left-0 z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/70 bg-[#0b1022]/92 px-2.5 py-1 text-xs font-semibold text-amber-200 shadow-lg transition-opacity duration-150 hover:bg-amber-500 hover:text-slate-950"
+      >
+        <Sun className="h-3.5 w-3.5 shrink-0" />
+        <span>Matahari (Tata Surya)</span>
+      </button>
+
+      {/* Top-Left Mode & Navigation Controls */}
       <div className="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 sm:top-4 sm:left-4">
         <button
           type="button"
           onClick={onBackToModes}
-          className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#0b1022]/85 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:border-[#7c3aed] hover:bg-[#28018a] sm:text-sm"
+          className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#0b1022]/92 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#7c3aed] hover:bg-[#28018a] sm:text-sm"
         >
           <Compass className="h-4 w-4 text-violet-300" />
           <span>Pilih Mode</span>
@@ -387,7 +428,7 @@ export function MilkyWaySim({
         <button
           type="button"
           onClick={onEnterSolarSystem}
-          className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 backdrop-blur-md transition-colors hover:bg-amber-500 hover:text-slate-950 sm:text-sm"
+          className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500 hover:text-slate-950 sm:text-sm"
         >
           <Sun className="h-4 w-4" />
           <span>Masuk ke Tata Surya</span>
@@ -396,17 +437,17 @@ export function MilkyWaySim({
 
       {/* Bottom Controls HUD */}
       <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-end justify-between gap-3 sm:inset-x-4 sm:bottom-4">
-        <div className="pointer-events-auto max-w-sm rounded-2xl border border-white/15 bg-[#0b1022]/85 px-4 py-3 backdrop-blur-md">
+        <div className="pointer-events-auto max-w-sm rounded-2xl border border-white/15 bg-[#0b1022]/92 px-4 py-3">
           <h2 className="font-[var(--font-display)] text-sm font-bold text-white sm:text-base">
-            Galaksi Bima Sakti
+            Galaksi Bima Sakti 3D
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-300">
-            Drag layar untuk memutar 3D · Scroll / pinch untuk zoom · Matahari berada di
-            lengan Orion (~26.000 tahun cahaya dari pusat).
+            Putar 360° dengan drag · Scroll / cubit layar untuk zoom · Klik penanda
+            Matahari untuk masuk ke Tata Surya.
           </p>
         </div>
 
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-[#0b1022]/85 p-2 backdrop-blur-md">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-[#0b1022]/92 p-2">
           <button
             type="button"
             onClick={() => setAutoRotate((prev) => !prev)}
@@ -422,9 +463,7 @@ export function MilkyWaySim({
 
           <button
             type="button"
-            onClick={() => {
-              viewRef.current.zoom = Math.min(4.8, viewRef.current.zoom * 1.25);
-            }}
+            onClick={() => cameraApiRef.current?.zoomBy(0.76)}
             aria-label="Zoom in"
             className="inline-flex h-[42px] w-[42px] cursor-pointer items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-[#28018a]"
           >
@@ -433,9 +472,7 @@ export function MilkyWaySim({
 
           <button
             type="button"
-            onClick={() => {
-              viewRef.current.zoom = Math.max(0.42, viewRef.current.zoom * 0.8);
-            }}
+            onClick={() => cameraApiRef.current?.zoomBy(1.3)}
             aria-label="Zoom out"
             className="inline-flex h-[42px] w-[42px] cursor-pointer items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-[#28018a]"
           >
@@ -444,13 +481,11 @@ export function MilkyWaySim({
 
           <button
             type="button"
-            onClick={() => {
-              viewRef.current = {yaw: 0.55, pitch: 0.62, zoom: 1.05, spinOffset: 0};
-            }}
+            onClick={() => cameraApiRef.current?.resetView()}
             className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#28018a]"
           >
             <RotateCcw className="h-4 w-4" />
-            <span>Reset</span>
+            <span>Reset Kamera</span>
           </button>
         </div>
       </div>

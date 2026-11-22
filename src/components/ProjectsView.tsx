@@ -141,9 +141,9 @@ export function ProjectsView() {
           Welcome To The Space
         </h1>
 
-        <p className="mt-5 max-w-[50ch] text-base leading-[1.7] text-slate-300 sm:text-lg">
-          Simulator Tata Surya dan Galaksi Bima Sakti dengan fisika nyata. Tambah black
-          hole, ledakkan planet, atur waktu.
+        <p className="mt-5 max-w-[52ch] text-base leading-[1.7] text-slate-300 sm:text-lg">
+          Jelajahi keindahan galaksi! Lihat bintang, nebula, dan gugus bintang di ruang
+          angkasa yang luas.
         </p>
 
         <div className="mt-9">
