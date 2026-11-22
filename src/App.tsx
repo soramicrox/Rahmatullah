@@ -36,12 +36,18 @@ export default function App() {
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
+  const isSpaceProjects = activeSection === 'Projects';
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-[#1e2430]">
+      <div
+        className={`flex min-h-screen flex-col ${
+          isSpaceProjects ? 'bg-[#040610] text-white' : 'bg-[#f7f8fa] text-[#1e2430]'
+        }`}
+      >
         <TopNav activeSection={activeSection} onSelectSection={handleSelectSection} />
 
-        <main className="flex-1">
+        <main className="flex flex-1 flex-col">
           {activeSection === 'Home' ? (
             <HomeView />
           ) : activeSection === 'Playground' ? (
@@ -60,7 +66,7 @@ export default function App() {
           )}
         </main>
 
-        <Footer />
+        <Footer dark={isSpaceProjects} />
       </div>
     </MotionConfig>
   );
