@@ -23,6 +23,7 @@ import {
   computeRocketDamage,
   computeSurfaceGravity,
   createInitialBeltObjects,
+  createInitialComets,
   createInitialSolarSystem,
   createSnapshot,
   G_CONST,
@@ -31,12 +32,14 @@ import {
   restoreSnapshot,
   SOFTENING_SQ,
   spawnExplosion3D,
+  stepComets3D,
   stepPhysicsBatch3D,
   SUN_MASS,
   triggerStarExplosion3D,
   YEARS_PER_REAL_SEC_AT_1X,
   type BeltObject,
   type CelestialBody,
+  type CometObject,
   type DebrisParticle,
   type RocketVariant,
   type Shockwave,
@@ -49,6 +52,8 @@ import {
   createPlanetTexture,
   createRingTexture,
   createRocketMeshGroup,
+  createSharpStarTexture,
+  createZodiacalGlowTexture,
   detectSoftwareWebGL,
 } from './threeSpaceHelpers';
 import {
@@ -195,6 +200,7 @@ export function SolarSystemSim({
 
   const bodiesRef = useRef<CelestialBody[]>(createInitialSolarSystem());
   const beltObjectsRef = useRef<BeltObject[]>(createInitialBeltObjects());
+  const cometsRef = useRef<CometObject[]>(createInitialComets());
   const particlesRef = useRef<DebrisParticle[]>([]);
   const shockwavesRef = useRef<Shockwave[]>([]);
   const simYearsRef = useRef<number>(0);
@@ -676,6 +682,7 @@ export function SolarSystemSim({
   const handleReset = useCallback(() => {
     bodiesRef.current = createInitialSolarSystem();
     beltObjectsRef.current = createInitialBeltObjects();
+    cometsRef.current = createInitialComets();
     particlesRef.current = [];
     shockwavesRef.current = [];
     simYearsRef.current = 0;
@@ -891,7 +898,7 @@ export function SolarSystemSim({
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 14000);
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 18000);
     let entryGlideActive = Boolean(enteredFromGalaxy);
     if (entryGlideActive) {
       camera.position.set(0, 72, 145);
@@ -971,6 +978,8 @@ export function SolarSystemSim({
     const ringTextureGold = createRingTexture('#fde68a');
     const ringTextureIce = createRingTexture('#a5f3fc');
     const crackEmissiveTex = createCrackEmissiveTexture();
+    const sharpStarTex = createSharpStarTexture(64);
+    const zodiacalGlowTex = createZodiacalGlowTexture(256);
     disposables.push(
       sphereGeo,
       rockGeo,
@@ -983,6 +992,8 @@ export function SolarSystemSim({
       ringTextureGold,
       ringTextureIce,
       crackEmissiveTex,
+      sharpStarTex,
+      zodiacalGlowTex,
     );
 
     // Reference subtle static orbital guide rings on ecliptic (Mercury .. Pluto) — toggleable ON/OFF
@@ -1116,48 +1127,170 @@ export function SolarSystemSim({
     worldGroup.add(predImpactRing);
     disposables.push(predGeo, predMat, predRingGeo, predRingMat);
 
-    // Surrounding Cosmic Galaxy Shell (visible outside Kuiper Belt when zooming out!)
-    const galaxyStarCount = isSoftwareGl ? 1800 : 4800;
-    const gPos = new Float32Array(galaxyStarCount * 3);
-    const gCol = new Float32Array(galaxyStarCount * 3);
+    // 1. Background Starfield (thousands of tiny, dim distant stars so deep space feels vast)
+    const bgStarCount = 4800;
+    const gPos = new Float32Array(bgStarCount * 3);
+    const gCol = new Float32Array(bgStarCount * 3);
     const cTemp = new THREE.Color();
-    for (let i = 0; i < galaxyStarCount; i++) {
+    for (let i = 0; i < bgStarCount; i++) {
       const idx = i * 3;
-      if (i < galaxyStarCount * 0.6) {
-        const arm = i % 4;
-        const dist = 2400 + Math.random() * 2800;
-        const ang = (arm / 4) * Math.PI * 2 + dist * 0.0018 + (Math.random() - 0.5) * 0.65;
-        gPos[idx] = Math.cos(ang) * dist;
-        gPos[idx + 1] = (Math.random() - 0.5) * 420;
-        gPos[idx + 2] = Math.sin(ang) * dist;
-        cTemp.set(i % 3 === 0 ? '#c4b5fd' : i % 2 === 0 ? '#93c5fd' : '#fde68a');
+      const r = 3950 + Math.random() * 4200;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      gPos[idx] = r * Math.sin(phi) * Math.cos(theta);
+      gPos[idx + 1] = r * Math.cos(phi);
+      gPos[idx + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+      const tintRoll = i % 10;
+      if (tintRoll < 2) {
+        cTemp.set('#bfdbfe');
+      } else if (tintRoll === 3) {
+        cTemp.set('#fef3c7');
       } else {
-        const r = 3400 + Math.random() * 2600;
-        const theta = Math.random() * Math.PI * 2;
-        const phi = Math.acos(2 * Math.random() - 1);
-        gPos[idx] = r * Math.sin(phi) * Math.cos(theta);
-        gPos[idx + 1] = r * Math.cos(phi);
-        gPos[idx + 2] = r * Math.sin(phi) * Math.sin(theta);
         cTemp.set('#e2e8f0');
       }
-      gCol[idx] = cTemp.r;
-      gCol[idx + 1] = cTemp.g;
-      gCol[idx + 2] = cTemp.b;
+      const dim = 0.45 + Math.random() * 0.45;
+      gCol[idx] = cTemp.r * dim;
+      gCol[idx + 1] = cTemp.g * dim;
+      gCol[idx + 2] = cTemp.b * dim;
     }
     const gGeo = new THREE.BufferGeometry();
     gGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
     gGeo.setAttribute('color', new THREE.BufferAttribute(gCol, 3));
     const gMat = new THREE.PointsMaterial({
-      size: 10.5,
-      map: particleTex,
+      size: 3.4,
+      map: sharpStarTex,
       vertexColors: true,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.44,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
     });
     scene.add(new THREE.Points(gGeo, gMat));
     disposables.push(gGeo, gMat);
+
+    // 2. Oort Cloud (Awan Oort): giant ultra-faint spherical shell of tiny icy comets, clear only on wide Zoom Out
+    const oortCount = 2400;
+    const oortPos = new Float32Array(oortCount * 3);
+    const oortCol = new Float32Array(oortCount * 3);
+    for (let i = 0; i < oortCount; i++) {
+      const idx = i * 3;
+      const r = 2150 + Math.random() * 1100;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      oortPos[idx] = r * Math.sin(phi) * Math.cos(theta);
+      oortPos[idx + 1] = r * Math.cos(phi);
+      oortPos[idx + 2] = r * Math.sin(phi) * Math.sin(theta);
+
+      cTemp.set(i % 3 === 0 ? '#bae6fd' : '#e2e8f0');
+      const dim = 0.55 + Math.random() * 0.45;
+      oortCol[idx] = cTemp.r * dim;
+      oortCol[idx + 1] = cTemp.g * dim;
+      oortCol[idx + 2] = cTemp.b * dim;
+    }
+    const oortGeo = new THREE.BufferGeometry();
+    oortGeo.setAttribute('position', new THREE.BufferAttribute(oortPos, 3));
+    oortGeo.setAttribute('color', new THREE.BufferAttribute(oortCol, 3));
+    const oortMat = new THREE.PointsMaterial({
+      size: 2.3,
+      map: sharpStarTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.02,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
+    });
+    const oortCloudPoints = new THREE.Points(oortGeo, oortMat);
+    worldGroup.add(oortCloudPoints);
+    disposables.push(oortGeo, oortMat);
+
+    // 3. Zodiacal Light (Cahaya Zodiak): very faint thin warm-yellowish ecliptic glow close to the Sun
+    const zodiacalGeo = new THREE.PlaneGeometry(460, 460);
+    const zodiacalMat = new THREE.MeshBasicMaterial({
+      map: zodiacalGlowTex,
+      transparent: true,
+      opacity: 0.12,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const zodiacalDisk = new THREE.Mesh(zodiacalGeo, zodiacalMat);
+    zodiacalDisk.rotation.x = -Math.PI / 2;
+    worldGroup.add(zodiacalDisk);
+    disposables.push(zodiacalGeo, zodiacalMat);
+
+    // 4. Interplanetary Dust (Debu Antar Planet): subtle barely-visible micro particles in the inner ecliptic
+    const dustCount = 420;
+    const ipDustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      const idx = i * 3;
+      const r = 42 + Math.pow(Math.random(), 0.85) * 285;
+      const ang = Math.random() * Math.PI * 2;
+      ipDustPos[idx] = Math.cos(ang) * r;
+      ipDustPos[idx + 1] = (Math.random() - 0.5) * 18;
+      ipDustPos[idx + 2] = Math.sin(ang) * r;
+    }
+    const ipDustGeo = new THREE.BufferGeometry();
+    ipDustGeo.setAttribute('position', new THREE.BufferAttribute(ipDustPos, 3));
+    const ipDustMat = new THREE.PointsMaterial({
+      size: 1.5,
+      color: '#fde68a',
+      map: sharpStarTex,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: false,
+    });
+    const interplanetaryDust = new THREE.Points(ipDustGeo, ipDustMat);
+    worldGroup.add(interplanetaryDust);
+    disposables.push(ipDustGeo, ipDustMat);
+
+    // 5. Periodic Comets Visuals (Halley, Encke, Hale-Bopp): icy nucleus + anti-solar glowing tail near the Sun
+    const cometTailGeo = new THREE.ConeGeometry(1.0, 1.0, 12, 1, true);
+    // Shift cone so tip starts at y=0 (nucleus) and opens outward along +Y
+    cometTailGeo.translate(0, 0.5, 0);
+    disposables.push(cometTailGeo);
+
+    const cometVisuals = cometsRef.current.map((c) => {
+      const grp = new THREE.Group();
+      const nucMat = new THREE.MeshBasicMaterial({color: c.color});
+      const nucMesh = new THREE.Mesh(sphereGeo, nucMat);
+      nucMesh.scale.setScalar(c.radius);
+      grp.add(nucMesh);
+
+      const comaMat = new THREE.SpriteMaterial({
+        map: sunGlowTex,
+        color: c.tailColor,
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const comaSprite = new THREE.Sprite(comaMat);
+      comaSprite.scale.setScalar(c.radius * 4.5);
+      grp.add(comaSprite);
+
+      const tailMat = new THREE.MeshBasicMaterial({
+        color: c.tailColor,
+        transparent: true,
+        opacity: 0.26,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const tailMesh = new THREE.Mesh(cometTailGeo, tailMat);
+      tailMesh.visible = false;
+      grp.add(tailMesh);
+
+      worldGroup.add(grp);
+      disposables.push(nucMat, comaMat, tailMat);
+      return {grp, comaMat, comaSprite, tailMesh, tailMat};
+    });
+    const tmpCometAntiSun = new THREE.Vector3();
+    const tmpUpAxis = new THREE.Vector3(0, 1, 0);
 
     // Selection reticle ring
     const reticleGeo = new THREE.RingGeometry(1.3, 1.48, 40);
@@ -1732,6 +1865,9 @@ export function SolarSystemSim({
             beltObjectsRef.current,
           );
 
+        stepComets3D(cometsRef.current, bodiesRef.current, totalSimDt);
+        interplanetaryDust.rotation.y += realDt * 0.014 * Math.min(25, state.timeScale);
+
         if (collisionIntensity > 0) {
           shakeIntensityRef.current = Math.min(
             3.2,
@@ -1796,6 +1932,50 @@ export function SolarSystemSim({
       const visualRotDt = state.isPlaying && !state.isRewinding ? realDt : 0;
       currentPickTargets = syncVisualsWithBodies(visualRotDt);
       syncBeltInstancedMeshes();
+
+      // Sync Zodiacal Light position with Sun & Oort Cloud visibility with camera zoom-out
+      const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
+      const sx = sunBody ? sunBody.x : 0;
+      const sy = sunBody ? sunBody.y : 0;
+      const sz = sunBody ? sunBody.z : 0;
+      zodiacalDisk.position.set(sx, sy, sz);
+      zodiacalDisk.visible = Boolean(sunBody);
+      interplanetaryDust.position.set(sx, sy, sz);
+
+      const camDist = camera.position.length();
+      const oortVis = THREE.MathUtils.clamp((camDist - 1250) / 1350, 0.015, 0.28);
+      oortMat.opacity = oortVis;
+
+      // Sync 3 Periodic Comets + Sun-proximity Anti-Solar Tails
+      const comets = cometsRef.current;
+      for (let i = 0; i < comets.length && i < cometVisuals.length; i++) {
+        const c = comets[i];
+        const vis = cometVisuals[i];
+        vis.grp.position.set(c.x, c.y, c.z);
+
+        tmpCometAntiSun.set(c.x - sx, c.y - sy, c.z - sz);
+        const distToSun = tmpCometAntiSun.length();
+        const proximity =
+          distToSun < c.tailActivateDist
+            ? Math.pow(1 - distToSun / c.tailActivateDist, 1.35)
+            : 0;
+
+        if (sunBody && proximity > 0.02) {
+          tmpCometAntiSun.normalize();
+          vis.tailMesh.visible = true;
+          vis.tailMesh.quaternion.setFromUnitVectors(tmpUpAxis, tmpCometAntiSun);
+          const tailLen = Math.max(4, c.maxTailLength * proximity);
+          const tailWidth = c.radius * (1.2 + proximity * 1.4);
+          vis.tailMesh.scale.set(tailWidth, tailLen, tailWidth);
+          vis.tailMat.opacity = 0.05 + proximity * 0.28;
+          vis.comaMat.opacity = 0.22 + proximity * 0.55;
+          vis.comaSprite.scale.setScalar(c.radius * (3.6 + proximity * 4.2));
+        } else {
+          vis.tailMesh.visible = false;
+          vis.comaMat.opacity = 0.16;
+          vis.comaSprite.scale.setScalar(c.radius * 3.0);
+        }
+      }
 
       // Debris particles
       const particles = particlesRef.current;

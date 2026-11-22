@@ -105,6 +105,24 @@ export interface BeltObject {
   detached: boolean;
 }
 
+export interface CometObject {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  radius: number;
+  color: string;
+  tailColor: string;
+  /** Anti-solar tail only illuminates when distance to Sun is below this threshold */
+  tailActivateDist: number;
+  /** Max visual tail length near perihelion */
+  maxTailLength: number;
+}
+
 export interface DebrisParticle {
   x: number;
   y: number;
@@ -1986,4 +2004,229 @@ export function restoreSnapshot(snapshot: SimSnapshot): {
     particles: snapshot.particles.map((p) => ({...p})),
     shockwaves: snapshot.shockwaves.map((s) => ({...s})),
   };
+}
+
+/**
+ * 3 Periodic Comets (Halley, Hale-Bopp, Encke) with true bound eccentric Keplerian orbits.
+ * Tails only grow when approaching the Sun (< tailActivateDist) and vanish in deep space.
+ */
+export function createInitialComets(): CometObject[] {
+  const mu = G_CONST * SUN_MASS;
+
+  const specs = [
+    {
+      id: 'comet-halley',
+      name: 'Komet Halley',
+      rp: 126,
+      ra: 1460,
+      startAtPerihelion: true,
+      angleRad: 0.72,
+      incDeg: 18,
+      retrograde: true,
+      radius: 1.45,
+      color: '#e0f2fe',
+      tailColor: '#7dd3fc',
+      tailActivateDist: 420,
+      maxTailLength: 52,
+    },
+    {
+      id: 'comet-encke',
+      name: 'Komet Encke',
+      rp: 84,
+      ra: 680,
+      startAtPerihelion: false,
+      angleRad: 3.15,
+      incDeg: 11.8,
+      retrograde: false,
+      radius: 1.25,
+      color: '#f1f5f9',
+      tailColor: '#bae6fd',
+      tailActivateDist: 360,
+      maxTailLength: 42,
+    },
+    {
+      id: 'comet-hale-bopp',
+      name: 'Komet Hale-Bopp',
+      rp: 192,
+      ra: 1860,
+      startAtPerihelion: false,
+      angleRad: 5.05,
+      incDeg: 32,
+      retrograde: false,
+      radius: 1.65,
+      color: '#fef9c3',
+      tailColor: '#93c5fd',
+      tailActivateDist: 460,
+      maxTailLength: 62,
+    },
+  ];
+
+  return specs.map((spec) => {
+    const r0 = spec.startAtPerihelion ? spec.rp : spec.ra;
+    const otherR = spec.startAtPerihelion ? spec.ra : spec.rp;
+    // Vis-viva exact apse speed: v = sqrt(2 * mu * r_other / (r0 * (r0 + r_other)))
+    const speed = Math.sqrt((2 * mu * otherR) / (r0 * (r0 + otherR))) * (spec.retrograde ? -1 : 1);
+
+    const incRad = (spec.incDeg * Math.PI) / 180;
+    const cosA = Math.cos(spec.angleRad);
+    const sinA = Math.sin(spec.angleRad);
+    const cosI = Math.cos(incRad);
+    const sinI = Math.sin(incRad);
+
+    const x = cosA * r0;
+    const z = sinA * r0 * cosI;
+    const y = sinA * r0 * sinI;
+
+    const vx = -sinA * speed;
+    const vz = cosA * speed * cosI;
+    const vy = cosA * speed * sinI;
+
+    return {
+      id: spec.id,
+      name: spec.name,
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      radius: spec.radius,
+      color: spec.color,
+      tailColor: spec.tailColor,
+      tailActivateDist: spec.tailActivateDist,
+      maxTailLength: spec.maxTailLength,
+    };
+  });
+}
+
+/**
+ * Integrates periodic comets using 4th-order Yoshida under Sun + Black Holes without touching planet/moon N-Body physics.
+ */
+export function stepComets3D(
+  comets: CometObject[],
+  bodies: CelestialBody[],
+  totalSimDt: number,
+): void {
+  if (comets.length === 0 || totalSimDt === 0) return;
+
+  const sun = bodies.find((b) => b.kind === 'sun');
+  const sunX = sun ? sun.x : 0;
+  const sunY = sun ? sun.y : 0;
+  const sunZ = sun ? sun.z : 0;
+  const sunGM = G_CONST * (sun ? sun.mass : SUN_MASS);
+  const blackHoles = bodies.filter((b) => b.kind === 'blackhole');
+
+  const cSub = Math.max(2, Math.min(48, Math.ceil(Math.abs(totalSimDt) / 0.8)));
+  const cDt = totalSimDt / cSub;
+
+  for (let i = 0; i < comets.length; i++) {
+    const c = comets[i];
+    let x = c.x;
+    let y = c.y;
+    let z = c.z;
+    let vx = c.vx;
+    let vy = c.vy;
+    let vz = c.vz;
+
+    for (let s = 0; s < cSub; s++) {
+      // Drift 1
+      x += Y_C1 * cDt * vx;
+      y += Y_C1 * cDt * vy;
+      z += Y_C1 * cDt * vz;
+
+      // Kick 1
+      let dx = sunX - x;
+      let dy = sunY - y;
+      let dz = sunZ - z;
+      let r2 = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
+      let a = sunGM / (r2 * Math.sqrt(r2));
+      let ax = dx * a;
+      let ay = dy * a;
+      let az = dz * a;
+      for (let h = 0; h < blackHoles.length; h++) {
+        const bh = blackHoles[h];
+        const bdx = bh.x - x;
+        const bdy = bh.y - y;
+        const bdz = bh.z - z;
+        const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
+        const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+        ax += bdx * ba;
+        ay += bdy * ba;
+        az += bdz * ba;
+      }
+      vx += Y_D1 * cDt * ax;
+      vy += Y_D1 * cDt * ay;
+      vz += Y_D1 * cDt * az;
+
+      // Drift 2
+      x += Y_C2 * cDt * vx;
+      y += Y_C2 * cDt * vy;
+      z += Y_C2 * cDt * vz;
+
+      // Kick 2
+      dx = sunX - x;
+      dy = sunY - y;
+      dz = sunZ - z;
+      r2 = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
+      a = sunGM / (r2 * Math.sqrt(r2));
+      ax = dx * a;
+      ay = dy * a;
+      az = dz * a;
+      for (let h = 0; h < blackHoles.length; h++) {
+        const bh = blackHoles[h];
+        const bdx = bh.x - x;
+        const bdy = bh.y - y;
+        const bdz = bh.z - z;
+        const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
+        const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+        ax += bdx * ba;
+        ay += bdy * ba;
+        az += bdz * ba;
+      }
+      vx += Y_D2 * cDt * ax;
+      vy += Y_D2 * cDt * ay;
+      vz += Y_D2 * cDt * az;
+
+      // Drift 3
+      x += Y_C3 * cDt * vx;
+      y += Y_C3 * cDt * vy;
+      z += Y_C3 * cDt * vz;
+
+      // Kick 3
+      dx = sunX - x;
+      dy = sunY - y;
+      dz = sunZ - z;
+      r2 = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
+      a = sunGM / (r2 * Math.sqrt(r2));
+      ax = dx * a;
+      ay = dy * a;
+      az = dz * a;
+      for (let h = 0; h < blackHoles.length; h++) {
+        const bh = blackHoles[h];
+        const bdx = bh.x - x;
+        const bdy = bh.y - y;
+        const bdz = bh.z - z;
+        const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
+        const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+        ax += bdx * ba;
+        ay += bdy * ba;
+        az += bdz * ba;
+      }
+      vx += Y_D3 * cDt * ax;
+      vy += Y_D3 * cDt * ay;
+      vz += Y_D3 * cDt * az;
+
+      // Drift 4
+      x += Y_C4 * cDt * vx;
+      y += Y_C4 * cDt * vy;
+      z += Y_C4 * cDt * vz;
+    }
+
+    c.x = x;
+    c.y = y;
+    c.z = z;
+    c.vx = vx;
+    c.vy = vy;
+    c.vz = vz;
+  }
 }

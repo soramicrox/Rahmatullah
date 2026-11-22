@@ -37,6 +37,50 @@ export function createGlowTexture(
   return tex;
 }
 
+export function createSharpStarTexture(size = 64): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const half = size / 2;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0.0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.16, 'rgba(255,255,255,0.94)');
+    grad.addColorStop(0.36, 'rgba(226,232,240,0.28)');
+    grad.addColorStop(0.7, 'rgba(196,181,253,0.05)');
+    grad.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createZodiacalGlowTexture(size = 256): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const half = size / 2;
+    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0.0, 'rgba(254, 249, 195, 0.34)');
+    grad.addColorStop(0.22, 'rgba(253, 224, 71, 0.16)');
+    grad.addColorStop(0.55, 'rgba(251, 191, 36, 0.05)');
+    grad.addColorStop(0.85, 'rgba(245, 158, 11, 0.015)');
+    grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createSpiralGalaxyNebulaTexture(size = 1024): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;

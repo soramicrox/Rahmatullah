@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   createGlowTexture,
+  createSharpStarTexture,
   createSpiralDustLaneTexture,
   createSpiralGalaxyNebulaTexture,
   detectSoftwareWebGL,
@@ -214,12 +215,14 @@ export function MilkyWaySim({
   } | null>(null);
 
   const [autoRotate, setAutoRotate] = useState(true);
+  const [nebulaBrightness, setNebulaBrightness] = useState(60);
   const [selectedStar, setSelectedStar] = useState<SelectedStarInfo | null>(null);
   const [warpingToSolar, setWarpingToSolar] = useState(false);
   const [localOrbitLines, setLocalOrbitLines] = useState(true);
   const [localTimeScale, setLocalTimeScale] = useState<1 | 10 | 100>(1);
 
   const autoRotateRef = useRef(autoRotate);
+  const nebulaBrightnessRef = useRef(nebulaBrightness);
   const onEnterSolarRef = useRef(onEnterSolarSystem);
   const selectedStarRef = useRef<SelectedStarInfo | null>(selectedStar);
   const localOrbitLinesRef = useRef(localOrbitLines);
@@ -228,6 +231,10 @@ export function MilkyWaySim({
   useEffect(() => {
     autoRotateRef.current = autoRotate;
   }, [autoRotate]);
+
+  useEffect(() => {
+    nebulaBrightnessRef.current = nebulaBrightness;
+  }, [nebulaBrightness]);
 
   useEffect(() => {
     onEnterSolarRef.current = onEnterSolarSystem;
@@ -277,7 +284,7 @@ export function MilkyWaySim({
     scene.add(new THREE.AmbientLight('#94a3b8', 0.36));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.32;
+    renderer.toneMappingExposure = 1.08;
 
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -286,7 +293,7 @@ export function MilkyWaySim({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    // GPU Post-Processing Bloom for cohesive glowing spiral galaxy ribbons & blazing core
+    // GPU Post-Processing Bloom tuned gently so stars stay crisp and core never glares
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
     let outputPass: OutputPass | null = null;
@@ -296,9 +303,9 @@ export function MilkyWaySim({
       renderPass = new RenderPass(scene, camera);
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.58,
-        0.72,
-        0.38,
+        0.27,
+        0.48,
+        0.62,
       );
       outputPass = new OutputPass();
       composer.addPass(renderPass);
@@ -319,12 +326,7 @@ export function MilkyWaySim({
 
     const disposables: Array<{dispose: () => void}> = [];
 
-    const starTexture = createGlowTexture(
-      'rgba(255,255,255,1)',
-      'rgba(216,180,254,0.62)',
-      'rgba(0,0,0,0)',
-      64,
-    );
+    const starTexture = createSharpStarTexture(64);
     const nebulaTexture = createGlowTexture(
       'rgba(255,248,235,0.58)',
       'rgba(167,139,250,0.34)',
@@ -556,11 +558,11 @@ export function MilkyWaySim({
     starGeo.setAttribute('position', starPosAttr);
     starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const starMat = new THREE.PointsMaterial({
-      size: 4.65,
+      size: 3.75,
       map: starTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.98,
+      opacity: 1.0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,
@@ -569,12 +571,12 @@ export function MilkyWaySim({
     galaxyGroup.add(galaxyPoints);
     disposables.push(starGeo, starMat);
 
-    // 1B. Continuous Luminous Spiral Nebula Disk & Dark Brown Spiral Dust Planes (ZERO black gaps!)
+    // 1B. Translucent Continuous Spiral Nebula Disk & Thin Dark Brown Spiral Dust Planes (no gaps, no glare)
     const spiralDiskGeo = new THREE.PlaneGeometry(680, 680);
     const spiralFogMat = new THREE.MeshBasicMaterial({
       map: spiralNebulaTex,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.48,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -588,7 +590,7 @@ export function MilkyWaySim({
       map: spiralNebulaTex,
       color: '#fef3c7',
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.22,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -602,7 +604,7 @@ export function MilkyWaySim({
     const dustPlaneMat = new THREE.MeshBasicMaterial({
       map: spiralDustTex,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.36,
       blending: THREE.NormalBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -670,11 +672,11 @@ export function MilkyWaySim({
     nebGeo.setAttribute('position', nebPosAttr);
     nebGeo.setAttribute('color', new THREE.BufferAttribute(nebCol, 3));
     const nebMat = new THREE.PointsMaterial({
-      size: 84,
+      size: 76,
       map: nebulaTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.13,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,
@@ -683,7 +685,7 @@ export function MilkyWaySim({
     galaxyGroup.add(nebulaPoints);
     disposables.push(nebGeo, nebMat);
 
-    // 2B. Dark Brown Spiral Dust Lane Clouds (380 clouds winding along inner edge of spiral arms)
+    // 2B. Subtle Thin Dark Brown Spiral Dust Lane Clouds
     const dustCount = 380;
     const dustPos = new Float32Array(dustCount * 3);
     const dustPos64 = new Float64Array(dustCount * 3);
@@ -721,11 +723,11 @@ export function MilkyWaySim({
     dustGeo.setAttribute('position', dustPosAttr);
     dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
     const dustPointsMat = new THREE.PointsMaterial({
-      size: 48,
+      size: 42,
       map: dustCloudTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.19,
       depthWrite: false,
       blending: THREE.NormalBlending,
       sizeAttenuation: true,
@@ -734,30 +736,30 @@ export function MilkyWaySim({
     galaxyGroup.add(dustPoints);
     disposables.push(dustGeo, dustPointsMat);
 
-    // 3. Sagittarius A* Supermassive Black Hole & Blazing White-Hot Galactic Core (Fixed at 0,0,0)
+    // 3. Sagittarius A* Supermassive Black Hole & Pinpoint-to-Soft Galactic Core (Fixed at 0,0,0)
     const sgrGroup = new THREE.Group();
     galaxyGroup.add(sgrGroup);
 
-    const sgrHorizonGeo = new THREE.SphereGeometry(4.4, 24, 24);
+    const sgrHorizonGeo = new THREE.SphereGeometry(3.8, 24, 24);
     const sgrHorizonMat = new THREE.MeshBasicMaterial({color: '#020205'});
     sgrGroup.add(new THREE.Mesh(sgrHorizonGeo, sgrHorizonMat));
 
-    const sgrPhotonGeo = new THREE.TorusGeometry(6.4, 0.55, 12, 48);
+    const sgrPhotonGeo = new THREE.TorusGeometry(5.6, 0.45, 12, 48);
     const sgrPhotonMat = new THREE.MeshBasicMaterial({
       color: '#ffffff',
       transparent: true,
-      opacity: 0.98,
+      opacity: 0.92,
     });
     const sgrPhotonMesh = new THREE.Mesh(sgrPhotonGeo, sgrPhotonMat);
     sgrPhotonMesh.rotation.x = Math.PI / 2 - 0.18;
     sgrGroup.add(sgrPhotonMesh);
 
-    const sgrDiskGeo = new THREE.RingGeometry(7.2, 24, 56);
+    const sgrDiskGeo = new THREE.RingGeometry(6.4, 18, 56);
     const sgrDiskMat = new THREE.MeshBasicMaterial({
       color: '#fef08a',
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.45,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -769,48 +771,48 @@ export function MilkyWaySim({
       map: coreTexture,
       color: '#ffffff',
       transparent: true,
-      opacity: 1.0,
+      opacity: 0.82,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const coreWhiteSprite = new THREE.Sprite(coreWhiteMat);
-    coreWhiteSprite.scale.set(92, 64, 1);
+    coreWhiteSprite.scale.set(34, 24, 1);
     sgrGroup.add(coreWhiteSprite);
 
     const coreSpriteMat = new THREE.SpriteMaterial({
       map: coreTexture,
       color: '#fffbeb',
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.36,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const coreSprite = new THREE.Sprite(coreSpriteMat);
-    coreSprite.scale.set(215, 138, 1);
+    coreSprite.scale.set(108, 70, 1);
     sgrGroup.add(coreSprite);
 
     const coreHaloSpriteMat = new THREE.SpriteMaterial({
       map: coreTexture,
       color: '#fcd34d',
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.16,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const coreHaloSprite = new THREE.Sprite(coreHaloSpriteMat);
-    coreHaloSprite.scale.set(290, 185, 1);
+    coreHaloSprite.scale.set(175, 112, 1);
     sgrGroup.add(coreHaloSprite);
 
     const coreVioletAuraMat = new THREE.SpriteMaterial({
       map: nebulaTexture,
       color: '#a855f7',
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.1,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const coreVioletAura = new THREE.Sprite(coreVioletAuraMat);
-    coreVioletAura.scale.set(360, 220, 1);
+    coreVioletAura.scale.set(240, 148, 1);
     sgrGroup.add(coreVioletAura);
 
     disposables.push(
@@ -827,7 +829,7 @@ export function MilkyWaySim({
     );
 
     // 4. Deep Space Background Star Sphere
-    const bgCount = isSoftwareGl ? 700 : 1800;
+    const bgCount = 1800;
     const bgPos = new Float32Array(bgCount * 3);
     for (let i = 0; i < bgCount; i++) {
       const r = 950 + Math.random() * 600;
@@ -1519,7 +1521,7 @@ export function MilkyWaySim({
         }
       }
 
-      // Dynamic Zoom-In Fog Transparency: solid glowing mass from afar, clear clickable stars when zoomed in!
+      // Dynamic Zoom-In Fog Transparency + User "Kecerahan Kabut / Nebula" Slider (default 60%)
       const camDist = camera.position.length();
       const globalFade = THREE.MathUtils.clamp((camDist - 58) / 145, 0.08, 1);
       const starProximityFade =
@@ -1527,15 +1529,17 @@ export function MilkyWaySim({
           ? THREE.MathUtils.clamp((closestDist - 22) / 26, 0.08, 1)
           : 1;
       const hazeFactor = Math.min(globalFade, starProximityFade);
-      spiralFogMat.opacity = 0.88 * hazeFactor;
-      innerGlowMat.opacity = 0.45 * hazeFactor;
-      dustPlaneMat.opacity = 0.86 * hazeFactor;
-      dustPointsMat.opacity = 0.42 * hazeFactor;
-      nebMat.opacity = 0.24 * (0.14 + 0.86 * hazeFactor);
-      coreWhiteMat.opacity = 0.25 + 0.75 * hazeFactor;
-      coreSpriteMat.opacity = 0.2 + 0.76 * hazeFactor;
-      coreHaloSpriteMat.opacity = 0.15 + 0.5 * hazeFactor;
-      coreVioletAuraMat.opacity = 0.1 + 0.26 * hazeFactor;
+      const nebScale = Math.max(0, nebulaBrightnessRef.current / 60);
+
+      spiralFogMat.opacity = 0.48 * hazeFactor * nebScale;
+      innerGlowMat.opacity = 0.22 * hazeFactor * nebScale;
+      dustPlaneMat.opacity = 0.36 * hazeFactor * (0.2 + 0.8 * Math.min(1.4, nebScale));
+      dustPointsMat.opacity = 0.19 * hazeFactor * (0.2 + 0.8 * Math.min(1.4, nebScale));
+      nebMat.opacity = 0.13 * (0.14 + 0.86 * hazeFactor) * nebScale;
+      coreWhiteMat.opacity = (0.35 + 0.47 * hazeFactor) * (0.55 + 0.45 * Math.min(1.4, nebScale));
+      coreSpriteMat.opacity = 0.36 * (0.25 + 0.75 * hazeFactor) * Math.min(1.45, nebScale);
+      coreHaloSpriteMat.opacity = 0.16 * (0.2 + 0.8 * hazeFactor) * Math.min(1.45, nebScale);
+      coreVioletAuraMat.opacity = 0.1 * (0.15 + 0.85 * hazeFactor) * Math.min(1.45, nebScale);
 
       // Display live 3D orbiting planets around hovered/focused Featured Star System (Kepler 60s reference pace, zero trails)
       const displayIdx =
@@ -1941,6 +1945,28 @@ export function MilkyWaySim({
         </div>
 
         <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-[#0b1022]/92 p-2">
+          <div className="flex items-center gap-2 rounded-xl bg-white/[0.06] px-3 py-1.5">
+            <label
+              htmlFor="nebula-brightness-slider"
+              className="text-[11px] font-medium whitespace-nowrap text-slate-300"
+            >
+              Kecerahan Kabut / Nebula
+            </label>
+            <input
+              id="nebula-brightness-slider"
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={nebulaBrightness}
+              onChange={(e) => setNebulaBrightness(Number(e.target.value))}
+              className="h-1.5 w-20 cursor-pointer accent-violet-400 sm:w-24"
+            />
+            <span className="w-8 text-right font-mono text-[11px] font-semibold text-violet-200 tabular-nums">
+              {nebulaBrightness}%
+            </span>
+          </div>
+
           <button
             type="button"
             onClick={() => setAutoRotate((prev) => !prev)}
