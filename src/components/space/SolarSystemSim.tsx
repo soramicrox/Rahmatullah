@@ -20,12 +20,14 @@ import {
 } from 'lucide-react';
 import {
   AU_IN_WORLD_UNITS,
+  computeRocketDamage,
   computeSurfaceGravity,
   createInitialBeltObjects,
   createInitialSolarSystem,
   createSnapshot,
   G_CONST,
   ORBIT_GUIDE_RADII,
+  predictRocketTrajectory3D,
   restoreSnapshot,
   SOFTENING_SQ,
   spawnExplosion3D,
@@ -36,11 +38,13 @@ import {
   type BeltObject,
   type CelestialBody,
   type DebrisParticle,
+  type RocketVariant,
   type Shockwave,
   type SimSnapshot,
 } from './solarPhysics';
 import {
   applyTemperatureAppearance,
+  createCrackEmissiveTexture,
   createGlowTexture,
   createPlanetTexture,
   createRingTexture,
@@ -54,10 +58,10 @@ import {
 
 interface SolarSystemSimProps {
   onBackToModes: () => void;
+  enteredFromGalaxy?: boolean;
 }
 
 type SpawnTool = 'planet' | 'asteroid' | 'blackhole' | null;
-type RocketDirection = 'prograde' | 'inward' | 'outward';
 
 const MAX_TRAIL_POINTS = 90;
 const MAX_PARTICLES = 700;
@@ -183,7 +187,10 @@ function buildInspectorData(
   };
 }
 
-export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
+export function SolarSystemSim({
+  onBackToModes,
+  enteredFromGalaxy = false,
+}: SolarSystemSimProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const bodiesRef = useRef<CelestialBody[]>(createInitialSolarSystem());
@@ -221,8 +228,14 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
   const [collisionsEnabled, setCollisionsEnabled] = useState(true);
   const [spawnTool, setSpawnTool] = useState<SpawnTool>(null);
   const [rocketPanelOpen, setRocketPanelOpen] = useState(false);
-  const [rocketSpeedKmS, setRocketSpeedKmS] = useState(36);
-  const [rocketDirection, setRocketDirection] = useState<RocketDirection>('prograde');
+  const [rocketVariant, setRocketVariant] = useState<RocketVariant>('explorer');
+  const [rocketSpeedKmS, setRocketSpeedKmS] = useState(32);
+  const [rocketAngleDeg, setRocketAngleDeg] = useState(90);
+  const [rocketOriginId, setRocketOriginId] = useState('earth');
+  const [rocketTargetId, setRocketTargetId] = useState('mars');
+  const [rocketAimOnScreen, setRocketAimOnScreen] = useState(false);
+  const [predictedImpactName, setPredictedImpactName] = useState<string | null>(null);
+  const [, setHudTick] = useState(0);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorData, setInspectorData] = useState<PlanetInspectorData | null>(null);
@@ -235,6 +248,13 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     collisionsEnabled,
     spawnTool,
     selectedId,
+    hudVisible,
+    rocketPanelOpen,
+    rocketVariant,
+    rocketSpeedKmS,
+    rocketAngleDeg,
+    rocketOriginId,
+    rocketAimOnScreen,
   });
 
   useEffect(() => {
@@ -245,8 +265,29 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       collisionsEnabled,
       spawnTool,
       selectedId,
+      hudVisible,
+      rocketPanelOpen,
+      rocketVariant,
+      rocketSpeedKmS,
+      rocketAngleDeg,
+      rocketOriginId,
+      rocketAimOnScreen,
     };
-  }, [isPlaying, isRewinding, timeScale, collisionsEnabled, spawnTool, selectedId]);
+  }, [
+    isPlaying,
+    isRewinding,
+    timeScale,
+    collisionsEnabled,
+    spawnTool,
+    selectedId,
+    hudVisible,
+    rocketPanelOpen,
+    rocketVariant,
+    rocketSpeedKmS,
+    rocketAngleDeg,
+    rocketOriginId,
+    rocketAimOnScreen,
+  ]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -414,88 +455,192 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     [refreshInspector, showToast],
   );
 
-  const handleLaunchRocket = useCallback(() => {
-    const bodies = bodiesRef.current;
-    const originBody =
-      bodies.find((b) => b.id === 'earth') ??
-      bodies.find((b) => b.kind === 'planet') ??
-      bodies[0];
+  const computeLaunchState = useCallback(
+    (
+      bodies: CelestialBody[],
+      originId: string,
+      angleDeg: number,
+      speedKmS: number,
+    ) => {
+      const originBody =
+        bodies.find((b) => b.id === originId) ??
+        bodies.find((b) => b.id === 'earth') ??
+        bodies.find((b) => b.kind === 'planet') ??
+        bodies[0];
+      const sun = bodies.find((b) => b.kind === 'sun');
+      const ox = originBody ? originBody.x : AU_IN_WORLD_UNITS;
+      const oy = originBody ? originBody.y : 0;
+      const oz = originBody ? originBody.z : 0;
 
-    const sun = bodies.find((b) => b.kind === 'sun');
-    const ox = originBody ? originBody.x : AU_IN_WORLD_UNITS;
-    const oy = originBody ? originBody.y : 0;
-    const oz = originBody ? originBody.z : 0;
+      const rx = sun ? ox - sun.x : ox;
+      const rz = sun ? oz - sun.z : oz;
+      const rLen = Math.max(10, Math.hypot(rx, rz));
+      const radialX = rx / rLen;
+      const radialZ = rz / rLen;
+      const progradeX = -radialZ;
+      const progradeZ = radialX;
 
-    // Direction basis relative to Sun->Origin
-    const rx = sun ? ox - sun.x : ox;
-    const rz = sun ? oz - sun.z : oz;
-    const rLen = Math.max(10, Math.hypot(rx, rz));
-    const radialX = rx / rLen;
-    const radialZ = rz / rLen;
-    const progradeX = -radialZ;
-    const progradeZ = radialX;
+      const rad = (angleDeg * Math.PI) / 180;
+      const cosA = Math.cos(rad);
+      const sinA = Math.sin(rad);
+      const dirX = radialX * cosA + progradeX * sinA;
+      const dirZ = radialZ * cosA + progradeZ * sinA;
+      const dirY = 0;
 
-    let dirX = progradeX;
-    let dirZ = progradeZ;
-    let dirY = 0.04;
+      const earthRefSpeed = Math.sqrt((G_CONST * SUN_MASS) / AU_IN_WORLD_UNITS);
+      const simLaunchSpeed = earthRefSpeed * (speedKmS / 29.78);
+      const safeOffset = originBody ? originBody.radius + 5.5 : 8;
 
-    if (rocketDirection === 'inward') {
-      dirX = -radialX * 0.85 + progradeX * 0.52;
-      dirZ = -radialZ * 0.85 + progradeZ * 0.52;
-    } else if (rocketDirection === 'outward') {
-      dirX = radialX * 0.78 + progradeX * 0.62;
-      dirZ = radialZ * 0.78 + progradeZ * 0.62;
-    }
+      return {
+        originBody,
+        x: ox + dirX * safeOffset,
+        y: oy + 1.2,
+        z: oz + dirZ * safeOffset,
+        vx: dirX * simLaunchSpeed,
+        vy: dirY * simLaunchSpeed,
+        vz: dirZ * simLaunchSpeed,
+      };
+    },
+    [],
+  );
 
-    const dirNorm = Math.hypot(dirX, dirY, dirZ);
-    dirX /= dirNorm;
-    dirY /= dirNorm;
-    dirZ /= dirNorm;
+  const handleLaunchRocket = useCallback(
+    (mode: 'custom' | 'planet_orbit' = 'custom') => {
+      const bodies = bodiesRef.current;
+      const count = spawnCounterRef.current.rocket++;
+      const variantLabel =
+        rocketVariant === 'nuclear'
+          ? 'Roket Nuklir'
+          : rocketVariant === 'small_destroyer'
+            ? 'Roket Penghancur'
+            : 'Roket Penjelajah';
 
-    const earthRefSpeed = Math.sqrt((G_CONST * SUN_MASS) / AU_IN_WORLD_UNITS);
-    const simLaunchSpeed = earthRefSpeed * (rocketSpeedKmS / 29.78);
+      if (mode === 'planet_orbit') {
+        const origin =
+          bodies.find((b) => b.id === rocketOriginId) ??
+          bodies.find((b) => b.kind === 'planet') ??
+          bodies[0];
+        if (!origin || origin.kind === 'sun') return;
 
-    const safeOffset = originBody ? originBody.radius + 5.5 : 8;
-    const count = spawnCounterRef.current.rocket++;
-    const rocket: CelestialBody = {
-      id: `rocket-${Date.now()}-${count}`,
-      name: `Roket Eksplorasi #${count}`,
-      kind: 'rocket',
-      x: ox + dirX * safeOffset,
-      y: oy + 2.5,
-      z: oz + dirZ * safeOffset,
-      vx: dirX * simLaunchSpeed,
-      vy: dirY * simLaunchSpeed,
-      vz: dirZ * simLaunchSpeed,
-      mass: 0.0002,
-      baseMass: 0.0002,
-      radius: 2.2,
-      baseRadius: 2.2,
-      diameterKm: 0.12,
-      baseDiameterKm: 0.12,
-      temperatureC: 22,
-      baseTemperatureC: 22,
-      gravityMs2: 0.001,
-      baseGravityMs2: 0.001,
-      rotationPeriodHours: 24,
-      rotationRate: 1,
-      color: '#e2e8f0',
-      glowColor: '#fbbf24',
-      textureKind: 'rocket',
-      axialTiltRad: 0,
-      trail: [],
-      userPerturbed: true,
-    };
+        const orbitDist = origin.radius + 7.5;
+        const localGm = origin.kind === 'planet' ? 165 : 85;
+        const relSpd = Math.sqrt(localGm / orbitDist);
+        const rocket: CelestialBody = {
+          id: `rocket-${Date.now()}-${count}`,
+          name: `${variantLabel} #${count}`,
+          kind: 'rocket',
+          rocketVariant: 'explorer',
+          parentId: origin.id,
+          localGm,
+          relX: orbitDist,
+          relY: 0.4,
+          relZ: 0,
+          relVx: 0,
+          relVy: 0.25,
+          relVz: relSpd,
+          x: origin.x + orbitDist,
+          y: origin.y + 0.4,
+          z: origin.z,
+          vx: origin.vx,
+          vy: origin.vy + 0.25,
+          vz: origin.vz + relSpd,
+          mass: 0.0002,
+          baseMass: 0.0002,
+          radius: 2.0,
+          baseRadius: 2.0,
+          diameterKm: 0.12,
+          baseDiameterKm: 0.12,
+          temperatureC: 22,
+          baseTemperatureC: 22,
+          gravityMs2: 0.001,
+          baseGravityMs2: 0.001,
+          rotationPeriodHours: 24,
+          rotationRate: 1,
+          color: '#38bdf8',
+          glowColor: '#7dd3fc',
+          textureKind: 'rocket',
+          axialTiltRad: 0,
+          trail: [],
+          userPerturbed: true,
+        };
+        bodies.push(rocket);
+        setIsRewinding(false);
+        setIsPlaying(true);
+        setSelectedId(rocket.id);
+        cameraFollowIdRef.current = rocket.id;
+        refreshInspector(rocket.id);
+        threeApiRef.current?.syncBodiesImmediately();
+        showToast(`${rocket.name} memasuki orbit ${origin.name}!`);
+        return;
+      }
 
-    bodies.push(rocket);
-    setIsRewinding(false);
-    setIsPlaying(true);
-    setSelectedId(rocket.id);
-    cameraFollowIdRef.current = rocket.id;
-    refreshInspector(rocket.id);
-    threeApiRef.current?.syncBodiesImmediately();
-    showToast(`${rocket.name} meluncur (${rocketSpeedKmS} km/s)!`);
-  }, [refreshInspector, rocketDirection, rocketSpeedKmS, showToast]);
+      const launch = computeLaunchState(
+        bodies,
+        rocketOriginId,
+        rocketAngleDeg,
+        rocketSpeedKmS,
+      );
+
+      const rocket: CelestialBody = {
+        id: `rocket-${Date.now()}-${count}`,
+        name: `${variantLabel} #${count}`,
+        kind: 'rocket',
+        rocketVariant,
+        x: launch.x,
+        y: launch.y,
+        z: launch.z,
+        vx: launch.vx,
+        vy: launch.vy,
+        vz: launch.vz,
+        mass: 0.0002,
+        baseMass: 0.0002,
+        radius: rocketVariant === 'nuclear' ? 2.6 : 2.2,
+        baseRadius: rocketVariant === 'nuclear' ? 2.6 : 2.2,
+        diameterKm: 0.12,
+        baseDiameterKm: 0.12,
+        temperatureC: 22,
+        baseTemperatureC: 22,
+        gravityMs2: 0.001,
+        baseGravityMs2: 0.001,
+        rotationPeriodHours: 24,
+        rotationRate: 1,
+        color:
+          rocketVariant === 'nuclear'
+            ? '#fbbf24'
+            : rocketVariant === 'small_destroyer'
+              ? '#fb923c'
+              : '#7dd3fc',
+        glowColor:
+          rocketVariant === 'nuclear'
+            ? '#facc15'
+            : rocketVariant === 'small_destroyer'
+              ? '#f97316'
+              : '#38bdf8',
+        textureKind: 'rocket',
+        axialTiltRad: 0,
+        trail: [],
+        userPerturbed: true,
+      };
+
+      bodies.push(rocket);
+      setIsRewinding(false);
+      setIsPlaying(true);
+      setSelectedId(rocket.id);
+      cameraFollowIdRef.current = rocket.id;
+      refreshInspector(rocket.id);
+      threeApiRef.current?.syncBodiesImmediately();
+      showToast(`${rocket.name} ditembakkan (${rocketSpeedKmS} km/s, ${rocketAngleDeg}°)!`);
+    },
+    [
+      computeLaunchState,
+      refreshInspector,
+      rocketAngleDeg,
+      rocketOriginId,
+      rocketSpeedKmS,
+      rocketVariant,
+      showToast,
+    ],
+  );
 
   const handleSkipToStarExplosion = useCallback(() => {
     // Save pre-explosion snapshot so user can Rewind right back before the supernova!
@@ -743,7 +888,12 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     const height = Math.max(1, container.clientHeight);
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 14000);
-    camera.position.set(0, 520, 960);
+    let entryGlideActive = Boolean(enteredFromGalaxy);
+    if (entryGlideActive) {
+      camera.position.set(0, 72, 145);
+    } else {
+      camera.position.set(0, 520, 960);
+    }
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -775,6 +925,11 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     controls.maxDistance = 4400;
     controls.target.set(0, 0, 0);
     controls.update();
+
+    const cancelEntryGlide = () => {
+      entryGlideActive = false;
+    };
+    controls.addEventListener('start', cancelEntryGlide);
 
     const worldGroup = new THREE.Group();
     scene.add(worldGroup);
@@ -811,6 +966,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     );
     const ringTextureGold = createRingTexture('#fde68a');
     const ringTextureIce = createRingTexture('#a5f3fc');
+    const crackEmissiveTex = createCrackEmissiveTexture();
     disposables.push(
       sphereGeo,
       rockGeo,
@@ -822,6 +978,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       particleTex,
       ringTextureGold,
       ringTextureIce,
+      crackEmissiveTex,
     );
 
     // Reference subtle orbital guide rings on ecliptic (Mercury .. Pluto)
@@ -843,12 +1000,11 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       disposables.push(g);
     });
 
-    // InstancedMesh for Asteroid Belt (Mars-Jupiter) & Kuiper Belt (Beyond Neptune)
-    const astBeltIndices: number[] = [];
+    // InstancedMesh for Asteroid Belt (+240 dynamic debris slots for shattered planets) & Kuiper Belt
+    const MAX_AST_INSTANCES = 340 + 240;
     const kuiperBeltIndices: number[] = [];
     beltObjectsRef.current.forEach((obj, idx) => {
-      if (obj.belt === 'asteroid') astBeltIndices.push(idx);
-      else kuiperBeltIndices.push(idx);
+      if (obj.belt === 'kuiper') kuiperBeltIndices.push(idx);
     });
 
     const asteroidBeltMat = new THREE.MeshStandardMaterial({
@@ -864,7 +1020,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     const asteroidInstanced = new THREE.InstancedMesh(
       rockGeo,
       asteroidBeltMat,
-      Math.max(1, astBeltIndices.length),
+      MAX_AST_INSTANCES,
     );
     const kuiperInstanced = new THREE.InstancedMesh(
       rockGeo,
@@ -881,12 +1037,17 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     const tmpBeltQuat = new THREE.Quaternion();
     const tmpBeltEuler = new THREE.Euler();
     const tmpBeltScale = new THREE.Vector3();
+    const astSlotToBeltIdx: number[] = [];
 
     const syncBeltInstancedMeshes = () => {
       const belt = beltObjectsRef.current;
-      for (let i = 0; i < astBeltIndices.length; i++) {
-        const obj = belt[astBeltIndices[i]];
-        if (!obj || obj.detached) {
+      astSlotToBeltIdx.length = 0;
+      let astSlot = 0;
+      for (let i = 0; i < belt.length && astSlot < MAX_AST_INSTANCES; i++) {
+        const obj = belt[i];
+        if (!obj || obj.belt !== 'asteroid') continue;
+        astSlotToBeltIdx.push(i);
+        if (obj.detached) {
           tmpBeltScale.setScalar(0);
           tmpBeltPos.set(0, -99999, 0);
         } else {
@@ -896,8 +1057,9 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         tmpBeltEuler.set(obj.rotX, obj.rotY, 0);
         tmpBeltQuat.setFromEuler(tmpBeltEuler);
         tmpBeltMatrix.compose(tmpBeltPos, tmpBeltQuat, tmpBeltScale);
-        asteroidInstanced.setMatrixAt(i, tmpBeltMatrix);
+        asteroidInstanced.setMatrixAt(astSlot++, tmpBeltMatrix);
       }
+      asteroidInstanced.count = astSlot;
       asteroidInstanced.instanceMatrix.needsUpdate = true;
 
       for (let i = 0; i < kuiperBeltIndices.length; i++) {
@@ -917,6 +1079,36 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       kuiperInstanced.instanceMatrix.needsUpdate = true;
     };
     syncBeltInstancedMeshes();
+
+    // Rocket dashed prediction trajectory line + predicted impact marker
+    const MAX_PRED_PTS = 160;
+    const predPositions = new Float32Array(MAX_PRED_PTS * 3);
+    const predGeo = new THREE.BufferGeometry();
+    predGeo.setAttribute('position', new THREE.BufferAttribute(predPositions, 3));
+    predGeo.setDrawRange(0, 0);
+    const predMat = new THREE.LineDashedMaterial({
+      color: '#38bdf8',
+      dashSize: 8,
+      gapSize: 5,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const predictionLine = new THREE.Line(predGeo, predMat);
+    predictionLine.frustumCulled = false;
+    predictionLine.visible = false;
+    worldGroup.add(predictionLine);
+
+    const predRingGeo = new THREE.RingGeometry(2.4, 3.6, 28);
+    const predRingMat = new THREE.MeshBasicMaterial({
+      color: '#fbbf24',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const predImpactRing = new THREE.Mesh(predRingGeo, predRingMat);
+    predImpactRing.visible = false;
+    worldGroup.add(predImpactRing);
+    disposables.push(predGeo, predMat, predRingGeo, predRingMat);
 
     // Surrounding Cosmic Galaxy Shell (visible outside Kuiper Belt when zooming out!)
     const galaxyStarCount = isSoftwareGl ? 1800 : 4800;
@@ -1098,7 +1290,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         root.add(halo);
         disposables.push(coreMat, accretionMat, haloMat);
       } else if (b.kind === 'rocket') {
-        const rocketGroup = createRocketMeshGroup();
+        const rocketGroup = createRocketMeshGroup(b.rocketVariant ?? 'explorer');
         rocketGroup.scale.setScalar(0.55);
         spinGroup.add(rocketGroup);
       } else {
@@ -1218,9 +1410,15 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
           entry.lastHasRings = wantsRings;
         }
 
-        // Live temperature visual shift & Sun remnant appearance
+        // Live temperature + planet damage crack emissive + Sun remnant appearance
         if (entry.surfaceMat) {
-          applyTemperatureAppearance(entry.surfaceMat, b.baseTemperatureC, b.temperatureC);
+          applyTemperatureAppearance(
+            entry.surfaceMat,
+            b.baseTemperatureC,
+            b.temperatureC,
+            crackEmissiveTex,
+            b.hp ?? 100,
+          );
         } else if (entry.sunMat) {
           entry.sunMat.color.set(b.temperatureC > 15000 ? '#bae6fd' : '#ffffff');
           sunPointLight.position.set(b.x, b.y, b.z);
@@ -1287,15 +1485,69 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       },
     };
 
-    // Pointer click-vs-drag detection for Raycaster selection & orbital spawn
+    // Pointer click-vs-drag detection + optional 3D rocket drag-aiming
     let downX = 0;
     let downY = 0;
+    let isAimDragging = false;
+
+    const updateAimFromPointer = (e: globalThis.PointerEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      tmpNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      tmpNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(tmpNdc, camera);
+      if (!raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) return;
+
+      const bodies = bodiesRef.current;
+      const originBody =
+        bodies.find((b) => b.id === simStateRef.current.rocketOriginId) ??
+        bodies.find((b) => b.id === 'earth') ??
+        bodies.find((b) => b.kind === 'planet');
+      const sun = bodies.find((b) => b.kind === 'sun');
+      if (!originBody) return;
+
+      const rx = sun ? originBody.x - sun.x : originBody.x;
+      const rz = sun ? originBody.z - sun.z : originBody.z;
+      const rLen = Math.max(10, Math.hypot(rx, rz));
+      const radialX = rx / rLen;
+      const radialZ = rz / rLen;
+      const progradeX = -radialZ;
+      const progradeZ = radialX;
+
+      const vx = planeIntersectPt.x - originBody.x;
+      const vz = planeIntersectPt.z - originBody.z;
+      const radComp = vx * radialX + vz * radialZ;
+      const proComp = vx * progradeX + vz * progradeZ;
+      let deg = Math.round((Math.atan2(proComp, radComp) * 180) / Math.PI);
+      if (deg < 0) deg += 360;
+      setRocketAngleDeg(deg);
+
+      const dragDist = Math.hypot(vx, vz);
+      const kmS = Math.max(8, Math.min(105, Math.round(dragDist * 0.28)));
+      setRocketSpeedKmS(kmS);
+    };
+
     const onPointerDown = (e: globalThis.PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
+      if (simStateRef.current.rocketPanelOpen && simStateRef.current.rocketAimOnScreen) {
+        isAimDragging = true;
+        controls.enabled = false;
+        updateAimFromPointer(e);
+      }
+    };
+
+    const onPointerMove = (e: globalThis.PointerEvent) => {
+      if (!isAimDragging) return;
+      updateAimFromPointer(e);
     };
 
     const onPointerUp = (e: globalThis.PointerEvent) => {
+      if (isAimDragging) {
+        isAimDragging = false;
+        controls.enabled = true;
+        return;
+      }
+
       const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (moved > 6) return; // Dragged camera with OrbitControls
 
@@ -1322,6 +1574,10 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         if (hitId) {
           setSelectedId(hitId);
           refreshInspector(hitId);
+          const pickedBody = bodiesRef.current.find((b) => b.id === hitId);
+          if (pickedBody && pickedBody.kind !== 'rocket' && pickedBody.kind !== 'blackhole') {
+            setRocketTargetId(hitId);
+          }
           return;
         }
 
@@ -1332,7 +1588,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         ) {
           const isAst = topHit.object === asteroidInstanced;
           const beltIdx = isAst
-            ? astBeltIndices[topHit.instanceId]
+            ? astSlotToBeltIdx[topHit.instanceId]
             : kuiperBeltIndices[topHit.instanceId];
           const beltObj = beltObjectsRef.current[beltIdx];
           if (beltObj && !beltObj.detached) {
@@ -1377,6 +1633,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
     const handleResize = () => {
@@ -1451,16 +1708,17 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         const neededSubsteps = Math.ceil(Math.abs(totalSimDt) / 0.25);
         const substeps = Math.max(1, Math.min(maxAllowedSubsteps, neededSubsteps));
 
-        const {removedIds, collisionIntensity, lastEventMessage} = stepPhysicsBatch3D(
-          bodiesRef.current,
-          particlesRef.current,
-          shockwavesRef.current,
-          totalSimDt,
-          realDt,
-          substeps,
-          state.collisionsEnabled,
-          beltObjectsRef.current,
-        );
+        const {removedIds, collisionIntensity, lastEventMessage, lastHitBodyId} =
+          stepPhysicsBatch3D(
+            bodiesRef.current,
+            particlesRef.current,
+            shockwavesRef.current,
+            totalSimDt,
+            realDt,
+            substeps,
+            state.collisionsEnabled,
+            beltObjectsRef.current,
+          );
 
         if (collisionIntensity > 0) {
           shakeIntensityRef.current = Math.min(
@@ -1470,6 +1728,10 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         }
         if (lastEventMessage) {
           showToast(lastEventMessage);
+        }
+        if (lastHitBodyId) {
+          setRocketTargetId(lastHitBodyId);
+          setHudTick((t) => (t + 1) % 10000);
         }
 
         if (removedIds.size > 0) {
@@ -1587,10 +1849,22 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         selectionReticle.visible = false;
       }
 
+      // Seamless intro pull-out from Matahari when entered from Milky Way Galaxy
+      if (entryGlideActive) {
+        const dampAlpha = 1 - Math.exp(-2.6 * realDt);
+        tmpTargetVec.set(0, 520, 960);
+        camera.position.lerp(tmpTargetVec, dampAlpha);
+        if (camera.position.distanceTo(tmpTargetVec) < 3.0) {
+          camera.position.copy(tmpTargetVec);
+          entryGlideActive = false;
+        }
+      }
+
       // Camera Follow & Screen Shake
       if (cameraFollowIdRef.current) {
         const target = bodiesRef.current.find((b) => b.id === cameraFollowIdRef.current);
         if (target) {
+          entryGlideActive = false;
           tmpOffset.set(
             target.x - controls.target.x,
             target.y - controls.target.y,
@@ -1612,6 +1886,68 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       } else {
         shakeIntensityRef.current = 0;
         worldGroup.position.set(0, 0, 0);
+      }
+
+      // Live dashed prediction trajectory when Rocket panel is open
+      if (state.hudVisible && state.rocketPanelOpen) {
+        const launch = computeLaunchState(
+          bodiesRef.current,
+          state.rocketOriginId,
+          state.rocketAngleDeg,
+          state.rocketSpeedKmS,
+        );
+        const pred = predictRocketTrajectory3D(
+          bodiesRef.current,
+          launch.x,
+          launch.y,
+          launch.z,
+          launch.vx,
+          launch.vy,
+          launch.vz,
+          MAX_PRED_PTS - 1,
+          0.55,
+        );
+        const pLen = Math.min(pred.points.length, MAX_PRED_PTS);
+        for (let i = 0; i < pLen; i++) {
+          const pt = pred.points[i];
+          predPositions[i * 3] = pt.x;
+          predPositions[i * 3 + 1] = pt.y;
+          predPositions[i * 3 + 2] = pt.z;
+        }
+        predGeo.setDrawRange(0, pLen);
+        (predGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        predictionLine.computeLineDistances();
+        predMat.color.set(
+          state.rocketVariant === 'nuclear'
+            ? '#facc15'
+            : state.rocketVariant === 'small_destroyer'
+              ? '#fb923c'
+              : '#38bdf8',
+        );
+        predictionLine.visible = pLen > 1;
+
+        if (pred.impactPoint) {
+          predImpactRing.visible = true;
+          predImpactRing.position.set(
+            pred.impactPoint.x,
+            pred.impactPoint.y,
+            pred.impactPoint.z,
+          );
+          predImpactRing.lookAt(camera.position);
+          predRingMat.color.set(state.rocketVariant === 'explorer' ? '#38bdf8' : '#ef4444');
+        } else {
+          predImpactRing.visible = false;
+        }
+
+        if (frameCount % 8 === 0) {
+          setPredictedImpactName(pred.impactBodyName);
+          if (pred.impactBodyId) {
+            setRocketTargetId(pred.impactBodyId);
+          }
+        }
+      } else {
+        predictionLine.visible = false;
+        predImpactRing.visible = false;
       }
 
       // Refresh React HUD counters periodically (every 8 frames)
@@ -1641,7 +1977,9 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      controls.removeEventListener('start', cancelEntryGlide);
       controls.dispose();
       for (const d of disposables) {
         d.dispose();
@@ -1649,7 +1987,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       renderer.dispose();
       threeApiRef.current = null;
     };
-  }, [refreshInspector, showToast, spawnBodyAt3D]);
+  }, [computeLaunchState, enteredFromGalaxy, refreshInspector, showToast, spawnBodyAt3D]);
 
   // Logarithmic 1x .. 10000x slider helpers
   const sliderToSpeed = (exp: number): number => {
@@ -1837,72 +2175,281 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       )}
 
       {/* Emulator Roket Launcher Card */}
-      {hudVisible && rocketPanelOpen && (
-        <section
-          aria-label="Emulator Roket"
-          className="pointer-events-auto fixed top-16 left-3 z-25 w-[275px] rounded-2xl border border-amber-400/35 bg-[#0a0f22]/95 p-3.5 shadow-2xl sm:top-18 sm:left-4"
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="inline-flex items-center gap-1.5 font-[var(--font-display)] text-sm font-bold text-amber-200">
-              <Rocket className="h-4 w-4" />
-              <span>Emulator Roket</span>
-            </h3>
-            <span className="font-mono text-xs font-bold text-white tabular-nums">
-              {rocketSpeedKmS} km/s
-            </span>
-          </div>
+      {hudVisible &&
+        rocketPanelOpen &&
+        (() => {
+          const bodies = bodiesRef.current;
+          const originOptions = bodies.filter(
+            (b) => b.kind === 'planet' || b.kind === 'dwarf',
+          );
+          const damageableTargets = bodies.filter(
+            (b) => b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon',
+          );
+          const activeTarget =
+            bodies.find((b) => b.id === rocketTargetId) ??
+            damageableTargets[0] ??
+            null;
+          const targetHp = activeTarget ? Math.max(0, activeTarget.hp ?? 100) : 0;
+          const targetHits = activeTarget ? activeTarget.rocketHits ?? 0 : 0;
+          const dmgPerShot = activeTarget
+            ? computeRocketDamage(activeTarget, rocketVariant)
+            : 0;
+          const shotsNeeded =
+            dmgPerShot > 0 ? Math.ceil(targetHp / dmgPerShot) : null;
+          const hpStatusLabel =
+            targetHp <= 0 ? 'Hancur' : targetHp <= 55 ? 'Retak' : 'Sehat';
 
-          <label className="mt-2.5 block text-[11px] text-slate-300">
-            Kecepatan Awal Roket
-            <input
-              type="range"
-              min={6}
-              max={90}
-              step={1}
-              value={rocketSpeedKmS}
-              onChange={(e) => setRocketSpeedKmS(Number(e.target.value))}
-              className="mt-1 h-2 w-full cursor-pointer accent-amber-400"
-            />
-          </label>
-          <div className="mt-0.5 flex justify-between text-[10px] text-slate-400">
-            <span>6 km/s (Jatuh)</span>
-            <span>30 (Orbit)</span>
-            <span>90 (Lepas)</span>
-          </div>
+          return (
+            <section
+              aria-label="Emulator Roket"
+              className="pointer-events-auto fixed top-16 left-2 z-25 max-h-[calc(100dvh-185px)] w-[295px] overflow-y-auto rounded-2xl border border-amber-400/35 bg-[#0a0f22]/96 p-3.5 shadow-2xl sm:top-18 sm:left-4 sm:w-[320px]"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="inline-flex items-center gap-1.5 font-[var(--font-display)] text-sm font-bold text-amber-200">
+                  <Rocket className="h-4 w-4" />
+                  <span>Sistem Roket 3D</span>
+                </h3>
+                <span className="font-mono text-xs font-bold text-white tabular-nums">
+                  {rocketSpeedKmS} km/s · {rocketAngleDeg}°
+                </span>
+              </div>
 
-          <div className="mt-2.5 grid grid-cols-3 gap-1.5">
-            {(
-              [
-                {id: 'prograde', label: 'Orbit'},
-                {id: 'inward', label: 'Ke Matahari'},
-                {id: 'outward', label: 'Ke Luar'},
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setRocketDirection(opt.id)}
-                className={`min-h-[34px] cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors ${
-                  rocketDirection === opt.id
-                    ? 'bg-[#28018a] text-white ring-1 ring-violet-400'
-                    : 'bg-white/10 text-slate-300 hover:bg-white/20'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+              {/* 3 Rocket Types */}
+              <div className="mt-2.5 space-y-1.5">
+                <p className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                  Pilih Jenis Roket
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      {
+                        id: 'explorer',
+                        title: 'Penjelajah',
+                        sub: 'Orbit / Aman',
+                        activeCls: 'bg-sky-500 text-slate-950 ring-1 ring-sky-300',
+                      },
+                      {
+                        id: 'small_destroyer',
+                        title: 'Penghancur',
+                        sub: '5x Hancur',
+                        activeCls: 'bg-orange-500 text-slate-950 ring-1 ring-orange-300',
+                      },
+                      {
+                        id: 'nuclear',
+                        title: 'Nuklir',
+                        sub: '1-4x Hancur',
+                        activeCls: 'bg-rose-600 text-white ring-1 ring-amber-300',
+                      },
+                    ] as const
+                  ).map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => setRocketVariant(v.id)}
+                      className={`cursor-pointer rounded-xl px-2 py-2 text-center transition-colors ${
+                        rocketVariant === v.id
+                          ? v.activeCls
+                          : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                      }`}
+                    >
+                      <div className="text-[11px] font-bold leading-tight">{v.title}</div>
+                      <div className="mt-0.5 text-[9px] opacity-85">{v.sub}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <button
-            type="button"
-            onClick={handleLaunchRocket}
-            className="mt-3 inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400"
-          >
-            <Rocket className="h-4 w-4" />
-            <span>Luncurkan Roket</span>
-          </button>
-        </section>
-      )}
+              {/* Launch Origin & 3D Drag-Aim Toggle */}
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                <label className="text-[10px] text-slate-300">
+                  Lokasi Luncur
+                  <select
+                    value={rocketOriginId}
+                    onChange={(e) => setRocketOriginId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-white/15 bg-[#121936] px-2 py-1.5 text-xs text-white"
+                  >
+                    {originOptions.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="flex flex-col justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setRocketAimOnScreen((v) => !v)}
+                    className={`min-h-[32px] cursor-pointer rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                      rocketAimOnScreen
+                        ? 'bg-emerald-500 text-slate-950 ring-1 ring-emerald-200'
+                        : 'bg-white/10 text-sky-200 hover:bg-white/20'
+                    }`}
+                  >
+                    {rocketAimOnScreen ? 'Bidik Layar: ON' : 'Bidik di Layar 3D'}
+                  </button>
+                </div>
+              </div>
+
+              {/* 360 Degree Direction Slider & Quick Presets */}
+              <label className="mt-2.5 block text-[11px] text-slate-300">
+                <div className="flex items-center justify-between">
+                  <span>Arah Luncur (360°)</span>
+                  <span className="font-mono font-semibold text-sky-300 tabular-nums">
+                    {rocketAngleDeg}°
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={359}
+                  step={1}
+                  value={rocketAngleDeg}
+                  onChange={(e) => setRocketAngleDeg(Number(e.target.value))}
+                  className="mt-1 h-2 w-full cursor-pointer accent-sky-400"
+                />
+              </label>
+              <div className="mt-1 grid grid-cols-3 gap-1">
+                <button
+                  type="button"
+                  onClick={() => setRocketAngleDeg(90)}
+                  className="cursor-pointer rounded-lg bg-white/10 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-[#28018a]"
+                >
+                  Orbit (90°)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRocketAngleDeg(180)}
+                  className="cursor-pointer rounded-lg bg-white/10 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-[#28018a]"
+                >
+                  Ke Matahari (180°)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRocketAngleDeg(0)}
+                  className="cursor-pointer rounded-lg bg-white/10 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-[#28018a]"
+                >
+                  Ke Luar (0°)
+                </button>
+              </div>
+
+              {/* Thrust / Initial Velocity Slider */}
+              <label className="mt-2.5 block text-[11px] text-slate-300">
+                <div className="flex items-center justify-between">
+                  <span>Kekuatan Dorong</span>
+                  <span className="font-mono font-semibold text-amber-200 tabular-nums">
+                    {rocketSpeedKmS} km/s
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={110}
+                  step={1}
+                  value={rocketSpeedKmS}
+                  onChange={(e) => setRocketSpeedKmS(Number(e.target.value))}
+                  className="mt-1 h-2 w-full cursor-pointer accent-amber-400"
+                />
+              </label>
+              <div className="mt-0.5 flex justify-between text-[10px] text-slate-400">
+                <span>5 km/s (Jatuh)</span>
+                <span>30 (Orbit)</span>
+                <span>110 (Ngebut)</span>
+              </div>
+
+              {predictedImpactName && (
+                <p className="mt-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200">
+                  Prediksi Lintasan: Mengarah ke {predictedImpactName}
+                </p>
+              )}
+
+              {/* Target Planet HP Bar & Hit Counter */}
+              {activeTarget && (
+                <div className="mt-2.5 rounded-xl border border-white/12 bg-white/[0.04] p-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <select
+                      value={activeTarget.id}
+                      onChange={(e) => setRocketTargetId(e.target.value)}
+                      className="max-w-[140px] rounded-md border border-white/15 bg-[#121936] px-1.5 py-1 text-[11px] font-semibold text-white"
+                    >
+                      {damageableTargets.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <span
+                      className={`font-mono text-[11px] font-bold ${
+                        targetHp <= 0
+                          ? 'text-rose-400'
+                          : targetHp <= 55
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
+                      }`}
+                    >
+                      {targetHp}% {hpStatusLabel}
+                    </span>
+                  </div>
+
+                  {/* HP Progress Bar (100% Sehat -> 50% Retak -> 0% Hancur) */}
+                  <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        targetHp <= 35
+                          ? 'bg-rose-500'
+                          : targetHp <= 55
+                            ? 'bg-amber-400'
+                            : 'bg-emerald-400'
+                      }`}
+                      style={{width: `${targetHp}%`}}
+                    />
+                  </div>
+
+                  <p className="mt-1.5 text-[11px] leading-snug text-slate-200">
+                    {shotsNeeded !== null ? (
+                      <>
+                        Planet ini sudah ditembak{' '}
+                        <span className="font-bold text-amber-300">{targetHits} kali</span>,
+                        butuh{' '}
+                        <span className="font-bold text-rose-300">{shotsNeeded} kali lagi</span>{' '}
+                        untuk hancur.
+                      </>
+                    ) : (
+                      <>
+                        Planet ini sudah ditembak{' '}
+                        <span className="font-bold text-amber-300">{targetHits} kali</span>.
+                        Mode Penjelajah tidak merusak planet.
+                      </>
+                    )}
+                  </p>
+                </div>
+              )}
+
+              {/* Launch Buttons */}
+              <div className="mt-3 flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleLaunchRocket('custom')}
+                  className="inline-flex min-h-[40px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950 transition-colors hover:bg-amber-400"
+                >
+                  <Rocket className="h-4 w-4" />
+                  <span>Tembakkan Roket</span>
+                </button>
+
+                {rocketVariant === 'explorer' && (
+                  <button
+                    type="button"
+                    onClick={() => handleLaunchRocket('planet_orbit')}
+                    title="Masukkan Roket Penjelajah mengorbit planet asal"
+                    className="inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl bg-sky-500/25 px-2.5 py-2 text-[11px] font-bold text-sky-200 ring-1 ring-sky-400/50 transition-colors hover:bg-sky-500 hover:text-slate-950"
+                  >
+                    Orbit Planet
+                  </button>
+                )}
+              </div>
+            </section>
+          );
+        })()}
 
       {/* Selected Planet Inspector & Live Control Panel */}
       {hudVisible && inspectorData && (

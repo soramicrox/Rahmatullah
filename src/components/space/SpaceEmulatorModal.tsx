@@ -23,10 +23,31 @@ function isLikelyMobileDevice(): boolean {
 
 export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
   const [mode, setMode] = useState<EmulatorMode>('select');
+  const [enteredFromGalaxy, setEnteredFromGalaxy] = useState(false);
+  const [solarEntryBloom, setSolarEntryBloom] = useState(false);
   const [isPortraitMobile, setIsPortraitMobile] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return isLikelyMobileDevice() && window.innerHeight > window.innerWidth;
   });
+
+  useEffect(() => {
+    if (!solarEntryBloom) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    let timer = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        timer = window.setTimeout(() => {
+          setSolarEntryBloom(false);
+        }, 120);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+  }, [solarEntryBloom]);
 
   const restoreOrientationAndExit = useCallback(async () => {
     try {
@@ -171,7 +192,10 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
             <div className="mt-6 grid grid-cols-2 gap-4 sm:mt-8 sm:gap-6">
               <button
                 type="button"
-                onClick={() => setMode('milkyway')}
+                onClick={() => {
+                  setEnteredFromGalaxy(false);
+                  setMode('milkyway');
+                }}
                 className="group flex min-h-[160px] cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 p-5 text-left transition-all duration-200 hover:border-violet-400 hover:bg-[#16103a] hover:shadow-[0_0_32px_rgba(124,58,237,0.28)] sm:min-h-[210px] sm:p-7"
               >
                 <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-violet-500/20 text-violet-300 transition-colors group-hover:bg-[#28018a] group-hover:text-white">
@@ -190,7 +214,10 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
 
               <button
                 type="button"
-                onClick={() => setMode('solar')}
+                onClick={() => {
+                  setEnteredFromGalaxy(false);
+                  setMode('solar');
+                }}
                 className="group flex min-h-[160px] cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 p-5 text-left transition-all duration-200 hover:border-amber-400 hover:bg-[#1b1530] hover:shadow-[0_0_32px_rgba(245,158,11,0.22)] sm:min-h-[210px] sm:p-7"
               >
                 <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 transition-colors group-hover:bg-amber-500 group-hover:text-slate-950">
@@ -214,14 +241,35 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       {/* Active Simulation */}
       {mode === 'milkyway' && (
         <MilkyWaySim
-          onBackToModes={() => setMode('select')}
-          onEnterSolarSystem={() => setMode('solar')}
+          onBackToModes={() => {
+            setEnteredFromGalaxy(false);
+            setMode('select');
+          }}
+          onEnterSolarSystem={() => {
+            setEnteredFromGalaxy(true);
+            setSolarEntryBloom(true);
+            setMode('solar');
+          }}
         />
       )}
 
       {mode === 'solar' && (
-        <SolarSystemSim onBackToModes={() => setMode('select')} />
+        <SolarSystemSim
+          enteredFromGalaxy={enteredFromGalaxy}
+          onBackToModes={() => {
+            setEnteredFromGalaxy(false);
+            setMode('select');
+          }}
+        />
       )}
+
+      {/* Persistent Optical Starlight Dissolve Scrim bridging Milky Way -> Solar System */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-[72] bg-[radial-gradient(circle_at_center,rgba(254,240,138,0.96),rgba(251,191,36,0.7)_44%,rgba(124,58,237,0.38)_100%)] transition-opacity duration-700 ${
+          solarEntryBloom ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
     </div>
   );
 }

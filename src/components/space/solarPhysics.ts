@@ -34,6 +34,8 @@ export interface TrailPoint {
   z: number;
 }
 
+export type RocketVariant = 'explorer' | 'small_destroyer' | 'nuclear';
+
 export interface CelestialBody {
   id: string;
   name: string;
@@ -73,6 +75,12 @@ export interface CelestialBody {
   trail: TrailPoint[];
   /** True when spawned or altered by user (mass, velocity, explosion) */
   userPerturbed?: boolean;
+  /** Rocket launcher variant when kind === 'rocket' */
+  rocketVariant?: RocketVariant;
+  /** Planet structural integrity (100 = Sehat, <=55 = Retak, 0 = Hancur) */
+  hp?: number;
+  maxHp?: number;
+  rocketHits?: number;
 }
 
 export interface BeltObject {
@@ -657,6 +665,9 @@ export function createInitialSolarSystem(): CelestialBody[] {
       axialTiltRad: (spec.axialTiltDeg * Math.PI) / 180,
       trail: [],
       userPerturbed: false,
+      hp: 100,
+      maxHp: 100,
+      rocketHits: 0,
     };
   });
 
@@ -712,6 +723,9 @@ export function createInitialSolarSystem(): CelestialBody[] {
       axialTiltRad: 0.08,
       trail: [],
       userPerturbed: false,
+      hp: 100,
+      maxHp: 100,
+      rocketHits: 0,
     };
   });
 
@@ -1034,14 +1048,193 @@ function computeFlatAcc(n: number): void {
   }
 }
 
+export function computeRocketDamage(
+  target: Pick<CelestialBody, 'kind' | 'mass'>,
+  variant: RocketVariant,
+): number {
+  if (variant === 'explorer' || target.kind === 'blackhole' || target.kind === 'sun') {
+    return 0;
+  }
+  if (variant === 'small_destroyer') {
+    if (target.kind === 'asteroid') return 50; // 2x
+    if (target.kind === 'moon') return 34; // 3x
+    return 20; // exact 5x tembakan untuk planet/planet kerdil
+  }
+  // nuclear
+  if (target.kind === 'moon' || target.kind === 'asteroid') return 100; // 1x hancur
+  if (target.mass < 0.5) return 50; // Merkurius / Mars / Pluto: 2x hancur
+  if (target.mass < 50) return 34; // Venus / Bumi / Uranus / Neptunus: 3x hancur
+  return 25; // Saturnus / Jupiter: 4x hancur
+}
+
+export interface RocketTrajectoryPrediction {
+  points: TrailPoint[];
+  impactBodyId: string | null;
+  impactBodyName: string | null;
+  impactPoint: TrailPoint | null;
+}
+
+/**
+ * Predicts curved gravitational trajectory for a rocket before firing using Yoshida-accurate steps.
+ */
+export function predictRocketTrajectory3D(
+  bodies: CelestialBody[],
+  originX: number,
+  originY: number,
+  originZ: number,
+  vx0: number,
+  vy0: number,
+  vz0: number,
+  steps = 150,
+  stepDt = 0.45,
+): RocketTrajectoryPrediction {
+  const points: TrailPoint[] = [{x: originX, y: originY, z: originZ}];
+  let x = originX;
+  let y = originY;
+  let z = originZ;
+  let vx = vx0;
+  let vy = vy0;
+  let vz = vz0;
+
+  const attractors = bodies.filter((b) => b.kind !== 'rocket');
+  let impactBodyId: string | null = null;
+  let impactBodyName: string | null = null;
+  let impactPoint: TrailPoint | null = null;
+
+  for (let s = 0; s < steps; s++) {
+    const tFuture = (s + 0.5) * stepDt;
+    const prevX = x;
+    const prevY = y;
+    const prevZ = z;
+
+    // Velocity Verlet step under Sun + nearby massive bodies (accounting roughly for target linear motion)
+    let ax = 0;
+    let ay = 0;
+    let az = 0;
+    for (let j = 0; j < attractors.length; j++) {
+      const a = attractors[j];
+      const bx = a.x + a.vx * tFuture;
+      const by = a.y + a.vy * tFuture;
+      const bz = a.z + a.vz * tFuture;
+      const dx = bx - x;
+      const dy = by - y;
+      const dz = bz - z;
+      const r2 = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
+      const invR3 = (G_CONST * a.mass) / (r2 * Math.sqrt(r2));
+      ax += dx * invR3;
+      ay += dy * invR3;
+      az += dz * invR3;
+    }
+
+    vx += ax * stepDt * 0.5;
+    vy += ay * stepDt * 0.5;
+    vz += az * stepDt * 0.5;
+    x += vx * stepDt;
+    y += vy * stepDt;
+    z += vz * stepDt;
+
+    let ax2 = 0;
+    let ay2 = 0;
+    let az2 = 0;
+    const tEnd = (s + 1) * stepDt;
+    for (let j = 0; j < attractors.length; j++) {
+      const a = attractors[j];
+      const bx = a.x + a.vx * tEnd;
+      const by = a.y + a.vy * tEnd;
+      const bz = a.z + a.vz * tEnd;
+      const dx = bx - x;
+      const dy = by - y;
+      const dz = bz - z;
+      const r2 = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
+      const invR3 = (G_CONST * a.mass) / (r2 * Math.sqrt(r2));
+      ax2 += dx * invR3;
+      ay2 += dy * invR3;
+      az2 += dz * invR3;
+    }
+    vx += ax2 * stepDt * 0.5;
+    vy += ay2 * stepDt * 0.5;
+    vz += az2 * stepDt * 0.5;
+
+    // Swept segment-sphere check so preview stops right at predicted surface
+    const segDx = x - prevX;
+    const segDy = y - prevY;
+    const segDz = z - prevZ;
+    const segLenSq = segDx * segDx + segDy * segDy + segDz * segDz;
+
+    for (let j = 0; j < attractors.length; j++) {
+      const a = attractors[j];
+      const cx = a.x + a.vx * tEnd;
+      const cy = a.y + a.vy * tEnd;
+      const cz = a.z + a.vz * tEnd;
+      const tProj =
+        segLenSq > 1e-8
+          ? Math.max(
+              0,
+              Math.min(
+                1,
+                ((cx - prevX) * segDx + (cy - prevY) * segDy + (cz - prevZ) * segDz) /
+                  segLenSq,
+              ),
+            )
+          : 0;
+      const px = prevX + segDx * tProj;
+      const py = prevY + segDy * tProj;
+      const pz = prevZ + segDz * tProj;
+      const distToCenter = Math.hypot(px - cx, py - cy, pz - cz);
+      if (distToCenter <= a.radius + 0.6) {
+        const pt = {x: px, y: py, z: pz};
+        points.push(pt);
+        impactBodyId = a.id;
+        impactBodyName = a.name;
+        impactPoint = pt;
+        return {points, impactBodyId, impactBodyName, impactPoint};
+      }
+    }
+
+    points.push({x, y, z});
+  }
+
+  return {points, impactBodyId, impactBodyName, impactPoint};
+}
+
 export interface StepBatchResult {
   removedIds: Set<string>;
   collisionIntensity: number;
   lastEventMessage: string | null;
+  lastHitBodyId: string | null;
+}
+
+function segmentToPointDistSq(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  cx: number,
+  cy: number,
+  cz: number,
+): {distSq: number; hitX: number; hitY: number; hitZ: number} {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  const t =
+    lenSq > 1e-9
+      ? Math.max(0, Math.min(1, ((cx - ax) * dx + (cy - ay) * dy + (cz - az) * dz) / lenSq))
+      : 0;
+  const px = ax + dx * t;
+  const py = ay + dy * t;
+  const pz = az + dz * t;
+  const ex = px - cx;
+  const ey = py - cy;
+  const ez = pz - cz;
+  return {distSq: ex * ex + ey * ey + ez * ez, hitX: px, hitY: py, hitZ: pz};
 }
 
 /**
- * 4th-order Symplectic Yoshida N-Body physics + hierarchical moon orbits + asteroid/Kuiper belts.
+ * 4th-order Symplectic Yoshida N-Body physics + hierarchical moon orbits + asteroid/Kuiper belts
+ * + continuous per-substep swept gravity & collision physics for rockets.
  */
 export function stepPhysicsBatch3D(
   bodies: CelestialBody[],
@@ -1056,6 +1249,7 @@ export function stepPhysicsBatch3D(
   const removedIds = new Set<string>();
   let collisionIntensity = 0;
   let lastEventMessage: string | null = null;
+  let lastHitBodyId: string | null = null;
 
   // 1. Separate free N-Body objects vs hierarchical parent-bound moons
   const freeBodies: CelestialBody[] = [];
@@ -1078,6 +1272,174 @@ export function stepPhysicsBatch3D(
 
   // 2. Integrate free N-Body objects (Sun, Planets, Pluto, Rockets, Black Holes, Detached Moons/Asteroids)
   const n = Math.min(freeBodies.length, MAX_FLAT_BODIES);
+  const rocketPrevX = new Float64Array(n);
+  const rocketPrevY = new Float64Array(n);
+  const rocketPrevZ = new Float64Array(n);
+  const rocketRetired = new Uint8Array(n);
+
+  const resolveRocketHit = (
+    rIdx: number,
+    target: CelestialBody,
+    hitX: number,
+    hitY: number,
+    hitZ: number,
+  ) => {
+    const rocket = freeBodies[rIdx];
+    const rvx = bufVx[rIdx];
+    const rvy = bufVy[rIdx];
+    const rvz = bufVz[rIdx];
+    const variant: RocketVariant = rocket.rocketVariant ?? 'explorer';
+
+    rocketRetired[rIdx] = 1;
+    removedIds.add(rocket.id);
+    lastHitBodyId = target.id;
+
+    // Impact velocity relative to target body
+    const relSpeed = Math.hypot(rvx - target.vx, rvy - target.vy, rvz - target.vz);
+    const speedFactor = Math.max(0.75, Math.min(2.6, relSpeed / 12));
+
+    // Transfer slight physical wobble impulse to impacted planet (scaled by warhead power & speed)
+    if (target.kind !== 'sun' && target.kind !== 'blackhole') {
+      const warheadImpulseMass =
+        variant === 'nuclear' ? 0.085 : variant === 'small_destroyer' ? 0.022 : 0.002;
+      const denom = Math.max(0.15, target.mass);
+      const kick = Math.min(0.65, (warheadImpulseMass * speedFactor) / denom);
+      const tIdx = freeBodies.indexOf(target);
+      const dvx = (rvx - target.vx) * kick;
+      const dvy = (rvy - target.vy) * kick;
+      const dvz = (rvz - target.vz) * kick;
+      if (tIdx >= 0) {
+        bufVx[tIdx] += dvx;
+        bufVy[tIdx] += dvy;
+        bufVz[tIdx] += dvz;
+      } else {
+        target.vx += dvx;
+        target.vy += dvy;
+        target.vz += dvz;
+      }
+      target.userPerturbed = true;
+    }
+
+    if (target.kind === 'blackhole') {
+      spawnExplosion3D(
+        particles,
+        shockwaves,
+        hitX,
+        hitY,
+        hitZ,
+        target.vx,
+        target.vy,
+        target.vz,
+        '#c084fc',
+        2.5,
+        36,
+        false,
+      );
+      lastEventMessage = `${rocket.name} tersedot masuk ke ${target.name}!`;
+      return;
+    }
+
+    const dmg = computeRocketDamage(target, variant);
+    const prevHp = target.hp ?? 100;
+    const nextHp = Math.max(0, prevHp - dmg);
+
+    if (dmg > 0) {
+      target.hp = nextHp;
+      target.maxHp = target.maxHp ?? 100;
+      target.rocketHits = (target.rocketHits ?? 0) + 1;
+      target.temperatureC = Math.min(2800, target.temperatureC + dmg * 4.5 * speedFactor);
+    }
+
+    // Impact fireball, crater sparks & shockwave scaled by rocket type + impact velocity
+    const isNuclear = variant === 'nuclear';
+    const isSmallDestroyer = variant === 'small_destroyer';
+    const blastRadius = isNuclear
+      ? Math.max(8, target.radius * 0.9 * speedFactor)
+      : isSmallDestroyer
+        ? Math.max(4, target.radius * 0.45 * speedFactor)
+        : 2.2 * speedFactor;
+    const sparkCount = isNuclear
+      ? Math.round(70 * speedFactor)
+      : isSmallDestroyer
+        ? Math.round(42 * speedFactor)
+        : Math.round(24 * speedFactor);
+
+    spawnExplosion3D(
+      particles,
+      shockwaves,
+      hitX,
+      hitY,
+      hitZ,
+      target.vx,
+      target.vy,
+      target.vz,
+      isNuclear ? '#fde047' : isSmallDestroyer ? '#fb923c' : '#7dd3fc',
+      blastRadius,
+      Math.min(180, sparkCount),
+      isNuclear && nextHp <= 0,
+    );
+
+    collisionIntensity = Math.max(
+      collisionIntensity,
+      isNuclear ? 1.35 * speedFactor : isSmallDestroyer ? 0.65 * speedFactor : 0.25,
+    );
+
+    if (dmg === 0) {
+      lastEventMessage =
+        target.kind === 'sun'
+          ? `${rocket.name} terbakar di permukaan ${target.name}!`
+          : `${rocket.name} menumbuk permukaan ${target.name} (tanpa kerusakan).`;
+      return;
+    }
+
+    if (nextHp <= 0) {
+      removedIds.add(target.id);
+
+      // Shatter destroyed planet/moon into 18 real orbiting asteroid rock fragments!
+      if (beltObjects) {
+        const fragCount = target.kind === 'moon' || target.kind === 'asteroid' ? 8 : 18;
+        for (let f = 0; f < fragCount; f++) {
+          const theta = (f / fragCount) * Math.PI * 2 + Math.random() * 0.35;
+          const phi = (Math.random() - 0.5) * 0.65;
+          const scatterDist = target.radius * (0.4 + Math.random() * 1.4);
+          const scatterSpeed = (1.5 + Math.random() * 4.2) * (isNuclear ? 1.4 : 1.0);
+          const dx = Math.cos(theta) * Math.cos(phi);
+          const dy = Math.sin(phi);
+          const dz = Math.sin(theta) * Math.cos(phi);
+          beltObjects.push({
+            id: `debris-${target.id}-${Date.now()}-${f}`,
+            name: `Serpihan ${target.name} #${f + 1}`,
+            belt: 'asteroid',
+            x: target.x + dx * scatterDist,
+            y: target.y + dy * scatterDist,
+            z: target.z + dz * scatterDist,
+            vx: target.vx + dx * scatterSpeed,
+            vy: target.vy + dy * scatterSpeed,
+            vz: target.vz + dz * scatterSpeed,
+            scale: Math.max(0.55, Math.min(2.1, target.radius * (0.14 + Math.random() * 0.16))),
+            rotX: Math.random() * Math.PI * 2,
+            rotY: Math.random() * Math.PI * 2,
+            diameterKm: Math.round(80 + Math.random() * 450),
+            mass: 0.0006,
+            temperatureC: 420,
+            gravityMs2: 0.15,
+            rotationPeriodHours: 6.5,
+            color: target.color,
+            detached: false,
+          });
+        }
+      }
+
+      lastEventMessage = `HANCUR! ${target.name} meledak menjadi serpihan asteroid!`;
+    } else if (nextHp <= 55) {
+      const rem = Math.ceil(nextHp / dmg);
+      lastEventMessage = `${target.name} RETAK (${nextHp}% HP) — butuh ${rem}x tembakan lagi!`;
+    } else {
+      const rem = Math.ceil(nextHp / dmg);
+      lastEventMessage = `${target.name} terkena kawah (${nextHp}% HP) — butuh ${rem}x tembakan lagi.`;
+    }
+  };
+
   if (n > 0 && totalSimDt !== 0) {
     for (let i = 0; i < n; i++) {
       const b = freeBodies[i];
@@ -1096,52 +1458,88 @@ export function stepPhysicsBatch3D(
 
     for (let s = 0; s < safeSub; s++) {
       for (let i = 0; i < n; i++) {
-        if (bufPinned[i]) continue;
+        if (freeBodies[i].kind === 'rocket') {
+          rocketPrevX[i] = bufX[i];
+          rocketPrevY[i] = bufY[i];
+          rocketPrevZ[i] = bufZ[i];
+        }
+      }
+
+      for (let i = 0; i < n; i++) {
+        if (bufPinned[i] || rocketRetired[i]) continue;
         bufX[i] += Y_C1 * dt * bufVx[i];
         bufY[i] += Y_C1 * dt * bufVy[i];
         bufZ[i] += Y_C1 * dt * bufVz[i];
       }
       computeFlatAcc(n);
       for (let i = 0; i < n; i++) {
-        if (bufPinned[i]) continue;
+        if (bufPinned[i] || rocketRetired[i]) continue;
         bufVx[i] += Y_D1 * dt * bufAx[i];
         bufVy[i] += Y_D1 * dt * bufAy[i];
         bufVz[i] += Y_D1 * dt * bufAz[i];
       }
 
       for (let i = 0; i < n; i++) {
-        if (bufPinned[i]) continue;
+        if (bufPinned[i] || rocketRetired[i]) continue;
         bufX[i] += Y_C2 * dt * bufVx[i];
         bufY[i] += Y_C2 * dt * bufVy[i];
         bufZ[i] += Y_C2 * dt * bufVz[i];
       }
       computeFlatAcc(n);
       for (let i = 0; i < n; i++) {
-        if (bufPinned[i]) continue;
+        if (bufPinned[i] || rocketRetired[i]) continue;
         bufVx[i] += Y_D2 * dt * bufAx[i];
         bufVy[i] += Y_D2 * dt * bufAy[i];
         bufVz[i] += Y_D2 * dt * bufAz[i];
       }
 
       for (let i = 0; i < n; i++) {
-        if (bufPinned[i]) continue;
+        if (bufPinned[i] || rocketRetired[i]) continue;
         bufX[i] += Y_C3 * dt * bufVx[i];
         bufY[i] += Y_C3 * dt * bufVy[i];
         bufZ[i] += Y_C3 * dt * bufVz[i];
       }
       computeFlatAcc(n);
       for (let i = 0; i < n; i++) {
-        if (bufPinned[i]) continue;
+        if (bufPinned[i] || rocketRetired[i]) continue;
         bufVx[i] += Y_D3 * dt * bufAx[i];
         bufVy[i] += Y_D3 * dt * bufAy[i];
         bufVz[i] += Y_D3 * dt * bufAz[i];
       }
 
       for (let i = 0; i < n; i++) {
-        if (bufPinned[i]) continue;
+        if (bufPinned[i] || rocketRetired[i]) continue;
         bufX[i] += Y_C4 * dt * bufVx[i];
         bufY[i] += Y_C4 * dt * bufVy[i];
         bufZ[i] += Y_C4 * dt * bufVz[i];
+      }
+
+      // Per-substep continuous swept surface collision check for rockets (ZERO ghosting!)
+      for (let i = 0; i < n; i++) {
+        if (rocketRetired[i] || freeBodies[i].kind !== 'rocket') continue;
+
+        for (let j = 0; j < n; j++) {
+          if (i === j || rocketRetired[j]) continue;
+          const target = freeBodies[j];
+          if (removedIds.has(target.id) || target.kind === 'rocket') continue;
+
+          const hitR = target.radius + freeBodies[i].radius * 0.45;
+          const seg = segmentToPointDistSq(
+            rocketPrevX[i],
+            rocketPrevY[i],
+            rocketPrevZ[i],
+            bufX[i],
+            bufY[i],
+            bufZ[i],
+            bufX[j],
+            bufY[j],
+            bufZ[j],
+          );
+          if (seg.distSq <= hitR * hitR) {
+            resolveRocketHit(i, target, seg.hitX, seg.hitY, seg.hitZ);
+            break;
+          }
+        }
       }
     }
 
@@ -1453,6 +1851,10 @@ export function stepPhysicsBatch3D(
 
       const isBlackHolePair = a.kind === 'blackhole' || b.kind === 'blackhole';
       const isRocketPair = a.kind === 'rocket' || b.kind === 'rocket';
+      if (isRocketPair && a.kind !== 'moon' && b.kind !== 'moon') {
+        // Free-body rocket collisions already handled with continuous swept checks per-substep!
+        continue;
+      }
       const pairInvolvedUserChange =
         a.userPerturbed || b.userPerturbed || hasSeverePerturbation;
 
@@ -1466,9 +1868,22 @@ export function stepPhysicsBatch3D(
 
       const triggerDist = isBlackHolePair
         ? Math.max(a.radius, b.radius) * 1.05 + Math.min(a.radius, b.radius) * 0.35
-        : (a.radius + b.radius) * 0.9;
+        : isRocketPair
+          ? Math.max(a.radius, b.radius) + Math.min(a.radius, b.radius) * 0.45
+          : (a.radius + b.radius) * 0.9;
 
       if (dist < triggerDist) {
+        if (isRocketPair) {
+          // Rocket hitting a moon!
+          const rocket = a.kind === 'rocket' ? a : b;
+          const target = a.kind === 'rocket' ? b : a;
+          const rIdx = freeBodies.indexOf(rocket);
+          if (rIdx >= 0 && !rocketRetired[rIdx]) {
+            resolveRocketHit(rIdx, target, rocket.x, rocket.y, rocket.z);
+          }
+          continue;
+        }
+
         let survivor = a;
         let victim = b;
 
@@ -1531,14 +1946,12 @@ export function stepPhysicsBatch3D(
         lastEventMessage =
           survivor.kind === 'blackhole'
             ? `${victim.name} tersedot masuk ke ${survivor.name}!`
-            : victim.kind === 'rocket'
-              ? `${victim.name} menabrak ${survivor.name}!`
-              : `${victim.name} bertabrakan dengan ${survivor.name}!`;
+            : `${victim.name} bertabrakan dengan ${survivor.name}!`;
       }
     }
   }
 
-  return {removedIds, collisionIntensity, lastEventMessage};
+  return {removedIds, collisionIntensity, lastEventMessage, lastHitBodyId};
 }
 
 export function createSnapshot(
