@@ -23,8 +23,9 @@ interface SkillsViewProps {
 
 interface SkillItem {
   name: string;
-  level: string;
+  level: 'Familiar' | 'Intermediate' | 'Proficient';
   dots: number;
+  description: string;
 }
 
 interface SkillGroup {
@@ -40,29 +41,86 @@ const SKILL_GROUPS: SkillGroup[] = [
     title: 'Teknologi & Digital',
     icon: Cpu,
     skills: [
-      {name: 'Website Development', level: 'Intermediate', dots: 3},
-      {name: 'GitHub', level: 'Intermediate', dots: 3},
-      {name: 'Supabase', level: 'Beginner / Intermediate', dots: 2},
-      {name: 'AI Tools (Gemini, ChatGPT, dll)', level: 'Advanced', dots: 4},
-      {name: 'Microsoft Office / Google Workspace', level: 'Advanced', dots: 4},
+      {
+        name: 'Website Development',
+        level: 'Intermediate',
+        dots: 3,
+        description: 'Membuat website portfolio dan landing page menggunakan AI tools.',
+      },
+      {
+        name: 'GitHub',
+        level: 'Intermediate',
+        dots: 3,
+        description: 'Menyimpan dan mengelola proyek website.',
+      },
+      {
+        name: 'Supabase',
+        level: 'Familiar',
+        dots: 2,
+        description: 'Memahami dasar database dan autentikasi untuk website.',
+      },
+      {
+        name: 'AI Tools',
+        level: 'Proficient',
+        dots: 5,
+        description:
+          'Menggunakan Gemini, ChatGPT untuk membantu membuat website, desain, dan konten.',
+      },
+      {
+        name: 'Microsoft Office / Google Workspace',
+        level: 'Proficient',
+        dots: 5,
+        description:
+          'Membuat dokumen, spreadsheet, dan presentasi untuk kebutuhan administrasi.',
+      },
     ],
   },
   {
     title: 'Kreatif',
     icon: Palette,
     skills: [
-      {name: 'Desain Grafis', level: 'Intermediate', dots: 3},
-      {name: 'Editing Foto', level: 'Intermediate', dots: 3},
-      {name: 'Editing Video', level: 'Intermediate', dots: 3},
+      {
+        name: 'Desain Grafis',
+        level: 'Intermediate',
+        dots: 3,
+        description: 'Membuat desain sederhana untuk konten dan kebutuhan visual.',
+      },
+      {
+        name: 'Editing Foto',
+        level: 'Intermediate',
+        dots: 3,
+        description: 'Mengedit foto untuk konten dan keperluan visual.',
+      },
+      {
+        name: 'Editing Video',
+        level: 'Intermediate',
+        dots: 3,
+        description: 'Mengedit video pendek untuk konten.',
+      },
     ],
   },
   {
     title: 'Komunikasi & Profesional',
     icon: Briefcase,
     skills: [
-      {name: 'Kerja Tim', level: 'Advanced', dots: 4},
-      {name: 'Problem Solving', level: 'Intermediate', dots: 3},
-      {name: 'Administrasi', level: 'Intermediate', dots: 3},
+      {
+        name: 'Kerja Tim',
+        level: 'Proficient',
+        dots: 5,
+        description: 'Bekerja sama dalam kelompok untuk menyelesaikan tugas.',
+      },
+      {
+        name: 'Problem Solving',
+        level: 'Intermediate',
+        dots: 3,
+        description: 'Mencari solusi saat menghadapi kendala teknis.',
+      },
+      {
+        name: 'Administrasi',
+        level: 'Intermediate',
+        dots: 3,
+        description: 'Mengelola dokumen dan data secara rapi.',
+      },
     ],
   },
 ];
@@ -222,13 +280,12 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
                 IT Support
               </h3>
               <p className="mt-2.5 text-sm leading-[1.65] text-white/85 sm:text-base">
-                Memahami IT Support secara menyeluruh, termasuk hardware, instalasi,
-                troubleshooting, dan perawatan perangkat.
+                Instalasi, troubleshooting hardware &amp; software, dan perawatan perangkat.
               </p>
             </div>
 
             <div className="flex shrink-0 flex-col items-start gap-2 rounded-xl border border-white/15 bg-white/8 px-4 py-3 sm:items-end">
-              <span className="text-sm font-semibold text-white">Advanced / Expert</span>
+              <span className="text-sm font-semibold text-white">Proficient</span>
               <LevelDots filled={5} total={5} inverted />
             </div>
           </div>
@@ -258,17 +315,22 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
                   {group.skills.map((skill) => (
                     <li
                       key={skill.name}
-                      className="flex flex-col gap-1.5 py-3.5 first:pt-1 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                      className="py-3.5 first:pt-1 last:pb-0"
                     >
-                      <span className="text-sm font-medium text-[#1e2430]">
-                        {skill.name}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-2.5">
-                        <span className="text-xs font-medium text-[#4b5565]">
-                          {skill.level}
+                      <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                        <span className="text-sm font-medium text-[#1e2430]">
+                          {skill.name}
                         </span>
-                        <LevelDots filled={skill.dots} total={5} />
+                        <div className="flex shrink-0 items-center gap-2.5">
+                          <span className="text-xs font-medium text-[#4b5565]">
+                            {skill.level}
+                          </span>
+                          <LevelDots filled={skill.dots} total={5} />
+                        </div>
                       </div>
+                      <p className="mt-1.5 text-xs leading-[1.6] text-[#4b5565]">
+                        {skill.description}
+                      </p>
                     </li>
                   ))}
                 </ul>
