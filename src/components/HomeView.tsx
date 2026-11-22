@@ -12,7 +12,7 @@ export function HomeView() {
     <div className="mx-auto max-w-7xl px-6 sm:px-12 lg:px-16">
       <section
         aria-label="Introduction"
-        className="pt-24 pb-20 sm:pt-28 sm:pb-28 lg:pt-32 lg:pb-32"
+        className="pt-28 pb-20 sm:pt-28 sm:pb-28 lg:pt-32 lg:pb-32"
       >
         <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-16">
           <motion.div
