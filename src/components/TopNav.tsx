@@ -16,22 +16,16 @@ const NAV_ICONS: Record<NavSection, LucideIcon> = {
 
 export function TopNav({activeSection, onSelectSection}: TopNavProps) {
   return (
-    <header className="fixed inset-x-0 top-0 z-40 sm:border-b sm:border-[#dfe4ec]/80 sm:bg-[#f7f8fa]/90 sm:backdrop-blur-md">
-      <div className="mx-auto max-w-7xl px-3 sm:px-12 lg:px-16">
-        <nav aria-label="Main navigation" className="pt-3 pb-0 sm:py-3.5">
-          <ul className="mx-auto grid w-full max-w-[360px] grid-cols-6 gap-[5px] rounded-full bg-white px-3.5 py-2 shadow-[0_6px_24px_rgba(15,36,71,0.08)] ring-1 ring-[#dfe4ec]/80 sm:mx-0 sm:flex sm:max-w-none sm:flex-nowrap sm:items-center sm:justify-start sm:gap-2 sm:rounded-none sm:bg-transparent sm:p-0 sm:shadow-none sm:ring-0">
+    <header className="relative z-40 w-full border-b border-[#dfe4ec] bg-white sm:fixed sm:inset-x-0 sm:top-0 sm:border-[#dfe4ec]/80 sm:bg-[#f7f8fa]/90 sm:backdrop-blur-md">
+      <div className="mx-auto max-w-7xl px-1 sm:px-12 lg:px-16">
+        <nav aria-label="Main navigation" className="py-1 sm:py-3.5">
+          <ul className="grid w-full grid-cols-5 sm:flex sm:flex-nowrap sm:items-center sm:justify-start sm:gap-2">
             {NAV_ITEMS.map((item) => {
               const isActive = activeSection === item;
               const Icon = NAV_ICONS[item];
-              const isSecondRowFirst = item === 'Skills';
 
               return (
-                <li
-                  key={item}
-                  className={`col-span-2 sm:col-span-1 sm:shrink-0 ${
-                    isSecondRowFirst ? 'col-start-2 sm:col-start-auto' : ''
-                  }`}
-                >
+                <li key={item} className="min-w-0 sm:shrink-0">
                   <a
                     href={`#${item.toLowerCase()}`}
                     onClick={(e) => {
@@ -39,22 +33,28 @@ export function TopNav({activeSection, onSelectSection}: TopNavProps) {
                       onSelectSection(item);
                     }}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`group inline-flex h-9 w-full items-center justify-center gap-1 rounded-full px-1.5 text-[11.5px] font-medium tracking-[-0.01em] whitespace-nowrap transition-all duration-[250ms] ease-out sm:h-auto sm:w-auto sm:justify-start sm:gap-2 sm:rounded-[11px] sm:px-4 sm:py-2 sm:text-[15px] ${
+                    className={`group flex w-full flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[10.5px] leading-tight font-medium tracking-[-0.01em] whitespace-nowrap transition-all duration-[250ms] ease-out sm:inline-flex sm:w-auto sm:flex-row sm:justify-start sm:gap-2 sm:rounded-[11px] sm:px-4 sm:py-2 sm:text-[15px] sm:leading-normal ${
                       isActive
-                        ? 'bg-[#28018a] text-[#FFFFFF]'
-                        : 'text-[#2a3240] hover:bg-[#28018a] hover:text-[#FFFFFF]'
+                        ? 'text-[#28018a] sm:bg-[#28018a] sm:text-[#FFFFFF]'
+                        : 'text-[#4b5565] hover:text-[#28018a] sm:text-[#2a3240] sm:hover:bg-[#28018a] sm:hover:text-[#FFFFFF]'
                     }`}
                   >
                     <Icon
                       aria-hidden="true"
                       strokeWidth={1.75}
-                      className={`h-3.5 w-3.5 shrink-0 transition-colors duration-[250ms] ease-out sm:h-[17px] sm:w-[17px] ${
+                      className={`h-4 w-4 shrink-0 transition-colors duration-[250ms] ease-out sm:h-[17px] sm:w-[17px] ${
                         isActive
-                          ? 'text-[#FFFFFF]'
-                          : 'text-[#28018a] group-hover:text-[#FFFFFF]'
+                          ? 'text-[#28018a] sm:text-[#FFFFFF]'
+                          : 'text-[#4b5565] group-hover:text-[#28018a] sm:text-[#28018a] sm:group-hover:text-[#FFFFFF]'
                       }`}
                     />
-                    <span>{item}</span>
+                    <span className="truncate">{item}</span>
+                    <span
+                      aria-hidden="true"
+                      className={`mt-0.5 h-[2px] w-4 rounded-full bg-[#28018a] transition-opacity duration-[250ms] ease-out sm:hidden ${
+                        isActive ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
                   </a>
                 </li>
               );
