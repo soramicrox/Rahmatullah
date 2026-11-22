@@ -21,9 +21,11 @@ import {
 import {
   AU_IN_WORLD_UNITS,
   computeSurfaceGravity,
+  createInitialBeltObjects,
   createInitialSolarSystem,
   createSnapshot,
   G_CONST,
+  ORBIT_GUIDE_RADII,
   restoreSnapshot,
   SOFTENING_SQ,
   spawnExplosion3D,
@@ -31,6 +33,7 @@ import {
   SUN_MASS,
   triggerStarExplosion3D,
   YEARS_PER_REAL_SEC_AT_1X,
+  type BeltObject,
   type CelestialBody,
   type DebrisParticle,
   type Shockwave,
@@ -98,14 +101,32 @@ function buildInspectorData(
   const earthRefSpeed = Math.sqrt((G_CONST * SUN_MASS) / AU_IN_WORLD_UNITS);
   const kmPerSec = (simSpeed / earthRefSpeed) * 29.78;
 
-  const circularAtDist =
-    sun && distUnits > 1
-      ? Math.sqrt((G_CONST * Math.max(100, sun.mass)) / distUnits)
-      : earthRefSpeed;
-  const orbitSpeedFactor = Math.max(
-    0.1,
-    Math.min(2.2, Number((simSpeed / Math.max(0.01, circularAtDist)).toFixed(2))),
-  );
+  let orbitSpeedFactor = 1.0;
+  if (body.parentId && body.localGm) {
+    const relDist = Math.max(
+      1,
+      Math.hypot(body.relX ?? 0, body.relY ?? 0, body.relZ ?? 0),
+    );
+    const localCirc = Math.sqrt(body.localGm / relDist);
+    const localSpd = Math.hypot(
+      body.relVx ?? 0,
+      body.relVy ?? 0,
+      body.relVz ?? 0,
+    );
+    orbitSpeedFactor = Math.max(
+      0.1,
+      Math.min(2.2, Number((localSpd / Math.max(0.01, localCirc)).toFixed(2))),
+    );
+  } else {
+    const circularAtDist =
+      sun && distUnits > 1
+        ? Math.sqrt((G_CONST * Math.max(100, sun.mass)) / distUnits)
+        : earthRefSpeed;
+    orbitSpeedFactor = Math.max(
+      0.1,
+      Math.min(2.2, Number((simSpeed / Math.max(0.01, circularAtDist)).toFixed(2))),
+    );
+  }
 
   const effectiveHours =
     body.rotationRate === 0
@@ -166,6 +187,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const bodiesRef = useRef<CelestialBody[]>(createInitialSolarSystem());
+  const beltObjectsRef = useRef<BeltObject[]>(createInitialBeltObjects());
   const particlesRef = useRef<DebrisParticle[]>([]);
   const shockwavesRef = useRef<Shockwave[]>([]);
   const simYearsRef = useRef<number>(0);
@@ -504,6 +526,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
 
   const handleReset = useCallback(() => {
     bodiesRef.current = createInitialSolarSystem();
+    beltObjectsRef.current = createInitialBeltObjects();
     particlesRef.current = [];
     shockwavesRef.current = [];
     simYearsRef.current = 0;
@@ -577,6 +600,25 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       const b = bodies.find((item) => item.id === selectedId);
       if (!b || b.kind === 'sun') return;
 
+      if (b.parentId && b.localGm) {
+        const rx = b.relX ?? 0;
+        const ry = b.relY ?? 0;
+        const rz = b.relZ ?? 0;
+        const relDist = Math.max(1, Math.hypot(rx, ry, rz));
+        const localCirc = Math.sqrt(b.localGm / relDist);
+        const curRelSpd = Math.hypot(b.relVx ?? 0, b.relVy ?? 0, b.relVz ?? 0);
+        const targetLocal = localCirc * factor;
+        if (curRelSpd > 0.001) {
+          const ratio = targetLocal / curRelSpd;
+          b.relVx = (b.relVx ?? 0) * ratio;
+          b.relVy = (b.relVy ?? 0) * ratio;
+          b.relVz = (b.relVz ?? 0) * ratio;
+        }
+        b.userPerturbed = true;
+        refreshInspector(selectedId);
+        return;
+      }
+
       const sun = bodies.find((item) => item.kind === 'sun');
       const dx = sun ? b.x - sun.x : b.x;
       const dy = sun ? b.y - sun.y : b.y;
@@ -608,9 +650,9 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       if (!selectedId) return;
       const b = bodiesRef.current.find((item) => item.id === selectedId);
       if (!b) return;
-      b.mass = Math.max(0.0001, b.baseMass * multiplier);
+      b.mass = Math.max(0.000001, b.baseMass * multiplier);
       const scaleFactor = Math.pow(multiplier, 1 / 3.2);
-      b.radius = Math.max(1.5, Math.min(36, b.baseRadius * scaleFactor));
+      b.radius = Math.max(0.7, Math.min(36, b.baseRadius * scaleFactor));
       b.diameterKm = Math.round(b.baseDiameterKm * scaleFactor);
       b.gravityMs2 = computeSurfaceGravity(b);
       b.userPerturbed = true;
@@ -622,7 +664,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
   const handleToggleRings = useCallback(() => {
     if (!selectedId) return;
     const b = bodiesRef.current.find((item) => item.id === selectedId);
-    if (!b || b.kind !== 'planet') return;
+    if (!b || (b.kind !== 'planet' && b.kind !== 'dwarf' && b.kind !== 'moon')) return;
     b.hasRings = !b.hasRings;
     threeApiRef.current?.syncBodiesImmediately();
     refreshInspector(selectedId);
@@ -700,8 +742,8 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 5200);
-    camera.position.set(0, 195, 340);
+    const camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 14000);
+    camera.position.set(0, 520, 960);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -729,8 +771,8 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.minDistance = 6;
-    controls.maxDistance = 1750;
+    controls.minDistance = 4;
+    controls.maxDistance = 4400;
     controls.target.set(0, 0, 0);
     controls.update();
 
@@ -782,17 +824,18 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       ringTextureIce,
     );
 
-    // Reference subtle orbital guide rings on ecliptic
+    // Reference subtle orbital guide rings on ecliptic (Mercury .. Pluto)
     const orbitGuideMat = new THREE.LineBasicMaterial({
       color: '#64748b',
       transparent: true,
       opacity: 0.14,
     });
     disposables.push(orbitGuideMat);
-    [54, 82, 118, 156, 228, 304, 374, 440].forEach((r) => {
+    ORBIT_GUIDE_RADII.forEach((r) => {
       const pts: THREE.Vector3[] = [];
-      for (let k = 0; k <= 96; k++) {
-        const a = (k / 96) * Math.PI * 2;
+      const segs = 128;
+      for (let k = 0; k <= segs; k++) {
+        const a = (k / segs) * Math.PI * 2;
         pts.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
       }
       const g = new THREE.BufferGeometry().setFromPoints(pts);
@@ -800,7 +843,82 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       disposables.push(g);
     });
 
-    // Surrounding Cosmic Galaxy Shell (visible when zooming out far!)
+    // InstancedMesh for Asteroid Belt (Mars-Jupiter) & Kuiper Belt (Beyond Neptune)
+    const astBeltIndices: number[] = [];
+    const kuiperBeltIndices: number[] = [];
+    beltObjectsRef.current.forEach((obj, idx) => {
+      if (obj.belt === 'asteroid') astBeltIndices.push(idx);
+      else kuiperBeltIndices.push(idx);
+    });
+
+    const asteroidBeltMat = new THREE.MeshStandardMaterial({
+      color: '#94a3b8',
+      roughness: 0.9,
+      metalness: 0.12,
+    });
+    const kuiperBeltMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      roughness: 0.45,
+      metalness: 0.15,
+    });
+    const asteroidInstanced = new THREE.InstancedMesh(
+      rockGeo,
+      asteroidBeltMat,
+      Math.max(1, astBeltIndices.length),
+    );
+    const kuiperInstanced = new THREE.InstancedMesh(
+      rockGeo,
+      kuiperBeltMat,
+      Math.max(1, kuiperBeltIndices.length),
+    );
+    asteroidInstanced.frustumCulled = false;
+    kuiperInstanced.frustumCulled = false;
+    worldGroup.add(asteroidInstanced, kuiperInstanced);
+    disposables.push(asteroidBeltMat, kuiperBeltMat);
+
+    const tmpBeltMatrix = new THREE.Matrix4();
+    const tmpBeltPos = new THREE.Vector3();
+    const tmpBeltQuat = new THREE.Quaternion();
+    const tmpBeltEuler = new THREE.Euler();
+    const tmpBeltScale = new THREE.Vector3();
+
+    const syncBeltInstancedMeshes = () => {
+      const belt = beltObjectsRef.current;
+      for (let i = 0; i < astBeltIndices.length; i++) {
+        const obj = belt[astBeltIndices[i]];
+        if (!obj || obj.detached) {
+          tmpBeltScale.setScalar(0);
+          tmpBeltPos.set(0, -99999, 0);
+        } else {
+          tmpBeltScale.setScalar(obj.scale);
+          tmpBeltPos.set(obj.x, obj.y, obj.z);
+        }
+        tmpBeltEuler.set(obj.rotX, obj.rotY, 0);
+        tmpBeltQuat.setFromEuler(tmpBeltEuler);
+        tmpBeltMatrix.compose(tmpBeltPos, tmpBeltQuat, tmpBeltScale);
+        asteroidInstanced.setMatrixAt(i, tmpBeltMatrix);
+      }
+      asteroidInstanced.instanceMatrix.needsUpdate = true;
+
+      for (let i = 0; i < kuiperBeltIndices.length; i++) {
+        const obj = belt[kuiperBeltIndices[i]];
+        if (!obj || obj.detached) {
+          tmpBeltScale.setScalar(0);
+          tmpBeltPos.set(0, -99999, 0);
+        } else {
+          tmpBeltScale.setScalar(obj.scale);
+          tmpBeltPos.set(obj.x, obj.y, obj.z);
+        }
+        tmpBeltEuler.set(obj.rotX, obj.rotY, 0);
+        tmpBeltQuat.setFromEuler(tmpBeltEuler);
+        tmpBeltMatrix.compose(tmpBeltPos, tmpBeltQuat, tmpBeltScale);
+        kuiperInstanced.setMatrixAt(i, tmpBeltMatrix);
+      }
+      kuiperInstanced.instanceMatrix.needsUpdate = true;
+    };
+    syncBeltInstancedMeshes();
+
+    // Surrounding Cosmic Galaxy Shell (visible outside Kuiper Belt when zooming out!)
     const galaxyStarCount = isSoftwareGl ? 1800 : 4800;
     const gPos = new Float32Array(galaxyStarCount * 3);
     const gCol = new Float32Array(galaxyStarCount * 3);
@@ -808,17 +926,15 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     for (let i = 0; i < galaxyStarCount; i++) {
       const idx = i * 3;
       if (i < galaxyStarCount * 0.6) {
-        // Outer surrounding spiral milky-way band
         const arm = i % 4;
-        const dist = 750 + Math.random() * 1450;
-        const ang = (arm / 4) * Math.PI * 2 + dist * 0.004 + (Math.random() - 0.5) * 0.65;
+        const dist = 2400 + Math.random() * 2800;
+        const ang = (arm / 4) * Math.PI * 2 + dist * 0.0018 + (Math.random() - 0.5) * 0.65;
         gPos[idx] = Math.cos(ang) * dist;
-        gPos[idx + 1] = (Math.random() - 0.5) * 260;
+        gPos[idx + 1] = (Math.random() - 0.5) * 420;
         gPos[idx + 2] = Math.sin(ang) * dist;
         cTemp.set(i % 3 === 0 ? '#c4b5fd' : i % 2 === 0 ? '#93c5fd' : '#fde68a');
       } else {
-        // Deep spherical starfield
-        const r = 1300 + Math.random() * 1100;
+        const r = 3400 + Math.random() * 2600;
         const theta = Math.random() * Math.PI * 2;
         const phi = Math.acos(2 * Math.random() - 1);
         gPos[idx] = r * Math.sin(phi) * Math.cos(theta);
@@ -834,7 +950,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
     gGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
     gGeo.setAttribute('color', new THREE.BufferAttribute(gCol, 3));
     const gMat = new THREE.PointsMaterial({
-      size: 6.5,
+      size: 10.5,
       map: particleTex,
       vertexColors: true,
       transparent: true,
@@ -999,10 +1115,12 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         disposables.push(surfaceMat);
       }
 
-      // Generous invisible raycast hit sphere for effortless planet/rocket clicking
+      // Generous invisible raycast hit sphere for effortless planet/moon/rocket clicking
       const hitMesh = new THREE.Mesh(hitGeo, hitMat);
       hitMesh.userData.bodyId = b.id;
-      hitMesh.scale.setScalar(b.kind === 'rocket' ? 4.8 : 1.75);
+      hitMesh.scale.setScalar(
+        b.kind === 'rocket' ? 4.8 : b.kind === 'moon' || b.kind === 'dwarf' ? 2.8 : 1.75,
+      );
       root.add(hitMesh);
 
       // Orbital trail Line
@@ -1013,7 +1131,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       const trailMat = new THREE.LineBasicMaterial({
         color: b.glowColor,
         transparent: true,
-        opacity: b.kind === 'rocket' ? 0.85 : 0.42,
+        opacity: b.kind === 'rocket' ? 0.85 : b.kind === 'moon' ? 0.3 : 0.42,
       });
       const trailLine = new THREE.Line(trailGeo, trailMat);
       trailLine.frustumCulled = false;
@@ -1036,7 +1154,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         lastHasRings: Boolean(b.hasRings),
       };
 
-      if (b.hasRings && b.kind === 'planet') {
+      if (b.hasRings && (b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon')) {
         attachRingToEntry(entry, b);
       }
 
@@ -1087,7 +1205,9 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         }
 
         // Update ring visibility if toggled dynamically
-        const wantsRings = Boolean(b.hasRings) && b.kind === 'planet';
+        const wantsRings =
+          Boolean(b.hasRings) &&
+          (b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon');
         if (wantsRings !== entry.lastHasRings) {
           if (wantsRings && !entry.ringMesh) {
             attachRingToEntry(entry, b);
@@ -1149,20 +1269,21 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       resetCamera: () => {
         cameraFollowIdRef.current = null;
         controls.target.set(0, 0, 0);
-        camera.position.set(0, 195, 340);
+        camera.position.set(0, 520, 960);
         controls.update();
       },
       focusBody: (id: string) => {
         const target = bodiesRef.current.find((b) => b.id === id);
         if (!target) return;
         cameraFollowIdRef.current = id;
-        const dist = Math.max(24, target.radius * 5.2);
+        const dist = Math.max(18, target.radius * 5.2);
         controls.target.set(target.x, target.y, target.z);
         camera.position.set(target.x + dist * 0.7, target.y + dist * 0.65, target.z + dist);
         controls.update();
       },
       syncBodiesImmediately: () => {
         currentPickTargets = syncVisualsWithBodies(0);
+        syncBeltInstancedMeshes();
       },
     };
 
@@ -1191,12 +1312,66 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         return;
       }
 
-      const hits = raycaster.intersectObjects(currentPickTargets, false);
+      const hits = raycaster.intersectObjects(
+        [...currentPickTargets, asteroidInstanced, kuiperInstanced],
+        false,
+      );
       if (hits.length > 0) {
-        const hitId = hits[0].object.userData.bodyId as string | undefined;
+        const topHit = hits[0];
+        const hitId = topHit.object.userData.bodyId as string | undefined;
         if (hitId) {
           setSelectedId(hitId);
           refreshInspector(hitId);
+          return;
+        }
+
+        // Clicked an Asteroid Belt or Kuiper Belt object instance -> promote to editable CelestialBody!
+        if (
+          (topHit.object === asteroidInstanced || topHit.object === kuiperInstanced) &&
+          topHit.instanceId !== undefined
+        ) {
+          const isAst = topHit.object === asteroidInstanced;
+          const beltIdx = isAst
+            ? astBeltIndices[topHit.instanceId]
+            : kuiperBeltIndices[topHit.instanceId];
+          const beltObj = beltObjectsRef.current[beltIdx];
+          if (beltObj && !beltObj.detached) {
+            beltObj.detached = true;
+            const promoted: CelestialBody = {
+              id: beltObj.id,
+              name: beltObj.name,
+              kind: 'asteroid',
+              x: beltObj.x,
+              y: beltObj.y,
+              z: beltObj.z,
+              vx: beltObj.vx,
+              vy: beltObj.vy,
+              vz: beltObj.vz,
+              mass: beltObj.mass,
+              baseMass: beltObj.mass,
+              radius: Math.max(1.6, beltObj.scale * 1.4),
+              baseRadius: Math.max(1.6, beltObj.scale * 1.4),
+              diameterKm: beltObj.diameterKm,
+              baseDiameterKm: beltObj.diameterKm,
+              temperatureC: beltObj.temperatureC,
+              baseTemperatureC: beltObj.temperatureC,
+              gravityMs2: beltObj.gravityMs2,
+              baseGravityMs2: beltObj.gravityMs2,
+              rotationPeriodHours: beltObj.rotationPeriodHours,
+              rotationRate: 1.5,
+              color: beltObj.color,
+              glowColor: isAst ? '#cbd5e1' : '#7dd3fc',
+              textureKind: isAst ? 'rock' : 'ice',
+              axialTiltRad: 0.25,
+              trail: [],
+              userPerturbed: false,
+            };
+            bodiesRef.current.push(promoted);
+            currentPickTargets = syncVisualsWithBodies(0);
+            syncBeltInstancedMeshes();
+            setSelectedId(promoted.id);
+            refreshInspector(promoted.id);
+          }
         }
       }
     };
@@ -1284,6 +1459,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
           realDt,
           substeps,
           state.collisionsEnabled,
+          beltObjectsRef.current,
         );
 
         if (collisionIntensity > 0) {
@@ -1341,9 +1517,10 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         }
       }
 
-      // 2. Sync Three.js Body Meshes, Particles, Shockwaves
+      // 2. Sync Three.js Body Meshes, Belt Instances, Particles, Shockwaves
       const visualRotDt = state.isPlaying && !state.isRewinding ? realDt : 0;
       currentPickTargets = syncVisualsWithBodies(visualRotDt);
+      syncBeltInstancedMeshes();
 
       // Debris particles
       const particles = particlesRef.current;

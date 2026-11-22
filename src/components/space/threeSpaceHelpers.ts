@@ -170,8 +170,49 @@ export function createPlanetTexture(
     ctx.fillStyle = '#f8fafc';
     ctx.fillRect(0, 0, w, 7);
     ctx.fillRect(0, h - 7, w, 7);
+  } else if (kind === 'io') {
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 55; i++) {
+      ctx.fillStyle = i % 3 === 0 ? '#b91c1c' : i % 2 === 0 ? '#fef08a' : '#ea580c';
+      ctx.beginPath();
+      ctx.arc(rand() * w, rand() * h, 3 + rand() * 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (kind === 'europa' || kind === 'ice') {
+    ctx.fillStyle = kind === 'europa' ? '#e2e8f0' : '#bae6fd';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = kind === 'europa' ? 'rgba(180, 83, 9, 0.42)' : 'rgba(56, 189, 248, 0.42)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 36; i++) {
+      ctx.beginPath();
+      ctx.moveTo(rand() * w, rand() * h);
+      ctx.lineTo(rand() * w, rand() * h);
+      ctx.stroke();
+    }
+  } else if (kind === 'titan') {
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 16; i++) {
+      ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
+      ctx.fillRect(0, rand() * h, w, 5 + rand() * 8);
+    }
+  } else if (kind === 'pluto') {
+    ctx.fillStyle = '#b89f8a';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 45; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(120, 82, 58, 0.35)' : 'rgba(231, 213, 195, 0.35)';
+      ctx.beginPath();
+      ctx.arc(rand() * w, rand() * h, 4 + rand() * 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Bright heart-like Tombaugh Regio
+    ctx.fillStyle = 'rgba(245, 245, 244, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.55, h * 0.52, 22, 16, -0.2, 0, Math.PI * 2);
+    ctx.fill();
   } else {
-    // Mercury, Asteroid rock, or Custom planet
+    // Moon, Mercury, Asteroid rock, or Custom planet
     ctx.fillStyle = baseColorHex;
     ctx.fillRect(0, 0, w, h);
     for (let i = 0; i < 80; i++) {

@@ -97,9 +97,13 @@ export function PlanetInspectorPanel({
                   ? 'Bintang'
                   : isRocket
                     ? 'Wahana Roket'
-                    : data.kind === 'asteroid'
-                      ? 'Asteroid'
-                      : 'Planet'}
+                    : data.kind === 'moon'
+                      ? 'Bulan'
+                      : data.kind === 'dwarf'
+                        ? 'Planet Kerdil'
+                        : data.kind === 'asteroid'
+                          ? 'Asteroid / Kuiper'
+                          : 'Planet'}
             </p>
           </div>
         </div>
@@ -290,7 +294,7 @@ export function PlanetInspectorPanel({
           </div>
 
           <div className="grid grid-cols-1 gap-2 pt-1">
-            {data.kind === 'planet' && (
+            {(data.kind === 'planet' || data.kind === 'dwarf' || data.kind === 'moon') && (
               <button
                 type="button"
                 onClick={onToggleRings}
