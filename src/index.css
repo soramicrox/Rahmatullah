@@ -43,3 +43,18 @@
     border-radius: 11px;
   }
 }
+
+div[id*="netlify" i],
+div[class*="netlify" i],
+iframe[src*="netlify" i],
+iframe[title*="netlify" i],
+iframe[id*="netlify" i],
+iframe[class*="netlify" i],
+a[href*="netlify" i],
+a[title*="netlify" i],
+a[aria-label*="netlify" i] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
