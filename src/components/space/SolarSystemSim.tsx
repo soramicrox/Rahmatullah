@@ -25,6 +25,7 @@ import {
   createSnapshot,
   G_CONST,
   restoreSnapshot,
+  SOFTENING_SQ,
   spawnExplosion3D,
   stepPhysicsBatch3D,
   SUN_MASS,
@@ -112,8 +113,8 @@ function buildInspectorData(
       : Math.abs(body.rotationPeriodHours / body.rotationRate);
 
   const massLabel =
-    body.mass >= 1000
-      ? `${(body.mass / 10000).toFixed(2)} M☉`
+    body.mass >= 50000
+      ? `${(body.mass / SUN_MASS).toFixed(2)} M☉`
       : body.kind === 'rocket'
         ? '420 ton'
         : `${body.mass.toFixed(body.mass < 1 ? 3 : 1)} M⊕`;
@@ -271,7 +272,10 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       const dx = dominant ? wx - dominant.x : wx;
       const dz = dominant ? wz - dominant.z : wz;
       const dist = Math.max(24, Math.hypot(dx, dz));
-      const orbitalSpeed = dominant ? Math.sqrt((G_CONST * dominant.mass) / dist) : 0;
+      const distSq = dist * dist;
+      const orbitalSpeed = dominant
+        ? Math.sqrt((G_CONST * dominant.mass * distSq) / Math.pow(distSq + SOFTENING_SQ, 1.5))
+        : 0;
       const tx = -dz / dist;
       const tz = dx / dist;
 
@@ -287,10 +291,10 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
           name: `Planet Baru #${count}`,
           kind: 'planet',
           x: wx,
-          y: (Math.random() - 0.5) * 6,
+          y: (Math.random() - 0.5) * 3,
           z: wz,
           vx: (dominant?.vx ?? 0) + tx * orbitalSpeed,
-          vy: (Math.random() - 0.5) * 0.4,
+          vy: 0,
           vz: (dominant?.vz ?? 0) + tz * orbitalSpeed,
           mass,
           baseMass: mass,
@@ -310,6 +314,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
           hasRings: false,
           axialTiltRad: 0.22,
           trail: [],
+          userPerturbed: true,
         };
         showToast(`${newBody.name} ditambahkan ke orbit 3D`);
       } else if (tool === 'asteroid') {
@@ -319,11 +324,11 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
           name: `Asteroid #${count}`,
           kind: 'asteroid',
           x: wx,
-          y: (Math.random() - 0.5) * 8,
+          y: (Math.random() - 0.5) * 4,
           z: wz,
-          vx: (dominant?.vx ?? 0) + tx * orbitalSpeed * 0.85,
-          vy: (Math.random() - 0.5) * 0.8,
-          vz: (dominant?.vz ?? 0) + tz * orbitalSpeed * 0.85,
+          vx: (dominant?.vx ?? 0) + tx * orbitalSpeed * 0.88,
+          vy: 0,
+          vz: (dominant?.vz ?? 0) + tz * orbitalSpeed * 0.88,
           mass: 0.04,
           baseMass: 0.04,
           radius: 2.2,
@@ -341,6 +346,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
           textureKind: 'rock',
           axialTiltRad: 0.4,
           trail: [],
+          userPerturbed: true,
         };
         showToast(`${newBody.name} diluncurkan`);
       } else {
@@ -355,8 +361,8 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
           vx: tx * orbitalSpeed * 0.12,
           vy: 0,
           vz: tz * orbitalSpeed * 0.12,
-          mass: 8500,
-          baseMass: 8500,
+          mass: 250000,
+          baseMass: 250000,
           radius: 11.5,
           baseRadius: 11.5,
           diameterKm: 60,
@@ -372,6 +378,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
           textureKind: 'blackhole',
           axialTiltRad: 0.28,
           trail: [],
+          userPerturbed: true,
         };
         showToast(`${newBody.name} aktif — menarik semua materi di sekitar!`);
       }
@@ -455,6 +462,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       textureKind: 'rocket',
       axialTiltRad: 0,
       trail: [],
+      userPerturbed: true,
     };
 
     bodies.push(rocket);
@@ -589,6 +597,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         b.vx = (-dz / distXZ) * targetSpeed;
         b.vz = (dx / distXZ) * targetSpeed;
       }
+      b.userPerturbed = true;
       refreshInspector(selectedId);
     },
     [refreshInspector, selectedId],
@@ -604,6 +613,7 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
       b.radius = Math.max(1.5, Math.min(36, b.baseRadius * scaleFactor));
       b.diameterKm = Math.round(b.baseDiameterKm * scaleFactor);
       b.gravityMs2 = computeSurfaceGravity(b);
+      b.userPerturbed = true;
       refreshInspector(selectedId);
     },
     [refreshInspector, selectedId],
@@ -1262,8 +1272,8 @@ export function SolarSystemSim({onBackToModes}: SolarSystemSimProps) {
         const totalSimDt = yearsAdvance * earthOrbitSimTime;
         simYearsRef.current += yearsAdvance;
 
-        const maxAllowedSubsteps = isSoftwareGl ? 320 : 1800;
-        const neededSubsteps = Math.ceil(totalSimDt / 0.45);
+        const maxAllowedSubsteps = isSoftwareGl ? 360 : 1400;
+        const neededSubsteps = Math.ceil(Math.abs(totalSimDt) / 0.25);
         const substeps = Math.max(1, Math.min(maxAllowedSubsteps, neededSubsteps));
 
         const {removedIds, collisionIntensity, lastEventMessage} = stepPhysicsBatch3D(

@@ -94,9 +94,104 @@ export function MilkyWaySim({
     );
     disposables.push(starTexture, nebulaTexture, coreTexture);
 
+    // Central Galactic Gravitational Parameter (G * M_pusat) with stationary core at (0,0,0)
+    const GALAXY_GM = 95;
+    const CBRT2 = Math.cbrt(2);
+    const YW1 = 1 / (2 - CBRT2);
+    const YW0 = -CBRT2 / (2 - CBRT2);
+    const YC1 = YW1 * 0.5;
+    const YC2 = (YW0 + YW1) * 0.5;
+
+    const initCircularVelocity = (
+      pos: Float64Array,
+      vel: Float64Array,
+      idx: number,
+    ) => {
+      const x = pos[idx];
+      const y = pos[idx + 1];
+      const z = pos[idx + 2];
+      const r = Math.max(16, Math.hypot(x, y, z));
+      const rXZ = Math.max(1e-4, Math.hypot(x, z));
+      const speed = Math.sqrt(GALAXY_GM / r);
+      vel[idx] = (-z / rXZ) * speed;
+      vel[idx + 1] = 0;
+      vel[idx + 2] = (x / rXZ) * speed;
+    };
+
+    // Advance an interleaved Float64 XYZ array using 4th-order Symplectic Yoshida integration around (0,0,0)
+    const stepCentralGravityYoshida = (
+      pos64: Float64Array,
+      pos32: Float32Array,
+      vel: Float64Array,
+      count: number,
+      totalDt: number,
+      substeps: number,
+    ) => {
+      const dt = totalDt / substeps;
+      const d1dt = YW1 * dt;
+      const d2dt = YW0 * dt;
+      const c1dt = YC1 * dt;
+      const c2dt = YC2 * dt;
+
+      for (let s = 0; s < substeps; s++) {
+        for (let i = 0; i < count; i++) {
+          const k = i * 3;
+          // Drift 1
+          let x = pos64[k] + c1dt * vel[k];
+          let y = pos64[k + 1] + c1dt * vel[k + 1];
+          let z = pos64[k + 2] + c1dt * vel[k + 2];
+
+          // Kick 1
+          let rSq = x * x + y * y + z * z;
+          let invR3 = -GALAXY_GM / (rSq * Math.sqrt(rSq));
+          let vx = vel[k] + d1dt * x * invR3;
+          let vy = vel[k + 1] + d1dt * y * invR3;
+          let vz = vel[k + 2] + d1dt * z * invR3;
+
+          // Drift 2
+          x += c2dt * vx;
+          y += c2dt * vy;
+          z += c2dt * vz;
+
+          // Kick 2
+          rSq = x * x + y * y + z * z;
+          invR3 = -GALAXY_GM / (rSq * Math.sqrt(rSq));
+          vx += d2dt * x * invR3;
+          vy += d2dt * y * invR3;
+          vz += d2dt * z * invR3;
+
+          // Drift 3
+          x += c2dt * vx;
+          y += c2dt * vy;
+          z += c2dt * vz;
+
+          // Kick 3
+          rSq = x * x + y * y + z * z;
+          invR3 = -GALAXY_GM / (rSq * Math.sqrt(rSq));
+          vx += d1dt * x * invR3;
+          vy += d1dt * y * invR3;
+          vz += d1dt * z * invR3;
+
+          // Drift 4
+          pos64[k] = x + c1dt * vx;
+          pos64[k + 1] = y + c1dt * vy;
+          pos64[k + 2] = z + c1dt * vz;
+          vel[k] = vx;
+          vel[k + 1] = vy;
+          vel[k + 2] = vz;
+        }
+      }
+
+      for (let i = 0; i < count * 3; i++) {
+        pos32[i] = pos64[i];
+      }
+    };
+
     // 1. Spiral Galaxy Stars
     const starCount = isSoftwareGl ? 5500 : 14000;
     const positions = new Float32Array(starCount * 3);
+    const starPos64 = new Float64Array(starCount * 3);
+    const starVelocities = new Float64Array(starCount * 3);
     const colors = new Float32Array(starCount * 3);
 
     const arms = 4;
@@ -111,28 +206,28 @@ export function MilkyWaySim({
       const randRole = Math.random();
 
       if (randRole < 0.22) {
-        // Central galactic bar & bulge
-        const r = Math.pow(Math.random(), 1.9) * 85;
+        // Central galactic bar & bulge (r >= 16 so orbits stay bounded & smooth)
+        const r = 16 + Math.pow(Math.random(), 1.8) * 66;
         const theta = Math.random() * Math.PI * 2;
-        const phi = (Math.random() - 0.5) * Math.PI;
-        positions[idx] = Math.cos(theta) * Math.cos(phi) * r * 1.32;
-        positions[idx + 1] = Math.sin(phi) * r * 0.36;
-        positions[idx + 2] = Math.sin(theta) * Math.cos(phi) * r * 0.88;
+        const phi = (Math.random() - 0.5) * 0.7;
+        starPos64[idx] = Math.cos(theta) * Math.cos(phi) * r;
+        starPos64[idx + 1] = Math.sin(phi) * r * 0.34;
+        starPos64[idx + 2] = Math.sin(theta) * Math.cos(phi) * r;
 
         tempColor.copy(coreColor).lerp(warmAccent, Math.random() * 0.45);
       } else if (randRole < 0.92) {
         // 4 logarithmic spiral arms
         const armIndex = i % arms;
-        const radius = 26 + Math.pow(Math.random(), 0.78) * 290;
+        const radius = 38 + Math.pow(Math.random(), 0.78) * 265;
         const spin = radius * 0.021;
         const branchAngle = (armIndex / arms) * Math.PI * 2;
-        const scatter = (Math.random() - 0.5) * (0.48 + radius * 0.0014);
+        const scatter = (Math.random() - 0.5) * (0.44 + radius * 0.0012);
         const angle = branchAngle + spin + scatter;
 
-        const thickness = 16 * Math.exp(-radius / 180) + 3.5;
-        positions[idx] = Math.cos(angle) * radius;
-        positions[idx + 1] = (Math.random() - 0.5) * 2 * thickness;
-        positions[idx + 2] = Math.sin(angle) * radius;
+        const thickness = 14 * Math.exp(-radius / 180) + 3.2;
+        starPos64[idx] = Math.cos(angle) * radius;
+        starPos64[idx + 1] = (Math.random() - 0.5) * 2 * thickness;
+        starPos64[idx + 2] = Math.sin(angle) * radius;
 
         const t = Math.min(1, radius / 280);
         tempColor.copy(innerArmColor).lerp(outerArmColor, t);
@@ -144,19 +239,24 @@ export function MilkyWaySim({
         const clusterCount = 8;
         const cIdx = i % clusterCount;
         const cAngle = (cIdx / clusterCount) * Math.PI * 2 + 0.4;
-        const cDist = 140 + (cIdx % 3) * 55;
+        const cDist = 145 + (cIdx % 3) * 52;
         const cx = Math.cos(cAngle) * cDist;
-        const cy = (cIdx % 2 === 0 ? 1 : -1) * (35 + (cIdx % 3) * 18);
+        const cy = (cIdx % 2 === 0 ? 1 : -1) * (32 + (cIdx % 3) * 16);
         const cz = Math.sin(cAngle) * cDist;
 
-        const rLocal = Math.pow(Math.random(), 2.2) * 18;
+        const rLocal = Math.pow(Math.random(), 2.2) * 16;
         const aLocal = Math.random() * Math.PI * 2;
         const pLocal = Math.acos(2 * Math.random() - 1);
-        positions[idx] = cx + Math.sin(pLocal) * Math.cos(aLocal) * rLocal;
-        positions[idx + 1] = cy + Math.cos(pLocal) * rLocal;
-        positions[idx + 2] = cz + Math.sin(pLocal) * Math.sin(aLocal) * rLocal;
+        starPos64[idx] = cx + Math.sin(pLocal) * Math.cos(aLocal) * rLocal;
+        starPos64[idx + 1] = cy + Math.cos(pLocal) * rLocal;
+        starPos64[idx + 2] = cz + Math.sin(pLocal) * Math.sin(aLocal) * rLocal;
         tempColor.set('#fde68a').lerp(innerArmColor, Math.random() * 0.4);
       }
+
+      positions[idx] = starPos64[idx];
+      positions[idx + 1] = starPos64[idx + 1];
+      positions[idx + 2] = starPos64[idx + 2];
+      initCircularVelocity(starPos64, starVelocities, idx);
 
       colors[idx] = tempColor.r;
       colors[idx + 1] = tempColor.g;
@@ -164,7 +264,8 @@ export function MilkyWaySim({
     }
 
     const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const starPosAttr = new THREE.BufferAttribute(positions, 3);
+    starGeo.setAttribute('position', starPosAttr);
     starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const starMat = new THREE.PointsMaterial({
       size: 3.1,
@@ -180,9 +281,11 @@ export function MilkyWaySim({
     galaxyGroup.add(galaxyPoints);
     disposables.push(starGeo, starMat);
 
-    // 2. Nebula Dust Clouds along Spiral Arms
+    // 2. Nebula Dust Clouds along Spiral Arms (also orbiting under v = sqrt(GM / r))
     const nebulaCount = isSoftwareGl ? 140 : 320;
     const nebPos = new Float32Array(nebulaCount * 3);
+    const nebPos64 = new Float64Array(nebulaCount * 3);
+    const nebVel = new Float64Array(nebulaCount * 3);
     const nebCol = new Float32Array(nebulaCount * 3);
     const nebPurple = new THREE.Color('#7c3aed');
     const nebBlue = new THREE.Color('#2563eb');
@@ -191,11 +294,19 @@ export function MilkyWaySim({
     for (let i = 0; i < nebulaCount; i++) {
       const idx = i * 3;
       const armIndex = i % arms;
-      const radius = 45 + Math.random() * 245;
-      const angle = (armIndex / arms) * Math.PI * 2 + radius * 0.021 + (Math.random() - 0.5) * 0.35;
-      nebPos[idx] = Math.cos(angle) * radius;
-      nebPos[idx + 1] = (Math.random() - 0.5) * 10;
-      nebPos[idx + 2] = Math.sin(angle) * radius;
+      const radius = 48 + Math.random() * 235;
+      const angle =
+        (armIndex / arms) * Math.PI * 2 +
+        radius * 0.021 +
+        (Math.random() - 0.5) * 0.35;
+      nebPos64[idx] = Math.cos(angle) * radius;
+      nebPos64[idx + 1] = (Math.random() - 0.5) * 10;
+      nebPos64[idx + 2] = Math.sin(angle) * radius;
+
+      nebPos[idx] = nebPos64[idx];
+      nebPos[idx + 1] = nebPos64[idx + 1];
+      nebPos[idx + 2] = nebPos64[idx + 2];
+      initCircularVelocity(nebPos64, nebVel, idx);
 
       tempColor.copy(i % 5 === 0 ? nebRose : i % 2 === 0 ? nebPurple : nebBlue);
       nebCol[idx] = tempColor.r;
@@ -204,7 +315,8 @@ export function MilkyWaySim({
     }
 
     const nebGeo = new THREE.BufferGeometry();
-    nebGeo.setAttribute('position', new THREE.BufferAttribute(nebPos, 3));
+    const nebPosAttr = new THREE.BufferAttribute(nebPos, 3);
+    nebGeo.setAttribute('position', nebPosAttr);
     nebGeo.setAttribute('color', new THREE.BufferAttribute(nebCol, 3));
     const nebMat = new THREE.PointsMaterial({
       size: 36,
@@ -220,7 +332,7 @@ export function MilkyWaySim({
     galaxyGroup.add(nebulaPoints);
     disposables.push(nebGeo, nebMat);
 
-    // 3. Galactic Core Glow Sprite
+    // 3. Galactic Core Glow Sprite (Fixed at 0,0,0)
     const coreSpriteMat = new THREE.SpriteMaterial({
       map: coreTexture,
       color: '#fde68a',
@@ -257,7 +369,20 @@ export function MilkyWaySim({
     scene.add(new THREE.Points(bgGeo, bgMat));
     disposables.push(bgGeo, bgMat);
 
-    // 5. Highlighted Sun (Matahari) Marker in Orion Spur
+    // 5. Highlighted Sun (Matahari) Marker in Orion Spur (orbits core via exact same v = sqrt(GM/r))
+    const sunPos64 = new Float64Array([
+      SUN_MARKER_POS.x,
+      SUN_MARKER_POS.y,
+      SUN_MARKER_POS.z,
+    ]);
+    const sunPosBuf = new Float32Array([
+      SUN_MARKER_POS.x,
+      SUN_MARKER_POS.y,
+      SUN_MARKER_POS.z,
+    ]);
+    const sunVelBuf = new Float64Array(3);
+    initCircularVelocity(sunPos64, sunVelBuf, 0);
+
     const sunGroup = new THREE.Group();
     sunGroup.position.copy(SUN_MARKER_POS);
     galaxyGroup.add(sunGroup);
@@ -347,7 +472,28 @@ export function MilkyWaySim({
       lastTime = now;
 
       if (autoRotateRef.current) {
-        galaxyGroup.rotation.y += dt * 0.07;
+        const substeps = Math.max(2, Math.ceil(dt / 0.015));
+        stepCentralGravityYoshida(
+          starPos64,
+          positions,
+          starVelocities,
+          starCount,
+          dt,
+          substeps,
+        );
+        stepCentralGravityYoshida(
+          nebPos64,
+          nebPos,
+          nebVel,
+          nebulaCount,
+          dt,
+          substeps,
+        );
+        stepCentralGravityYoshida(sunPos64, sunPosBuf, sunVelBuf, 1, dt, substeps);
+
+        starPosAttr.needsUpdate = true;
+        nebPosAttr.needsUpdate = true;
+        sunGroup.position.set(sunPosBuf[0], sunPosBuf[1], sunPosBuf[2]);
       }
 
       const pulse = 1 + 0.18 * Math.sin(now * 0.004);

@@ -49,6 +49,8 @@ export interface CelestialBody {
   hasRings?: boolean;
   axialTiltRad: number;
   trail: TrailPoint[];
+  /** True when spawned or altered by user (mass, velocity, explosion) */
+  userPerturbed?: boolean;
 }
 
 export interface DebrisParticle {
@@ -82,17 +84,19 @@ export interface SimSnapshot {
   shockwaves: Shockwave[];
 }
 
-export const G_CONST = 1.0;
-export const SOFTENING_SQ = 12;
+// Real Sun mass in Earth masses (~99.87% of total Solar System mass)
+export const SUN_MASS = 332946;
+// Scaled G so G * SUN_MASS = 10000 exactly while keeping real mass ratios (Jupiter = 317.8 / 332946 = 0.095%)
+export const G_CONST = 10000 / SUN_MASS;
+export const SOFTENING_SQ = 0.04;
 export const AU_IN_WORLD_UNITS = 118;
-export const SUN_MASS = 10000;
 
 // Earth orbital period in simulation units: T = 2 * pi * sqrt(118^3 / 10000) = ~80.54
 export const EARTH_ORBIT_SIM_TIME =
   2 * Math.PI * Math.sqrt(Math.pow(AU_IN_WORLD_UNITS, 3) / (G_CONST * SUN_MASS));
 
-// At 1x speed, simulation advances 0.05 Earth years per real second -> at 10000x = 500 years/sec
-export const YEARS_PER_REAL_SEC_AT_1X = 0.05;
+// At 1x speed, simulation advances 0.025 Earth years per real second -> at 10000x = 250 years/sec
+export const YEARS_PER_REAL_SEC_AT_1X = 0.025;
 
 interface InitialPlanetSpec {
   id: string;
@@ -128,7 +132,7 @@ const INITIAL_PLANETS: InitialPlanetSpec[] = [
     glowColor: '#d6d3d1',
     textureKind: 'mercury',
     angle: 0.6,
-    inclinationDeg: 5.5,
+    inclinationDeg: 3.5,
     axialTiltDeg: 0.03,
   },
   {
@@ -145,7 +149,7 @@ const INITIAL_PLANETS: InitialPlanetSpec[] = [
     glowColor: '#fdba74',
     textureKind: 'venus',
     angle: 2.1,
-    inclinationDeg: 2.8,
+    inclinationDeg: 2.2,
     axialTiltDeg: 177.4,
   },
   {
@@ -213,7 +217,7 @@ const INITIAL_PLANETS: InitialPlanetSpec[] = [
     glowColor: '#fde68a',
     textureKind: 'saturn',
     angle: 4.2,
-    inclinationDeg: 2.5,
+    inclinationDeg: 2.2,
     axialTiltDeg: 26.7,
     hasRings: true,
   },
@@ -255,42 +259,17 @@ const INITIAL_PLANETS: InitialPlanetSpec[] = [
 ];
 
 export function createInitialSolarSystem(): CelestialBody[] {
-  const sun: CelestialBody = {
-    id: 'sun',
-    name: 'Matahari',
-    kind: 'sun',
-    x: 0,
-    y: 0,
-    z: 0,
-    vx: 0,
-    vy: 0,
-    vz: 0,
-    mass: SUN_MASS,
-    baseMass: SUN_MASS,
-    radius: 17,
-    baseRadius: 17,
-    diameterKm: 1392700,
-    baseDiameterKm: 1392700,
-    temperatureC: 5500,
-    baseTemperatureC: 5500,
-    gravityMs2: 274,
-    baseGravityMs2: 274,
-    rotationPeriodHours: 609.1,
-    rotationRate: 1.0,
-    color: '#fbbf24',
-    glowColor: '#f59e0b',
-    textureKind: 'sun',
-    axialTiltRad: (7.25 * Math.PI) / 180,
-    trail: [],
-  };
-
   const planets: CelestialBody[] = INITIAL_PLANETS.map((spec) => {
     const incRad = (spec.inclinationDeg * Math.PI) / 180;
     const x = Math.cos(spec.angle) * spec.distance;
     const z = Math.sin(spec.angle) * spec.distance * Math.cos(incRad);
     const y = Math.sin(spec.angle) * spec.distance * Math.sin(incRad);
 
-    const speed = Math.sqrt((G_CONST * SUN_MASS) / spec.distance);
+    // Exact circular orbital speed matching softened gravity: v = sqrt(G * M_sun * r^2 / (r^2 + eps^2)^(3/2))
+    const rSq = spec.distance * spec.distance;
+    const speed = Math.sqrt(
+      (G_CONST * SUN_MASS * rSq) / Math.pow(rSq + SOFTENING_SQ, 1.5),
+    );
     const vx = -Math.sin(spec.angle) * speed;
     const vz = Math.cos(spec.angle) * speed * Math.cos(incRad);
     const vy = Math.cos(spec.angle) * speed * Math.sin(incRad);
@@ -323,8 +302,40 @@ export function createInitialSolarSystem(): CelestialBody[] {
       hasRings: spec.hasRings,
       axialTiltRad: (spec.axialTiltDeg * Math.PI) / 180,
       trail: [],
+      userPerturbed: false,
     };
   });
+
+  // Keep Sun stationary at exact (0, 0, 0) while system is unperturbed
+  const sun: CelestialBody = {
+    id: 'sun',
+    name: 'Matahari',
+    kind: 'sun',
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    mass: SUN_MASS,
+    baseMass: SUN_MASS,
+    radius: 17,
+    baseRadius: 17,
+    diameterKm: 1392700,
+    baseDiameterKm: 1392700,
+    temperatureC: 5500,
+    baseTemperatureC: 5500,
+    gravityMs2: 274,
+    baseGravityMs2: 274,
+    rotationPeriodHours: 609.1,
+    rotationRate: 1.0,
+    color: '#fbbf24',
+    glowColor: '#f59e0b',
+    textureKind: 'sun',
+    axialTiltRad: (7.25 * Math.PI) / 180,
+    trail: [],
+    userPerturbed: false,
+  };
 
   return [sun, ...planets];
 }
@@ -378,7 +389,6 @@ export function spawnExplosion3D(
     : ['#fef08a', '#fb923c', '#ef4444', color];
 
   for (let i = 0; i < count; i++) {
-    // Fibonacci-like spherical distribution with jitter
     const u = Math.random() * 2 - 1;
     const theta = Math.random() * Math.PI * 2;
     const s = Math.sqrt(1 - u * u);
@@ -413,7 +423,6 @@ export function triggerStarExplosion3D(
 ): {explodedName: string} {
   let star = bodies.find((b) => b.kind === 'sun');
 
-  // If star was already destroyed earlier, conjure a massive Red Supergiant at origin first
   if (!star) {
     star = {
       id: `supergiant-${Date.now()}`,
@@ -442,6 +451,7 @@ export function triggerStarExplosion3D(
       textureKind: 'sun',
       axialTiltRad: 0.12,
       trail: [],
+      userPerturbed: true,
     };
     bodies.unshift(star);
   }
@@ -469,7 +479,6 @@ export function triggerStarExplosion3D(
     true,
   );
 
-  // Blast radial shock impulse and scorch temperatures of nearby planets
   for (let i = 0; i < bodies.length; i++) {
     const b = bodies[i];
     if (b.id === star.id || b.kind === 'blackhole') continue;
@@ -481,24 +490,37 @@ export function triggerStarExplosion3D(
     b.vx += (dx / dist) * blastImpulse;
     b.vy += (dy / dist) * blastImpulse * 0.4 + (Math.random() - 0.5) * 1.2;
     b.vz += (dz / dist) * blastImpulse;
+    b.userPerturbed = true;
     const heatSpike = Math.round(Math.min(2600, 180000 / Math.max(40, dist)));
     b.temperatureC = Math.min(3500, b.temperatureC + heatSpike);
   }
 
-  // Transform exploded star into a compact white-dwarf / neutron remnant with reduced gravity
   star.name = 'Katai Putih (Sisa Supernova)';
-  star.mass = 1200;
+  star.mass = SUN_MASS * 0.12;
   star.radius = 4.8;
   star.diameterKm = 18000;
   star.temperatureC = 28000;
   star.color = '#e0f2fe';
   star.glowColor = '#7dd3fc';
   star.rotationRate = 8.0;
+  star.userPerturbed = true;
 
   return {explodedName};
 }
 
-// Pre-allocated flat typed buffers to prevent per-frame GC allocation during high sub-stepping
+// 4th-Order Yoshida Symplectic Integrator Coefficients
+const CBRT2 = Math.cbrt(2);
+const YOSHIDA_W1 = 1 / (2 - CBRT2);
+const YOSHIDA_W0 = -CBRT2 / (2 - CBRT2);
+const Y_C1 = YOSHIDA_W1 * 0.5;
+const Y_C2 = (YOSHIDA_W0 + YOSHIDA_W1) * 0.5;
+const Y_C3 = Y_C2;
+const Y_C4 = Y_C1;
+const Y_D1 = YOSHIDA_W1;
+const Y_D2 = YOSHIDA_W0;
+const Y_D3 = YOSHIDA_W1;
+
+// Pre-allocated flat typed buffers (zero GC allocation in physics loop)
 const MAX_FLAT_BODIES = 128;
 const bufX = new Float64Array(MAX_FLAT_BODIES);
 const bufY = new Float64Array(MAX_FLAT_BODIES);
@@ -507,22 +529,15 @@ const bufVx = new Float64Array(MAX_FLAT_BODIES);
 const bufVy = new Float64Array(MAX_FLAT_BODIES);
 const bufVz = new Float64Array(MAX_FLAT_BODIES);
 const bufMass = new Float64Array(MAX_FLAT_BODIES);
-const bufAx0 = new Float64Array(MAX_FLAT_BODIES);
-const bufAy0 = new Float64Array(MAX_FLAT_BODIES);
-const bufAz0 = new Float64Array(MAX_FLAT_BODIES);
-const bufAx1 = new Float64Array(MAX_FLAT_BODIES);
-const bufAy1 = new Float64Array(MAX_FLAT_BODIES);
-const bufAz1 = new Float64Array(MAX_FLAT_BODIES);
+const bufPinned = new Uint8Array(MAX_FLAT_BODIES);
+const bufAx = new Float64Array(MAX_FLAT_BODIES);
+const bufAy = new Float64Array(MAX_FLAT_BODIES);
+const bufAz = new Float64Array(MAX_FLAT_BODIES);
 
-function computeFlatAcc(
-  n: number,
-  outAx: Float64Array,
-  outAy: Float64Array,
-  outAz: Float64Array,
-): void {
-  outAx.fill(0, 0, n);
-  outAy.fill(0, 0, n);
-  outAz.fill(0, 0, n);
+function computeFlatAcc(n: number): void {
+  bufAx.fill(0, 0, n);
+  bufAy.fill(0, 0, n);
+  bufAz.fill(0, 0, n);
 
   for (let i = 0; i < n; i++) {
     const xi = bufX[i];
@@ -541,12 +556,16 @@ function computeFlatAcc(
       const fI = G_CONST * bufMass[j] * invDistCube;
       const fJ = G_CONST * mi * invDistCube;
 
-      outAx[i] += dx * fI;
-      outAy[i] += dy * fI;
-      outAz[i] += dz * fI;
-      outAx[j] -= dx * fJ;
-      outAy[j] -= dy * fJ;
-      outAz[j] -= dz * fJ;
+      if (!bufPinned[i]) {
+        bufAx[i] += dx * fI;
+        bufAy[i] += dy * fI;
+        bufAz[i] += dz * fI;
+      }
+      if (!bufPinned[j]) {
+        bufAx[j] -= dx * fJ;
+        bufAy[j] -= dy * fJ;
+        bufAz[j] -= dz * fJ;
+      }
     }
   }
 }
@@ -558,7 +577,7 @@ export interface StepBatchResult {
 }
 
 /**
- * Multi-substep 3D Velocity-Verlet N-Body physics + collisions + particles + shockwaves.
+ * 4th-order Symplectic Yoshida N-Body physics + collisions + particles + shockwaves.
  */
 export function stepPhysicsBatch3D(
   bodies: CelestialBody[],
@@ -573,6 +592,14 @@ export function stepPhysicsBatch3D(
   let collisionIntensity = 0;
   let lastEventMessage: string | null = null;
 
+  // Determine whether the system has been perturbed by user (e.g. Black Hole, large edited mass, or Sun modified)
+  const hasSeverePerturbation = bodies.some(
+    (b) =>
+      b.kind === 'blackhole' ||
+      (b.kind === 'sun' && b.userPerturbed) ||
+      (b.kind !== 'sun' && b.mass > 5000),
+  );
+
   const n = Math.min(bodies.length, MAX_FLAT_BODIES);
   if (n > 0 && totalSimDt !== 0) {
     for (let i = 0; i < n; i++) {
@@ -584,31 +611,68 @@ export function stepPhysicsBatch3D(
       bufVy[i] = b.vy;
       bufVz[i] = b.vz;
       bufMass[i] = b.mass;
+      // Anchor the Sun at (0,0,0) when system is unperturbed so it never drifts across space
+      bufPinned[i] = b.kind === 'sun' && !hasSeverePerturbation ? 1 : 0;
     }
 
     const safeSub = Math.max(1, substeps);
     const dt = totalSimDt / safeSub;
-    const halfDt = 0.5 * dt;
-    const halfDtSq = 0.5 * dt * dt;
-
-    computeFlatAcc(n, bufAx0, bufAy0, bufAz0);
 
     for (let s = 0; s < safeSub; s++) {
+      // Drift 1
       for (let i = 0; i < n; i++) {
-        bufX[i] += bufVx[i] * dt + bufAx0[i] * halfDtSq;
-        bufY[i] += bufVy[i] * dt + bufAy0[i] * halfDtSq;
-        bufZ[i] += bufVz[i] * dt + bufAz0[i] * halfDtSq;
+        if (bufPinned[i]) continue;
+        bufX[i] += Y_C1 * dt * bufVx[i];
+        bufY[i] += Y_C1 * dt * bufVy[i];
+        bufZ[i] += Y_C1 * dt * bufVz[i];
+      }
+      // Kick 1
+      computeFlatAcc(n);
+      for (let i = 0; i < n; i++) {
+        if (bufPinned[i]) continue;
+        bufVx[i] += Y_D1 * dt * bufAx[i];
+        bufVy[i] += Y_D1 * dt * bufAy[i];
+        bufVz[i] += Y_D1 * dt * bufAz[i];
       }
 
-      computeFlatAcc(n, bufAx1, bufAy1, bufAz1);
-
+      // Drift 2
       for (let i = 0; i < n; i++) {
-        bufVx[i] += (bufAx0[i] + bufAx1[i]) * halfDt;
-        bufVy[i] += (bufAy0[i] + bufAy1[i]) * halfDt;
-        bufVz[i] += (bufAz0[i] + bufAz1[i]) * halfDt;
-        bufAx0[i] = bufAx1[i];
-        bufAy0[i] = bufAy1[i];
-        bufAz0[i] = bufAz1[i];
+        if (bufPinned[i]) continue;
+        bufX[i] += Y_C2 * dt * bufVx[i];
+        bufY[i] += Y_C2 * dt * bufVy[i];
+        bufZ[i] += Y_C2 * dt * bufVz[i];
+      }
+      // Kick 2
+      computeFlatAcc(n);
+      for (let i = 0; i < n; i++) {
+        if (bufPinned[i]) continue;
+        bufVx[i] += Y_D2 * dt * bufAx[i];
+        bufVy[i] += Y_D2 * dt * bufAy[i];
+        bufVz[i] += Y_D2 * dt * bufAz[i];
+      }
+
+      // Drift 3
+      for (let i = 0; i < n; i++) {
+        if (bufPinned[i]) continue;
+        bufX[i] += Y_C3 * dt * bufVx[i];
+        bufY[i] += Y_C3 * dt * bufVy[i];
+        bufZ[i] += Y_C3 * dt * bufVz[i];
+      }
+      // Kick 3
+      computeFlatAcc(n);
+      for (let i = 0; i < n; i++) {
+        if (bufPinned[i]) continue;
+        bufVx[i] += Y_D3 * dt * bufAx[i];
+        bufVy[i] += Y_D3 * dt * bufAy[i];
+        bufVz[i] += Y_D3 * dt * bufAz[i];
+      }
+
+      // Drift 4
+      for (let i = 0; i < n; i++) {
+        if (bufPinned[i]) continue;
+        bufX[i] += Y_C4 * dt * bufVx[i];
+        bufY[i] += Y_C4 * dt * bufVy[i];
+        bufZ[i] += Y_C4 * dt * bufVz[i];
       }
     }
 
@@ -623,7 +687,7 @@ export function stepPhysicsBatch3D(
     }
   }
 
-  // Update 3D debris particles using real-time-paced visualDt so explosions stay cinematic even at 10000x
+  // Update 3D debris particles
   const pDt = Math.min(0.05, Math.max(0.004, visualDt));
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
@@ -635,7 +699,7 @@ export function stepPhysicsBatch3D(
 
     for (let j = 0; j < bodies.length; j++) {
       const b = bodies[j];
-      if (b.mass < 80) continue;
+      if (b.mass < 200) continue;
       const dx = b.x - p.x;
       const dy = b.y - p.y;
       const dz = b.z - p.z;
@@ -663,7 +727,8 @@ export function stepPhysicsBatch3D(
     }
   }
 
-  // Check 3D collisions & Black Hole event horizon consumption
+  // Collisions ONLY happen when caused by user perturbation (orbit edit, spawned object, rocket, blackhole, or explosion)
+  const anyUserPerturbation = bodies.some((b) => b.userPerturbed);
   for (let i = 0; i < bodies.length; i++) {
     const a = bodies[i];
     if (removedIds.has(a.id)) continue;
@@ -672,14 +737,18 @@ export function stepPhysicsBatch3D(
       const b = bodies[j];
       if (removedIds.has(b.id)) continue;
 
+      const isBlackHolePair = a.kind === 'blackhole' || b.kind === 'blackhole';
+      const isRocketPair = a.kind === 'rocket' || b.kind === 'rocket';
+      const pairInvolvedUserChange =
+        a.userPerturbed || b.userPerturbed || hasSeverePerturbation;
+
+      if (!pairInvolvedUserChange && !anyUserPerturbation) continue;
+      if (!collisionsEnabled && !isBlackHolePair && !isRocketPair) continue;
+
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const dz = b.z - a.z;
       const dist = Math.hypot(dx, dy, dz);
-
-      const isBlackHolePair = a.kind === 'blackhole' || b.kind === 'blackhole';
-      const isRocketPair = a.kind === 'rocket' || b.kind === 'rocket';
-      if (!collisionsEnabled && !isBlackHolePair && !isRocketPair) continue;
 
       const triggerDist = isBlackHolePair
         ? Math.max(a.radius, b.radius) * 1.05 + Math.min(a.radius, b.radius) * 0.35
