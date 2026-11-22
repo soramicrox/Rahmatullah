@@ -148,8 +148,8 @@ export const AU_IN_WORLD_UNITS = 210;
 export const EARTH_ORBIT_SIM_TIME =
   2 * Math.PI * Math.sqrt(Math.pow(AU_IN_WORLD_UNITS, 3) / (G_CONST * SUN_MASS));
 
-// At 1x speed, simulation advances 0.025 Earth years per real second -> at 10000x = 250 years/sec
-export const YEARS_PER_REAL_SEC_AT_1X = 0.025;
+// At 1x speed, Earth takes ~60 real seconds (1 minute) for 1 full orbit; others follow Kepler's 3rd Law (T^2 ~ r^3)
+export const YEARS_PER_REAL_SEC_AT_1X = 1 / 60;
 
 interface InitialPlanetSpec {
   id: string;

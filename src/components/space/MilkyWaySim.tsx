@@ -1,6 +1,10 @@
 import {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
+import {EffectComposer} from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/examples/jsm/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   Compass,
   Crosshair,
@@ -14,7 +18,12 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import {createGlowTexture, detectSoftwareWebGL} from './threeSpaceHelpers';
+import {
+  createGlowTexture,
+  createSpiralDustLaneTexture,
+  createSpiralGalaxyNebulaTexture,
+  detectSoftwareWebGL,
+} from './threeSpaceHelpers';
 import {
   FEATURED_STAR_SYSTEMS,
   type FeaturedStarSystem,
@@ -207,9 +216,14 @@ export function MilkyWaySim({
   const [autoRotate, setAutoRotate] = useState(true);
   const [selectedStar, setSelectedStar] = useState<SelectedStarInfo | null>(null);
   const [warpingToSolar, setWarpingToSolar] = useState(false);
+  const [localOrbitLines, setLocalOrbitLines] = useState(true);
+  const [localTimeScale, setLocalTimeScale] = useState<1 | 10 | 100>(1);
 
   const autoRotateRef = useRef(autoRotate);
   const onEnterSolarRef = useRef(onEnterSolarSystem);
+  const selectedStarRef = useRef<SelectedStarInfo | null>(selectedStar);
+  const localOrbitLinesRef = useRef(localOrbitLines);
+  const localTimeScaleRef = useRef(localTimeScale);
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -218,6 +232,18 @@ export function MilkyWaySim({
   useEffect(() => {
     onEnterSolarRef.current = onEnterSolarSystem;
   }, [onEnterSolarSystem]);
+
+  useEffect(() => {
+    selectedStarRef.current = selectedStar;
+  }, [selectedStar]);
+
+  useEffect(() => {
+    localOrbitLinesRef.current = localOrbitLines;
+  }, [localOrbitLines]);
+
+  useEffect(() => {
+    localTimeScaleRef.current = localTimeScale;
+  }, [localTimeScale]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -232,18 +258,26 @@ export function MilkyWaySim({
     const camera = new THREE.PerspectiveCamera(52, width / height, 0.25, 3400);
     camera.position.set(0, 215, 395);
 
+    const isSoftwareGl = (() => {
+      const probeGl = document.createElement('canvas').getContext('webgl2');
+      if (!probeGl) return false;
+      const sw = detectSoftwareWebGL(probeGl);
+      probeGl.getExtension('WEBGL_lose_context')?.loseContext();
+      return sw;
+    })();
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
-    const isSoftwareGl = detectSoftwareWebGL(renderer.getContext());
     renderer.setPixelRatio(
       isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
     );
     renderer.setSize(width, height);
+    scene.add(new THREE.AmbientLight('#94a3b8', 0.36));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.25;
+    renderer.toneMappingExposure = 1.32;
 
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -251,6 +285,26 @@ export function MilkyWaySim({
     renderer.domElement.style.touchAction = 'none';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+
+    // GPU Post-Processing Bloom for cohesive glowing spiral galaxy ribbons & blazing core
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let outputPass: OutputPass | null = null;
+    let renderPass: RenderPass | null = null;
+    if (!isSoftwareGl) {
+      composer = new EffectComposer(renderer);
+      renderPass = new RenderPass(scene, camera);
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.58,
+        0.72,
+        0.38,
+      );
+      outputPass = new OutputPass();
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+    }
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -267,19 +321,25 @@ export function MilkyWaySim({
 
     const starTexture = createGlowTexture(
       'rgba(255,255,255,1)',
-      'rgba(216,180,254,0.48)',
+      'rgba(216,180,254,0.62)',
       'rgba(0,0,0,0)',
       64,
     );
     const nebulaTexture = createGlowTexture(
-      'rgba(167,139,250,0.52)',
-      'rgba(59,130,246,0.22)',
+      'rgba(255,248,235,0.58)',
+      'rgba(167,139,250,0.34)',
+      'rgba(0,0,0,0)',
+      128,
+    );
+    const dustCloudTexture = createGlowTexture(
+      'rgba(48,24,10,0.72)',
+      'rgba(66,34,14,0.32)',
       'rgba(0,0,0,0)',
       128,
     );
     const coreTexture = createGlowTexture(
-      'rgba(255,251,235,1)',
-      'rgba(251,191,36,0.45)',
+      'rgba(255,255,255,1)',
+      'rgba(254,243,199,0.68)',
       'rgba(0,0,0,0)',
       128,
     );
@@ -295,12 +355,17 @@ export function MilkyWaySim({
       'rgba(0,0,0,0)',
       128,
     );
+    const spiralNebulaTex = createSpiralGalaxyNebulaTexture(1024);
+    const spiralDustTex = createSpiralDustLaneTexture(1024);
     disposables.push(
       starTexture,
       nebulaTexture,
+      dustCloudTexture,
       coreTexture,
       magentaNebulaTex,
       cyanNebulaTex,
+      spiralNebulaTex,
+      spiralDustTex,
     );
 
     // Central Galactic Gravitational Parameter (G * M_pusat) with stationary core at (0,0,0)
@@ -491,11 +556,11 @@ export function MilkyWaySim({
     starGeo.setAttribute('position', starPosAttr);
     starGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const starMat = new THREE.PointsMaterial({
-      size: 3.35,
+      size: 4.65,
       map: starTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.96,
+      opacity: 0.98,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,
@@ -504,27 +569,79 @@ export function MilkyWaySim({
     galaxyGroup.add(galaxyPoints);
     disposables.push(starGeo, starMat);
 
-    // 2. Large Vivid Nebula Dust Clouds along Spiral Arms (560 clouds)
-    const nebulaCount = 560;
+    // 1B. Continuous Luminous Spiral Nebula Disk & Dark Brown Spiral Dust Planes (ZERO black gaps!)
+    const spiralDiskGeo = new THREE.PlaneGeometry(680, 680);
+    const spiralFogMat = new THREE.MeshBasicMaterial({
+      map: spiralNebulaTex,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const spiralFogMesh = new THREE.Mesh(spiralDiskGeo, spiralFogMat);
+    spiralFogMesh.rotation.x = -Math.PI / 2;
+    galaxyGroup.add(spiralFogMesh);
+
+    const innerDiskGeo = new THREE.PlaneGeometry(430, 430);
+    const innerGlowMat = new THREE.MeshBasicMaterial({
+      map: spiralNebulaTex,
+      color: '#fef3c7',
+      transparent: true,
+      opacity: 0.45,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const innerGlowMesh = new THREE.Mesh(innerDiskGeo, innerGlowMat);
+    innerGlowMesh.rotation.x = -Math.PI / 2;
+    innerGlowMesh.position.y = 1.4;
+    galaxyGroup.add(innerGlowMesh);
+
+    const dustDiskGeo = new THREE.PlaneGeometry(640, 640);
+    const dustPlaneMat = new THREE.MeshBasicMaterial({
+      map: spiralDustTex,
+      transparent: true,
+      opacity: 0.86,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const dustPlaneMesh = new THREE.Mesh(dustDiskGeo, dustPlaneMat);
+    dustPlaneMesh.rotation.x = -Math.PI / 2;
+    dustPlaneMesh.position.y = 0.7;
+    galaxyGroup.add(dustPlaneMesh);
+    disposables.push(
+      spiralDiskGeo,
+      spiralFogMat,
+      innerDiskGeo,
+      innerGlowMat,
+      dustDiskGeo,
+      dustPlaneMat,
+    );
+
+    // 2. Dense Overlapping Nebula Mist Puffs (1,100 clouds filling core, arms & inter-arm bridge)
+    const nebulaCount = 1100;
     const nebPos = new Float32Array(nebulaCount * 3);
     const nebPos64 = new Float64Array(nebulaCount * 3);
     const nebVel = new Float64Array(nebulaCount * 3);
     const nebCol = new Float32Array(nebulaCount * 3);
+    const nebWhiteWarm = new THREE.Color('#fef3c7');
+    const nebAmberBrown = new THREE.Color('#d97706');
     const nebPurple = new THREE.Color('#8b5cf6');
     const nebBlue = new THREE.Color('#3b82f6');
     const nebRose = new THREE.Color('#ec4899');
-    const nebTeal = new THREE.Color('#06b6d4');
+    const nebLavender = new THREE.Color('#c4b5fd');
 
     for (let i = 0; i < nebulaCount; i++) {
       const idx = i * 3;
       const armIndex = i % arms;
-      const radius = 38 + Math.random() * 250;
-      const angle =
-        (armIndex / arms) * Math.PI * 2 +
-        radius * 0.021 +
-        (Math.random() - 0.5) * 0.34;
+      const isBridge = i % 3 === 0;
+      const radius = isBridge ? 18 + Math.random() * 245 : 22 + Math.random() * 270;
+      const scatter = isBridge ? (Math.random() - 0.5) * 1.4 : (Math.random() - 0.5) * 0.42;
+      const angle = (armIndex / arms) * Math.PI * 2 + radius * 0.021 + scatter;
       nebPos64[idx] = Math.cos(angle) * radius;
-      nebPos64[idx + 1] = (Math.random() - 0.5) * 9;
+      nebPos64[idx + 1] = (Math.random() - 0.5) * (radius < 80 ? 12 : 7);
       nebPos64[idx + 2] = Math.sin(angle) * radius;
 
       nebPos[idx] = nebPos64[idx];
@@ -532,15 +649,17 @@ export function MilkyWaySim({
       nebPos[idx + 2] = nebPos64[idx + 2];
       initCircularVelocity(nebPos64, nebVel, idx);
 
-      tempColor.copy(
-        i % 6 === 0
-          ? nebRose
-          : i % 5 === 0
-            ? nebTeal
-            : i % 2 === 0
-              ? nebPurple
-              : nebBlue,
-      );
+      if (radius < 78) {
+        tempColor.copy(nebWhiteWarm).lerp(nebAmberBrown, Math.random() * 0.55);
+      } else if (i % 7 === 0) {
+        tempColor.copy(nebAmberBrown);
+      } else if (i % 9 === 0) {
+        tempColor.copy(nebRose);
+      } else if (i % 2 === 0) {
+        tempColor.copy(nebPurple).lerp(nebLavender, 0.4);
+      } else {
+        tempColor.copy(nebBlue).lerp(nebWhiteWarm, 0.25);
+      }
       nebCol[idx] = tempColor.r;
       nebCol[idx + 1] = tempColor.g;
       nebCol[idx + 2] = tempColor.b;
@@ -551,11 +670,11 @@ export function MilkyWaySim({
     nebGeo.setAttribute('position', nebPosAttr);
     nebGeo.setAttribute('color', new THREE.BufferAttribute(nebCol, 3));
     const nebMat = new THREE.PointsMaterial({
-      size: 56,
+      size: 84,
       map: nebulaTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.24,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       sizeAttenuation: true,
@@ -564,7 +683,58 @@ export function MilkyWaySim({
     galaxyGroup.add(nebulaPoints);
     disposables.push(nebGeo, nebMat);
 
-    // 3. Sagittarius A* Supermassive Black Hole & Radiant Galactic Core (Fixed at 0,0,0)
+    // 2B. Dark Brown Spiral Dust Lane Clouds (380 clouds winding along inner edge of spiral arms)
+    const dustCount = 380;
+    const dustPos = new Float32Array(dustCount * 3);
+    const dustPos64 = new Float64Array(dustCount * 3);
+    const dustVel = new Float64Array(dustCount * 3);
+    const dustCol = new Float32Array(dustCount * 3);
+    const darkBrownA = new THREE.Color('#3b2010');
+    const darkBrownB = new THREE.Color('#5a3219');
+
+    for (let i = 0; i < dustCount; i++) {
+      const idx = i * 3;
+      const armIndex = i % arms;
+      const radius = 30 + Math.random() * 235;
+      const angle =
+        (armIndex / arms) * Math.PI * 2 +
+        radius * 0.021 -
+        0.2 +
+        (Math.random() - 0.5) * 0.24;
+      dustPos64[idx] = Math.cos(angle) * radius;
+      dustPos64[idx + 1] = (Math.random() - 0.5) * 4.5;
+      dustPos64[idx + 2] = Math.sin(angle) * radius;
+
+      dustPos[idx] = dustPos64[idx];
+      dustPos[idx + 1] = dustPos64[idx + 1];
+      dustPos[idx + 2] = dustPos64[idx + 2];
+      initCircularVelocity(dustPos64, dustVel, idx);
+
+      tempColor.copy(i % 2 === 0 ? darkBrownA : darkBrownB);
+      dustCol[idx] = tempColor.r;
+      dustCol[idx + 1] = tempColor.g;
+      dustCol[idx + 2] = tempColor.b;
+    }
+
+    const dustGeo = new THREE.BufferGeometry();
+    const dustPosAttr = new THREE.BufferAttribute(dustPos, 3);
+    dustGeo.setAttribute('position', dustPosAttr);
+    dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+    const dustPointsMat = new THREE.PointsMaterial({
+      size: 48,
+      map: dustCloudTexture,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+      sizeAttenuation: true,
+    });
+    const dustPoints = new THREE.Points(dustGeo, dustPointsMat);
+    galaxyGroup.add(dustPoints);
+    disposables.push(dustGeo, dustPointsMat);
+
+    // 3. Sagittarius A* Supermassive Black Hole & Blazing White-Hot Galactic Core (Fixed at 0,0,0)
     const sgrGroup = new THREE.Group();
     galaxyGroup.add(sgrGroup);
 
@@ -574,20 +744,20 @@ export function MilkyWaySim({
 
     const sgrPhotonGeo = new THREE.TorusGeometry(6.4, 0.55, 12, 48);
     const sgrPhotonMat = new THREE.MeshBasicMaterial({
-      color: '#fef08a',
+      color: '#ffffff',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.98,
     });
     const sgrPhotonMesh = new THREE.Mesh(sgrPhotonGeo, sgrPhotonMat);
     sgrPhotonMesh.rotation.x = Math.PI / 2 - 0.18;
     sgrGroup.add(sgrPhotonMesh);
 
-    const sgrDiskGeo = new THREE.RingGeometry(7.2, 23, 56);
+    const sgrDiskGeo = new THREE.RingGeometry(7.2, 24, 56);
     const sgrDiskMat = new THREE.MeshBasicMaterial({
-      color: '#f59e0b',
+      color: '#fef08a',
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -595,29 +765,53 @@ export function MilkyWaySim({
     sgrDiskMesh.rotation.x = Math.PI / 2;
     sgrGroup.add(sgrDiskMesh);
 
+    const coreWhiteMat = new THREE.SpriteMaterial({
+      map: coreTexture,
+      color: '#ffffff',
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreWhiteSprite = new THREE.Sprite(coreWhiteMat);
+    coreWhiteSprite.scale.set(92, 64, 1);
+    sgrGroup.add(coreWhiteSprite);
+
     const coreSpriteMat = new THREE.SpriteMaterial({
       map: coreTexture,
-      color: '#fef3c7',
+      color: '#fffbeb',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const coreSprite = new THREE.Sprite(coreSpriteMat);
-    coreSprite.scale.set(220, 145, 1);
+    coreSprite.scale.set(215, 138, 1);
     sgrGroup.add(coreSprite);
 
     const coreHaloSpriteMat = new THREE.SpriteMaterial({
       map: coreTexture,
-      color: '#fbbf24',
+      color: '#fcd34d',
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.65,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const coreHaloSprite = new THREE.Sprite(coreHaloSpriteMat);
-    coreHaloSprite.scale.set(110, 80, 1);
+    coreHaloSprite.scale.set(290, 185, 1);
     sgrGroup.add(coreHaloSprite);
+
+    const coreVioletAuraMat = new THREE.SpriteMaterial({
+      map: nebulaTexture,
+      color: '#a855f7',
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreVioletAura = new THREE.Sprite(coreVioletAuraMat);
+    coreVioletAura.scale.set(360, 220, 1);
+    sgrGroup.add(coreVioletAura);
 
     disposables.push(
       sgrHorizonGeo,
@@ -626,8 +820,10 @@ export function MilkyWaySim({
       sgrPhotonMat,
       sgrDiskGeo,
       sgrDiskMat,
+      coreWhiteMat,
       coreSpriteMat,
       coreHaloSpriteMat,
+      coreVioletAuraMat,
     );
 
     // 4. Deep Space Background Star Sphere
@@ -722,12 +918,12 @@ export function MilkyWaySim({
       disposables.push(dotMat, glowMat);
     });
 
-    // 6. Live 3D Local Planetary System Explorer (appears dynamically around whichever Featured Star System user zooms into / clicks!)
+    // 6. Live 3D Local Planetary System Explorer (spacious orbits, 60s Kepler speed, zero planet trails)
     const localSystemGroup = new THREE.Group();
     localSystemGroup.visible = false;
     scene.add(localSystemGroup);
 
-    const localHostStarGeo = new THREE.SphereGeometry(1.15, 24, 24);
+    const localHostStarGeo = new THREE.SphereGeometry(0.62, 24, 24);
     const localHostStarMat = new THREE.MeshBasicMaterial({color: '#fde047'});
     const localHostStarMesh = new THREE.Mesh(localHostStarGeo, localHostStarMat);
     localSystemGroup.add(localHostStarMesh);
@@ -736,12 +932,12 @@ export function MilkyWaySim({
       map: coreTexture,
       color: '#fde047',
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.85,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const localCorona = new THREE.Sprite(localCoronaMat);
-    localCorona.scale.set(8.5, 8.5, 1);
+    localCorona.scale.set(3.8, 3.8, 1);
     localSystemGroup.add(localCorona);
 
     const localPlanetSphereGeo = new THREE.SphereGeometry(1, 20, 16);
@@ -749,7 +945,7 @@ export function MilkyWaySim({
     const localOrbitMat = new THREE.LineBasicMaterial({
       color: '#94a3b8',
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.22,
     });
     disposables.push(
       localHostStarGeo,
@@ -760,23 +956,25 @@ export function MilkyWaySim({
       localOrbitMat,
     );
 
-    const MAX_LOCAL_PLANETS = 6;
+    const LOCAL_KEPLER_REF_R = 6.5; // Earth-analog reference radius (60s per full orbit at 1x)
+    const LOCAL_OMEGA_AT_1X = (Math.PI * 2) / 60;
+    const MAX_LOCAL_PLANETS = 8;
     const localPlanetSlots: Array<{
       orbitLine: THREE.Line;
       mesh: THREE.Mesh;
       mat: THREE.MeshStandardMaterial;
       ringMesh: THREE.Mesh;
       orbitR: number;
-      speed: number;
-      phase: number;
+      omega: number;
+      angle: number;
       active: boolean;
     }> = [];
 
-    const localPointLight = new THREE.PointLight('#fffbeb', 2.4, 65, 0.4);
+    const localPointLight = new THREE.PointLight('#fffbeb', 2.4, 85, 0.3);
     localSystemGroup.add(localPointLight);
 
     for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
-      const segs = 64;
+      const segs = 80;
       const pts: THREE.Vector3[] = [];
       for (let k = 0; k <= segs; k++) {
         const a = (k / segs) * Math.PI * 2;
@@ -812,9 +1010,9 @@ export function MilkyWaySim({
         mesh,
         mat: pMat,
         ringMesh,
-        orbitR: 4 + p * 2,
-        speed: 1,
-        phase: p * 1.1,
+        orbitR: 4 + p * 2.5,
+        omega: LOCAL_OMEGA_AT_1X,
+        angle: p * 1.37,
         active: false,
       });
     }
@@ -843,10 +1041,14 @@ export function MilkyWaySim({
           return;
         }
         slot.active = true;
-        slot.orbitLine.visible = true;
+        slot.orbitLine.visible = localOrbitLinesRef.current;
         slot.mesh.visible = true;
         slot.orbitR = spec.orbitRadius;
-        slot.speed = spec.speed;
+        // Kepler's 3rd Law: T^2 ~ r^3 => omega = omega_ref * (r_ref / r)^1.5
+        slot.omega =
+          LOCAL_OMEGA_AT_1X *
+          Math.pow(LOCAL_KEPLER_REF_R / Math.max(2.0, spec.orbitRadius), 1.5);
+        slot.angle = sIdx * 1.37;
         slot.orbitLine.scale.setScalar(spec.orbitRadius);
         slot.mesh.scale.setScalar(spec.size);
         slot.mat.color.set(spec.color);
@@ -952,7 +1154,10 @@ export function MilkyWaySim({
     // Smooth camera flight state machine (supports multi-stage Galaxy -> Orion -> Sun -> Tata Surya transition!)
     let flightMode: 'none' | 'focus_star' | 'orion_then_sun' | 'warp_to_solar' | 'reset' = 'none';
     let flightStarIdx = SUN_INDEX;
+    let lockedStarIdx: number | null = null;
+    let galaxyDriftScale = 1.0;
     let warpTriggered = false;
+    const prevLockedStarPos = new THREE.Vector3();
 
     const cancelCameraFlight = () => {
       if (flightMode !== 'warp_to_solar') {
@@ -987,10 +1192,13 @@ export function MilkyWaySim({
       },
       resetView: () => {
         flightMode = 'reset';
+        lockedStarIdx = null;
         setSelectedStar(null);
       },
       focusSun: () => {
         flightStarIdx = SUN_INDEX;
+        lockedStarIdx = SUN_INDEX;
+        prevLockedStarPos.copy(featNodes[SUN_INDEX].position);
         flightMode = 'orion_then_sun';
         setSelectedStar({
           kind: 'featured',
@@ -999,6 +1207,8 @@ export function MilkyWaySim({
       },
       enterSunTransition: () => {
         flightStarIdx = SUN_INDEX;
+        lockedStarIdx = SUN_INDEX;
+        prevLockedStarPos.copy(featNodes[SUN_INDEX].position);
         flightMode = 'warp_to_solar';
         setSelectedStar({
           kind: 'featured',
@@ -1007,6 +1217,8 @@ export function MilkyWaySim({
       },
       focusFeaturedStar: (starIdx: number) => {
         flightStarIdx = starIdx;
+        lockedStarIdx = starIdx;
+        prevLockedStarPos.copy(featNodes[starIdx].position);
         flightMode = 'focus_star';
         setSelectedStar({
           kind: 'featured',
@@ -1069,6 +1281,10 @@ export function MilkyWaySim({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      if (composer && bloomPass) {
+        composer.setSize(w, h);
+        bloomPass.resolution.set(w, h);
+      }
     };
     window.addEventListener('resize', handleResize);
 
@@ -1118,14 +1334,43 @@ export function MilkyWaySim({
       const dt = Math.min(0.05, (now - lastTime) * 0.001);
       lastTime = now;
 
+      // Clear star lock if user closed the card or zoomed far away
+      if (selectedStarRef.current?.kind !== 'featured' && flightMode !== 'warp_to_solar' && flightMode !== 'orion_then_sun') {
+        lockedStarIdx = null;
+      }
+
+      // Check proximity to Featured Star Systems first so we know if user is inside a planetary system
+      let closestIdx: number | null = null;
+      let closestDist = Infinity;
+      for (let i = 0; i < featCount; i++) {
+        const d = camera.position.distanceTo(featNodes[i].position);
+        if (d < 46 && d < closestDist) {
+          closestDist = d;
+          closestIdx = i;
+        }
+      }
+      if (lockedStarIdx !== null && camera.position.distanceTo(featNodes[lockedStarIdx].position) > 95 && flightMode === 'none') {
+        lockedStarIdx = null;
+      }
+
+      // Automatically slow down galactic rotation when entering/viewing any star system; restore when back in Galaxy!
+      const isInStarSystem =
+        selectedStarRef.current?.kind === 'featured' ||
+        closestIdx !== null ||
+        flightMode === 'focus_star' ||
+        flightMode === 'orion_then_sun';
+      const targetGalaxyDrift = isInStarSystem ? 0.03 : 1.0;
+      galaxyDriftScale += (targetGalaxyDrift - galaxyDriftScale) * Math.min(1, dt * 4.5);
+
       if (autoRotateRef.current) {
-        const substeps = Math.max(2, Math.ceil(dt / 0.015));
+        const galDt = dt * galaxyDriftScale;
+        const substeps = Math.max(2, Math.ceil(galDt / 0.015));
         stepCentralGravityYoshida(
           starPos64,
           positions,
           starVelocities,
           starCount,
-          dt,
+          galDt,
           substeps,
         );
         stepCentralGravityYoshida(
@@ -1133,7 +1378,15 @@ export function MilkyWaySim({
           nebPos,
           nebVel,
           nebulaCount,
-          dt,
+          galDt,
+          substeps,
+        );
+        stepCentralGravityYoshida(
+          dustPos64,
+          dustPos,
+          dustVel,
+          dustCount,
+          galDt,
           substeps,
         );
         stepCentralGravityYoshida(
@@ -1141,7 +1394,7 @@ export function MilkyWaySim({
           featPosBuf,
           featVelBuf,
           featCount,
-          dt,
+          galDt,
           substeps,
         );
         stepCentralGravityYoshida(
@@ -1149,12 +1402,13 @@ export function MilkyWaySim({
           lmPosBuf,
           lmVelBuf,
           lmCount,
-          dt,
+          galDt,
           substeps,
         );
 
         starPosAttr.needsUpdate = true;
         nebPosAttr.needsUpdate = true;
+        dustPosAttr.needsUpdate = true;
         for (let i = 0; i < featCount; i++) {
           const k = i * 3;
           featNodes[i].position.set(
@@ -1167,6 +1421,22 @@ export function MilkyWaySim({
           const k = i * 3;
           lmNodes[i].position.set(lmPosBuf[k], lmPosBuf[k + 1], lmPosBuf[k + 2]);
         }
+
+        // Rotate continuous nebula & dark dust disk smoothly in sync with spiral arms
+        spiralFogMesh.rotation.y -= galDt * 0.022;
+        innerGlowMesh.rotation.y -= galDt * 0.028;
+        dustPlaneMesh.rotation.y -= galDt * 0.022;
+      }
+
+      // Keep camera locked gently to focused star system so planets stay centered in view
+      if (lockedStarIdx !== null && flightMode === 'none') {
+        const host = featNodes[lockedStarIdx].position;
+        tmpCamDelta.copy(host).sub(prevLockedStarPos);
+        controls.target.add(tmpCamDelta);
+        camera.position.add(tmpCamDelta);
+      }
+      if (lockedStarIdx !== null) {
+        prevLockedStarPos.copy(featNodes[lockedStarIdx].position);
       }
 
       // Smooth Camera Transitions (Galaxy -> Lengan Orion -> Matahari -> Tata Surya OR Focus Featured Star)
@@ -1183,13 +1453,16 @@ export function MilkyWaySim({
         }
       } else if (flightMode === 'focus_star') {
         const targetNode = featNodes[flightStarIdx];
+        const sys = FEATURED_STAR_SYSTEMS[flightStarIdx];
+        const maxOrbitR = Math.max(8, ...sys.planets.map((p) => p.orbitRadius));
+        const standOff = Math.max(15, maxOrbitR * 1.15);
         const dampAlpha = 1 - Math.exp(-4.8 * Math.max(0.016, dt));
         tmpDesiredTarget.copy(targetNode.position);
         tmpDesiredCam
           .copy(targetNode.position)
           .normalize()
-          .multiplyScalar(14);
-        tmpDesiredCam.y += 11;
+          .multiplyScalar(standOff);
+        tmpDesiredCam.y += standOff * 0.68;
         tmpDesiredCam.add(targetNode.position);
 
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
@@ -1207,9 +1480,9 @@ export function MilkyWaySim({
         const dampAlpha = 1 - Math.exp(-4.2 * Math.max(0.016, dt));
         tmpDesiredTarget.copy(sunNode.position);
 
-        // Stage 1: glide through Lengan Orion overview, Stage 2: zoom into Sun's planetary system
-        const desiredStandOff = distToSun > 95 ? 55 : 17;
-        const desiredElev = distToSun > 95 ? 36 : 11;
+        // Stage 1: glide through Lengan Orion overview, Stage 2: zoom into Sun's spacious planetary system
+        const desiredStandOff = distToSun > 95 ? 55 : 22;
+        const desiredElev = distToSun > 95 ? 36 : 15;
         tmpDesiredCam
           .copy(sunNode.position)
           .normalize()
@@ -1220,7 +1493,7 @@ export function MilkyWaySim({
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
 
-        if (distToSun < 23 && tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.8) {
+        if (distToSun < 28 && tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.8) {
           flightMode = 'none';
         }
       } else if (flightMode === 'warp_to_solar') {
@@ -1246,34 +1519,51 @@ export function MilkyWaySim({
         }
       }
 
-      // Check proximity to Featured Star Systems to dynamically display live orbiting 3D planets!
-      let closestIdx: number | null = null;
-      let closestDist = Infinity;
-      for (let i = 0; i < featCount; i++) {
-        const d = camera.position.distanceTo(featNodes[i].position);
-        if (d < 36 && d < closestDist) {
-          closestDist = d;
-          closestIdx = i;
-        }
-      }
-      configureLocalSystemForStar(closestIdx);
-      if (closestIdx !== null) {
-        const hostNode = featNodes[closestIdx];
+      // Dynamic Zoom-In Fog Transparency: solid glowing mass from afar, clear clickable stars when zoomed in!
+      const camDist = camera.position.length();
+      const globalFade = THREE.MathUtils.clamp((camDist - 58) / 145, 0.08, 1);
+      const starProximityFade =
+        closestIdx !== null
+          ? THREE.MathUtils.clamp((closestDist - 22) / 26, 0.08, 1)
+          : 1;
+      const hazeFactor = Math.min(globalFade, starProximityFade);
+      spiralFogMat.opacity = 0.88 * hazeFactor;
+      innerGlowMat.opacity = 0.45 * hazeFactor;
+      dustPlaneMat.opacity = 0.86 * hazeFactor;
+      dustPointsMat.opacity = 0.42 * hazeFactor;
+      nebMat.opacity = 0.24 * (0.14 + 0.86 * hazeFactor);
+      coreWhiteMat.opacity = 0.25 + 0.75 * hazeFactor;
+      coreSpriteMat.opacity = 0.2 + 0.76 * hazeFactor;
+      coreHaloSpriteMat.opacity = 0.15 + 0.5 * hazeFactor;
+      coreVioletAuraMat.opacity = 0.1 + 0.26 * hazeFactor;
+
+      // Display live 3D orbiting planets around hovered/focused Featured Star System (Kepler 60s reference pace, zero trails)
+      const displayIdx =
+        closestIdx !== null
+          ? closestIdx
+          : lockedStarIdx;
+      configureLocalSystemForStar(displayIdx);
+      if (displayIdx !== null) {
+        const hostNode = featNodes[displayIdx];
+        const distToHost = camera.position.distanceTo(hostNode.position);
         localSystemGroup.position.copy(hostNode.position);
-        const sysScale = THREE.MathUtils.clamp((36 - closestDist) / 14, 0.35, 1.0);
+        const sysScale = THREE.MathUtils.clamp((48 - Math.min(48, distToHost)) / 18, 0.45, 0.85);
         localSystemGroup.scale.setScalar(sysScale);
+        const showLines = localOrbitLinesRef.current;
+        const speedMul = localTimeScaleRef.current;
         for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
           const slot = localPlanetSlots[p];
           if (!slot.active) continue;
-          const ang = now * 0.001 * slot.speed + slot.phase;
+          slot.orbitLine.visible = showLines;
+          slot.angle += dt * slot.omega * speedMul;
           slot.mesh.position.set(
-            Math.cos(ang) * slot.orbitR,
+            Math.cos(slot.angle) * slot.orbitR,
             0,
-            Math.sin(ang) * slot.orbitR,
+            Math.sin(slot.angle) * slot.orbitR,
           );
         }
         // If user manually zooms all the way into Matahari, smoothly warp into full Solar System!
-        if (closestIdx === SUN_INDEX && closestDist < 9.5 && flightMode === 'none') {
+        if (displayIdx === SUN_INDEX && distToHost < 9.5 && flightMode === 'none') {
           triggerSolarWarp();
         }
       }
@@ -1282,10 +1572,14 @@ export function MilkyWaySim({
       const pulse = 1 + 0.18 * Math.sin(now * 0.004);
       sunReticleRing.scale.set(pulse, pulse, 1);
       sunReticleRing.lookAt(camera.position);
-      sgrDiskMesh.rotation.z += dt * 0.65;
+      sgrDiskMesh.rotation.z -= dt * 0.65 * galaxyDriftScale;
 
       controls.update();
-      renderer.render(scene, camera);
+      if (composer && !isSoftwareGl) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       const cw = container.clientWidth;
       const ch = container.clientHeight;
@@ -1361,6 +1655,10 @@ export function MilkyWaySim({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.removeEventListener('start', cancelCameraFlight);
       controls.dispose();
+      bloomPass?.dispose();
+      outputPass?.dispose();
+      renderPass?.dispose();
+      composer?.dispose();
       for (const item of disposables) {
         item.dispose();
       }
@@ -1551,12 +1849,41 @@ export function MilkyWaySim({
               </p>
 
               <div className="mt-3">
-                <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-violet-300 uppercase">
-                  <Orbit className="h-3.5 w-3.5" />
-                  <span>
-                    Planet Mengorbit ({selectedStar.system.planets.length})
-                  </span>
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-violet-300 uppercase">
+                    <Orbit className="h-3.5 w-3.5" />
+                    <span>
+                      Planet Mengorbit ({selectedStar.system.planets.length})
+                    </span>
+                  </p>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setLocalOrbitLines((v) => !v)}
+                      className={`cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                        localOrbitLines
+                          ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
+                          : 'bg-white/10 text-slate-400'
+                      }`}
+                    >
+                      Orbit: {localOrbitLines ? 'ON' : 'OFF'}
+                    </button>
+                    {([1, 10, 100] as const).map((spd) => (
+                      <button
+                        key={spd}
+                        type="button"
+                        onClick={() => setLocalTimeScale(spd)}
+                        className={`cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                          localTimeScale === spd
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                        }`}
+                      >
+                        {spd}x
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <ul className="mt-1.5 space-y-1">
                   {selectedStar.system.planets.map((pl) => (
                     <li

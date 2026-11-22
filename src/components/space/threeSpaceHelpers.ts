@@ -37,6 +37,153 @@ export function createGlowTexture(
   return tex;
 }
 
+export function createSpiralGalaxyNebulaTexture(size = 1024): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const maxR = size * 0.49;
+
+    ctx.clearRect(0, 0, size, size);
+
+    // 1. Broad continuous inter-arm stellar mist & outer violet-amber disk so there are ZERO black gaps
+    const diskGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxR);
+    diskGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+    diskGrad.addColorStop(0.11, 'rgba(254, 249, 195, 0.88)');
+    diskGrad.addColorStop(0.24, 'rgba(217, 159, 92, 0.52)');
+    diskGrad.addColorStop(0.45, 'rgba(139, 92, 246, 0.34)');
+    diskGrad.addColorStop(0.72, 'rgba(79, 70, 229, 0.18)');
+    diskGrad.addColorStop(0.92, 'rgba(59, 130, 246, 0.06)');
+    diskGrad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = diskGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Elliptical golden-white barred core aligned with galaxy bar tilt (0.55 rad)
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(0.55);
+    ctx.scale(1.48, 0.76);
+    const barGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, size * 0.16);
+    barGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+    barGrad.addColorStop(0.35, 'rgba(254, 243, 199, 0.72)');
+    barGrad.addColorStop(0.75, 'rgba(217, 119, 6, 0.25)');
+    barGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = barGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, size * 0.16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 3. 4 continuous overlapping luminous spiral arm ribbons (matching r*0.021 twist across r=0..330)
+    const rand = mulberry32(42071);
+    const worldToPx = (maxR / 330);
+    ctx.globalCompositeOperation = 'lighter';
+    for (let arm = 0; arm < 4; arm++) {
+      const baseBranch = (arm / 4) * Math.PI * 2;
+      const steps = 110;
+      for (let s = 0; s < steps; s++) {
+        const t = s / (steps - 1);
+        const rWorld = 24 + t * 288;
+        const angle = baseBranch + rWorld * 0.021;
+        const px = cx + Math.cos(angle) * rWorld * worldToPx;
+        const py = cy + Math.sin(angle) * rWorld * worldToPx;
+        const puffR = (38 + t * 26) * (0.85 + rand() * 0.35);
+
+        const g = ctx.createRadialGradient(px, py, 0, px, py, puffR);
+        if (t < 0.3) {
+          g.addColorStop(0, 'rgba(254, 243, 199, 0.16)');
+          g.addColorStop(0.5, 'rgba(217, 119, 6, 0.08)');
+        } else if (t < 0.65) {
+          g.addColorStop(0, arm % 2 === 0 ? 'rgba(196, 181, 253, 0.14)' : 'rgba(253, 230, 138, 0.12)');
+          g.addColorStop(0.5, 'rgba(139, 92, 246, 0.06)');
+        } else {
+          g.addColorStop(0, 'rgba(147, 197, 253, 0.11)');
+          g.addColorStop(0.55, 'rgba(124, 58, 237, 0.05)');
+        }
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, puffR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 4. Orion Spur ribbon glow around Matahari region
+    for (let s = 0; s < 36; s++) {
+      const t = s / 35;
+      const rWorld = 104 + t * 134;
+      const angle = -0.65 + (t - 0.49) * 0.52;
+      const px = cx + Math.cos(angle) * rWorld * worldToPx;
+      const py = cy + Math.sin(angle) * rWorld * worldToPx;
+      const puffR = 34;
+      const g = ctx.createRadialGradient(px, py, 0, px, py, puffR);
+      g.addColorStop(0, 'rgba(191, 219, 254, 0.14)');
+      g.addColorStop(0.55, 'rgba(167, 139, 250, 0.06)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(px, py, puffR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createSpiralDustLaneTexture(size = 1024): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    const maxR = size * 0.48;
+    const worldToPx = maxR / 320;
+    const rand = mulberry32(88317);
+
+    ctx.clearRect(0, 0, size, size);
+
+    // Rich dark brown filamentary dust lanes winding along the inner edge of all 4 spiral arms
+    for (let arm = 0; arm < 4; arm++) {
+      const baseBranch = (arm / 4) * Math.PI * 2;
+      const steps = 135;
+      for (let s = 0; s < steps; s++) {
+        const t = s / (steps - 1);
+        const rWorld = 28 + t * 265;
+        const angle = baseBranch + rWorld * 0.021 - 0.22 + (rand() - 0.5) * 0.12;
+        const px = cx + Math.cos(angle) * rWorld * worldToPx;
+        const py = cy + Math.sin(angle) * rWorld * worldToPx;
+        const puffR = (16 + t * 22) * (0.75 + rand() * 0.5);
+        const alpha = (1 - t * 0.55) * 0.22;
+
+        const g = ctx.createRadialGradient(px, py, 0, px, py, puffR);
+        g.addColorStop(0, `rgba(42, 22, 10, ${alpha.toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(68, 36, 17, ${(alpha * 0.55).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(28, 14, 6, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, puffR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 // Deterministic pseudo-random generator for consistent procedural planet maps
 function mulberry32(seed: number): () => number {
   let t = seed >>> 0;

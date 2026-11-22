@@ -1,6 +1,6 @@
 export interface StarSystemPlanetSpec {
   name: string;
-  orbitRadius: number; // local preview units around host star
+  orbitRadius: number; // Spacious logarithmic/proportional orbit units around host star
   size: number;
   color: string;
   speed: number;
@@ -58,12 +58,14 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     z: -108,
     isSun: true,
     planets: [
-      {name: 'Merkurius', orbitRadius: 2.6, size: 0.22, color: '#cbd5e1', speed: 2.6, type: 'Batuan'},
-      {name: 'Venus', orbitRadius: 3.7, size: 0.34, color: '#fbbf24', speed: 1.9, type: 'Batuan'},
-      {name: 'Bumi', orbitRadius: 5.0, size: 0.38, color: '#38bdf8', speed: 1.4, type: 'Laik Huni'},
-      {name: 'Mars', orbitRadius: 6.4, size: 0.28, color: '#f87171', speed: 1.05, type: 'Batuan'},
-      {name: 'Jupiter', orbitRadius: 8.6, size: 0.72, color: '#f59e0b', speed: 0.62, type: 'Raksasa Gas'},
-      {name: 'Saturnus', orbitRadius: 11.0, size: 0.62, color: '#fde68a', speed: 0.45, hasRings: true, type: 'Raksasa Gas'},
+      {name: 'Merkurius', orbitRadius: 3.4, size: 0.2, color: '#cbd5e1', speed: 2.6, type: 'Batuan'},
+      {name: 'Venus', orbitRadius: 4.8, size: 0.3, color: '#fbbf24', speed: 1.9, type: 'Batuan'},
+      {name: 'Bumi', orbitRadius: 6.5, size: 0.34, color: '#38bdf8', speed: 1.4, type: 'Laik Huni'},
+      {name: 'Mars', orbitRadius: 8.4, size: 0.25, color: '#f87171', speed: 1.05, type: 'Batuan'},
+      {name: 'Jupiter', orbitRadius: 12.6, size: 0.68, color: '#f59e0b', speed: 0.62, type: 'Raksasa Gas'},
+      {name: 'Saturnus', orbitRadius: 16.0, size: 0.58, color: '#fde68a', speed: 0.45, hasRings: true, type: 'Raksasa Gas'},
+      {name: 'Uranus', orbitRadius: 19.4, size: 0.44, color: '#22d3ee', speed: 0.32, hasRings: true, type: 'Raksasa Es'},
+      {name: 'Neptunus', orbitRadius: 22.8, size: 0.42, color: '#60a5fa', speed: 0.24, type: 'Raksasa Es'},
     ],
   },
   {
@@ -81,9 +83,9 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 4,
     z: -99,
     planets: [
-      {name: 'Alpha Cen Ab', orbitRadius: 3.1, size: 0.34, color: '#fb923c', speed: 1.8, type: 'Super-Earth'},
-      {name: 'Proxima b', orbitRadius: 5.0, size: 0.36, color: '#38bdf8', speed: 1.25, type: 'Zona Laik Huni'},
-      {name: 'Proxima c', orbitRadius: 7.4, size: 0.48, color: '#93c5fd', speed: 0.75, type: 'Mini-Neptunus'},
+      {name: 'Alpha Cen Ab', orbitRadius: 4.2, size: 0.32, color: '#fb923c', speed: 1.8, type: 'Super-Earth'},
+      {name: 'Proxima b', orbitRadius: 7.4, size: 0.36, color: '#38bdf8', speed: 1.25, type: 'Zona Laik Huni'},
+      {name: 'Proxima c', orbitRadius: 12.4, size: 0.48, color: '#93c5fd', speed: 0.75, type: 'Mini-Neptunus'},
     ],
   },
   {
@@ -101,8 +103,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 1.5,
     z: -92,
     planets: [
-      {name: 'Proxima d', orbitRadius: 2.5, size: 0.22, color: '#fca5a5', speed: 2.3, type: 'Sub-Bumi'},
-      {name: 'Proxima b', orbitRadius: 4.1, size: 0.35, color: '#60a5fa', speed: 1.4, type: 'Zona Laik Huni'},
+      {name: 'Proxima d', orbitRadius: 3.8, size: 0.22, color: '#fca5a5', speed: 2.3, type: 'Sub-Bumi'},
+      {name: 'Proxima b', orbitRadius: 6.8, size: 0.35, color: '#60a5fa', speed: 1.4, type: 'Zona Laik Huni'},
     ],
   },
   {
@@ -120,8 +122,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 5,
     z: -120,
     planets: [
-      {name: 'Sirius I', orbitRadius: 3.4, size: 0.32, color: '#cbd5e1', speed: 1.9, type: 'Batuan Panas'},
-      {name: 'Sirius II', orbitRadius: 5.8, size: 0.52, color: '#7dd3fc', speed: 1.15, hasRings: true, type: 'Raksasa Es'},
+      {name: 'Sirius I', orbitRadius: 4.8, size: 0.32, color: '#cbd5e1', speed: 1.9, type: 'Batuan Panas'},
+      {name: 'Sirius II', orbitRadius: 9.8, size: 0.52, color: '#7dd3fc', speed: 1.15, hasRings: true, type: 'Raksasa Es'},
     ],
   },
   {
@@ -139,8 +141,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 6,
     z: -74,
     planets: [
-      {name: 'Orionis b', orbitRadius: 4.6, size: 0.44, color: '#fdba74', speed: 1.3, type: 'Batuan Vulkanik'},
-      {name: 'Orionis c', orbitRadius: 7.5, size: 0.62, color: '#f59e0b', speed: 0.72, type: 'Raksasa Gas'},
+      {name: 'Orionis b', orbitRadius: 5.8, size: 0.44, color: '#fdba74', speed: 1.3, type: 'Batuan Vulkanik'},
+      {name: 'Orionis c', orbitRadius: 11.4, size: 0.62, color: '#f59e0b', speed: 0.72, type: 'Raksasa Gas'},
     ],
   },
   {
@@ -158,8 +160,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: -3,
     z: -134,
     planets: [
-      {name: 'Rigel b', orbitRadius: 4.2, size: 0.48, color: '#93c5fd', speed: 1.5, type: 'Gas Panas'},
-      {name: 'Rigel c', orbitRadius: 6.9, size: 0.56, color: '#38bdf8', speed: 0.9, hasRings: true, type: 'Raksasa Es'},
+      {name: 'Rigel b', orbitRadius: 5.5, size: 0.48, color: '#93c5fd', speed: 1.5, type: 'Gas Panas'},
+      {name: 'Rigel c', orbitRadius: 11.0, size: 0.56, color: '#38bdf8', speed: 0.9, hasRings: true, type: 'Raksasa Es'},
     ],
   },
   {
@@ -177,8 +179,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 4,
     z: -132,
     planets: [
-      {name: 'Vega b', orbitRadius: 3.3, size: 0.46, color: '#f59e0b', speed: 1.7, type: 'Hot Neptune'},
-      {name: 'Sabuk Debu Vega', orbitRadius: 6.2, size: 0.34, color: '#e2e8f0', speed: 1.0, hasRings: true, type: 'Planetesimal'},
+      {name: 'Vega b', orbitRadius: 4.5, size: 0.46, color: '#f59e0b', speed: 1.7, type: 'Hot Neptune'},
+      {name: 'Sabuk Debu Vega', orbitRadius: 9.8, size: 0.34, color: '#e2e8f0', speed: 1.0, hasRings: true, type: 'Planetesimal'},
     ],
   },
   {
@@ -196,8 +198,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 2,
     z: -112,
     planets: [
-      {name: 'Altair I', orbitRadius: 3.5, size: 0.36, color: '#fcd34d', speed: 1.6, type: 'Batuan'},
-      {name: 'Altair II', orbitRadius: 6.0, size: 0.54, color: '#60a5fa', speed: 0.95, type: 'Raksasa Gas'},
+      {name: 'Altair I', orbitRadius: 4.6, size: 0.36, color: '#fcd34d', speed: 1.6, type: 'Batuan'},
+      {name: 'Altair II', orbitRadius: 9.6, size: 0.54, color: '#60a5fa', speed: 0.95, type: 'Raksasa Gas'},
     ],
   },
   {
@@ -215,9 +217,9 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: -2,
     z: -150,
     planets: [
-      {name: 'Tau Ceti g', orbitRadius: 2.6, size: 0.28, color: '#cbd5e1', speed: 2.1, type: 'Batuan'},
-      {name: 'Tau Ceti e', orbitRadius: 4.2, size: 0.38, color: '#34d399', speed: 1.4, type: 'Super-Earth'},
-      {name: 'Tau Ceti f', orbitRadius: 6.1, size: 0.41, color: '#38bdf8', speed: 0.95, type: 'Super-Earth'},
+      {name: 'Tau Ceti g', orbitRadius: 3.8, size: 0.28, color: '#cbd5e1', speed: 2.1, type: 'Batuan'},
+      {name: 'Tau Ceti e', orbitRadius: 6.4, size: 0.38, color: '#34d399', speed: 1.4, type: 'Super-Earth'},
+      {name: 'Tau Ceti f', orbitRadius: 10.6, size: 0.41, color: '#38bdf8', speed: 0.95, type: 'Super-Earth'},
     ],
   },
   {
@@ -235,11 +237,11 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: -3,
     z: -158,
     planets: [
-      {name: 'TRAPPIST-1b', orbitRadius: 2.2, size: 0.25, color: '#fca5a5', speed: 2.7, type: 'Batuan'},
-      {name: 'TRAPPIST-1d', orbitRadius: 3.3, size: 0.26, color: '#fde68a', speed: 2.0, type: 'Batuan'},
-      {name: 'TRAPPIST-1e', orbitRadius: 4.5, size: 0.34, color: '#38bdf8', speed: 1.5, type: 'Laik Huni'},
-      {name: 'TRAPPIST-1f', orbitRadius: 5.8, size: 0.34, color: '#60a5fa', speed: 1.15, type: 'Samudra Es'},
-      {name: 'TRAPPIST-1g', orbitRadius: 7.1, size: 0.36, color: '#a5f3fc', speed: 0.85, type: 'Dunia Es'},
+      {name: 'TRAPPIST-1b', orbitRadius: 3.4, size: 0.24, color: '#fca5a5', speed: 2.7, type: 'Batuan'},
+      {name: 'TRAPPIST-1d', orbitRadius: 5.0, size: 0.26, color: '#fde68a', speed: 2.0, type: 'Batuan'},
+      {name: 'TRAPPIST-1e', orbitRadius: 7.2, size: 0.34, color: '#38bdf8', speed: 1.5, type: 'Laik Huni'},
+      {name: 'TRAPPIST-1f', orbitRadius: 9.8, size: 0.34, color: '#60a5fa', speed: 1.15, type: 'Samudra Es'},
+      {name: 'TRAPPIST-1g', orbitRadius: 13.0, size: 0.36, color: '#a5f3fc', speed: 0.85, type: 'Dunia Es'},
     ],
   },
   {
@@ -257,9 +259,9 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 4,
     z: -165,
     planets: [
-      {name: 'Kepler-186b', orbitRadius: 2.5, size: 0.26, color: '#f87171', speed: 2.3, type: 'Batuan'},
-      {name: 'Kepler-186d', orbitRadius: 3.9, size: 0.31, color: '#fdba74', speed: 1.6, type: 'Super-Earth'},
-      {name: 'Kepler-186f', orbitRadius: 5.7, size: 0.35, color: '#34d399', speed: 1.05, type: 'Laik Huni'},
+      {name: 'Kepler-186b', orbitRadius: 3.8, size: 0.26, color: '#f87171', speed: 2.3, type: 'Batuan'},
+      {name: 'Kepler-186d', orbitRadius: 6.4, size: 0.31, color: '#fdba74', speed: 1.6, type: 'Super-Earth'},
+      {name: 'Kepler-186f', orbitRadius: 10.4, size: 0.35, color: '#34d399', speed: 1.05, type: 'Laik Huni'},
     ],
   },
   {
@@ -277,8 +279,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 2,
     z: -128,
     planets: [
-      {name: 'Kepler-452b', orbitRadius: 4.8, size: 0.42, color: '#38bdf8', speed: 1.25, type: 'Super-Earth Laik Huni'},
-      {name: 'Kepler-452c', orbitRadius: 7.4, size: 0.56, color: '#eab308', speed: 0.78, type: 'Raksasa Gas'},
+      {name: 'Kepler-452b', orbitRadius: 5.8, size: 0.42, color: '#38bdf8', speed: 1.25, type: 'Super-Earth Laik Huni'},
+      {name: 'Kepler-452c', orbitRadius: 11.2, size: 0.56, color: '#eab308', speed: 0.78, type: 'Raksasa Gas'},
     ],
   },
   {
@@ -296,8 +298,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: 4,
     z: -102,
     planets: [
-      {name: 'Aldebaran b', orbitRadius: 4.6, size: 0.64, color: '#f59e0b', speed: 1.2, type: 'Raksasa Gas'},
-      {name: 'Aldebaran c', orbitRadius: 7.2, size: 0.46, color: '#94a3b8', speed: 0.75, type: 'Dunia Batuan'},
+      {name: 'Aldebaran b', orbitRadius: 5.6, size: 0.62, color: '#f59e0b', speed: 1.2, type: 'Raksasa Gas'},
+      {name: 'Aldebaran c', orbitRadius: 10.8, size: 0.46, color: '#94a3b8', speed: 0.75, type: 'Dunia Batuan'},
     ],
   },
   {
@@ -313,8 +315,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 18,
     ...spiralPos(1, 212, 0.08, 6),
     planets: [
-      {name: 'Polaris Ab', orbitRadius: 3.9, size: 0.45, color: '#fde68a', speed: 1.4, type: 'Sub-Neptunus'},
-      {name: 'Polaris Ac', orbitRadius: 6.8, size: 0.58, color: '#93c5fd', speed: 0.85, hasRings: true, type: 'Raksasa Gas'},
+      {name: 'Polaris Ab', orbitRadius: 5.2, size: 0.45, color: '#fde68a', speed: 1.4, type: 'Sub-Neptunus'},
+      {name: 'Polaris Ac', orbitRadius: 10.4, size: 0.58, color: '#93c5fd', speed: 0.85, hasRings: true, type: 'Raksasa Gas'},
     ],
   },
   {
@@ -330,8 +332,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 17,
     ...spiralPos(1, 178, -0.1, 3),
     planets: [
-      {name: 'Capella I', orbitRadius: 4.4, size: 0.52, color: '#fbbf24', speed: 1.2, type: 'Raksasa Gas'},
-      {name: 'Capella II', orbitRadius: 7.1, size: 0.42, color: '#60a5fa', speed: 0.75, type: 'Dunia Es'},
+      {name: 'Capella I', orbitRadius: 5.6, size: 0.52, color: '#fbbf24', speed: 1.2, type: 'Raksasa Gas'},
+      {name: 'Capella II', orbitRadius: 11.0, size: 0.42, color: '#60a5fa', speed: 0.75, type: 'Dunia Es'},
     ],
   },
   {
@@ -347,8 +349,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 21,
     ...spiralPos(1, 246, 0.04, 4),
     planets: [
-      {name: 'Deneb b', orbitRadius: 4.8, size: 0.58, color: '#7dd3fc', speed: 1.15, type: 'Raksasa Gas'},
-      {name: 'Deneb c', orbitRadius: 7.6, size: 0.44, color: '#cbd5e1', speed: 0.72, type: 'Batuan'},
+      {name: 'Deneb b', orbitRadius: 5.8, size: 0.58, color: '#7dd3fc', speed: 1.15, type: 'Raksasa Gas'},
+      {name: 'Deneb c', orbitRadius: 11.4, size: 0.44, color: '#cbd5e1', speed: 0.72, type: 'Batuan'},
     ],
   },
   {
@@ -364,10 +366,10 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 14,
     ...spiralPos(1, 146, 0.14, -2),
     planets: [
-      {name: '55 Cancri e (Janssen)', orbitRadius: 2.5, size: 0.33, color: '#f97316', speed: 2.4, type: 'Planet Lava'},
-      {name: '55 Cancri b', orbitRadius: 4.2, size: 0.58, color: '#fbbf24', speed: 1.45, type: 'Jupiter Panas'},
-      {name: '55 Cancri f', orbitRadius: 6.3, size: 0.46, color: '#38bdf8', speed: 0.92, type: 'Zona Laik Huni'},
-      {name: '55 Cancri d', orbitRadius: 8.6, size: 0.68, color: '#eab308', speed: 0.58, hasRings: true, type: 'Raksasa Gas'},
+      {name: '55 Cancri e (Janssen)', orbitRadius: 3.6, size: 0.33, color: '#f97316', speed: 2.4, type: 'Planet Lava'},
+      {name: '55 Cancri b', orbitRadius: 6.2, size: 0.56, color: '#fbbf24', speed: 1.45, type: 'Jupiter Panas'},
+      {name: '55 Cancri f', orbitRadius: 10.0, size: 0.46, color: '#38bdf8', speed: 0.92, type: 'Zona Laik Huni'},
+      {name: '55 Cancri d', orbitRadius: 14.8, size: 0.66, color: '#eab308', speed: 0.58, hasRings: true, type: 'Raksasa Gas'},
     ],
   },
   {
@@ -383,8 +385,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 21,
     ...spiralPos(3, 142, -0.05, 3),
     planets: [
-      {name: 'Antares b', orbitRadius: 4.5, size: 0.54, color: '#fb923c', speed: 1.25, type: 'Gas Panas'},
-      {name: 'Antares c', orbitRadius: 7.4, size: 0.45, color: '#f87171', speed: 0.75, type: 'Batuan'},
+      {name: 'Antares b', orbitRadius: 5.8, size: 0.54, color: '#fb923c', speed: 1.25, type: 'Gas Panas'},
+      {name: 'Antares c', orbitRadius: 11.4, size: 0.45, color: '#f87171', speed: 0.75, type: 'Batuan'},
     ],
   },
   {
@@ -400,8 +402,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 23,
     ...spiralPos(3, 166, 0.14, 5),
     planets: [
-      {name: 'Carinae I', orbitRadius: 4.9, size: 0.6, color: '#60a5fa', speed: 1.2, hasRings: true, type: 'Raksasa Plasma'},
-      {name: 'Carinae II', orbitRadius: 8.0, size: 0.46, color: '#bae6fd', speed: 0.72, type: 'Dunia Es'},
+      {name: 'Carinae I', orbitRadius: 6.2, size: 0.6, color: '#60a5fa', speed: 1.2, hasRings: true, type: 'Raksasa Plasma'},
+      {name: 'Carinae II', orbitRadius: 12.2, size: 0.46, color: '#bae6fd', speed: 0.72, type: 'Dunia Es'},
     ],
   },
   {
@@ -417,8 +419,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 18,
     ...spiralPos(3, 195, -0.1, -2),
     planets: [
-      {name: 'Spica I', orbitRadius: 4.2, size: 0.42, color: '#93c5fd', speed: 1.4, type: 'Batuan Panas'},
-      {name: 'Spica II', orbitRadius: 6.9, size: 0.55, color: '#38bdf8', speed: 0.85, type: 'Raksasa Gas'},
+      {name: 'Spica I', orbitRadius: 5.4, size: 0.42, color: '#93c5fd', speed: 1.4, type: 'Batuan Panas'},
+      {name: 'Spica II', orbitRadius: 10.6, size: 0.55, color: '#38bdf8', speed: 0.85, type: 'Raksasa Gas'},
     ],
   },
   {
@@ -434,8 +436,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 22,
     ...spiralPos(2, 118, 0.06, 2),
     planets: [
-      {name: 'Scuti Outer I', orbitRadius: 5.4, size: 0.62, color: '#fb923c', speed: 1.0, type: 'Raksasa Gas'},
-      {name: 'Scuti Outer II', orbitRadius: 8.4, size: 0.48, color: '#cbd5e1', speed: 0.62, type: 'Dunia Batuan'},
+      {name: 'Scuti Outer I', orbitRadius: 6.8, size: 0.62, color: '#fb923c', speed: 1.0, type: 'Raksasa Gas'},
+      {name: 'Scuti Outer II', orbitRadius: 13.0, size: 0.48, color: '#cbd5e1', speed: 0.62, type: 'Dunia Batuan'},
     ],
   },
   {
@@ -451,8 +453,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 18,
     ...spiralPos(0, 128, -0.08, 4),
     planets: [
-      {name: 'Arcturus b', orbitRadius: 4.1, size: 0.48, color: '#fdba74', speed: 1.35, type: 'Super-Earth'},
-      {name: 'Arcturus c', orbitRadius: 6.7, size: 0.62, color: '#f59e0b', speed: 0.8, hasRings: true, type: 'Raksasa Gas'},
+      {name: 'Arcturus b', orbitRadius: 5.4, size: 0.48, color: '#fdba74', speed: 1.35, type: 'Super-Earth'},
+      {name: 'Arcturus c', orbitRadius: 10.6, size: 0.62, color: '#f59e0b', speed: 0.8, hasRings: true, type: 'Raksasa Gas'},
     ],
   },
   {
@@ -468,8 +470,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 16,
     ...spiralPos(0, 226, 0.12, -3),
     planets: [
-      {name: 'Fomalhaut b (Dagon)', orbitRadius: 5.2, size: 0.46, color: '#bae6fd', speed: 1.05, hasRings: true, type: 'Sabuk Debu / Exoplanet'},
-      {name: 'Fomalhaut c', orbitRadius: 7.8, size: 0.36, color: '#94a3b8', speed: 0.68, type: 'Dunia Es'},
+      {name: 'Fomalhaut b (Dagon)', orbitRadius: 6.4, size: 0.46, color: '#bae6fd', speed: 1.05, hasRings: true, type: 'Sabuk Debu / Exoplanet'},
+      {name: 'Fomalhaut c', orbitRadius: 11.8, size: 0.36, color: '#94a3b8', speed: 0.68, type: 'Dunia Es'},
     ],
   },
   {
@@ -485,8 +487,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 14,
     ...spiralPos(2, 206, -0.06, 1),
     planets: [
-      {name: 'AEgir (Eps Eri b)', orbitRadius: 4.5, size: 0.6, color: '#f59e0b', speed: 1.25, hasRings: true, type: 'Raksasa Gas'},
-      {name: 'Sabuk Kuiper Muda', orbitRadius: 7.4, size: 0.3, color: '#7dd3fc', speed: 0.72, type: 'Komet & Es'},
+      {name: 'AEgir (Eps Eri b)', orbitRadius: 5.8, size: 0.6, color: '#f59e0b', speed: 1.25, hasRings: true, type: 'Raksasa Gas'},
+      {name: 'Sabuk Kuiper Muda', orbitRadius: 11.6, size: 0.3, color: '#7dd3fc', speed: 0.72, type: 'Komet & Es'},
     ],
   },
   {
@@ -504,7 +506,7 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     y: -1.5,
     z: -80,
     planets: [
-      {name: 'Barnard b', orbitRadius: 3.4, size: 0.32, color: '#7dd3fc', speed: 1.65, type: 'Dunia Es'},
+      {name: 'Barnard b', orbitRadius: 4.8, size: 0.32, color: '#7dd3fc', speed: 1.65, type: 'Dunia Es'},
     ],
   },
   {
@@ -520,8 +522,8 @@ export const FEATURED_STAR_SYSTEMS: FeaturedStarSystem[] = [
     spriteScale: 14,
     ...spiralPos(2, 165, 0.15, -2),
     planets: [
-      {name: 'HD 189733 b', orbitRadius: 3.0, size: 0.64, color: '#2563eb', speed: 2.0, type: 'Jupiter Panas Biru'},
-      {name: 'HD 189733 c', orbitRadius: 5.8, size: 0.44, color: '#94a3b8', speed: 1.0, type: 'Sub-Neptunus'},
+      {name: 'HD 189733 b', orbitRadius: 4.4, size: 0.62, color: '#2563eb', speed: 2.0, type: 'Jupiter Panas Biru'},
+      {name: 'HD 189733 c', orbitRadius: 9.6, size: 0.44, color: '#94a3b8', speed: 1.0, type: 'Sub-Neptunus'},
     ],
   },
 ];

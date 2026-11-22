@@ -225,6 +225,7 @@ export function SolarSystemSim({
   });
 
   const [hudVisible, setHudVisible] = useState(true);
+  const [showOrbitLines, setShowOrbitLines] = useState(true);
   const [collisionsEnabled, setCollisionsEnabled] = useState(true);
   const [spawnTool, setSpawnTool] = useState<SpawnTool>(null);
   const [rocketPanelOpen, setRocketPanelOpen] = useState(false);
@@ -246,6 +247,7 @@ export function SolarSystemSim({
     isRewinding,
     timeScale,
     collisionsEnabled,
+    showOrbitLines,
     spawnTool,
     selectedId,
     hudVisible,
@@ -263,6 +265,7 @@ export function SolarSystemSim({
       isRewinding,
       timeScale,
       collisionsEnabled,
+      showOrbitLines,
       spawnTool,
       selectedId,
       hudVisible,
@@ -278,6 +281,7 @@ export function SolarSystemSim({
     isRewinding,
     timeScale,
     collisionsEnabled,
+    showOrbitLines,
     spawnTool,
     selectedId,
     hudVisible,
@@ -981,7 +985,9 @@ export function SolarSystemSim({
       crackEmissiveTex,
     );
 
-    // Reference subtle orbital guide rings on ecliptic (Mercury .. Pluto)
+    // Reference subtle static orbital guide rings on ecliptic (Mercury .. Pluto) — toggleable ON/OFF
+    const orbitGuideGroup = new THREE.Group();
+    worldGroup.add(orbitGuideGroup);
     const orbitGuideMat = new THREE.LineBasicMaterial({
       color: '#64748b',
       transparent: true,
@@ -996,7 +1002,7 @@ export function SolarSystemSim({
         pts.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
       }
       const g = new THREE.BufferGeometry().setFromPoints(pts);
-      worldGroup.add(new THREE.Line(g, orbitGuideMat));
+      orbitGuideGroup.add(new THREE.Line(g, orbitGuideMat));
       disposables.push(g);
     });
 
@@ -1425,16 +1431,22 @@ export function SolarSystemSim({
           sunPointLight.color.set(b.temperatureC > 15000 ? '#e0f2fe' : '#fff7ed');
         }
 
-        // Update trail BufferGeometry in-place
-        const tLen = Math.min(b.trail.length, MAX_TRAIL_POINTS);
-        for (let k = 0; k < tLen; k++) {
-          const pt = b.trail[b.trail.length - tLen + k];
-          entry.trailPositions[k * 3] = pt.x;
-          entry.trailPositions[k * 3 + 1] = pt.y;
-          entry.trailPositions[k * 3 + 2] = pt.z;
+        // Only rockets draw flight trails; planets & moons have ZERO trailing tails
+        if (b.kind === 'rocket') {
+          entry.trailLine.visible = true;
+          const tLen = Math.min(b.trail.length, MAX_TRAIL_POINTS);
+          for (let k = 0; k < tLen; k++) {
+            const pt = b.trail[b.trail.length - tLen + k];
+            entry.trailPositions[k * 3] = pt.x;
+            entry.trailPositions[k * 3 + 1] = pt.y;
+            entry.trailPositions[k * 3 + 2] = pt.z;
+          }
+          entry.trailGeo.setDrawRange(0, tLen);
+          (entry.trailGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        } else {
+          entry.trailLine.visible = false;
+          entry.trailGeo.setDrawRange(0, 0);
         }
-        entry.trailGeo.setDrawRange(0, tLen);
-        (entry.trailGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
 
         pickList.push(entry.hitMesh);
       }
@@ -1749,11 +1761,11 @@ export function SolarSystemSim({
           }
         }
 
-        // Record orbital trails every 2 frames
+        // Record trails ONLY for rockets (ZERO trailing tails behind planets/moons)
         if (frameCount % 2 === 0) {
           for (let i = 0; i < bodiesRef.current.length; i++) {
             const b = bodiesRef.current[i];
-            if (b.kind === 'sun') continue;
+            if (b.kind !== 'rocket') continue;
             b.trail.push({x: b.x, y: b.y, z: b.z});
             if (b.trail.length > MAX_TRAIL_POINTS) {
               b.trail.shift();
@@ -1779,7 +1791,8 @@ export function SolarSystemSim({
         }
       }
 
-      // 2. Sync Three.js Body Meshes, Belt Instances, Particles, Shockwaves
+      // 2. Sync Static Orbit Guide Toggle, Three.js Body Meshes, Belt Instances, Particles, Shockwaves
+      orbitGuideGroup.visible = state.showOrbitLines;
       const visualRotDt = state.isPlaying && !state.isRewinding ? realDt : 0;
       currentPickTargets = syncVisualsWithBodies(visualRotDt);
       syncBeltInstancedMeshes();
@@ -2542,8 +2555,19 @@ export function SolarSystemSim({
               </button>
             </div>
 
-            {/* Simulated Time & Collision Toggle */}
-            <div className="flex items-center gap-2 text-xs">
+            {/* Simulated Time, Orbit Lines Toggle & Collision Toggle */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowOrbitLines((o) => !o)}
+                className={`min-h-[34px] cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  showOrbitLines
+                    ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
+                    : 'bg-white/10 text-slate-400'
+                }`}
+              >
+                Garis Orbit: {showOrbitLines ? 'ON' : 'OFF'}
+              </button>
               <button
                 type="button"
                 onClick={() => setCollisionsEnabled((c) => !c)}
