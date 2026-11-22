@@ -1,6 +1,6 @@
 import {useEffect, useState} from 'react';
 import {MotionConfig} from 'motion/react';
-import {DrawerMenu} from './components/DrawerMenu';
+import {TopNav} from './components/TopNav';
 import {HomeView} from './components/HomeView';
 import {SectionPlaceholder} from './components/SectionPlaceholder';
 import {Footer} from './components/Footer';
@@ -35,7 +35,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-[#1e2430]">
-        <DrawerMenu activeSection={activeSection} onSelectSection={handleSelectSection} />
+        <TopNav activeSection={activeSection} onSelectSection={handleSelectSection} />
 
         <main className="flex-1">
           {activeSection === 'Home' ? (
