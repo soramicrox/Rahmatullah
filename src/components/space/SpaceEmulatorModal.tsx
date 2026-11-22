@@ -1,0 +1,227 @@
+import {useCallback, useEffect, useState} from 'react';
+import {Orbit, RotateCw, Smartphone, Sparkles, Sun, X} from 'lucide-react';
+import {MilkyWaySim} from './MilkyWaySim';
+import {SolarSystemSim} from './SolarSystemSim';
+
+interface SpaceEmulatorModalProps {
+  onClose: () => void;
+}
+
+type EmulatorMode = 'select' | 'milkyway' | 'solar';
+
+interface OrientationLockApi {
+  lock?: (orientation: 'landscape' | 'portrait' | 'any') => Promise<void>;
+  unlock?: () => void;
+}
+
+function isLikelyMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const smallEdge = Math.min(window.innerWidth, window.innerHeight) < 768;
+  return coarse || smallEdge;
+}
+
+export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
+  const [mode, setMode] = useState<EmulatorMode>('select');
+  const [isPortraitMobile, setIsPortraitMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return isLikelyMobileDevice() && window.innerHeight > window.innerWidth;
+  });
+
+  const restoreOrientationAndExit = useCallback(async () => {
+    try {
+      const orientation = screen.orientation as unknown as OrientationLockApi | undefined;
+      if (orientation?.lock && isLikelyMobileDevice()) {
+        await orientation.lock('portrait').catch(() => {});
+      }
+      orientation?.unlock?.();
+    } catch {
+      // Orientation lock/unlock not supported in all browsers
+    }
+
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore fullscreen exit error
+    }
+
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    const enterFullscreenAndLockLandscape = async () => {
+      try {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+      } catch {
+        // Fallback: fixed inset-0 overlay still provides full-viewport game mode
+      }
+
+      if (isLikelyMobileDevice()) {
+        try {
+          const orientation = screen.orientation as unknown as OrientationLockApi | undefined;
+          if (orientation?.lock) {
+            await orientation.lock('landscape');
+          }
+        } catch {
+          // If OS/browser blocks orientation lock, portrait prompt guides user to rotate
+        }
+      }
+    };
+
+    void enterFullscreenAndLockLandscape();
+
+    const checkOrientation = () => {
+      setIsPortraitMobile(
+        isLikelyMobileDevice() && window.innerHeight > window.innerWidth,
+      );
+    };
+
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    screen.orientation?.addEventListener?.('change', checkOrientation);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        void restoreOrientationAndExit();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    // Lock background body scroll while emulator is open
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+      screen.orientation?.removeEventListener?.('change', checkOrientation);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [restoreOrientationAndExit]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="SPACE EMULATOR - Jelajahi Bima Sakti"
+      className="fixed inset-0 z-50 overflow-hidden bg-[#04060e] text-white"
+    >
+      {/* Top-Right Close / Keluar Button */}
+      <button
+        type="button"
+        onClick={() => void restoreOrientationAndExit()}
+        aria-label="Keluar dari Space Emulator"
+        className="fixed top-3 right-3 z-[80] inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/90 px-3.5 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition-colors hover:border-rose-400 hover:bg-rose-600 sm:top-4 sm:right-4 sm:text-sm"
+      >
+        <X className="h-4 w-4" strokeWidth={2.2} />
+        <span>Keluar</span>
+      </button>
+
+      {/* Mobile Portrait Blocker Overlay */}
+      {isPortraitMobile && (
+        <div className="fixed inset-0 z-[75] flex flex-col items-center justify-center bg-black p-6 text-center">
+          <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-violet-500/40 bg-violet-950/30">
+            <Smartphone
+              className="h-12 w-12 animate-[spin_2.8s_ease-in-out_infinite] text-violet-300"
+              strokeWidth={1.6}
+            />
+            <RotateCw
+              className="absolute -right-2 -bottom-2 h-7 w-7 rounded-full bg-black p-1 text-amber-300"
+              strokeWidth={2}
+            />
+          </div>
+          <h2 className="mt-7 font-[var(--font-display)] text-3xl font-bold tracking-wide text-white">
+            PUTAR HP KAMU
+          </h2>
+          <p className="mt-3 max-w-xs text-sm leading-relaxed text-slate-300">
+            Putar HP ke Landscape untuk pengalaman terbaik seperti main game
+          </p>
+        </div>
+      )}
+
+      {/* Mode Selection Screen */}
+      {mode === 'select' && (
+        <div className="relative flex h-full w-full flex-col items-center justify-center overflow-y-auto px-6 py-10">
+          {/* Ambient Space Glow & Stars */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_25%_25%,rgba(124,58,237,0.22),transparent_48%),radial-gradient(circle_at_75%_75%,rgba(37,99,235,0.18),transparent_48%)]"
+          />
+
+          <div className="relative z-10 w-full max-w-3xl text-center">
+            <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-950/40 px-4 py-1.5 text-xs font-semibold tracking-wider text-violet-200 uppercase">
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              <span>SPACE EMULATOR</span>
+            </div>
+
+            <h1 className="mt-4 font-[var(--font-display)] text-2xl font-bold tracking-tight text-white sm:text-4xl">
+              Pilih Mode Penjelajahan
+            </h1>
+            <p className="mt-2 text-xs text-slate-300 sm:text-base">
+              Pilih simulasi Galaksi Bima Sakti 3D atau Tata Surya dengan fisika gravitasi
+              N-Body nyata.
+            </p>
+
+            <div className="mt-6 grid grid-cols-2 gap-4 sm:mt-8 sm:gap-6">
+              <button
+                type="button"
+                onClick={() => setMode('milkyway')}
+                className="group flex min-h-[160px] cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 p-5 text-left transition-all duration-200 hover:border-violet-400 hover:bg-[#16103a] hover:shadow-[0_0_32px_rgba(124,58,237,0.28)] sm:min-h-[210px] sm:p-7"
+              >
+                <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-violet-500/20 text-violet-300 transition-colors group-hover:bg-[#28018a] group-hover:text-white">
+                  <Orbit className="h-6 w-6" strokeWidth={1.75} />
+                </span>
+                <div className="mt-4">
+                  <h2 className="font-[var(--font-display)] text-base font-bold text-white sm:text-xl">
+                    Jelajahi Galaksi Bima Sakti
+                  </h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                    Galaksi spiral 3D dengan ribuan bintang, zoom bebas, rotasi drag, dan
+                    penanda posisi Matahari.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setMode('solar')}
+                className="group flex min-h-[160px] cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 p-5 text-left transition-all duration-200 hover:border-amber-400 hover:bg-[#1b1530] hover:shadow-[0_0_32px_rgba(245,158,11,0.22)] sm:min-h-[210px] sm:p-7"
+              >
+                <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 transition-colors group-hover:bg-amber-500 group-hover:text-slate-950">
+                  <Sun className="h-6 w-6" strokeWidth={1.75} />
+                </span>
+                <div className="mt-4">
+                  <h2 className="font-[var(--font-display)] text-base font-bold text-white sm:text-xl">
+                    Jelajahi Tata Surya
+                  </h2>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                    8 planet mengorbit dengan gravitasi nyata. Tambah black hole, ledakkan
+                    planet, tabrakan, dan kontrol waktu.
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Active Simulation */}
+      {mode === 'milkyway' && (
+        <MilkyWaySim
+          onBackToModes={() => setMode('select')}
+          onEnterSolarSystem={() => setMode('solar')}
+        />
+      )}
+
+      {mode === 'solar' && (
+        <SolarSystemSim onBackToModes={() => setMode('select')} />
+      )}
+    </div>
+  );
+}

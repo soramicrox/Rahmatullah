@@ -3,6 +3,7 @@ import {MotionConfig} from 'motion/react';
 import {TopNav} from './components/TopNav';
 import {HomeView} from './components/HomeView';
 import {PlaygroundView} from './components/PlaygroundView';
+import {ProjectsView} from './components/ProjectsView';
 import {SkillsView} from './components/SkillsView';
 import {AboutView} from './components/AboutView';
 import {SectionPlaceholder} from './components/SectionPlaceholder';
@@ -45,6 +46,8 @@ export default function App() {
             <HomeView />
           ) : activeSection === 'Playground' ? (
             <PlaygroundView />
+          ) : activeSection === 'Projects' ? (
+            <ProjectsView />
           ) : activeSection === 'Skills' ? (
             <SkillsView onSelectSection={handleSelectSection} />
           ) : activeSection === 'About' ? (
