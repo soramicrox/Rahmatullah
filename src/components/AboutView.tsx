@@ -11,6 +11,7 @@ import {
   Globe,
   GraduationCap,
   HeartHandshake,
+  Layers,
   Mail,
   RefreshCw,
   ServerCog,
@@ -79,6 +80,12 @@ const APPROACH_PRINCIPLES = [
     description: 'Committed to developing knowledge and abilities.',
     icon: BookOpen,
   },
+] as const;
+
+const A_FEW_THINGS = [
+  'Saya suka memecahkan masalah teknis yang membuat pekerjaan orang lain menjadi lebih mudah.',
+  'Saya senang mempelajari cara kerja perangkat dan tools baru secara langsung, bukan hanya dari teori.',
+  'Saya percaya skill teknis yang baik harus disertai dengan komunikasi yang jelas dan sabar.',
 ] as const;
 
 export function AboutView({onSelectSection}: AboutViewProps) {
@@ -287,6 +294,52 @@ export function AboutView({onSelectSection}: AboutViewProps) {
             );
           })}
         </div>
+      </section>
+
+      {/* A Few Things About Me */}
+      <section
+        aria-label="A Few Things About Me"
+        className="border-t border-[#dfe4ec] py-14 sm:py-16"
+      >
+        <h2 className="font-[var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[#0f2447]">
+          A Few Things About Me
+        </h2>
+
+        <div className="mt-7 grid grid-cols-1 gap-5 md:grid-cols-3">
+          {A_FEW_THINGS.map((point, index) => (
+            <article
+              key={point}
+              className="flex min-w-0 flex-col rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_2px_14px_rgba(15,36,71,0.03)]"
+            >
+              <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[#f7f8fa] font-mono text-xs font-semibold text-[#28018a] tabular-nums">
+                0{index + 1}
+              </span>
+              <p className="mt-4 text-sm leading-[1.7] text-[#2a3240] sm:text-[15px]">
+                {point}
+              </p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* Currently Exploring */}
+      <section
+        aria-label="Currently Exploring"
+        className="border-t border-[#dfe4ec] py-14 sm:py-16"
+      >
+        <article className="rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_2px_14px_rgba(15,36,71,0.03)] sm:p-8">
+          <div className="flex items-center gap-2.5">
+            <Layers className="h-5 w-5 text-[#28018a]" strokeWidth={1.75} />
+            <h2 className="font-[var(--font-display)] text-xl font-bold tracking-[-0.015em] text-[#0f2447] sm:text-2xl">
+              Currently Exploring
+            </h2>
+          </div>
+          <p className="mt-3 max-w-[68ch] text-sm leading-[1.75] text-[#2a3240] sm:text-[15px]">
+            Saat ini saya sedang mendalami pembuatan website dengan bantuan AI, penggunaan
+            Supabase untuk database, dan pengelolaan proyek dengan GitHub. Saya juga terus
+            mengasah kemampuan troubleshooting di bidang IT Support.
+          </p>
+        </article>
       </section>
 
       {/* 6. Beyond Work & 7. What I'm Looking For */}
