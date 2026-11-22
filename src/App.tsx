@@ -1,0 +1,55 @@
+import {useEffect, useState} from 'react';
+import {MotionConfig} from 'motion/react';
+import {DrawerMenu} from './components/DrawerMenu';
+import {HomeView} from './components/HomeView';
+import {SectionPlaceholder} from './components/SectionPlaceholder';
+import {Footer} from './components/Footer';
+import {NAV_ITEMS, type NavSection} from './types/navigation';
+
+function getSectionFromHash(): NavSection {
+  const hash = window.location.hash.replace('#', '').toLowerCase();
+  const matched = NAV_ITEMS.find((item) => item.toLowerCase() === hash);
+  return matched ?? 'Home';
+}
+
+export default function App() {
+  const [activeSection, setActiveSection] = useState<NavSection>(() => getSectionFromHash());
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      setActiveSection(getSectionFromHash());
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  const handleSelectSection = (section: NavSection) => {
+    setActiveSection(section);
+    const nextHash = `#${section.toLowerCase()}`;
+    if (window.location.hash !== nextHash) {
+      window.history.pushState(null, '', nextHash);
+    }
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-[#1e2430]">
+        <DrawerMenu activeSection={activeSection} onSelectSection={handleSelectSection} />
+
+        <main className="flex-1">
+          {activeSection === 'Home' ? (
+            <HomeView />
+          ) : (
+            <SectionPlaceholder
+              section={activeSection}
+              onBackHome={() => handleSelectSection('Home')}
+            />
+          )}
+        </main>
+
+        <Footer />
+      </div>
+    </MotionConfig>
+  );
+}
