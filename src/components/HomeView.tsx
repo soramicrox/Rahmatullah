@@ -12,7 +12,7 @@ export function HomeView() {
     <div className="mx-auto max-w-7xl px-6 sm:px-12 lg:px-16">
       <section
         aria-label="Introduction"
-        className="pt-28 pb-20 sm:pt-28 sm:pb-28 lg:pt-32 lg:pb-32"
+        className="pt-5 pb-20 sm:pt-28 sm:pb-28 lg:pt-32 lg:pb-32"
       >
         <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-16">
           <motion.div
@@ -21,7 +21,7 @@ export function HomeView() {
             transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
             className="lg:col-span-6"
           >
-            <div aria-hidden="true" className="mb-8 h-[2px] w-10 bg-[#0f2447]" />
+            <div aria-hidden="true" className="mb-5 h-[2px] w-10 bg-[#0f2447] sm:mb-8" />
             <h1 className="font-[var(--font-display)] text-[clamp(2.4rem,4.6vw,4rem)] font-bold leading-[1.1] tracking-[-0.025em] text-[#0f2447] text-balance">
               Hello, I&apos;m Rahmatullah.
             </h1>

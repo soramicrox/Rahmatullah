@@ -22,7 +22,7 @@ export function SectionPlaceholder({section, onBackHome}: SectionPlaceholderProp
       animate={{opacity: 1, y: 0}}
       transition={{duration: 0.35, ease: [0.16, 1, 0.3, 1]}}
       aria-label={section}
-      className="mx-auto max-w-7xl px-6 pt-28 pb-20 sm:px-12 sm:pt-28 sm:pb-28 lg:px-16 lg:pt-32"
+      className="mx-auto max-w-7xl px-6 pt-5 pb-20 sm:px-12 sm:pt-28 sm:pb-28 lg:px-16 lg:pt-32"
     >
       <div className="max-w-xl">
         <div aria-hidden="true" className="mb-6 h-[2px] w-8 bg-[#0f2447]" />
