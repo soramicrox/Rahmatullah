@@ -4,6 +4,7 @@ import {TopNav} from './components/TopNav';
 import {HomeView} from './components/HomeView';
 import {PlaygroundView} from './components/PlaygroundView';
 import {SkillsView} from './components/SkillsView';
+import {AboutView} from './components/AboutView';
 import {SectionPlaceholder} from './components/SectionPlaceholder';
 import {Footer} from './components/Footer';
 import {NAV_ITEMS, type NavSection} from './types/navigation';
@@ -46,6 +47,8 @@ export default function App() {
             <PlaygroundView />
           ) : activeSection === 'Skills' ? (
             <SkillsView onSelectSection={handleSelectSection} />
+          ) : activeSection === 'About' ? (
+            <AboutView onSelectSection={handleSelectSection} />
           ) : (
             <SectionPlaceholder
               section={activeSection}
