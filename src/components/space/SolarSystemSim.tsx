@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {startTransition, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -80,15 +80,11 @@ import {
   applyBodyColorModeAppearance,
   coolPlanetDamage,
   createAnimatedStarMaterial,
-  createCrackEmissiveTexture,
-  createEarthCloudTexture,
   createFresnelAtmosphereMaterial,
   createGlowTexture,
   createJaggedRockGeometry,
   createPlanetaryParticleRing,
   createPlanetDamageOverlay,
-  createPlanetSurfaceMaps,
-  createRingTexture,
   createRocketMeshGroup,
   createSharpStarTexture,
   createStarCoronaShellMaterial,
@@ -97,6 +93,10 @@ import {
   createZodiacalGlowTexture,
   detectLikelyMobile,
   detectSoftwareWebGL,
+  getCachedCrackEmissiveTexture,
+  getCachedEarthCloudTexture,
+  getCachedPlanetSurfaceMaps,
+  getCachedRingTexture,
   stampPlanetDamage,
   type BodyColorMode,
   type ParticleRingBundle,
@@ -443,6 +443,7 @@ export function SolarSystemSim({
   });
 
   useEffect(() => {
+    const prevSel = simStateRef.current.selectedId;
     simStateRef.current = {
       isPlaying,
       isRewinding,
@@ -454,7 +455,7 @@ export function SolarSystemSim({
       addSubType,
       collideFirstId,
       collideSubMode,
-      selectedId,
+      selectedId: prevSel,
       hudVisible,
       showOrbitLines,
       showLabels,
@@ -478,7 +479,6 @@ export function SolarSystemSim({
     addSubType,
     collideFirstId,
     collideSubMode,
-    selectedId,
     hudVisible,
     showOrbitLines,
     showLabels,
@@ -491,6 +491,10 @@ export function SolarSystemSim({
     rocketOriginId,
     rocketAimOnScreen,
   ]);
+
+  useEffect(() => {
+    simStateRef.current.selectedId = selectedId;
+  }, [selectedId]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -520,6 +524,8 @@ export function SolarSystemSim({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onToggleHud, toggleHud]);
 
+  const clickSeqRef = useRef(0);
+
   const refreshInspector = useCallback((targetId: string | null) => {
     if (!targetId) {
       setInspectorData(null);
@@ -541,6 +547,33 @@ export function SolarSystemSim({
       ),
     );
   }, []);
+
+  const scheduleInspectorSelect = useCallback(
+    (targetId: string | null, rocketTargetCandidate = false) => {
+      const seq = ++clickSeqRef.current;
+      simStateRef.current.selectedId = targetId;
+      if (!targetId) {
+        startTransition(() => {
+          if (seq !== clickSeqRef.current) return;
+          setSelectedId(null);
+          setInspectorData(null);
+        });
+        return;
+      }
+      window.requestAnimationFrame(() => {
+        if (seq !== clickSeqRef.current) return;
+        startTransition(() => {
+          if (seq !== clickSeqRef.current) return;
+          setSelectedId(targetId);
+          refreshInspector(targetId);
+          if (rocketTargetCandidate) {
+            setRocketTargetId(targetId);
+          }
+        });
+      });
+    },
+    [refreshInspector],
+  );
 
   // Switch between Universe Sandbox presets
   const loadPresetScenario = useCallback(
@@ -964,8 +997,9 @@ export function SolarSystemSim({
 
   // Add moon directly orbiting a selected planet
   const handleAddMoonToSelected = useCallback(() => {
-    if (!selectedId) return;
-    const parent = bodiesRef.current.find((b) => b.id === selectedId);
+    const curSelectedId = simStateRef.current.selectedId;
+    if (!curSelectedId) return;
+    const parent = bodiesRef.current.find((b) => b.id === curSelectedId);
     if (!parent || (parent.kind !== 'planet' && parent.kind !== 'dwarf')) return;
     const count = spawnCounterRef.current.moon++;
     const minRingClear = parent.hasRings ? parent.radius * 4.5 : parent.radius * 5.8;
@@ -1022,7 +1056,7 @@ export function SolarSystemSim({
     bodiesRef.current.push(moon);
     threeApiRef.current?.syncBodiesImmediately();
     showToast(`${moon.name} mulai mengorbit ${parent.name}!`);
-  }, [selectedId, showToast]);
+  }, [showToast]);
 
   const computeLaunchState = useCallback(
     (
@@ -1538,9 +1572,10 @@ export function SolarSystemSim({
     setIsRewinding(false);
     setIsPlaying(true);
     threeApiRef.current?.syncBodiesImmediately();
-    if (selectedId) refreshInspector(selectedId);
+    const curSelectedId = simStateRef.current.selectedId;
+    if (curSelectedId) refreshInspector(curSelectedId);
     showToast(`SUPERNOVA! ${explodedName} meledak dahsyat!`);
-  }, [refreshInspector, selectedId, showToast]);
+  }, [refreshInspector, showToast]);
 
   const handleReset = useCallback(() => {
     loadPresetScenario(activePreset);
@@ -1563,16 +1598,18 @@ export function SolarSystemSim({
       setSimYearsDisplay(snap.simYears);
       setHistoryMeta({length: hist.length, index: clamped});
       threeApiRef.current?.syncBodiesImmediately();
-      if (selectedId) refreshInspector(selectedId);
+      const curSelectedId = simStateRef.current.selectedId;
+      if (curSelectedId) refreshInspector(curSelectedId);
     },
-    [refreshInspector, selectedId],
+    [refreshInspector],
   );
 
-  // Selected Planet Live Modification Handlers
+  // Selected Planet Live Modification Handlers (read simStateRef.current.selectedId for reference stability)
   const handleChangeMassEarth = useCallback(
     (newMassEarth: number) => {
-      if (!selectedId) return;
-      const b = bodiesRef.current.find((item) => item.id === selectedId);
+      const curSelectedId = simStateRef.current.selectedId;
+      if (!curSelectedId) return;
+      const b = bodiesRef.current.find((item) => item.id === curSelectedId);
       if (!b) return;
       const clampedMass = Math.max(0.0001, newMassEarth);
       const ratio = clampedMass / Math.max(0.0001, b.baseMass);
@@ -1581,53 +1618,57 @@ export function SolarSystemSim({
       b.radius = Math.max(0.7, Math.min(36, b.baseRadius * scaleFactor));
       b.gravityMs2 = computeSurfaceGravity(b) * Math.max(0, simStateRef.current.gravityMultiplier);
       b.userPerturbed = true;
-      refreshInspector(selectedId);
+      refreshInspector(curSelectedId);
     },
-    [refreshInspector, selectedId],
+    [refreshInspector],
   );
 
   const handleChangeRadiusKm = useCallback(
     (newRadiusKm: number) => {
-      if (!selectedId) return;
-      const b = bodiesRef.current.find((item) => item.id === selectedId);
+      const curSelectedId = simStateRef.current.selectedId;
+      if (!curSelectedId) return;
+      const b = bodiesRef.current.find((item) => item.id === curSelectedId);
       if (!b) return;
       const clampedDiam = Math.max(100, newRadiusKm * 2);
       const ratio = clampedDiam / Math.max(100, b.baseDiameterKm);
       b.diameterKm = clampedDiam;
       b.radius = Math.max(0.7, Math.min(36, b.baseRadius * ratio));
       b.gravityMs2 = computeSurfaceGravity(b) * Math.max(0, simStateRef.current.gravityMultiplier);
-      refreshInspector(selectedId);
+      refreshInspector(curSelectedId);
     },
-    [refreshInspector, selectedId],
+    [refreshInspector],
   );
 
   const handleChangeTemperature = useCallback(
     (newTempC: number) => {
-      if (!selectedId) return;
-      const b = bodiesRef.current.find((item) => item.id === selectedId);
+      const curSelectedId = simStateRef.current.selectedId;
+      if (!curSelectedId) return;
+      const b = bodiesRef.current.find((item) => item.id === curSelectedId);
       if (!b) return;
       b.temperatureC = newTempC;
-      refreshInspector(selectedId);
+      refreshInspector(curSelectedId);
     },
-    [refreshInspector, selectedId],
+    [refreshInspector],
   );
 
   const handleChangeRotationRate = useCallback(
     (newRate: number) => {
-      if (!selectedId) return;
-      const b = bodiesRef.current.find((item) => item.id === selectedId);
+      const curSelectedId = simStateRef.current.selectedId;
+      if (!curSelectedId) return;
+      const b = bodiesRef.current.find((item) => item.id === curSelectedId);
       if (!b) return;
       b.rotationRate = newRate;
-      refreshInspector(selectedId);
+      refreshInspector(curSelectedId);
     },
-    [refreshInspector, selectedId],
+    [refreshInspector],
   );
 
   const handleApplyOrbitVelocityScale = useCallback(
     (factor: number) => {
-      if (!selectedId) return;
+      const curSelectedId = simStateRef.current.selectedId;
+      if (!curSelectedId) return;
       const bodies = bodiesRef.current;
-      const b = bodies.find((item) => item.id === selectedId);
+      const b = bodies.find((item) => item.id === curSelectedId);
       if (!b || b.kind === 'sun') return;
       const gMult = Math.max(0.05, simStateRef.current.gravityMultiplier);
 
@@ -1646,7 +1687,7 @@ export function SolarSystemSim({
           b.relVz = (b.relVz ?? 0) * ratio;
         }
         b.userPerturbed = true;
-        refreshInspector(selectedId);
+        refreshInspector(curSelectedId);
         return;
       }
 
@@ -1673,24 +1714,25 @@ export function SolarSystemSim({
         b.vz = (dx / distXZ) * targetSpeed;
       }
       b.userPerturbed = true;
-      refreshInspector(selectedId);
+      refreshInspector(curSelectedId);
     },
-    [refreshInspector, selectedId],
+    [refreshInspector],
   );
 
   const handleToggleRings = useCallback(() => {
-    if (!selectedId) return;
-    const b = bodiesRef.current.find((item) => item.id === selectedId);
+    const curSelectedId = simStateRef.current.selectedId;
+    if (!curSelectedId) return;
+    const b = bodiesRef.current.find((item) => item.id === curSelectedId);
     if (!b || (b.kind !== 'planet' && b.kind !== 'dwarf' && b.kind !== 'moon')) return;
     b.hasRings = !b.hasRings;
     threeApiRef.current?.syncBodiesImmediately();
-    refreshInspector(selectedId);
+    refreshInspector(curSelectedId);
     showToast(
       b.hasRings
         ? `Cincin ditambahkan ke ${b.name}`
         : `Cincin dihapus dari ${b.name}`,
     );
-  }, [refreshInspector, selectedId, showToast]);
+  }, [refreshInspector, showToast]);
 
   const explodeBodyById = useCallback(
     (targetId: string) => {
@@ -1737,14 +1779,15 @@ export function SolarSystemSim({
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
       }
-      if (selectedId === target.id) {
+      if (simStateRef.current.selectedId === target.id) {
+        simStateRef.current.selectedId = null;
         setSelectedId(null);
         setInspectorData(null);
       }
       threeApiRef.current?.syncBodiesImmediately();
       showToast(`${target.name} hancur meledak menjadi serpihan batu!`);
     },
-    [handleSkipToStarExplosion, selectedId, showToast],
+    [handleSkipToStarExplosion, showToast],
   );
 
   const deleteBodyById = useCallback(
@@ -1761,32 +1804,59 @@ export function SolarSystemSim({
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
       }
-      if (selectedId === removed.id) {
+      if (simStateRef.current.selectedId === removed.id) {
+        simStateRef.current.selectedId = null;
         setSelectedId(null);
         setInspectorData(null);
       }
       threeApiRef.current?.syncBodiesImmediately();
       showToast(`${removed.name} dihapus dari simulasi`);
     },
-    [selectedId, showToast],
+    [showToast],
   );
 
   const handleToggleSurfaceView = useCallback(() => {
-    if (!selectedId) return;
-    if (surfaceViewIdRef.current === selectedId) {
+    const curSelectedId = simStateRef.current.selectedId;
+    if (!curSelectedId) return;
+    if (surfaceViewIdRef.current === curSelectedId) {
       surfaceViewIdRef.current = null;
       setSurfaceViewActive(false);
-      threeApiRef.current?.focusBody(selectedId);
+      threeApiRef.current?.focusBody(curSelectedId);
       showToast('Kembali ke kamera orbit');
     } else {
-      surfaceViewIdRef.current = selectedId;
-      cameraFollowIdRef.current = selectedId;
+      surfaceViewIdRef.current = curSelectedId;
+      cameraFollowIdRef.current = curSelectedId;
       setSurfaceViewActive(true);
-      const b = bodiesRef.current.find((x) => x.id === selectedId);
+      const b = bodiesRef.current.find((x) => x.id === curSelectedId);
       showToast(`Mendarat di permukaan ${b?.name ?? 'planet'} — geser kamera untuk melihat langit!`);
     }
-    refreshInspector(selectedId);
-  }, [refreshInspector, selectedId, showToast]);
+    refreshInspector(curSelectedId);
+  }, [refreshInspector, showToast]);
+
+  const handleCloseInspector = useCallback(() => {
+    clickSeqRef.current++;
+    cameraFollowIdRef.current = null;
+    surfaceViewIdRef.current = null;
+    simStateRef.current.selectedId = null;
+    setSurfaceViewActive(false);
+    setSelectedId(null);
+    setInspectorData(null);
+  }, []);
+
+  const handleFocusSelectedCamera = useCallback(() => {
+    const curSelectedId = simStateRef.current.selectedId;
+    if (curSelectedId) threeApiRef.current?.focusBody(curSelectedId);
+  }, []);
+
+  const handleExplodeSelected = useCallback(() => {
+    const curSelectedId = simStateRef.current.selectedId;
+    if (curSelectedId) explodeBodyById(curSelectedId);
+  }, [explodeBodyById]);
+
+  const handleDeleteSelected = useCallback(() => {
+    const curSelectedId = simStateRef.current.selectedId;
+    if (curSelectedId) deleteBodyById(curSelectedId);
+  }, [deleteBodyById]);
 
   // Search filtering combining active bodies + other preset catalog entries
   const searchResults = useMemo(() => {
@@ -1839,15 +1909,34 @@ export function SolarSystemSim({
       if (item.inCurrent) {
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
-        setSelectedId(item.id);
-        refreshInspector(item.id);
         threeApiRef.current?.focusBody(item.id);
+        scheduleInspectorSelect(item.id);
       } else {
         loadPresetScenario(item.presetId, item.name);
       }
     },
-    [loadPresetScenario, refreshInspector],
+    [loadPresetScenario, scheduleInspectorSelect],
   );
+
+  // Keep latest callbacks in ref so the main WebGL scene useEffect mounts ONCE and never rebuilds on clicks
+  const sceneCallbacksRef = useRef({
+    computeLaunchState,
+    deleteBodyById,
+    explodeBodyById,
+    refreshInspector,
+    scheduleInspectorSelect,
+    showToast,
+    spawnBodyAt3D,
+  });
+  sceneCallbacksRef.current = {
+    computeLaunchState,
+    deleteBodyById,
+    explodeBodyById,
+    refreshInspector,
+    scheduleInspectorSelect,
+    showToast,
+    spawnBodyAt3D,
+  };
 
   // Main Three.js Scene + Physics + Raycaster Lifecycle
   useEffect(() => {
@@ -2013,14 +2102,14 @@ export function SolarSystemSim({
       'rgba(0,0,0,0)',
       64,
     );
-    const ringTextureGold = createRingTexture('#e8d5a8');
-    const earthCloudTex = createEarthCloudTexture(
+    const ringTextureGold = getCachedRingTexture('#e8d5a8');
+    const earthCloudTex = getCachedEarthCloudTexture(
       'earth',
       0.5,
       isMobile ? 384 : 768,
       isMobile ? 192 : 384,
     );
-    const crackEmissiveTex = createCrackEmissiveTexture();
+    const crackEmissiveTex = getCachedCrackEmissiveTexture();
     const sharpStarTex = createSharpStarTexture(64);
     const zodiacalGlowTex = createZodiacalGlowTexture(256);
     disposables.push(
@@ -2034,9 +2123,6 @@ export function SolarSystemSim({
       sunFlareTex,
       bhGlowTex,
       particleTex,
-      ringTextureGold,
-      earthCloudTex,
-      crackEmissiveTex,
       sharpStarTex,
       zodiacalGlowTex,
     );
@@ -2135,8 +2221,10 @@ export function SolarSystemSim({
       kuiperBeltMat,
       MAX_KUIPER_INSTANCES,
     );
-    asteroidInstanced.frustumCulled = false;
-    kuiperInstanced.frustumCulled = false;
+    asteroidInstanced.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 560);
+    asteroidInstanced.frustumCulled = true;
+    kuiperInstanced.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 1580);
+    kuiperInstanced.frustumCulled = true;
     worldGroup.add(asteroidInstanced, kuiperInstanced);
     disposables.push(asteroidBeltMat, kuiperBeltMat);
 
@@ -2147,8 +2235,10 @@ export function SolarSystemSim({
     const tmpBeltScale = new THREE.Vector3();
     const astSlotToBeltIdx: number[] = [];
     const kuiperSlotToBeltIdx: number[] = [];
+    let beltDirty = true;
 
     const syncBeltInstancedMeshes = () => {
+      beltDirty = false;
       const belt = beltObjectsRef.current;
       astSlotToBeltIdx.length = 0;
       kuiperSlotToBeltIdx.length = 0;
@@ -2438,20 +2528,18 @@ export function SolarSystemSim({
     disposables.push(shockwaveGeo);
     const shockwaveMeshes: THREE.Mesh[] = [];
 
-    // Body PBR texture cache
+    // Body PBR texture cache (module-level persistent across clicks & mode switches)
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    const textureCache = new Map<string, PlanetSurfaceMaps>();
     const getBodyMaps = (b: CelestialBody): PlanetSurfaceMaps => {
       const seedName =
         b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon'
           ? b.id
           : b.textureKind;
-      const key = `${b.textureKind}:${b.color}:${b.meteorKind ?? ''}:${seedName}`;
-      let maps = textureCache.get(key);
-      if (!maps) {
-        const texW = isMobile ? 384 : b.kind === 'planet' ? 768 : 512;
-        const texH = isMobile ? 192 : b.kind === 'planet' ? 384 : 256;
-        maps = createPlanetSurfaceMaps({
+      const texW = isMobile ? 384 : b.kind === 'planet' ? 768 : 512;
+      const texH = isMobile ? 192 : b.kind === 'planet' ? 384 : 256;
+      const key = `${b.textureKind}:${b.color}:${b.meteorKind ?? ''}:${seedName}:${texW}x${texH}`;
+      return getCachedPlanetSurfaceMaps(
+        {
           kind: b.textureKind,
           baseColorHex: b.color,
           seedKey: seedName,
@@ -2464,11 +2552,9 @@ export function SolarSystemSim({
           width: texW,
           height: texH,
           maxAnisotropy,
-        });
-        textureCache.set(key, maps);
-        disposables.push(maps.map, maps.bumpMap, maps.roughnessMap);
-      }
-      return maps;
+        },
+        key,
+      );
     };
 
     const ATMOSPHERE_SPECS: Record<
@@ -2767,6 +2853,9 @@ export function SolarSystemSim({
     const tmpSunWorldPos = new THREE.Vector3(0, 0, 0);
     const tmpSecondStarPos = new THREE.Vector3(0, 0, 0);
     const tmpProjVec = new THREE.Vector3();
+    const tmpFrustum = new THREE.Frustum();
+    const tmpProjScreenMat = new THREE.Matrix4();
+    const tmpCullSphere = new THREE.Sphere();
     const tmpSuperNovaCool = new THREE.Color('#60a5fa');
     const tmpSuperNovaMid = new THREE.Color('#bfdbfe');
     const tmpSuperNovaHot = new THREE.Color('#ffffff');
@@ -2821,6 +2910,14 @@ export function SolarSystemSim({
         secondaryStarLight.intensity = 0;
       }
 
+      camera.updateMatrixWorld();
+      tmpProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      tmpFrustum.setFromProjectionMatrix(tmpProjScreenMat);
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const viewH = Math.max(1, renderer.domElement.clientHeight);
+      const followId = cameraFollowIdRef.current;
+      const surfId = surfaceViewIdRef.current;
+
       const pickList: THREE.Object3D[] = [];
       const surfacePickList: THREE.Object3D[] = [];
       for (let i = 0; i < bodies.length; i++) {
@@ -2843,100 +2940,124 @@ export function SolarSystemSim({
           }
         }
 
-        if (b.kind !== 'rocket') {
-          const spinSign = b.rotationPeriodHours < 0 ? -1 : 1;
-          const baseSpinSpeed = b.kind === 'blackhole' ? 1.8 : 0.45;
-          entry.spinGroup.rotation.y += rotDt * baseSpinSpeed * b.rotationRate * spinSign;
-          if (entry.cloudMesh) {
-            entry.cloudMesh.rotation.y += rotDt * 0.14;
-          }
-          if (entry.ringBundle) {
-            entry.ringBundle.group.rotation.y += rotDt * 0.22;
+        const alwaysKeep =
+          b.kind === 'sun' ||
+          b.kind === 'blackhole' ||
+          b.kind === 'rocket' ||
+          Boolean(b.isIncomingImpactor) ||
+          b.id === state.selectedId ||
+          b.id === followId ||
+          b.id === surfId;
+
+        let shouldRenderEntry = alwaysKeep;
+        if (!shouldRenderEntry) {
+          tmpCullSphere.center.set(b.x, b.y, b.z);
+          tmpCullSphere.radius = Math.max(1.2, b.radius * (b.hasRings ? 2.65 : 1.65));
+          if (tmpFrustum.intersectsSphere(tmpCullSphere)) {
+            const camDist = camera.position.distanceTo(entry.root.position);
+            const pixelDiam =
+              (b.radius * 2 * viewH) / (Math.max(0.5, camDist) * 2 * tanHalfFov);
+            shouldRenderEntry = pixelDiam >= 0.45 || camDist < 1200;
           }
         }
+        entry.root.visible = shouldRenderEntry;
 
-        if (entry.atmoMat) {
-          entry.atmoMat.uniforms.uStarWorldPos.value.copy(tmpSunWorldPos);
-          entry.atmoMat.uniforms.uHasSecondaryStar.value = secondaryStar ? 1.0 : 0.0;
-          if (secondaryStar) {
-            entry.atmoMat.uniforms.uSecondaryStarWorldPos.value.copy(tmpSecondStarPos);
-          }
-        }
-
-        const wantsRings =
-          Boolean(b.hasRings) &&
-          (b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon');
-        if (wantsRings !== entry.lastHasRings) {
-          if (wantsRings && !entry.ringBundle) {
-            attachRingToEntry(entry, b);
-          } else if (!wantsRings && entry.ringBundle) {
-            entry.spinGroup.remove(entry.ringBundle.group);
-            entry.ringBundle.dispose();
-            entry.ringBundle = null;
-          }
-          entry.lastHasRings = wantsRings;
-        }
-
-        if (entry.surfaceMat) {
-          const speedKmS = computeSimVelocityToKmS(
-            Math.hypot(b.vx, b.vy, b.vz),
-            auWorldUnitsRef.current,
-          );
-          applyBodyColorModeAppearance(
-            entry.surfaceMat,
-            state.colorMode,
-            b.baseTemperatureC,
-            b.temperatureC,
-            speedKmS,
-            b.mass,
-            crackEmissiveTex,
-            b.hp ?? 100,
-          );
-          if (
-            b.id === state.selectedId &&
-            state.colorMode === 'normal' &&
-            entry.surfaceMat.emissiveIntensity === 0
-          ) {
-            entry.surfaceMat.emissive.set('#fffcf5');
-            entry.surfaceMat.emissiveIntensity = 0.038;
-          }
-        } else if (entry.sunShaderMat) {
-          const isRed = (b.starTempK ?? 5778) < 3950;
-          entry.sunHeatBoost = Math.max(0, entry.sunHeatBoost - realDt * 0.55);
-          entry.sunShaderMat.uniforms.uTime.value = nowSec;
-          entry.sunShaderMat.uniforms.uHeatBoost.value =
-            entry.sunHeatBoost + (b.temperatureC > 12000 ? 0.75 : 0);
-
-          if (b.temperatureC > 15000) {
-            entry.sunShaderMat.uniforms.uCoolColor.value.copy(tmpSuperNovaCool);
-            entry.sunShaderMat.uniforms.uMidColor.value.copy(tmpSuperNovaMid);
-            entry.sunShaderMat.uniforms.uHotColor.value.copy(tmpSuperNovaHot);
+        if (shouldRenderEntry) {
+          if (b.kind !== 'rocket' && rotDt !== 0) {
+            const spinSign = b.rotationPeriodHours < 0 ? -1 : 1;
+            const baseSpinSpeed = b.kind === 'blackhole' ? 1.8 : 0.45;
+            entry.spinGroup.rotation.y += rotDt * baseSpinSpeed * b.rotationRate * spinSign;
+            if (entry.cloudMesh) {
+              entry.cloudMesh.rotation.y += rotDt * 0.14;
+            }
+            if (entry.ringBundle) {
+              entry.ringBundle.group.rotation.y += rotDt * 0.22;
+            }
           }
 
-          if (entry.sunCoronaMat) {
-            entry.sunCoronaMat.uniforms.uTime.value = nowSec;
-            entry.sunCoronaMat.uniforms.uHeatBoost.value = entry.sunHeatBoost;
+          if (entry.atmoMat) {
+            entry.atmoMat.uniforms.uStarWorldPos.value.copy(tmpSunWorldPos);
+            entry.atmoMat.uniforms.uHasSecondaryStar.value = secondaryStar ? 1.0 : 0.0;
+            if (secondaryStar) {
+              entry.atmoMat.uniforms.uSecondaryStarWorldPos.value.copy(tmpSecondStarPos);
+            }
           }
 
-          if (b === primaryStar) {
-            sunPointLight.color.set(
-              b.temperatureC > 15000 ? '#e0f2fe' : isRed ? '#fed7aa' : '#fff8eb',
+          const wantsRings =
+            Boolean(b.hasRings) &&
+            (b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon');
+          if (wantsRings !== entry.lastHasRings) {
+            if (wantsRings && !entry.ringBundle) {
+              attachRingToEntry(entry, b);
+            } else if (!wantsRings && entry.ringBundle) {
+              entry.spinGroup.remove(entry.ringBundle.group);
+              entry.ringBundle.dispose();
+              entry.ringBundle = null;
+            }
+            entry.lastHasRings = wantsRings;
+          }
+
+          if (entry.surfaceMat) {
+            const speedKmS = computeSimVelocityToKmS(
+              Math.hypot(b.vx, b.vy, b.vz),
+              auWorldUnitsRef.current,
             );
-            sunShadowLight.color.set(
-              b.temperatureC > 15000 ? '#e0f2fe' : isRed ? '#fed7aa' : '#fff8eb',
+            applyBodyColorModeAppearance(
+              entry.surfaceMat,
+              state.colorMode,
+              b.baseTemperatureC,
+              b.temperatureC,
+              speedKmS,
+              b.mass,
+              crackEmissiveTex,
+              b.hp ?? 100,
             );
-          }
+            if (
+              b.id === state.selectedId &&
+              state.colorMode === 'normal' &&
+              entry.surfaceMat.emissiveIntensity === 0
+            ) {
+              entry.surfaceMat.emissive.set('#fffcf5');
+              entry.surfaceMat.emissiveIntensity = 0.038;
+            }
+          } else if (entry.sunShaderMat) {
+            const isRed = (b.starTempK ?? 5778) < 3950;
+            entry.sunHeatBoost = Math.max(0, entry.sunHeatBoost - realDt * 0.55);
+            entry.sunShaderMat.uniforms.uTime.value = nowSec;
+            entry.sunShaderMat.uniforms.uHeatBoost.value =
+              entry.sunHeatBoost + (b.temperatureC > 12000 ? 0.75 : 0);
 
-          if (entry.sunFlareSprite && entry.sunFlareMat) {
-            camera.getWorldDirection(tmpCamDir);
-            tmpToSunDir.set(b.x, b.y, b.z).sub(camera.position).normalize();
-            const facing = Math.max(0, tmpCamDir.dot(tmpToSunDir));
-            const flareBoost = Math.pow(facing, 2.2);
-            entry.sunFlareMat.opacity =
-              0.24 + flareBoost * 0.55 + entry.sunHeatBoost * 0.18;
-            const flareScale =
-              7.8 + flareBoost * 4.4 + entry.sunHeatBoost * 2.2;
-            entry.sunFlareSprite.scale.set(flareScale, flareScale, 1);
+            if (b.temperatureC > 15000) {
+              entry.sunShaderMat.uniforms.uCoolColor.value.copy(tmpSuperNovaCool);
+              entry.sunShaderMat.uniforms.uMidColor.value.copy(tmpSuperNovaMid);
+              entry.sunShaderMat.uniforms.uHotColor.value.copy(tmpSuperNovaHot);
+            }
+
+            if (entry.sunCoronaMat) {
+              entry.sunCoronaMat.uniforms.uTime.value = nowSec;
+              entry.sunCoronaMat.uniforms.uHeatBoost.value = entry.sunHeatBoost;
+            }
+
+            if (b === primaryStar) {
+              sunPointLight.color.set(
+                b.temperatureC > 15000 ? '#e0f2fe' : isRed ? '#fed7aa' : '#fff8eb',
+              );
+              sunShadowLight.color.set(
+                b.temperatureC > 15000 ? '#e0f2fe' : isRed ? '#fed7aa' : '#fff8eb',
+              );
+            }
+
+            if (entry.sunFlareSprite && entry.sunFlareMat) {
+              camera.getWorldDirection(tmpCamDir);
+              tmpToSunDir.set(b.x, b.y, b.z).sub(camera.position).normalize();
+              const facing = Math.max(0, tmpCamDir.dot(tmpToSunDir));
+              const flareBoost = Math.pow(facing, 2.2);
+              entry.sunFlareMat.opacity =
+                0.24 + flareBoost * 0.55 + entry.sunHeatBoost * 0.18;
+              const flareScale =
+                7.8 + flareBoost * 4.4 + entry.sunHeatBoost * 2.2;
+              entry.sunFlareSprite.scale.set(flareScale, flareScale, 1);
+            }
           }
         }
 
@@ -2966,8 +3087,8 @@ export function SolarSystemSim({
         }
       }
 
-      // Tight SpotLight shadow tracking
-      if (sunShadowLight.castShadow && primaryStar) {
+      // Tight SpotLight shadow tracking (active only when close enough for shadows to resolve cleanly)
+      if (!isSoftwareGl && primaryStar) {
         let shadowTargetBody: CelestialBody | undefined =
           bodies.find(
             (item) =>
@@ -2993,34 +3114,48 @@ export function SolarSystemSim({
           }
         }
         if (shadowTargetBody) {
-          const distFromSun = Math.max(
-            20,
-            Math.hypot(
-              shadowTargetBody.x - primaryStar.x,
-              shadowTargetBody.y - primaryStar.y,
-              shadowTargetBody.z - primaryStar.z,
-            ),
+          const camToShadowDist = Math.hypot(
+            shadowTargetBody.x - camera.position.x,
+            shadowTargetBody.y - camera.position.y,
+            shadowTargetBody.z - camera.position.z,
           );
-          const spanRadius = shadowTargetBody.hasRings
-            ? shadowTargetBody.radius * 3.1
-            : shadowTargetBody.radius * 2.2;
-          sunShadowLight.target.position.set(
-            shadowTargetBody.x,
-            shadowTargetBody.y,
-            shadowTargetBody.z,
-          );
-          sunShadowLight.angle = THREE.MathUtils.clamp(
-            Math.atan2(spanRadius, distFromSun),
-            0.015,
-            0.35,
-          );
-          sunShadowLight.shadow.camera.near = Math.max(
-            10,
-            distFromSun - spanRadius * 3.5,
-          );
-          sunShadowLight.shadow.camera.far = distFromSun + spanRadius * 3.5;
-          sunShadowLight.shadow.camera.updateProjectionMatrix();
+          const shadowNearEnough =
+            camToShadowDist < Math.max(135, shadowTargetBody.radius * 32);
+          sunShadowLight.castShadow = shadowNearEnough;
+          if (shadowNearEnough) {
+            const distFromSun = Math.max(
+              20,
+              Math.hypot(
+                shadowTargetBody.x - primaryStar.x,
+                shadowTargetBody.y - primaryStar.y,
+                shadowTargetBody.z - primaryStar.z,
+              ),
+            );
+            const spanRadius = shadowTargetBody.hasRings
+              ? shadowTargetBody.radius * 3.1
+              : shadowTargetBody.radius * 2.2;
+            sunShadowLight.target.position.set(
+              shadowTargetBody.x,
+              shadowTargetBody.y,
+              shadowTargetBody.z,
+            );
+            sunShadowLight.angle = THREE.MathUtils.clamp(
+              Math.atan2(spanRadius, distFromSun),
+              0.015,
+              0.35,
+            );
+            sunShadowLight.shadow.camera.near = Math.max(
+              10,
+              distFromSun - spanRadius * 3.5,
+            );
+            sunShadowLight.shadow.camera.far = distFromSun + spanRadius * 3.5;
+            sunShadowLight.shadow.camera.updateProjectionMatrix();
+          }
+        } else {
+          sunShadowLight.castShadow = false;
         }
+      } else {
+        sunShadowLight.castShadow = false;
       }
 
       currentSurfacePickTargets = surfacePickList;
@@ -3166,6 +3301,8 @@ export function SolarSystemSim({
       setRocketSpeedKmS(kmS);
     };
 
+    const tmpForceDir = new THREE.Vector3();
+
     const onPointerDown = (e: globalThis.PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
@@ -3192,16 +3329,14 @@ export function SolarSystemSim({
             if (state.activeTool === 'force') {
               forceDragBodyId = hitId;
               controls.enabled = false;
-              setSelectedId(hitId);
-              refreshInspector(hitId);
+              sceneCallbacksRef.current.scheduleInspectorSelect(hitId, false);
             } else if (state.activeTool === 'laser') {
               laserTargetId = hitId;
               lastLaserStampTime = 0;
               lastLaserSparkTime = 0;
               updateLaserHitDir(hitId);
               controls.enabled = false;
-              setSelectedId(hitId);
-              refreshInspector(hitId);
+              sceneCallbacksRef.current.scheduleInspectorSelect(hitId, false);
             }
           }
         }
@@ -3232,7 +3367,8 @@ export function SolarSystemSim({
           if (len > 1) {
             forceArrow.visible = true;
             forceArrow.position.set(body.x, body.y, body.z);
-            forceArrow.setDirection(new THREE.Vector3(dx / len, 0, dz / len));
+            tmpForceDir.set(dx / len, 0, dz / len);
+            forceArrow.setDirection(tmpForceDir);
             forceArrow.setLength(Math.min(180, len), 6, 3.2);
           }
         }
@@ -3290,10 +3426,10 @@ export function SolarSystemSim({
                 dragLen * dvScale,
                 auWorldUnitsRef.current,
               );
-              showToast(
+              sceneCallbacksRef.current.showToast(
                 `Dorongan Δv +${dvKmS.toFixed(1)} km/s diterapkan ke ${body.name}!`,
               );
-              refreshInspector(body.id);
+              sceneCallbacksRef.current.refreshInspector(body.id);
             }
           }
           eclipticPlane.constant = 0;
@@ -3311,7 +3447,7 @@ export function SolarSystemSim({
 
       if (state.activeTool === 'add') {
         if (raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) {
-          spawnBodyAt3D(
+          sceneCallbacksRef.current.spawnBodyAt3D(
             planeIntersectPt.x,
             planeIntersectPt.z,
             state.addSubType,
@@ -3384,12 +3520,12 @@ export function SolarSystemSim({
 
         // Handle tool actions on clicked body
         if (state.activeTool === 'explode') {
-          explodeBodyById(hitId);
+          sceneCallbacksRef.current.explodeBodyById(hitId);
           return;
         }
 
         if (state.activeTool === 'delete') {
-          deleteBodyById(hitId);
+          sceneCallbacksRef.current.deleteBodyById(hitId);
           return;
         }
 
@@ -3398,16 +3534,16 @@ export function SolarSystemSim({
           if (!picked) return;
           if (state.collideSubMode !== 'manual') {
             setCollideTargetId(hitId);
-            setSelectedId(hitId);
-            refreshInspector(hitId);
-            showToast(`Target tabrakan dipilih: ${picked.name}`);
+            sceneCallbacksRef.current.scheduleInspectorSelect(hitId, false);
+            sceneCallbacksRef.current.showToast(`Target tabrakan dipilih: ${picked.name}`);
             return;
           }
           if (!state.collideFirstId || state.collideFirstId === hitId) {
             setCollideFirstId(hitId);
-            setSelectedId(hitId);
-            refreshInspector(hitId);
-            showToast(`Penabrak dipilih: ${picked.name} — klik objek kedua sebagai target!`);
+            sceneCallbacksRef.current.scheduleInspectorSelect(hitId, false);
+            sceneCallbacksRef.current.showToast(
+              `Penabrak dipilih: ${picked.name} — klik objek kedua sebagai target!`,
+            );
           } else {
             const actor = bodiesRef.current.find(
               (b) => b.id === state.collideFirstId,
@@ -3442,7 +3578,7 @@ export function SolarSystemSim({
               const mRed = (m1Kg * m2Kg) / (m1Kg + m2Kg);
               const predE = 0.5 * mRed * vRelMs * vRelMs;
               setLastCollisionEnergyJ(predE);
-              showToast(
+              sceneCallbacksRef.current.showToast(
                 `${actor.name} diluncurkan ke ${picked.name}! E ≈ ${formatSci(predE)} J`,
               );
             }
@@ -3451,16 +3587,13 @@ export function SolarSystemSim({
           return;
         }
 
-        setSelectedId(hitId);
-        refreshInspector(hitId);
         const pickedBody = bodiesRef.current.find((b) => b.id === hitId);
-        if (
+        const isRocketCandidate = Boolean(
           pickedBody &&
-          pickedBody.kind !== 'rocket' &&
-          pickedBody.kind !== 'blackhole'
-        ) {
-          setRocketTargetId(hitId);
-        }
+            pickedBody.kind !== 'rocket' &&
+            pickedBody.kind !== 'blackhole',
+        );
+        sceneCallbacksRef.current.scheduleInspectorSelect(hitId, isRocketCandidate);
       }
     };
 
@@ -3540,8 +3673,8 @@ export function SolarSystemSim({
 
           tmpLaserFrom
             .copy(camera.position)
-            .addScaledVector(camera.getWorldDirection(tmpCamDir), 6)
-            .add(new THREE.Vector3(0, -2.5, 0));
+            .addScaledVector(camera.getWorldDirection(tmpCamDir), 6);
+          tmpLaserFrom.y -= 2.5;
           const beamDist = Math.max(1, tmpLaserFrom.distanceTo(tmpLaserTo));
           tmpLaserDir.subVectors(tmpLaserTo, tmpLaserFrom).normalize();
 
@@ -3645,6 +3778,7 @@ export function SolarSystemSim({
                 target.kind === 'moon' || target.kind === 'asteroid' ? 12 : 24,
                 1.2,
               );
+              beltDirty = true;
               bodiesRef.current.splice(targetIdx, 1);
               shakeIntensityRef.current = 1.65;
               if (state.selectedId === target.id) {
@@ -3658,7 +3792,9 @@ export function SolarSystemSim({
                 surfaceViewIdRef.current = null;
                 setSurfaceViewActive(false);
               }
-              showToast(`${target.name} hancur terbelah oleh laser panas!`);
+              sceneCallbacksRef.current.showToast(
+                `${target.name} hancur terbelah oleh laser panas!`,
+              );
               laserTargetId = null;
               laserBeamMesh.visible = false;
               laserHotspotSprite.visible = false;
@@ -3667,7 +3803,7 @@ export function SolarSystemSim({
           }
 
           if (laserTargetId && frameCount % 4 === 0 && state.selectedId === target.id) {
-            refreshInspector(target.id);
+            sceneCallbacksRef.current.refreshInspector(target.id);
           }
         } else {
           laserBeamMesh.visible = false;
@@ -3689,12 +3825,13 @@ export function SolarSystemSim({
           particlesRef.current = snap.particles;
           shockwavesRef.current = snap.shockwaves;
           simYearsRef.current = snap.simYears;
+          beltDirty = true;
           setHistoryMeta({length: hist.length, index: historyCursorRef.current});
           setSimYearsDisplay(snap.simYears);
         } else {
           setIsRewinding(false);
           setIsPlaying(false);
-          showToast('Batas awal rekaman tercapai');
+          sceneCallbacksRef.current.showToast('Batas awal rekaman tercapai');
         }
       } else if (state.isPlaying && bodiesRef.current.length > 0) {
         if (
@@ -3739,6 +3876,7 @@ export function SolarSystemSim({
           state.collisionMode,
           auWorldUnitsRef.current,
         );
+        beltDirty = true;
 
         // Stamp permanent scorch craters & molten fissures from collision / rocket impacts
         if (impactEvents.length > 0) {
@@ -3783,7 +3921,7 @@ export function SolarSystemSim({
           setLastCollisionEnergyJ(impactEnergy);
         }
         if (lastEventMessage) {
-          showToast(lastEventMessage);
+          sceneCallbacksRef.current.showToast(lastEventMessage);
         }
         if (lastHitBodyId) {
           setRocketTargetId(lastHitBodyId);
@@ -3809,7 +3947,7 @@ export function SolarSystemSim({
           }
         }
 
-        // Gentle radiative thermal relaxation + distance temperature coupling when user is not lasering
+        // Gentle radiative thermal relaxation + distance temperature coupling (skip unperturbed equilibrium bodies)
         if (frameCount % 6 === 0 && !laserTargetId) {
           const bodies = bodiesRef.current;
           const stars = bodies.filter((s) => s.kind === 'sun');
@@ -3818,6 +3956,9 @@ export function SolarSystemSim({
           for (let i = 0; i < bodies.length; i++) {
             const b = bodies[i];
             if (b.kind === 'sun' || b.kind === 'blackhole' || b.kind === 'rocket') {
+              continue;
+            }
+            if (!b.userPerturbed && Math.abs(b.temperatureC - b.baseTemperatureC) <= 2.5) {
               continue;
             }
             const parent = b.parentId
@@ -3832,7 +3973,6 @@ export function SolarSystemSim({
               secondaryStar,
             );
             const eqTargetC = liveMetrics.equilibriumTempC + (b.greenhouseK ?? 0);
-            // Only pull toward radiative equilibrium when heated above or moved significantly
             if (Math.abs(b.temperatureC - eqTargetC) > 2 && b.temperatureC > b.baseTemperatureC - 30) {
               b.temperatureC += (eqTargetC - b.temperatureC) * 0.025;
             }
@@ -3851,7 +3991,7 @@ export function SolarSystemSim({
           }
         }
 
-        if (now - lastSnapshotTimeRef.current >= 250) {
+        if (now - lastSnapshotTimeRef.current >= 400) {
           lastSnapshotTimeRef.current = now;
           historyRef.current.push(
             createSnapshot(
@@ -3872,7 +4012,9 @@ export function SolarSystemSim({
       orbitGuideGroup.visible = state.showOrbitLines;
       const visualRotDt = state.isPlaying && !state.isRewinding ? realDt : 0;
       currentPickTargets = syncVisualsWithBodies(visualRotDt, now * 0.001, realDt);
-      syncBeltInstancedMeshes();
+      if (beltDirty) {
+        syncBeltInstancedMeshes();
+      }
 
       for (const entry of bodyMeshes.values()) {
         const ov = entry.damageOverlay;
@@ -4041,7 +4183,7 @@ export function SolarSystemSim({
 
       // Rocket prediction trajectory
       if (state.hudVisible && state.rocketPanelOpen) {
-        const launch = computeLaunchState(
+        const launch = sceneCallbacksRef.current.computeLaunchState(
           bodiesRef.current,
           state.rocketOriginId,
           state.rocketAngleDeg,
@@ -4183,15 +4325,15 @@ export function SolarSystemSim({
         }
       }
 
-      // Refresh React HUD counters periodically
-      if (frameCount % 8 === 0) {
+      // Refresh React HUD counters periodically (only while simulation is actively running)
+      if (frameCount % 24 === 0 && (state.isPlaying || state.isRewinding)) {
         setSimYearsDisplay(simYearsRef.current);
         setHistoryMeta({
           length: historyRef.current.length,
           index: Math.max(0, historyCursorRef.current),
         });
         if (state.selectedId) {
-          refreshInspector(state.selectedId);
+          sceneCallbacksRef.current.refreshInspector(state.selectedId);
         }
       }
 
@@ -4241,16 +4383,7 @@ export function SolarSystemSim({
       renderer.dispose();
       threeApiRef.current = null;
     };
-  }, [
-    computeLaunchState,
-    deleteBodyById,
-    enteredFromGalaxy,
-    explodeBodyById,
-    initialScenario,
-    refreshInspector,
-    showToast,
-    spawnBodyAt3D,
-  ]);
+  }, [enteredFromGalaxy, initialScenario]);
 
   // Reset chart history when switching selected object
   useEffect(() => {
@@ -4282,7 +4415,7 @@ export function SolarSystemSim({
 
   const secondsBehindLive = Math.max(
     0,
-    Math.round((historyMeta.length - 1 - historyMeta.index) * 0.25),
+    Math.round((historyMeta.length - 1 - historyMeta.index) * 0.4),
   );
 
   // Selected body live telemetry chart SVG calculation
@@ -4720,16 +4853,8 @@ export function SolarSystemSim({
       {hudVisible && inspectorData && (
         <PlanetInspectorPanel
           data={inspectorData}
-          onClose={() => {
-            cameraFollowIdRef.current = null;
-            surfaceViewIdRef.current = null;
-            setSurfaceViewActive(false);
-            setSelectedId(null);
-            setInspectorData(null);
-          }}
-          onFocusCamera={() => {
-            if (selectedId) threeApiRef.current?.focusBody(selectedId);
-          }}
+          onClose={handleCloseInspector}
+          onFocusCamera={handleFocusSelectedCamera}
           onToggleSurfaceView={handleToggleSurfaceView}
           onAddMoon={handleAddMoonToSelected}
           onChangeMassEarth={handleChangeMassEarth}
@@ -4738,12 +4863,8 @@ export function SolarSystemSim({
           onChangeRotationRate={handleChangeRotationRate}
           onApplyOrbitVelocityScale={handleApplyOrbitVelocityScale}
           onToggleRings={handleToggleRings}
-          onExplodeThisPlanet={() => {
-            if (selectedId) explodeBodyById(selectedId);
-          }}
-          onDeleteBody={() => {
-            if (selectedId) deleteBodyById(selectedId);
-          }}
+          onExplodeThisPlanet={handleExplodeSelected}
+          onDeleteBody={handleDeleteSelected}
         />
       )}
 

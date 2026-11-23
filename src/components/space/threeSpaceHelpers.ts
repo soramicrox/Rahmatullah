@@ -495,12 +495,14 @@ export function createPlanetSurfaceMaps({
   const rockyDark = lerpRgb(rockyTone, [36, 35, 36], 0.58);
   const rockyLight = lerpRgb(rockyTone, [164, 158, 149], 0.38);
 
-  // Precompute spherical craters for cratered worlds
+  // Precompute spherical craters for cratered worlds + cosine early-out threshold
   const craters: Array<{
     cx: number;
     cy: number;
     cz: number;
     angRadius: number;
+    cosLimit14: number;
+    cosLimit165: number;
     depth: number;
     isFresh?: boolean;
   }> = [];
@@ -524,13 +526,16 @@ export function createPlanetSurfaceMaps({
       const th = rand() * Math.PI * 2;
       const ph = Math.acos(2 * rand() - 1);
       const isMicro = (kind === 'moon' || kind === 'rock') && c >= 32;
+      const angRadius = isMicro
+        ? 0.02 + Math.pow(rand(), 1.8) * 0.048
+        : 0.055 + Math.pow(rand(), 2.0) * 0.16;
       craters.push({
         cx: Math.sin(ph) * Math.cos(th),
         cy: Math.cos(ph),
         cz: Math.sin(ph) * Math.sin(th),
-        angRadius: isMicro
-          ? 0.02 + Math.pow(rand(), 1.8) * 0.048
-          : 0.055 + Math.pow(rand(), 2.0) * 0.16,
+        angRadius,
+        cosLimit14: Math.cos(angRadius * 1.4),
+        cosLimit165: Math.cos(angRadius * 1.65),
         depth: isMicro ? 0.42 + rand() * 0.48 : 0.52 + rand() * 0.48,
         isFresh: !isMicro && c < 8,
       });
@@ -632,15 +637,14 @@ export function createPlanetSurfaceMaps({
         for (let c = 0; c < craters.length; c++) {
           const cr = craters[c];
           const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          if (dot <= cr.cosLimit14) continue;
           const dist = Math.acos(dot);
-          if (dist < cr.angRadius * 1.4) {
-            const u = dist / cr.angRadius;
-            if (u < 0.85) {
-              h -= (1 - (u / 0.85) * (u / 0.85)) * 0.21 * cr.depth;
-            } else {
-              const rim = Math.exp(-Math.pow((u - 0.98) / 0.17, 2));
-              h += rim * 0.15 * cr.depth;
-            }
+          const u = dist / cr.angRadius;
+          if (u < 0.85) {
+            h -= (1 - (u / 0.85) * (u / 0.85)) * 0.21 * cr.depth;
+          } else {
+            const rim = Math.exp(-Math.pow((u - 0.98) / 0.17, 2));
+            h += rim * 0.15 * cr.depth;
           }
         }
         h = clamp01(h);
@@ -787,17 +791,16 @@ export function createPlanetSurfaceMaps({
         for (let c = 0; c < craters.length; c++) {
           const cr = craters[c];
           const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          if (dot <= cr.cosLimit165) continue;
           const dist = Math.acos(dot);
-          if (dist < cr.angRadius * 1.65) {
-            const u = dist / cr.angRadius;
-            if (u < 0.82) {
-              h -= (1 - (u / 0.82) * (u / 0.82)) * 0.28 * cr.depth;
-            } else {
-              const rim = Math.exp(-Math.pow((u - 0.96) / 0.18, 2));
-              h += rim * 0.19 * cr.depth;
-              if (cr.isFresh) {
-                rimHighlight = Math.max(rimHighlight, rim * 0.72);
-              }
+          const u = dist / cr.angRadius;
+          if (u < 0.82) {
+            h -= (1 - (u / 0.82) * (u / 0.82)) * 0.28 * cr.depth;
+          } else {
+            const rim = Math.exp(-Math.pow((u - 0.96) / 0.18, 2));
+            h += rim * 0.19 * cr.depth;
+            if (cr.isFresh) {
+              rimHighlight = Math.max(rimHighlight, rim * 0.72);
             }
           }
         }
@@ -822,15 +825,14 @@ export function createPlanetSurfaceMaps({
         for (let c = 0; c < craters.length; c++) {
           const cr = craters[c];
           const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          if (dot <= cr.cosLimit14) continue;
           const dist = Math.acos(dot);
-          if (dist < cr.angRadius * 1.4) {
-            const u = dist / cr.angRadius;
-            if (u < 0.84) {
-              h -= (1 - (u / 0.84) * (u / 0.84)) * 0.25 * cr.depth;
-            } else {
-              const rim = Math.exp(-Math.pow((u - 0.98) / 0.19, 2));
-              h += rim * 0.17 * cr.depth;
-            }
+          const u = dist / cr.angRadius;
+          if (u < 0.84) {
+            h -= (1 - (u / 0.84) * (u / 0.84)) * 0.25 * cr.depth;
+          } else {
+            const rim = Math.exp(-Math.pow((u - 0.98) / 0.19, 2));
+            h += rim * 0.17 * cr.depth;
           }
         }
         h = clamp01(h);
@@ -1018,6 +1020,81 @@ export function createRingTexture(tintHex = '#e6d4a3'): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+// Persistent module-level texture caches so switching planets or Galaxy <-> Solar modes never regenerates PBR textures
+const GLOBAL_SURFACE_MAPS_CACHE = new Map<string, PlanetSurfaceMaps>();
+const GLOBAL_EARTH_CLOUD_CACHE = new Map<string, THREE.CanvasTexture>();
+const GLOBAL_RING_TEX_CACHE = new Map<string, THREE.CanvasTexture>();
+let GLOBAL_CRACK_TEX: THREE.CanvasTexture | null = null;
+
+export function hasCachedPlanetSurfaceMaps(cacheKey: string): boolean {
+  return GLOBAL_SURFACE_MAPS_CACHE.has(cacheKey);
+}
+
+export function getCachedPlanetSurfaceMaps(
+  options: Parameters<typeof createPlanetSurfaceMaps>[0],
+  cacheKey?: string,
+): PlanetSurfaceMaps {
+  const {
+    kind,
+    baseColorHex,
+    seedKey = kind,
+    habitableZone = false,
+    earthLike = false,
+    width = 512,
+    height = 256,
+    maxAnisotropy = 4,
+  } = options;
+  const key =
+    cacheKey ??
+    `${kind}:${baseColorHex}:${seedKey}:${habitableZone ? 1 : 0}:${earthLike ? 1 : 0}:${width}x${height}`;
+  let cached = GLOBAL_SURFACE_MAPS_CACHE.get(key);
+  if (!cached) {
+    cached = createPlanetSurfaceMaps({
+      kind,
+      baseColorHex,
+      seedKey,
+      habitableZone,
+      earthLike,
+      width,
+      height,
+      maxAnisotropy,
+    });
+    GLOBAL_SURFACE_MAPS_CACHE.set(key, cached);
+  }
+  return cached;
+}
+
+export function getCachedEarthCloudTexture(
+  seedKey = 'earth',
+  coverage = 0.48,
+  width = 384,
+  height = 192,
+): THREE.CanvasTexture {
+  const key = `${seedKey}:${coverage}:${width}x${height}`;
+  let tex = GLOBAL_EARTH_CLOUD_CACHE.get(key);
+  if (!tex) {
+    tex = createEarthCloudTexture(seedKey, coverage, width, height);
+    GLOBAL_EARTH_CLOUD_CACHE.set(key, tex);
+  }
+  return tex;
+}
+
+export function getCachedRingTexture(tintHex = '#e6d4a3'): THREE.CanvasTexture {
+  let tex = GLOBAL_RING_TEX_CACHE.get(tintHex);
+  if (!tex) {
+    tex = createRingTexture(tintHex);
+    GLOBAL_RING_TEX_CACHE.set(tintHex, tex);
+  }
+  return tex;
+}
+
+export function getCachedCrackEmissiveTexture(): THREE.CanvasTexture {
+  if (!GLOBAL_CRACK_TEX) {
+    GLOBAL_CRACK_TEX = createCrackEmissiveTexture();
+  }
+  return GLOBAL_CRACK_TEX;
 }
 
 export function createFresnelAtmosphereMaterial(
@@ -1649,7 +1726,8 @@ export function createPlanetaryParticleRing(options: {
   });
 
   const rocksInstanced = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
-  rocksInstanced.frustumCulled = false;
+  rocksInstanced.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2.55);
+  rocksInstanced.frustumCulled = true;
 
   const sampleRingRadius = (): number => {
     const bandRoll = rand();
@@ -1729,6 +1807,7 @@ export function createPlanetaryParticleRing(options: {
   const dustGeo = new THREE.BufferGeometry();
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
   dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+  dustGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 2.55);
   const dustMat = new THREE.PointsMaterial({
     size: 0.042,
     sizeAttenuation: true,
@@ -1738,7 +1817,7 @@ export function createPlanetaryParticleRing(options: {
     depthWrite: false,
   });
   const dustPoints = new THREE.Points(dustGeo, dustMat);
-  dustPoints.frustumCulled = false;
+  dustPoints.frustumCulled = true;
   group.add(dustPoints);
 
   return {

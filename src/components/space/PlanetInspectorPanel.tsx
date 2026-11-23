@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {memo, useState} from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -70,7 +70,7 @@ function getPreviewGradient(baseColor: string, tempC: number, baseTempC: number)
   return `radial-gradient(circle at 32% 30%, #ffffff55, ${baseColor} 52%, #090d1a 96%)`;
 }
 
-export function PlanetInspectorPanel({
+export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   data,
   onClose,
   onFocusCamera,
@@ -708,4 +708,4 @@ export function PlanetInspectorPanel({
       )}
     </aside>
   );
-}
+});

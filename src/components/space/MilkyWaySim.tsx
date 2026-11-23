@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {startTransition, useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {EffectComposer} from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -31,12 +31,10 @@ import {
 } from 'lucide-react';
 import {
   createAnimatedStarMaterial,
-  createEarthCloudTexture,
   createFresnelAtmosphereMaterial,
   createGlowTexture,
   createJaggedRockGeometry,
   createPlanetaryParticleRing,
-  createPlanetSurfaceMaps,
   createSharpStarTexture,
   createSpiralDustLaneTexture,
   createSpiralGalaxyNebulaTexture,
@@ -45,6 +43,9 @@ import {
   createTwinklingStarfieldMaterial,
   detectLikelyMobile,
   detectSoftwareWebGL,
+  getCachedEarthCloudTexture,
+  getCachedPlanetSurfaceMaps,
+  hasCachedPlanetSurfaceMaps,
   type ParticleRingBundle,
   type PlanetSurfaceMaps,
 } from './threeSpaceHelpers';
@@ -1408,7 +1409,7 @@ export function MilkyWaySim({
     scene.add(localSystemGroup);
 
     const localStarFlareTex = createStarFlareTexture(256);
-    const localEarthCloudTex = createEarthCloudTexture(
+    const localEarthCloudTex = getCachedEarthCloudTexture(
       'exo-clouds',
       0.48,
       isMobile ? 256 : 384,
@@ -1487,17 +1488,23 @@ export function MilkyWaySim({
     });
 
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    const localPlanetMapCache = new Map<string, PlanetSurfaceMaps>();
+    const getLocalPlanetMapKey = (
+      systemId: string,
+      spec: FeaturedStarSystem['planets'][number],
+    ) => {
+      const w = isMobile ? 256 : 512;
+      const h = isMobile ? 128 : 256;
+      return `mw-p:${w}x${h}:${systemId}:${spec.name}:${spec.textureKind}:${spec.color}`;
+    };
     const getLocalPlanetMaps = (
       systemId: string,
       spec: FeaturedStarSystem['planets'][number],
     ): PlanetSurfaceMaps => {
-      const key = `${systemId}:${spec.name}:${spec.textureKind}:${spec.color}`;
-      let cached = localPlanetMapCache.get(key);
-      if (!cached) {
-        const w = isMobile ? 256 : 512;
-        const h = isMobile ? 128 : 256;
-        cached = createPlanetSurfaceMaps({
+      const w = isMobile ? 256 : 512;
+      const h = isMobile ? 128 : 256;
+      const key = getLocalPlanetMapKey(systemId, spec);
+      return getCachedPlanetSurfaceMaps(
+        {
           kind: spec.textureKind,
           baseColorHex: spec.color,
           seedKey: `${systemId}-${spec.name}`,
@@ -1506,16 +1513,13 @@ export function MilkyWaySim({
           width: w,
           height: h,
           maxAnisotropy,
-        });
-        localPlanetMapCache.set(key, cached);
-        disposables.push(cached.map, cached.bumpMap, cached.roughnessMap);
-      }
-      return cached;
+        },
+        key,
+      );
     };
 
     disposables.push(
       localStarFlareTex,
-      localEarthCloudTex,
       localHostStarGeo,
       localHostStarMat,
       localHostCoronaShellMat,
@@ -1717,27 +1721,68 @@ export function MilkyWaySim({
       });
     }
 
+    const getLocalGenericMapKey = (
+      kind: PlanetTextureKind,
+      colorHex: string,
+      seedKey: string,
+    ) => {
+      const w = isMobile ? 256 : 384;
+      const h = isMobile ? 128 : 192;
+      return `mw-aux:${w}x${h}:${kind}:${colorHex}:${seedKey}`;
+    };
     const getLocalGenericMaps = (
       kind: PlanetTextureKind,
       colorHex: string,
       seedKey: string,
     ): PlanetSurfaceMaps => {
-      const key = `local-aux:${kind}:${colorHex}:${seedKey}`;
-      let cached = localPlanetMapCache.get(key);
-      if (!cached) {
-        cached = createPlanetSurfaceMaps({
+      const w = isMobile ? 256 : 384;
+      const h = isMobile ? 128 : 192;
+      const key = getLocalGenericMapKey(kind, colorHex, seedKey);
+      return getCachedPlanetSurfaceMaps(
+        {
           kind,
           baseColorHex: colorHex,
           seedKey,
-          width: isMobile ? 256 : 384,
-          height: isMobile ? 128 : 192,
+          width: w,
+          height: h,
           maxAnisotropy,
-        });
-        localPlanetMapCache.set(key, cached);
-        disposables.push(cached.map, cached.bumpMap, cached.roughnessMap);
-      }
-      return cached;
+        },
+        key,
+      );
     };
+
+    type PendingLocalBuildTask =
+      | {token: number; priority: number; kind: 'planet'; starIdx: number; slotIdx: number}
+      | {
+          token: number;
+          priority: number;
+          kind: 'ring';
+          starIdx: number;
+          slotIdx: number;
+          desiredKey: string;
+        }
+      | {token: number; priority: number; kind: 'moon'; slotIdx: number; config: LocalMoonConfig}
+      | {
+          token: number;
+          priority: number;
+          kind: 'asteroid';
+          slotIdx: number;
+          config: LocalAsteroidConfig;
+        };
+
+    const pendingLocalBuilds: PendingLocalBuildTask[] = [];
+    let localBuildToken = 0;
+
+    // Background idle pre-warm queue for popular star systems so first click is instant
+    const prewarmQueue: Array<{starIdx: number; planetIdx: number}> = [];
+    FEATURED_STAR_SYSTEMS.forEach((sys, sIdx) => {
+      if (sys.isPriorityExoplanet || sys.isSun) {
+        sys.planets.forEach((_, pIdx) => {
+          prewarmQueue.push({starIdx: sIdx, planetIdx: pIdx});
+        });
+      }
+    });
+    let prewarmCursor = 0;
 
     let activeLocalStarIdx: number | null = null;
     let activeLocalMoons: LocalMoonConfig[] = [];
@@ -1763,9 +1808,63 @@ export function MilkyWaySim({
       );
     };
 
-    const configureLocalSystemForStar = (idx: number | null) => {
-      if (idx === activeLocalStarIdx) return;
+    const applyPlanetMapsToSlot = (
+      slot: (typeof localPlanetSlots)[number],
+      maps: PlanetSurfaceMaps,
+    ) => {
+      slot.mat.map = maps.map;
+      slot.mat.bumpMap = maps.bumpMap;
+      slot.mat.bumpScale = maps.bumpScale;
+      slot.mat.roughnessMap = maps.roughnessMap;
+      slot.mat.roughness = maps.roughness;
+      slot.mat.metalness = maps.metalness;
+      slot.mat.color.set('#ffffff');
+      slot.mat.emissive.set('#000000');
+      slot.mat.emissiveIntensity = 0;
+      slot.mat.needsUpdate = true;
+    };
+
+    const applyAuxMapsToMat = (
+      mat: THREE.MeshStandardMaterial,
+      maps: PlanetSurfaceMaps,
+    ) => {
+      mat.map = maps.map;
+      mat.bumpMap = maps.bumpMap;
+      mat.bumpScale = maps.bumpScale;
+      mat.roughnessMap = maps.roughnessMap;
+      mat.roughness = maps.roughness;
+      mat.metalness = maps.metalness;
+      mat.color.set('#ffffff');
+      mat.emissive.set('#000000');
+      mat.emissiveIntensity = 0;
+      mat.needsUpdate = true;
+    };
+
+    const configureLocalSystemForStar = (
+      idx: number | null,
+      priorityPlanetIdx?: number,
+    ) => {
+      if (idx === activeLocalStarIdx) {
+        if (priorityPlanetIdx !== undefined && idx !== null) {
+          const slot = localPlanetSlots[priorityPlanetIdx];
+          const spec = FEATURED_STAR_SYSTEMS[idx]?.planets[priorityPlanetIdx];
+          if (slot && spec) {
+            const key = getLocalPlanetMapKey(FEATURED_STAR_SYSTEMS[idx].id, spec);
+            if (!hasCachedPlanetSurfaceMaps(key)) {
+              applyPlanetMapsToSlot(
+                slot,
+                getLocalPlanetMaps(FEATURED_STAR_SYSTEMS[idx].id, spec),
+              );
+            }
+          }
+        }
+        return;
+      }
+
       activeLocalStarIdx = idx;
+      localBuildToken++;
+      pendingLocalBuilds.length = 0;
+
       if (idx === null) {
         localSystemGroup.visible = false;
         activeLocalMoons = [];
@@ -1773,6 +1872,7 @@ export function MilkyWaySim({
         return;
       }
 
+      const token = localBuildToken;
       const sys = FEATURED_STAR_SYSTEMS[idx];
       localSystemGroup.visible = true;
       applyStarShaderColors(localHostStarMat, sys.tempK, sys.color);
@@ -1827,27 +1927,35 @@ export function MilkyWaySim({
         slot.orbitLine.visible = localOrbitLinesRef.current;
         slot.mesh.visible = true;
         slot.orbitR = spec.orbitRadius;
-        // Kepler's 3rd Law: T^2 ~ r^3 => omega = omega_ref * (r_ref / r)^1.5
         slot.omega =
           LOCAL_OMEGA_AT_1X *
           Math.pow(LOCAL_KEPLER_REF_R / Math.max(2.0, spec.orbitRadius), 1.5);
         slot.angle = sIdx * 1.37;
         slot.orbitLine.scale.setScalar(spec.orbitRadius);
         slot.mesh.scale.setScalar(spec.size);
-        // Generous invisible click hitbox so even tiny rocky planets are effortless to tap/click
         slot.hitMesh.scale.setScalar(Math.max(2.15, 0.56 / Math.max(0.18, spec.size)));
 
-        const maps = getLocalPlanetMaps(sys.id, spec);
-        slot.mat.map = maps.map;
-        slot.mat.bumpMap = maps.bumpMap;
-        slot.mat.bumpScale = maps.bumpScale;
-        slot.mat.roughnessMap = maps.roughnessMap;
-        slot.mat.roughness = maps.roughness;
-        slot.mat.metalness = maps.metalness;
-        slot.mat.color.set('#ffffff');
-        slot.mat.emissive.set('#000000');
-        slot.mat.emissiveIntensity = 0;
-        slot.mat.needsUpdate = true;
+        const mapKey = getLocalPlanetMapKey(sys.id, spec);
+        if (hasCachedPlanetSurfaceMaps(mapKey) || sIdx === priorityPlanetIdx) {
+          applyPlanetMapsToSlot(slot, getLocalPlanetMaps(sys.id, spec));
+        } else {
+          slot.mat.map = null;
+          slot.mat.bumpMap = null;
+          slot.mat.roughnessMap = null;
+          slot.mat.roughness = 0.85;
+          slot.mat.metalness = 0.03;
+          slot.mat.color.set(spec.color);
+          slot.mat.emissive.set('#000000');
+          slot.mat.emissiveIntensity = 0;
+          slot.mat.needsUpdate = true;
+          pendingLocalBuilds.push({
+            token,
+            priority: 1,
+            kind: 'planet',
+            starIdx: idx,
+            slotIdx: sIdx,
+          });
+        }
 
         // Rotating cloud sphere for Earth and habitable-zone Earth-like worlds
         slot.cloudMesh.visible =
@@ -1899,35 +2007,30 @@ export function MilkyWaySim({
 
         if (spec.hasRings) {
           const desiredKey = `${sys.id}:${spec.name}:${spec.textureKind}`;
-          if (slot.ringBundle && slot.ringKey !== desiredKey) {
-            slot.mesh.remove(slot.ringBundle.group);
-            slot.ringBundle.dispose();
-            slot.ringBundle = null;
-          }
-          if (!slot.ringBundle) {
-            const isIce =
-              spec.textureKind === 'ice' ||
-              spec.textureKind === 'saturn' ||
-              spec.textureKind === 'uranus';
-            const bundle = createPlanetaryParticleRing({
-              seedKey: desiredKey,
-              isIceRing: isIce,
-              rockCount: isSoftwareGl ? 220 : isMobile ? 480 : 750,
-              dustCount: isSoftwareGl ? 160 : isMobile ? 360 : 560,
-              sharedRockGeo: localRingBoulderGeo,
+          if (slot.ringBundle && slot.ringKey === desiredKey) {
+            slot.ringBundle.group.visible = true;
+          } else {
+            if (slot.ringBundle) {
+              slot.mesh.remove(slot.ringBundle.group);
+              slot.ringBundle.dispose();
+              slot.ringBundle = null;
+              slot.ringKey = '';
+            }
+            pendingLocalBuilds.push({
+              token,
+              priority: sIdx === priorityPlanetIdx ? 0 : 2,
+              kind: 'ring',
+              starIdx: idx,
+              slotIdx: sIdx,
+              desiredKey,
             });
-            bundle.group.rotation.x = 0.28;
-            slot.mesh.add(bundle.group);
-            slot.ringBundle = bundle;
-            slot.ringKey = desiredKey;
           }
-          slot.ringBundle.group.visible = true;
         } else if (slot.ringBundle) {
           slot.ringBundle.group.visible = false;
         }
       });
 
-      // Configure orbiting Moons with natural matte textures & clear orbital distance
+      // Configure orbiting Moons with progressive texture queue
       activeLocalMoons = buildLocalMoonsForSystem(sys);
       localMoonSlots.forEach((mSlot, mIdx) => {
         const cfg = activeLocalMoons[mIdx];
@@ -1948,19 +2051,30 @@ export function MilkyWaySim({
         mSlot.orbitLine.scale.setScalar(cfg.orbitRadius);
         mSlot.orbitLine.rotation.x = cfg.inclinationRad;
 
-        const mMaps = getLocalGenericMaps(cfg.textureKind, cfg.color, cfg.id);
-        mSlot.mat.map = mMaps.map;
-        mSlot.mat.bumpMap = mMaps.bumpMap;
-        mSlot.mat.bumpScale = mMaps.bumpScale;
-        mSlot.mat.roughnessMap = mMaps.roughnessMap;
-        mSlot.mat.roughness = mMaps.roughness;
-        mSlot.mat.metalness = mMaps.metalness;
-        mSlot.mat.emissive.set('#000000');
-        mSlot.mat.emissiveIntensity = 0;
-        mSlot.mat.needsUpdate = true;
+        const mKey = getLocalGenericMapKey(cfg.textureKind, cfg.color, cfg.id);
+        if (hasCachedPlanetSurfaceMaps(mKey)) {
+          applyAuxMapsToMat(mSlot.mat, getLocalGenericMaps(cfg.textureKind, cfg.color, cfg.id));
+        } else {
+          mSlot.mat.map = null;
+          mSlot.mat.bumpMap = null;
+          mSlot.mat.roughnessMap = null;
+          mSlot.mat.roughness = 0.96;
+          mSlot.mat.metalness = 0.0;
+          mSlot.mat.color.set(cfg.color);
+          mSlot.mat.emissive.set('#000000');
+          mSlot.mat.emissiveIntensity = 0;
+          mSlot.mat.needsUpdate = true;
+          pendingLocalBuilds.push({
+            token,
+            priority: 3,
+            kind: 'moon',
+            slotIdx: mIdx,
+            config: cfg,
+          });
+        }
       });
 
-      // Configure clickable Asteroids / Planetesimals in the system's belt
+      // Configure clickable Asteroids / Planetesimals with progressive texture queue
       activeLocalAsteroids = buildLocalAsteroidsForSystem(sys);
       localAsteroidSlots.forEach((aSlot, aIdx) => {
         const cfg = activeLocalAsteroids[aIdx];
@@ -1977,17 +2091,30 @@ export function MilkyWaySim({
         aSlot.mesh.scale.setScalar(cfg.size);
         aSlot.hitMesh.scale.setScalar(Math.max(4.2, 0.36 / Math.max(0.06, cfg.size)));
 
-        const aMaps = getLocalGenericMaps(cfg.textureKind, cfg.color, cfg.id);
-        aSlot.mat.map = aMaps.map;
-        aSlot.mat.bumpMap = aMaps.bumpMap;
-        aSlot.mat.bumpScale = aMaps.bumpScale;
-        aSlot.mat.roughnessMap = aMaps.roughnessMap;
-        aSlot.mat.roughness = aMaps.roughness;
-        aSlot.mat.metalness = aMaps.metalness;
-        aSlot.mat.emissive.set('#000000');
-        aSlot.mat.emissiveIntensity = 0;
-        aSlot.mat.needsUpdate = true;
+        const aKey = getLocalGenericMapKey(cfg.textureKind, cfg.color, cfg.id);
+        if (hasCachedPlanetSurfaceMaps(aKey)) {
+          applyAuxMapsToMat(aSlot.mat, getLocalGenericMaps(cfg.textureKind, cfg.color, cfg.id));
+        } else {
+          aSlot.mat.map = null;
+          aSlot.mat.bumpMap = null;
+          aSlot.mat.roughnessMap = null;
+          aSlot.mat.roughness = 0.96;
+          aSlot.mat.metalness = 0.0;
+          aSlot.mat.color.set(cfg.color);
+          aSlot.mat.emissive.set('#000000');
+          aSlot.mat.emissiveIntensity = 0;
+          aSlot.mat.needsUpdate = true;
+          pendingLocalBuilds.push({
+            token,
+            priority: 4,
+            kind: 'asteroid',
+            slotIdx: aIdx,
+            config: cfg,
+          });
+        }
       });
+
+      pendingLocalBuilds.sort((a, b) => a.priority - b.priority);
     };
 
     // 7. Prominent Volumetric Nebulae & Star Cluster Landmarks
@@ -2142,6 +2269,42 @@ export function MilkyWaySim({
       }, 420);
     };
 
+    let panelUpdateSeq = 0;
+
+    const scheduleStarPanelUpdate = (
+      starInfo: SelectedStarInfo | null,
+      clearLocalBody = true,
+    ) => {
+      const seq = ++panelUpdateSeq;
+      selectedStarRef.current = starInfo;
+      window.requestAnimationFrame(() => {
+        if (disposed || seq !== panelUpdateSeq) return;
+        startTransition(() => {
+          if (disposed || seq !== panelUpdateSeq) return;
+          if (clearLocalBody) setSelectedLocalBody(null);
+          setSelectedStar(starInfo);
+        });
+      });
+    };
+
+    const scheduleLocalBodyPanelUpdate = (
+      starInfo: SelectedStarInfo,
+      localBody: SelectedLocalBodyInfo,
+      resetTab = false,
+    ) => {
+      const seq = ++panelUpdateSeq;
+      selectedStarRef.current = starInfo;
+      window.requestAnimationFrame(() => {
+        if (disposed || seq !== panelUpdateSeq) return;
+        startTransition(() => {
+          if (disposed || seq !== panelUpdateSeq) return;
+          if (resetTab) setLocalInspectorTab('overview');
+          setSelectedStar(starInfo);
+          setSelectedLocalBody(localBody);
+        });
+      });
+    };
+
     cameraApiRef.current = {
       zoomBy: (factor: number) => {
         flightMode = 'none';
@@ -2160,9 +2323,7 @@ export function MilkyWaySim({
         lockedStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 4.5;
-        setSelectedLocalBody(null);
-        selectedStarRef.current = null;
-        setSelectedStar(null);
+        scheduleStarPanelUpdate(null, true);
       },
       focusSun: () => {
         flightStarIdx = SUN_INDEX;
@@ -2171,13 +2332,10 @@ export function MilkyWaySim({
         controls.minDistance = 1.6;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'orion_then_sun';
-        setSelectedLocalBody(null);
-        const nextSel: SelectedStarInfo = {
-          kind: 'featured',
-          system: FEATURED_STAR_SYSTEMS[SUN_INDEX],
-        };
-        selectedStarRef.current = nextSel;
-        setSelectedStar(nextSel);
+        scheduleStarPanelUpdate(
+          {kind: 'featured', system: FEATURED_STAR_SYSTEMS[SUN_INDEX]},
+          true,
+        );
       },
       enterSunTransition: () => {
         flightStarIdx = SUN_INDEX;
@@ -2185,13 +2343,10 @@ export function MilkyWaySim({
         lockedLocalTarget = null;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'warp_to_solar';
-        setSelectedLocalBody(null);
-        const nextSel: SelectedStarInfo = {
-          kind: 'featured',
-          system: FEATURED_STAR_SYSTEMS[SUN_INDEX],
-        };
-        selectedStarRef.current = nextSel;
-        setSelectedStar(nextSel);
+        scheduleStarPanelUpdate(
+          {kind: 'featured', system: FEATURED_STAR_SYSTEMS[SUN_INDEX]},
+          true,
+        );
       },
       focusFeaturedStar: (starIdx: number) => {
         flightStarIdx = starIdx;
@@ -2200,20 +2355,16 @@ export function MilkyWaySim({
         controls.minDistance = 1.6;
         featNodes[starIdx].getWorldPosition(prevLockedStarPos);
         flightMode = 'focus_star';
-        setSelectedLocalBody(null);
-        const nextSel: SelectedStarInfo = {
-          kind: 'featured',
-          system: FEATURED_STAR_SYSTEMS[starIdx],
-        };
-        selectedStarRef.current = nextSel;
-        setSelectedStar(nextSel);
+        scheduleStarPanelUpdate(
+          {kind: 'featured', system: FEATURED_STAR_SYSTEMS[starIdx]},
+          true,
+        );
       },
       clearStarLock: () => {
         lockedStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 4.5;
-        setSelectedLocalBody(null);
-        selectedStarRef.current = null;
+        scheduleStarPanelUpdate(null, true);
         if (
           flightMode === 'focus_star' ||
           flightMode === 'orion_then_sun' ||
@@ -2230,7 +2381,7 @@ export function MilkyWaySim({
         const spec = sys.planets[planetIdx];
         if (!spec) return;
         lockedStarIdx = starIdx;
-        configureLocalSystemForStar(starIdx);
+        configureLocalSystemForStar(starIdx, planetIdx);
         localSystemGroup.scale.setScalar(0.85);
         localSystemGroup.updateMatrixWorld(true);
         lockedLocalTarget = {kind: 'planet', idx: planetIdx};
@@ -2238,18 +2389,18 @@ export function MilkyWaySim({
         const worldR = getLockedLocalWorldRadius();
         controls.minDistance = Math.max(0.24, worldR * 2.05);
         flightMode = 'focus_local_body';
-        setLocalInspectorTab('overview');
-        const nextSel: SelectedStarInfo = {kind: 'featured', system: sys};
-        selectedStarRef.current = nextSel;
-        setSelectedStar(nextSel);
-        setSelectedLocalBody({
-          kind: 'planet',
-          starIdx,
-          planetIdx,
-          spec,
-          system: sys,
-          detail: computeExoplanetDetail(sys, spec),
-        });
+        scheduleLocalBodyPanelUpdate(
+          {kind: 'featured', system: sys},
+          {
+            kind: 'planet',
+            starIdx,
+            planetIdx,
+            spec,
+            system: sys,
+            detail: computeExoplanetDetail(sys, spec),
+          },
+          true,
+        );
       },
       focusLocalMoon: (moonIdx: number) => {
         const starIdx =
@@ -2267,16 +2418,16 @@ export function MilkyWaySim({
         const worldR = getLockedLocalWorldRadius();
         controls.minDistance = Math.max(0.18, worldR * 2.2);
         flightMode = 'focus_local_body';
-        const nextSel: SelectedStarInfo = {kind: 'featured', system: sys};
-        selectedStarRef.current = nextSel;
-        setSelectedStar(nextSel);
-        setSelectedLocalBody({
-          kind: 'moon',
-          starIdx,
-          moonIdx,
-          moon,
-          system: sys,
-        });
+        scheduleLocalBodyPanelUpdate(
+          {kind: 'featured', system: sys},
+          {
+            kind: 'moon',
+            starIdx,
+            moonIdx,
+            moon,
+            system: sys,
+          },
+        );
       },
       focusLocalAsteroid: (astIdx: number) => {
         const starIdx =
@@ -2294,23 +2445,30 @@ export function MilkyWaySim({
         const worldR = getLockedLocalWorldRadius();
         controls.minDistance = Math.max(0.16, worldR * 2.2);
         flightMode = 'focus_local_body';
-        const nextSel: SelectedStarInfo = {kind: 'featured', system: sys};
-        selectedStarRef.current = nextSel;
-        setSelectedStar(nextSel);
-        setSelectedLocalBody({
-          kind: 'asteroid',
-          starIdx,
-          astIdx,
-          asteroid,
-          system: sys,
-        });
+        scheduleLocalBodyPanelUpdate(
+          {kind: 'featured', system: sys},
+          {
+            kind: 'asteroid',
+            starIdx,
+            astIdx,
+            asteroid,
+            system: sys,
+          },
+        );
       },
       backToStarSystem: () => {
         const starIdx =
           lockedStarIdx !== null ? lockedStarIdx : activeLocalStarIdx;
         lockedLocalTarget = null;
         controls.minDistance = 1.6;
-        setSelectedLocalBody(null);
+        const seq = ++panelUpdateSeq;
+        window.requestAnimationFrame(() => {
+          if (disposed || seq !== panelUpdateSeq) return;
+          startTransition(() => {
+            if (disposed || seq !== panelUpdateSeq) return;
+            setSelectedLocalBody(null);
+          });
+        });
         if (starIdx !== null) {
           flightStarIdx = starIdx;
           flightMode = 'focus_star';
@@ -2321,9 +2479,16 @@ export function MilkyWaySim({
         lockedLocalTarget = null;
         controls.minDistance = 8.0;
         flightMode = 'focus_sgr_a';
+        const seq = ++panelUpdateSeq;
         selectedStarRef.current = null;
-        setSelectedStar(null);
-        setSelectedLocalBody({kind: 'sgrA'});
+        window.requestAnimationFrame(() => {
+          if (disposed || seq !== panelUpdateSeq) return;
+          startTransition(() => {
+            if (disposed || seq !== panelUpdateSeq) return;
+            setSelectedStar(null);
+            setSelectedLocalBody({kind: 'sgrA'});
+          });
+        });
       },
     };
 
@@ -2419,8 +2584,7 @@ export function MilkyWaySim({
             sIdx,
             distCore,
           );
-          setSelectedLocalBody(null);
-          setSelectedStar(info);
+          scheduleStarPanelUpdate(info, true);
         }
       }
     };
@@ -2457,6 +2621,11 @@ export function MilkyWaySim({
     let lastTime = performance.now();
     let timerId: number | null = null;
     let disposed = false;
+    let mwFrameCount = 0;
+    let lastLabelsHidden = false;
+    const tmpLocalFrustum = new THREE.Frustum();
+    const tmpLocalProjMat = new THREE.Matrix4();
+    const tmpLocalCullSphere = new THREE.Sphere();
 
     const scheduleNext = () => {
       if (disposed) return;
@@ -2494,10 +2663,76 @@ export function MilkyWaySim({
       return {visible: true, sx, sy};
     };
 
+    const processNextPendingBuild = () => {
+      while (pendingLocalBuilds.length > 0) {
+        const task = pendingLocalBuilds.shift()!;
+        if (task.token !== localBuildToken) continue;
+        if (task.kind === 'planet') {
+          const sys = FEATURED_STAR_SYSTEMS[task.starIdx];
+          const spec = sys?.planets[task.slotIdx];
+          const slot = localPlanetSlots[task.slotIdx];
+          if (sys && spec && slot?.active) {
+            applyPlanetMapsToSlot(slot, getLocalPlanetMaps(sys.id, spec));
+            return true;
+          }
+        } else if (task.kind === 'ring') {
+          const sys = FEATURED_STAR_SYSTEMS[task.starIdx];
+          const spec = sys?.planets[task.slotIdx];
+          const slot = localPlanetSlots[task.slotIdx];
+          if (sys && spec && slot?.active && !slot.ringBundle) {
+            const isIce =
+              spec.textureKind === 'ice' ||
+              spec.textureKind === 'saturn' ||
+              spec.textureKind === 'uranus';
+            const bundle = createPlanetaryParticleRing({
+              seedKey: task.desiredKey,
+              isIceRing: isIce,
+              rockCount: isSoftwareGl ? 220 : isMobile ? 480 : 750,
+              dustCount: isSoftwareGl ? 160 : isMobile ? 360 : 560,
+              sharedRockGeo: localRingBoulderGeo,
+            });
+            bundle.group.rotation.x = 0.28;
+            slot.mesh.add(bundle.group);
+            slot.ringBundle = bundle;
+            slot.ringKey = task.desiredKey;
+            return true;
+          }
+        } else if (task.kind === 'moon') {
+          const mSlot = localMoonSlots[task.slotIdx];
+          if (mSlot?.active && mSlot.config === task.config) {
+            applyAuxMapsToMat(
+              mSlot.mat,
+              getLocalGenericMaps(
+                task.config.textureKind,
+                task.config.color,
+                task.config.id,
+              ),
+            );
+            return true;
+          }
+        } else if (task.kind === 'asteroid') {
+          const aSlot = localAsteroidSlots[task.slotIdx];
+          if (aSlot?.active && aSlot.config === task.config) {
+            applyAuxMapsToMat(
+              aSlot.mat,
+              getLocalGenericMaps(
+                task.config.textureKind,
+                task.config.color,
+                task.config.id,
+              ),
+            );
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
     const tick = (now: number) => {
       if (disposed) return;
       const dt = Math.min(0.05, (now - lastTime) * 0.001);
       lastTime = now;
+      mwFrameCount++;
 
       // Clear star lock if user closed the card or zoomed far away
       if (
@@ -2566,9 +2801,37 @@ export function MilkyWaySim({
       coreHaloSpriteMat.opacity = 0.16 * (0.2 + 0.8 * hazeFactor) * Math.min(1.45, nebScale);
       coreVioletAuraMat.opacity = 0.1 * (0.15 + 0.85 * hazeFactor) * Math.min(1.45, nebScale);
 
+      // Skip invisible nebula/dust overdraw when fully zoomed inside a star system
+      spiralFogMesh.visible = spiralFogMat.opacity > 0.008;
+      innerGlowMesh.visible = innerGlowMat.opacity > 0.008;
+      dustPlaneMesh.visible = dustPlaneMat.opacity > 0.008;
+      nebulaPoints.visible = nebMat.opacity > 0.006;
+      dustPoints.visible = dustPointsMat.opacity > 0.006;
+
       // Display live 3D orbiting planets, moons & asteroids around focused/nearby Featured Star System
       const displayIdx = lockedStarIdx !== null ? lockedStarIdx : closestIdx;
       configureLocalSystemForStar(displayIdx);
+
+      // Progressive per-frame build (1 map or ring per frame) OR quiet idle pre-warm in Galaxy overview
+      if (pendingLocalBuilds.length > 0) {
+        processNextPendingBuild();
+      } else if (
+        displayIdx === null &&
+        flightMode === 'none' &&
+        mwFrameCount % 8 === 0 &&
+        prewarmCursor < prewarmQueue.length
+      ) {
+        while (prewarmCursor < prewarmQueue.length) {
+          const item = prewarmQueue[prewarmCursor++];
+          const sys = FEATURED_STAR_SYSTEMS[item.starIdx];
+          const spec = sys?.planets[item.planetIdx];
+          if (sys && spec && !hasCachedPlanetSurfaceMaps(getLocalPlanetMapKey(sys.id, spec))) {
+            getLocalPlanetMaps(sys.id, spec);
+            break;
+          }
+        }
+      }
+
       if (displayIdx !== null) {
         const hostNode = featNodes[displayIdx];
         hostNode.getWorldPosition(tmpHostWorldPos);
@@ -2581,6 +2844,10 @@ export function MilkyWaySim({
         localSystemGroup.scale.setScalar(sysScale);
         const showLines = localOrbitLinesRef.current;
         const speedMul = localTimeScaleRef.current;
+
+        camera.updateMatrixWorld();
+        tmpLocalProjMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        tmpLocalFrustum.setFromProjectionMatrix(tmpLocalProjMat);
 
         const sys = FEATURED_STAR_SYSTEMS[displayIdx];
         if (sys.binaryStar) {
@@ -2612,19 +2879,33 @@ export function MilkyWaySim({
           if (!slot.active) continue;
           slot.orbitLine.visible = showLines;
           slot.angle += dt * slot.omega * speedMul;
-          slot.mesh.position.set(
-            Math.cos(slot.angle) * slot.orbitR,
-            0,
-            Math.sin(slot.angle) * slot.orbitR,
-          );
-          slot.mesh.rotation.y += dt * 0.55;
-          if (slot.cloudMesh.visible) {
-            slot.cloudMesh.rotation.y += dt * 0.16;
-          }
+          const lx = Math.cos(slot.angle) * slot.orbitR;
+          const lz = Math.sin(slot.angle) * slot.orbitR;
+          slot.mesh.position.set(lx, 0, lz);
+
           const isSelectedPlanet =
             lockedLocalTarget?.kind === 'planet' && lockedLocalTarget.idx === p;
-          slot.mat.emissive.set(isSelectedPlanet ? '#fffcf5' : '#000000');
-          slot.mat.emissiveIntensity = isSelectedPlanet ? 0.04 : 0;
+          tmpLocalCullSphere.center.set(
+            tmpHostWorldPos.x + lx * sysScale,
+            tmpHostWorldPos.y,
+            tmpHostWorldPos.z + lz * sysScale,
+          );
+          tmpLocalCullSphere.radius = Math.max(
+            0.5,
+            slot.mesh.scale.x * sysScale * (slot.ringBundle ? 2.6 : 1.5),
+          );
+          const planetVisible =
+            isSelectedPlanet || tmpLocalFrustum.intersectsSphere(tmpLocalCullSphere);
+          slot.mesh.visible = planetVisible;
+
+          if (planetVisible) {
+            slot.mesh.rotation.y += dt * 0.55;
+            if (slot.cloudMesh.visible) {
+              slot.cloudMesh.rotation.y += dt * 0.16;
+            }
+            slot.mat.emissive.set(isSelectedPlanet ? '#fffcf5' : '#000000');
+            slot.mat.emissiveIntensity = isSelectedPlanet ? 0.04 : 0;
+          }
         }
 
         // Update orbiting Moons around their parent planets
@@ -2637,22 +2918,33 @@ export function MilkyWaySim({
             mSlot.orbitLine.visible = false;
             continue;
           }
-          mSlot.mesh.visible = true;
           mSlot.orbitLine.visible = showLines;
           mSlot.orbitLine.position.copy(pSlot.mesh.position);
           mSlot.angle += dt * mSlot.config.omega * speedMul;
           const mr = mSlot.config.orbitRadius;
           const inc = mSlot.config.inclinationRad;
-          mSlot.mesh.position.set(
-            pSlot.mesh.position.x + Math.cos(mSlot.angle) * mr,
-            pSlot.mesh.position.y + Math.sin(mSlot.angle) * mr * Math.sin(inc),
-            pSlot.mesh.position.z + Math.sin(mSlot.angle) * mr * Math.cos(inc),
-          );
-          mSlot.mesh.rotation.y += dt * 0.45;
+          const mx = pSlot.mesh.position.x + Math.cos(mSlot.angle) * mr;
+          const my = pSlot.mesh.position.y + Math.sin(mSlot.angle) * mr * Math.sin(inc);
+          const mz = pSlot.mesh.position.z + Math.sin(mSlot.angle) * mr * Math.cos(inc);
+          mSlot.mesh.position.set(mx, my, mz);
+
           const isSelectedMoon =
             lockedLocalTarget?.kind === 'moon' && lockedLocalTarget.idx === m;
-          mSlot.mat.emissive.set(isSelectedMoon ? '#fffcf5' : '#000000');
-          mSlot.mat.emissiveIntensity = isSelectedMoon ? 0.04 : 0;
+          tmpLocalCullSphere.center.set(
+            tmpHostWorldPos.x + mx * sysScale,
+            tmpHostWorldPos.y + my * sysScale,
+            tmpHostWorldPos.z + mz * sysScale,
+          );
+          tmpLocalCullSphere.radius = Math.max(0.25, mSlot.mesh.scale.x * sysScale * 1.6);
+          const moonVisible =
+            isSelectedMoon || tmpLocalFrustum.intersectsSphere(tmpLocalCullSphere);
+          mSlot.mesh.visible = moonVisible;
+
+          if (moonVisible) {
+            mSlot.mesh.rotation.y += dt * 0.45;
+            mSlot.mat.emissive.set(isSelectedMoon ? '#fffcf5' : '#000000');
+            mSlot.mat.emissiveIntensity = isSelectedMoon ? 0.04 : 0;
+          }
         }
 
         // Update orbiting Asteroids
@@ -2660,17 +2952,29 @@ export function MilkyWaySim({
           const aSlot = localAsteroidSlots[a];
           if (!aSlot.active || !aSlot.config) continue;
           aSlot.angle += dt * aSlot.config.omega * speedMul;
-          aSlot.mesh.position.set(
-            Math.cos(aSlot.angle) * aSlot.config.orbitRadius,
-            aSlot.config.yOffset,
-            Math.sin(aSlot.angle) * aSlot.config.orbitRadius,
-          );
-          aSlot.mesh.rotation.x += dt * 0.45;
-          aSlot.mesh.rotation.y += dt * 0.6;
+          const ax = Math.cos(aSlot.angle) * aSlot.config.orbitRadius;
+          const ay = aSlot.config.yOffset;
+          const az = Math.sin(aSlot.angle) * aSlot.config.orbitRadius;
+          aSlot.mesh.position.set(ax, ay, az);
+
           const isSelectedAst =
             lockedLocalTarget?.kind === 'asteroid' && lockedLocalTarget.idx === a;
-          aSlot.mat.emissive.set(isSelectedAst ? '#fffcf5' : '#000000');
-          aSlot.mat.emissiveIntensity = isSelectedAst ? 0.045 : 0;
+          tmpLocalCullSphere.center.set(
+            tmpHostWorldPos.x + ax * sysScale,
+            tmpHostWorldPos.y + ay * sysScale,
+            tmpHostWorldPos.z + az * sysScale,
+          );
+          tmpLocalCullSphere.radius = Math.max(0.2, aSlot.mesh.scale.x * sysScale * 1.6);
+          const astVisible =
+            isSelectedAst || tmpLocalFrustum.intersectsSphere(tmpLocalCullSphere);
+          aSlot.mesh.visible = astVisible;
+
+          if (astVisible) {
+            aSlot.mesh.rotation.x += dt * 0.45;
+            aSlot.mesh.rotation.y += dt * 0.6;
+            aSlot.mat.emissive.set(isSelectedAst ? '#fffcf5' : '#000000');
+            aSlot.mat.emissiveIntensity = isSelectedAst ? 0.045 : 0;
+          }
         }
 
         localSystemGroup.updateMatrixWorld(true);
@@ -2682,7 +2986,7 @@ export function MilkyWaySim({
         // Update Fresnel starlight uniform after updating world positions
         for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
           const slot = localPlanetSlots[p];
-          if (!slot.active || !slot.atmoMesh.visible) continue;
+          if (!slot.active || !slot.mesh.visible || !slot.atmoMesh.visible) continue;
           slot.atmoMat.uniforms.uStarWorldPos.value.copy(tmpWorldPos);
           if (sys.binaryStar) {
             slot.atmoMat.uniforms.uSecondaryStarWorldPos.value.copy(tmpDesiredTarget);
@@ -2879,82 +3183,86 @@ export function MilkyWaySim({
       const hideAllLabels =
         !hudVisibleRef.current || lockedStarIdx !== null || closestIdx !== null;
 
-      // Project Sun callout button (hidden when zoomed into a system or UI hidden)
-      const labelEl = labelRef.current;
-      if (labelEl) {
-        if (hideAllLabels) {
-          labelEl.style.opacity = '0';
-          labelEl.style.pointerEvents = 'none';
-        } else {
-          const proj = projectToScreen(sunNode, tmpWorldPos, cw, ch);
-          if (proj.visible) {
-            labelEl.style.opacity = '1';
-            labelEl.style.pointerEvents = 'auto';
-            labelEl.style.transform = `translate3d(${proj.sx + 14}px, ${proj.sy - 18}px, 0)`;
-          } else {
+      if (!hideAllLabels || !lastLabelsHidden) {
+        lastLabelsHidden = hideAllLabels;
+
+        // Project Sun callout button (hidden when zoomed into a system or UI hidden)
+        const labelEl = labelRef.current;
+        if (labelEl) {
+          if (hideAllLabels) {
             labelEl.style.opacity = '0';
             labelEl.style.pointerEvents = 'none';
+          } else {
+            const proj = projectToScreen(sunNode, tmpWorldPos, cw, ch);
+            if (proj.visible) {
+              labelEl.style.opacity = '1';
+              labelEl.style.pointerEvents = 'auto';
+              labelEl.style.transform = `translate3d(${proj.sx + 14}px, ${proj.sy - 18}px, 0)`;
+            } else {
+              labelEl.style.opacity = '0';
+              labelEl.style.pointerEvents = 'none';
+            }
           }
         }
+
+        // Project Sagittarius A*, spiral arms, nebulae, and clusters (Galaxy Overview mode only)
+        let dynIdx = 0;
+        for (const lm of GALACTIC_LANDMARKS) {
+          const el = landmarkLabelRefs.current[lm.id];
+          const worldSrc = lm.isStatic
+            ? tmpDesiredTarget.set(lm.x, lm.y, lm.z)
+            : lmNodes[dynIdx++];
+          if (!el) continue;
+
+          if (hideAllLabels) {
+            el.style.opacity = '0';
+            continue;
+          }
+          const proj = projectToScreen(worldSrc, tmpWorldPos, cw, ch);
+          if (proj.visible) {
+            el.style.opacity = '1';
+            el.style.transform = `translate3d(${proj.sx}px, ${proj.sy}px, 0) translate(-50%, -100%)`;
+          } else {
+            el.style.opacity = '0';
+          }
+        }
+
+        // Project clickable badges for priority exoplanet systems + nearby notable stars (Galaxy Overview mode only)
+        const camDistFromCenter = camera.position.length();
+        FEATURED_STAR_SYSTEMS.forEach((sys, i) => {
+          if (sys.isSun) return;
+          const btn = featuredLabelRefs.current[sys.id];
+          if (!btn) return;
+          if (hideAllLabels) {
+            btn.style.opacity = '0';
+            btn.style.pointerEvents = 'none';
+            return;
+          }
+          featNodes[i].getWorldPosition(tmpHostWorldPos);
+          const distToStar = camera.position.distanceTo(tmpHostWorldPos);
+
+          const shouldShow = sys.isPriorityExoplanet
+            ? distToStar < 520
+            : camDistFromCenter < 290
+              ? distToStar < 165
+              : i % 3 === 0 && distToStar < 360;
+
+          if (!shouldShow) {
+            btn.style.opacity = '0';
+            btn.style.pointerEvents = 'none';
+            return;
+          }
+          const proj = projectToScreen(featNodes[i], tmpWorldPos, cw, ch);
+          if (proj.visible) {
+            btn.style.opacity = '1';
+            btn.style.pointerEvents = 'auto';
+            btn.style.transform = `translate3d(${proj.sx + 8}px, ${proj.sy - 8}px, 0)`;
+          } else {
+            btn.style.opacity = '0';
+            btn.style.pointerEvents = 'none';
+          }
+        });
       }
-
-      // Project Sagittarius A*, spiral arms, nebulae, and clusters (Galaxy Overview mode only)
-      let dynIdx = 0;
-      for (const lm of GALACTIC_LANDMARKS) {
-        const el = landmarkLabelRefs.current[lm.id];
-        const worldSrc = lm.isStatic
-          ? tmpDesiredTarget.set(lm.x, lm.y, lm.z)
-          : lmNodes[dynIdx++];
-        if (!el) continue;
-
-        if (hideAllLabels) {
-          el.style.opacity = '0';
-          continue;
-        }
-        const proj = projectToScreen(worldSrc, tmpWorldPos, cw, ch);
-        if (proj.visible) {
-          el.style.opacity = '1';
-          el.style.transform = `translate3d(${proj.sx}px, ${proj.sy}px, 0) translate(-50%, -100%)`;
-        } else {
-          el.style.opacity = '0';
-        }
-      }
-
-      // Project clickable badges for priority exoplanet systems + nearby notable stars (Galaxy Overview mode only)
-      const camDistFromCenter = camera.position.length();
-      FEATURED_STAR_SYSTEMS.forEach((sys, i) => {
-        if (sys.isSun) return;
-        const btn = featuredLabelRefs.current[sys.id];
-        if (!btn) return;
-        if (hideAllLabels) {
-          btn.style.opacity = '0';
-          btn.style.pointerEvents = 'none';
-          return;
-        }
-        featNodes[i].getWorldPosition(tmpHostWorldPos);
-        const distToStar = camera.position.distanceTo(tmpHostWorldPos);
-
-        const shouldShow = sys.isPriorityExoplanet
-          ? distToStar < 520
-          : camDistFromCenter < 290
-            ? distToStar < 165
-            : i % 3 === 0 && distToStar < 360;
-
-        if (!shouldShow) {
-          btn.style.opacity = '0';
-          btn.style.pointerEvents = 'none';
-          return;
-        }
-        const proj = projectToScreen(featNodes[i], tmpWorldPos, cw, ch);
-        if (proj.visible) {
-          btn.style.opacity = '1';
-          btn.style.pointerEvents = 'auto';
-          btn.style.transform = `translate3d(${proj.sx + 8}px, ${proj.sy - 8}px, 0)`;
-        } else {
-          btn.style.opacity = '0';
-          btn.style.pointerEvents = 'none';
-        }
-      });
 
       scheduleNext();
     };
