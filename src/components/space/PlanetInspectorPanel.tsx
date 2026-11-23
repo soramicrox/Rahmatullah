@@ -1,44 +1,71 @@
-import {Flame, Focus, Orbit, Thermometer, X} from 'lucide-react';
-import type {BodyKind} from './solarPhysics';
+import {useState} from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Flame,
+  Focus,
+  Globe,
+  Layers,
+  Orbit,
+  Plus,
+  Thermometer,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  formatSci,
+  M_EARTH_KG,
+  SUN_MASS,
+  type BodyKind,
+  type BodyPhysicsMetrics,
+} from './solarPhysics';
 
 export interface PlanetInspectorData {
   id: string;
   name: string;
   kind: BodyKind;
   color: string;
+  massEarth: number;
+  baseMassEarth: number;
+  radiusKm: number;
+  baseRadiusKm: number;
   temperatureC: number;
   baseTemperatureC: number;
   rotationRate: number;
   orbitSpeedFactor: number;
   massMultiplier: number;
   hasRings: boolean;
-  massLabel: string;
-  diameterLabel: string;
-  temperatureLabel: string;
-  gravityLabel: string;
-  distanceLabel: string;
-  orbitSpeedLabel: string;
+  hasCutaway: boolean;
   rotationPeriodLabel: string;
+  isSurfaceView: boolean;
+  metrics: BodyPhysicsMetrics;
 }
 
 interface PlanetInspectorPanelProps {
   data: PlanetInspectorData;
   onClose: () => void;
   onFocusCamera: () => void;
+  onToggleSurfaceView: () => void;
+  onAddMoon: () => void;
+  onChangeMassEarth: (newMassEarth: number) => void;
+  onChangeRadiusKm: (newRadiusKm: number) => void;
   onChangeTemperature: (newTempC: number) => void;
   onChangeRotationRate: (newRate: number) => void;
   onApplyOrbitVelocityScale: (factor: number) => void;
-  onChangeMassScale: (multiplier: number) => void;
   onToggleRings: () => void;
   onExplodeThisPlanet: () => void;
+  onDeleteBody: () => void;
 }
 
+type InspectorTab = 'overview' | 'orbit' | 'surface' | 'actions';
+
 function getPreviewGradient(baseColor: string, tempC: number, baseTempC: number): string {
-  if (tempC >= 180) {
-    return `radial-gradient(circle at 32% 30%, #fef08a, #f97316 42%, #b91c1c 80%, #450a0a)`;
+  if (tempC >= 220) {
+    return 'radial-gradient(circle at 32% 30%, #fef08a, #f97316 42%, #b91c1c 80%, #450a0a)';
   }
   if (tempC <= -90 && tempC < baseTempC - 25) {
-    return `radial-gradient(circle at 32% 30%, #f0f9ff, #7dd3fc 48%, #0284c7 84%, #0c4a6e)`;
+    return 'radial-gradient(circle at 32% 30%, #f0f9ff, #7dd3fc 48%, #0284c7 84%, #0c4a6e)';
   }
   return `radial-gradient(circle at 32% 30%, #ffffff55, ${baseColor} 52%, #090d1a 96%)`;
 }
@@ -47,31 +74,51 @@ export function PlanetInspectorPanel({
   data,
   onClose,
   onFocusCamera,
+  onToggleSurfaceView,
+  onAddMoon,
+  onChangeMassEarth,
+  onChangeRadiusKm,
   onChangeTemperature,
   onChangeRotationRate,
   onApplyOrbitVelocityScale,
-  onChangeMassScale,
   onToggleRings,
   onExplodeThisPlanet,
+  onDeleteBody,
 }: PlanetInspectorPanelProps) {
+  const [activeTab, setActiveTab] = useState<InspectorTab>('overview');
+  const [collapsed, setCollapsed] = useState(false);
+
   const isSun = data.kind === 'sun';
   const isBlackHole = data.kind === 'blackhole';
   const isRocket = data.kind === 'rocket';
+  const {metrics} = data;
+
+  const massKg = data.massEarth * M_EARTH_KG;
+  const massDisplay = isRocket
+    ? '420 ton'
+    : isSun || data.massEarth >= 50000
+      ? `${(data.massEarth / SUN_MASS).toFixed(3)} M☉`
+      : `${data.massEarth >= 10 ? data.massEarth.toFixed(1) : data.massEarth.toFixed(3)} M⊕`;
+
+  const showCutawayDiagram =
+    data.hasCutaway ||
+    (!isSun && !isBlackHole && !isRocket && data.massEarth <= 12);
 
   return (
     <aside
-      aria-label={`Informasi dan Kontrol ${data.name}`}
-      className="pointer-events-auto fixed top-16 right-2 z-30 flex max-h-[calc(100dvh-195px)] w-[290px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0f22]/95 text-white shadow-2xl sm:top-16 sm:right-4 sm:max-h-[calc(100dvh-175px)] sm:w-[325px]"
+      aria-label={`Properties ${data.name}`}
+      className="pointer-events-auto fixed top-16 right-2 z-30 flex w-[292px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0f22]/96 text-white shadow-2xl sm:top-16 sm:right-3 sm:w-[336px]"
+      style={{maxHeight: collapsed ? 'auto' : 'calc(100dvh - 154px)'}}
     >
-      {/* Header + Planet Preview */}
-      <div className="flex items-center justify-between gap-2.5 border-b border-white/10 px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
             {isBlackHole ? (
-              <div className="h-9 w-9 rounded-full bg-black shadow-[0_0_16px_rgba(168,85,247,0.95)] ring-2 ring-purple-400" />
+              <div className="h-8 w-8 rounded-full bg-black shadow-[0_0_14px_rgba(168,85,247,0.95)] ring-2 ring-purple-400" />
             ) : (
               <div
-                className="h-10 w-10 rounded-full shadow-inner ring-1 ring-white/25"
+                className="h-9 w-9 rounded-full shadow-inner ring-1 ring-white/25"
                 style={{
                   background: getPreviewGradient(
                     data.color,
@@ -82,28 +129,16 @@ export function PlanetInspectorPanel({
               />
             )}
             {data.hasRings && !isBlackHole && (
-              <div className="pointer-events-none absolute h-3.5 w-14 -rotate-12 rounded-full border-2 border-amber-200/75" />
+              <div className="pointer-events-none absolute h-3 w-12 -rotate-12 rounded-full border-2 border-amber-200/75" />
             )}
           </div>
 
           <div className="min-w-0">
-            <h3 className="truncate font-[var(--font-display)] text-sm font-bold text-white sm:text-base">
+            <h3 className="truncate font-[var(--font-display)] text-sm font-bold text-white">
               {data.name}
             </h3>
-            <p className="text-[11px] font-semibold tracking-wider text-violet-300 uppercase">
-              {isBlackHole
-                ? 'Black Hole'
-                : isSun
-                  ? 'Bintang'
-                  : isRocket
-                    ? 'Wahana Roket'
-                    : data.kind === 'moon'
-                      ? 'Bulan'
-                      : data.kind === 'dwarf'
-                        ? 'Planet Kerdil'
-                        : data.kind === 'asteroid'
-                          ? 'Asteroid / Kuiper'
-                          : 'Planet'}
+            <p className="text-[10px] font-semibold tracking-wider text-violet-300 uppercase">
+              {metrics.typeLabel}
             </p>
           </div>
         </div>
@@ -112,216 +147,565 @@ export function PlanetInspectorPanel({
           <button
             type="button"
             onClick={onFocusCamera}
-            title="Fokus kamera ke objek"
-            aria-label="Fokus kamera ke objek"
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-violet-200 transition-colors hover:bg-[#28018a] hover:text-white"
+            title="Fokus kamera"
+            aria-label="Fokus kamera"
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-violet-200 hover:bg-[#28018a] hover:text-white"
           >
-            <Focus className="h-4 w-4" />
+            <Focus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            title={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
+            aria-label={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+          >
+            {collapsed ? (
+              <ChevronDown className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronUp className="h-3.5 w-3.5" />
+            )}
           </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup panel objek"
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 transition-colors hover:bg-rose-600 hover:text-white"
+            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-3">
-        {/* Complete Biodata Grid */}
-        <div>
-          <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-            Biodata Objek
-          </p>
-          <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5 text-xs">
-            <div>
-              <dt className="text-[10px] text-slate-400">Nama</dt>
-              <dd className="truncate font-semibold text-white">{data.name}</dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-slate-400">Massa</dt>
-              <dd className="font-mono font-semibold text-white tabular-nums">
-                {data.massLabel}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-slate-400">Diameter</dt>
-              <dd className="font-mono font-semibold text-white tabular-nums">
-                {data.diameterLabel}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-slate-400">Suhu</dt>
-              <dd
-                className={`font-mono font-semibold tabular-nums ${
-                  data.temperatureC >= 200
-                    ? 'text-orange-300'
-                    : data.temperatureC <= -80
-                      ? 'text-sky-300'
-                      : 'text-white'
-                }`}
-              >
-                {data.temperatureLabel}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-slate-400">Gravitasi</dt>
-              <dd className="font-mono font-semibold text-white tabular-nums">
-                {data.gravityLabel}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-slate-400">Jarak Matahari</dt>
-              <dd className="font-mono font-semibold text-white tabular-nums">
-                {data.distanceLabel}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-slate-400">Kecepatan Orbit</dt>
-              <dd className="font-mono font-semibold text-violet-200 tabular-nums">
-                {data.orbitSpeedLabel}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] text-slate-400">Lama Rotasi</dt>
-              <dd className="font-mono font-semibold text-white tabular-nums">
-                {data.rotationPeriodLabel}
-              </dd>
-            </div>
-          </dl>
-        </div>
-
-        {/* Planet Control Panel (no "God Mode" label) */}
-        <div className="space-y-3 border-t border-white/10 pt-3">
-          <p className="text-[11px] font-semibold tracking-wider text-violet-300 uppercase">
-            Panel Kontrol Planet
-          </p>
-
-          {!isBlackHole && !isRocket && (
-            <div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-1 text-slate-200">
-                  <Thermometer className="h-3.5 w-3.5 text-orange-300" />
-                  <span>Ubah Suhu</span>
-                </span>
-                <span className="font-mono font-semibold text-white tabular-nums">
-                  {Math.round(data.temperatureC)} °C
-                </span>
-              </div>
-              <input
-                type="range"
-                min={-250}
-                max={3000}
-                step={10}
-                value={Math.max(-250, Math.min(3000, data.temperatureC))}
-                onChange={(e) => onChangeTemperature(Number(e.target.value))}
-                aria-label="Ubah Suhu"
-                className="mt-1.5 h-2 w-full cursor-pointer accent-orange-400"
-              />
-              <div className="mt-0.5 flex justify-between text-[10px] text-slate-400">
-                <span>Beku (-250°C)</span>
-                <span>Panas (+3000°C)</span>
-              </div>
-            </div>
-          )}
-
-          {!isBlackHole && !isRocket && (
-            <div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-200">Kecepatan Rotasi</span>
-                <span className="font-mono font-semibold text-violet-200 tabular-nums">
-                  {data.rotationRate.toFixed(1)}x
-                </span>
-              </div>
-              <input
-                type="range"
-                min={-6}
-                max={12}
-                step={0.2}
-                value={data.rotationRate}
-                onChange={(e) => onChangeRotationRate(Number(e.target.value))}
-                aria-label="Ubah Kecepatan Rotasi"
-                className="mt-1.5 h-2 w-full cursor-pointer accent-violet-500"
-              />
-            </div>
-          )}
-
-          {!isSun && (
-            <div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-200">Kecepatan Orbit</span>
-                <span className="font-mono font-semibold text-sky-200 tabular-nums">
-                  {data.orbitSpeedLabel}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.1}
-                max={2.2}
-                step={0.05}
-                value={data.orbitSpeedFactor}
-                onChange={(e) => onApplyOrbitVelocityScale(Number(e.target.value))}
-                aria-label="Ubah Kecepatan Orbit"
-                className="mt-1.5 h-2 w-full cursor-pointer accent-sky-400"
-              />
-              <div className="mt-0.5 flex justify-between text-[10px] text-slate-400">
-                <span>Jatuh ke Matahari</span>
-                <span>Keluar Orbit</span>
-              </div>
-            </div>
-          )}
-
-          <div>
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-200">Massa / Ukuran</span>
-              <span className="font-mono font-semibold text-amber-200 tabular-nums">
-                {data.massMultiplier.toFixed(1)}x
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.2}
-              max={25}
-              step={0.2}
-              value={data.massMultiplier}
-              onChange={(e) => onChangeMassScale(Number(e.target.value))}
-              aria-label="Ubah Massa dan Ukuran"
-              className="mt-1.5 h-2 w-full cursor-pointer accent-amber-400"
-            />
+      {!collapsed && (
+        <>
+          {/* 4 Tabs */}
+          <div className="grid grid-cols-4 gap-1 border-b border-white/10 bg-white/[0.03] p-1">
+            {(
+              [
+                {id: 'overview', label: 'Overview', icon: Globe},
+                {id: 'orbit', label: 'Orbit & Fisika', icon: Orbit},
+                {id: 'surface', label: 'Permukaan', icon: Layers},
+                {id: 'actions', label: 'Aksi', icon: Flame},
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition-colors ${
+                    active
+                      ? 'bg-[#28018a] text-white ring-1 ring-violet-400/70'
+                      : 'text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <Icon className="h-3 w-3" />
+                  <span className="truncate">{t.label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="grid grid-cols-1 gap-2 pt-1">
-            {(data.kind === 'planet' || data.kind === 'dwarf' || data.kind === 'moon') && (
-              <button
-                type="button"
-                onClick={onToggleRings}
-                className={`inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
-                  data.hasRings
-                    ? 'bg-[#28018a] text-white ring-1 ring-violet-400'
-                    : 'bg-white/12 text-white hover:bg-[#28018a]'
-                }`}
-              >
-                <Orbit className="h-4 w-4 text-amber-300" />
-                <span>{data.hasRings ? 'Hapus Cincin' : 'Tambah Cincin'}</span>
-              </button>
+          {/* Scrollable Tab Content */}
+          <div className="flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-xs">
+            {activeTab === 'overview' && (
+              <>
+                <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <div>
+                    <dt className="text-[10px] text-slate-400">Nama / Tipe</dt>
+                    <dd className="font-semibold text-white">
+                      {data.name} · {metrics.typeLabel}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] text-slate-400">Massa</dt>
+                    <dd className="font-mono font-semibold text-amber-200 tabular-nums">
+                      {massDisplay}
+                      <span className="block text-[9px] text-slate-400">
+                        {formatSci(massKg, 2)} kg
+                      </span>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] text-slate-400">Radius</dt>
+                    <dd className="font-mono font-semibold text-white tabular-nums">
+                      {Math.round(data.radiusKm).toLocaleString('id-ID')} km
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] text-slate-400">Gravitasi Permukaan</dt>
+                    <dd className="font-mono font-semibold text-sky-200 tabular-nums">
+                      {isBlackHole
+                        ? '∞'
+                        : `${metrics.surfaceGravityMs2.toFixed(2)} m/s² (${metrics.surfaceGravityEarthG.toFixed(2)} g)`}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] text-slate-400">Suhu Permukaan</dt>
+                    <dd className="font-mono font-semibold text-orange-200 tabular-nums">
+                      {Math.round(metrics.surfaceTempK)} K ({Math.round(metrics.surfaceTempC)} °C)
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[10px] text-slate-400">Mirip Bumi (ESI)</dt>
+                    <dd
+                      className={`font-semibold ${
+                        metrics.earthLike ? 'text-sky-300' : 'text-slate-300'
+                      }`}
+                    >
+                      {metrics.earthLike ? 'YA' : 'TIDAK'} ({metrics.earthSimilarityPct}%)
+                    </dd>
+                  </div>
+                  <div className="col-span-2 rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1.5">
+                    <dt className="text-[10px] text-slate-400">Zona Layak Huni</dt>
+                    <dd className="mt-0.5 flex items-baseline gap-1.5">
+                      <span
+                        className={`font-bold ${
+                          metrics.habitableZone ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {metrics.habitableZone ? 'YA' : 'TIDAK'}
+                      </span>
+                      <span className="text-[11px] text-slate-300">
+                        — {metrics.habitableReason}
+                      </span>
+                    </dd>
+                  </div>
+                </dl>
+
+                {/* Direct Live Physics Editing: Mass & Radius */}
+                {!isRocket && (
+                  <div className="space-y-2.5 rounded-xl border border-violet-400/25 bg-violet-950/20 p-2.5">
+                    <p className="text-[10px] font-bold tracking-wider text-violet-300 uppercase">
+                      Ubah Massa & Radius Langsung (Live)
+                    </p>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-slate-200">
+                          Massa ({isSun ? 'M☉' : 'M⊕'})
+                        </span>
+                        <input
+                          type="number"
+                          step="any"
+                          min={0.001}
+                          value={
+                            isSun
+                              ? Number((data.massEarth / SUN_MASS).toFixed(3))
+                              : Number(data.massEarth.toFixed(3))
+                          }
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v) && v > 0) {
+                              onChangeMassEarth(isSun ? v * SUN_MASS : v);
+                            }
+                          }}
+                          className="w-24 rounded-md border border-white/20 bg-[#0b1228] px-1.5 py-0.5 text-right font-mono text-[11px] text-amber-200"
+                        />
+                      </div>
+                      <input
+                        type="range"
+                        min={-1}
+                        max={1.4}
+                        step={0.02}
+                        value={Math.max(
+                          -1,
+                          Math.min(
+                            1.4,
+                            Math.log10(
+                              Math.max(0.1, data.massEarth / Math.max(0.0001, data.baseMassEarth)),
+                            ),
+                          ),
+                        )}
+                        onChange={(e) => {
+                          const mult = Math.pow(10, Number(e.target.value));
+                          onChangeMassEarth(data.baseMassEarth * mult);
+                        }}
+                        aria-label="Slider Massa Objek"
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-amber-400"
+                      />
+                    </div>
+
+                    {!isBlackHole && (
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-200">Radius (km)</span>
+                          <input
+                            type="number"
+                            step={50}
+                            min={100}
+                            value={Math.round(data.radiusKm)}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v >= 50) {
+                                onChangeRadiusKm(v);
+                              }
+                            }}
+                            className="w-24 rounded-md border border-white/20 bg-[#0b1228] px-1.5 py-0.5 text-right font-mono text-[11px] text-sky-200"
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          min={0.3}
+                          max={3.5}
+                          step={0.05}
+                          value={Math.max(
+                            0.3,
+                            Math.min(3.5, data.radiusKm / Math.max(100, data.baseRadiusKm)),
+                          )}
+                          onChange={(e) => {
+                            onChangeRadiusKm(data.baseRadiusKm * Number(e.target.value));
+                          }}
+                          aria-label="Slider Radius Objek"
+                          className="mt-1 h-1.5 w-full cursor-pointer accent-sky-400"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
             )}
 
-            {!isBlackHole && (
-              <button
-                type="button"
-                onClick={onExplodeThisPlanet}
-                className="inline-flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-rose-600/95 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-rose-500"
-              >
-                <Flame className="h-4 w-4" />
-                <span>Ledakkan Planet Ini</span>
-              </button>
+            {activeTab === 'orbit' && (
+              <div className="space-y-2">
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <p className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                    Jarak ke Bintang / Induk
+                  </p>
+                  <p className="mt-0.5 font-mono text-sm font-bold text-white tabular-nums">
+                    {isSun
+                      ? '0,000 AU (Pusat)'
+                      : `${metrics.distanceAu.toFixed(4)} AU · ${Math.round(metrics.distanceKm).toLocaleString('id-ID')} km`}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                      Periode Orbit (Hukum Kepler III)
+                    </span>
+                    <span className="font-mono text-xs font-bold text-violet-200 tabular-nums">
+                      {Number.isFinite(metrics.orbitalPeriodDays)
+                        ? metrics.orbitalPeriodDays >= 730
+                          ? `${metrics.orbitalPeriodYears.toFixed(2)} tahun`
+                          : `${metrics.orbitalPeriodDays.toFixed(2)} hari`
+                        : '∞ (Lepas)'}
+                    </span>
+                  </div>
+                  <p className="mt-1 font-mono text-[10px] text-violet-300/90">
+                    {metrics.formulas.keplerPeriod}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                      Kecepatan Orbit
+                    </span>
+                    <span className="font-mono text-xs font-bold text-sky-300 tabular-nums">
+                      {metrics.orbitalVelocityKmS.toFixed(2)} km/s
+                    </span>
+                  </div>
+                  <p className="mt-1 font-mono text-[10px] text-sky-300/90">
+                    {metrics.formulas.orbitalVelocity}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                      Gaya Gravitasi Newton
+                    </span>
+                    <span className="font-mono text-xs font-bold text-amber-200 tabular-nums">
+                      {formatSci(metrics.gravitationalForceN)} N
+                    </span>
+                  </div>
+                  <p className="mt-1 font-mono text-[10px] text-amber-300/90">
+                    {metrics.formulas.gravityForce}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                      Kecepatan Lepas & Gravitasi Permukaan
+                    </span>
+                  </div>
+                  <p className="mt-1 font-mono text-[10px] text-emerald-300">
+                    {metrics.formulas.escapeVelocity}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[10px] text-emerald-200/90">
+                    {metrics.formulas.surfaceGravity}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                    Kesetimbangan Suhu Radiatif
+                  </span>
+                  <p className="mt-1 font-mono text-[10px] text-orange-300">
+                    {metrics.formulas.temperature}
+                  </p>
+                </div>
+
+                {!isSun && (
+                  <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span>Skala Kecepatan Orbit</span>
+                      <span className="font-mono font-bold text-sky-200">
+                        {data.orbitSpeedFactor.toFixed(2)}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={2.2}
+                      step={0.05}
+                      value={data.orbitSpeedFactor}
+                      onChange={(e) => onApplyOrbitVelocityScale(Number(e.target.value))}
+                      className="mt-1 h-1.5 w-full cursor-pointer accent-sky-400"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'surface' && (
+              <div className="space-y-2.5">
+                <dl className="space-y-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <div>
+                    <dt className="text-[10px] text-slate-400">Jenis Permukaan</dt>
+                    <dd className="font-semibold text-white">{metrics.surfaceTypeLabel}</dd>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Status Air / Es</dt>
+                      <dd className="font-semibold text-sky-300">{metrics.waterStatus}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Tekanan Atmosfer</dt>
+                      <dd className="font-mono font-semibold text-slate-200">
+                        {metrics.pressureLabel}
+                      </dd>
+                    </div>
+                  </div>
+                </dl>
+
+                {/* Composition Bars */}
+                <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                  <p className="mb-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                    Komposisi Lapisan
+                  </p>
+                  <div className="space-y-1.5 text-[11px]">
+                    {[
+                      {label: 'Inti Besi / Logam', pct: metrics.composition.corePct, cls: 'bg-amber-400'},
+                      {label: 'Mantel Silikat / Es', pct: metrics.composition.mantlePct, cls: 'bg-orange-500'},
+                      {label: 'Kerak & Permukaan', pct: metrics.composition.crustPct, cls: 'bg-stone-400'},
+                      {label: 'Atmosfer & Gas', pct: metrics.composition.atmoPct, cls: 'bg-sky-400'},
+                    ].map((row) => (
+                      <div key={row.label}>
+                        <div className="flex justify-between text-[10px] text-slate-300">
+                          <span>{row.label}</span>
+                          <span className="font-mono font-bold">{row.pct}%</span>
+                        </div>
+                        <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className={`h-full rounded-full ${row.cls}`}
+                            style={{width: `${row.pct}%`}}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Planetary Cutaway Diagram */}
+                {showCutawayDiagram && (
+                  <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                    <p className="mb-1.5 text-[10px] font-semibold tracking-wider text-violet-300 uppercase">
+                      Diagram Potongan Lapisan Planet
+                    </p>
+                    <div className="flex items-center gap-3">
+                      <svg
+                        viewBox="0 0 120 120"
+                        className="h-24 w-24 shrink-0"
+                        aria-label={`Diagram struktur dalam ${data.name}`}
+                      >
+                        <defs>
+                          <clipPath id="cutaway-wedge">
+                            <path d="M 60,60 L 60,6 A 54,54 0 1,0 114,60 Z" />
+                          </clipPath>
+                        </defs>
+                        {/* Outer crust/atmosphere full silhouette + cutaway interior */}
+                        <circle cx="60" cy="60" r="56" fill="none" stroke="#38bdf8" strokeOpacity="0.45" strokeWidth="2.5" />
+                        <circle cx="60" cy="60" r="52" fill={data.color} />
+                        {/* Exposed interior quadrant */}
+                        <g>
+                          <path d="M 60,60 L 60,8 A 52,52 0 0,1 112,60 Z" fill="#64748b" />
+                          <path d="M 60,60 L 60,12 A 48,48 0 0,1 108,60 Z" fill="#c2410c" />
+                          <path d="M 60,60 L 60,30 A 30,30 0 0,1 90,60 Z" fill="#f59e0b" />
+                          <path d="M 60,60 L 60,44 A 16,16 0 0,1 76,60 Z" fill="#fef08a" />
+                        </g>
+                        <line x1="60" y1="8" x2="60" y2="60" stroke="#0f172a" strokeWidth="1" />
+                        <line x1="60" y1="60" x2="112" y2="60" stroke="#0f172a" strokeWidth="1" />
+                      </svg>
+                      <ul className="space-y-1 text-[10px] text-slate-300">
+                        <li className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-yellow-200" />
+                          <span>Inti Dalam (Padat)</span>
+                        </li>
+                        <li className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-amber-500" />
+                          <span>Inti Luar (Cair)</span>
+                        </li>
+                        <li className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-orange-700" />
+                          <span>Mantel Batuan/Magma</span>
+                        </li>
+                        <li className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-slate-400" />
+                          <span>Kerak & Samudra</span>
+                        </li>
+                        <li className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-sky-400" />
+                          <span>Atmosfer ({metrics.pressureLabel})</span>
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === 'actions' && (
+              <div className="space-y-2.5">
+                {!isBlackHole && !isRocket && (
+                  <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="inline-flex items-center gap-1 text-slate-200">
+                        <Thermometer className="h-3.5 w-3.5 text-orange-300" />
+                        <span>Ubah Suhu Langsung</span>
+                      </span>
+                      <span className="font-mono font-bold text-orange-200">
+                        {Math.round(data.temperatureC)} °C
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-250}
+                      max={3000}
+                      step={10}
+                      value={Math.max(-250, Math.min(3000, data.temperatureC))}
+                      onChange={(e) => onChangeTemperature(Number(e.target.value))}
+                      className="mt-1.5 h-1.5 w-full cursor-pointer accent-orange-400"
+                    />
+                  </div>
+                )}
+
+                {!isBlackHole && !isRocket && (
+                  <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-200">
+                        Kecepatan Rotasi ({data.rotationPeriodLabel})
+                      </span>
+                      <span className="font-mono font-bold text-violet-200">
+                        {data.rotationRate.toFixed(1)}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-6}
+                      max={12}
+                      step={0.2}
+                      value={data.rotationRate}
+                      onChange={(e) => onChangeRotationRate(Number(e.target.value))}
+                      className="mt-1.5 h-1.5 w-full cursor-pointer accent-violet-500"
+                    />
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onFocusCamera}
+                    className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#28018a] px-3 py-2 text-xs font-semibold text-white hover:bg-[#3a05bd]"
+                  >
+                    <Focus className="h-3.5 w-3.5" />
+                    <span>Fokus Kamera</span>
+                  </button>
+
+                  {!isRocket && (
+                    <button
+                      type="button"
+                      onClick={onToggleSurfaceView}
+                      className={`inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors ${
+                        data.isSurfaceView
+                          ? 'bg-emerald-500 text-slate-950 ring-1 ring-emerald-200'
+                          : 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40 hover:bg-sky-500/35'
+                      }`}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>
+                        {data.isSurfaceView
+                          ? 'Keluar Mode Permukaan'
+                          : 'Mendarat / Lihat dari Permukaan'}
+                      </span>
+                    </button>
+                  )}
+
+                  {(data.kind === 'planet' || data.kind === 'dwarf') && (
+                    <button
+                      type="button"
+                      onClick={onAddMoon}
+                      className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-slate-100 hover:bg-[#28018a]"
+                    >
+                      <Plus className="h-3.5 w-3.5 text-sky-300" />
+                      <span>Tambah Bulan Mengorbit</span>
+                    </button>
+                  )}
+
+                  {(data.kind === 'planet' || data.kind === 'dwarf' || data.kind === 'moon') && (
+                    <button
+                      type="button"
+                      onClick={onToggleRings}
+                      className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-[#28018a]"
+                    >
+                      <Orbit className="h-3.5 w-3.5 text-amber-300" />
+                      <span>{data.hasRings ? 'Hapus Cincin' : 'Tambah Cincin'}</span>
+                    </button>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    {!isBlackHole && (
+                      <button
+                        type="button"
+                        onClick={onExplodeThisPlanet}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-rose-600/90 px-2.5 py-2 text-xs font-bold text-white hover:bg-rose-500"
+                      >
+                        <Flame className="h-3.5 w-3.5" />
+                        <span>Ledakkan</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onDeleteBody}
+                      className={`inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-900/60 ${
+                        isBlackHole ? 'col-span-2' : ''
+                      }`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
           </div>
-        </div>
-      </div>
+        </>
+      )}
     </aside>
   );
 }

@@ -77,10 +77,24 @@ export interface CelestialBody {
   userPerturbed?: boolean;
   /** Rocket launcher variant when kind === 'rocket' */
   rocketVariant?: RocketVariant;
-  /** Planet structural integrity (100 = Sehat, <=55 = Retak, 0 = Hancur) */
+  /** Planetary structural integrity (100 = Sehat, <=55 = Retak, 0 = Hancur) */
   hp?: number;
   maxHp?: number;
   rocketHits?: number;
+  /** Physical radiative & interior metadata for live Universe Sandbox calculations */
+  albedo?: number;
+  greenhouseK?: number;
+  starTempK?: number;
+  starRadiusSolar?: number;
+  pressureAtm?: number;
+  surfaceTypeLabel?: string;
+  composition?: {
+    corePct: number;
+    mantlePct: number;
+    crustPct: number;
+    atmoPct: number;
+  };
+  hasCutaway?: boolean;
 }
 
 export interface BeltObject {
@@ -154,6 +168,14 @@ export interface SimSnapshot {
   shockwaves: Shockwave[];
 }
 
+// Real SI Physics Constants
+export const G_SI = 6.6743e-11; // N m^2 / kg^2
+export const M_EARTH_KG = 5.9722e24;
+export const M_SUN_KG = 1.98847e30;
+export const R_EARTH_M = 6.371e6;
+export const R_SUN_M = 6.9634e8;
+export const AU_METERS = 1.495978707e11;
+
 // Real Sun mass in Earth masses (~99.87% of total Solar System mass)
 export const SUN_MASS = 332946;
 // Scaled G so G * SUN_MASS = 10000 exactly while keeping real planetary mass ratios
@@ -168,6 +190,367 @@ export const EARTH_ORBIT_SIM_TIME =
 
 // At 1x speed, Earth takes ~60 real seconds (1 minute) for 1 full orbit; others follow Kepler's 3rd Law (T^2 ~ r^3)
 export const YEARS_PER_REAL_SEC_AT_1X = 1 / 60;
+
+export type PresetScenarioId =
+  | 'solar'
+  | 'trappist-1'
+  | 'earth-mars-collision'
+  | 'kepler-16';
+
+export type CollisionMode = 'merge' | 'bounce';
+
+export interface BodyPhysicsMetrics {
+  distanceAu: number;
+  distanceKm: number;
+  orbitalVelocityKmS: number;
+  circularVelocityKmS: number;
+  orbitalPeriodDays: number;
+  orbitalPeriodYears: number;
+  gravitationalForceN: number;
+  escapeVelocityKmS: number;
+  surfaceGravityMs2: number;
+  surfaceGravityEarthG: number;
+  equilibriumTempK: number;
+  equilibriumTempC: number;
+  surfaceTempK: number;
+  surfaceTempC: number;
+  habitableZone: boolean;
+  habitableReason: string;
+  earthLike: boolean;
+  earthSimilarityPct: number;
+  waterStatus: string;
+  typeLabel: string;
+  surfaceTypeLabel: string;
+  pressureLabel: string;
+  composition: {
+    corePct: number;
+    mantlePct: number;
+    crustPct: number;
+    atmoPct: number;
+  };
+  formulas: {
+    gravityForce: string;
+    orbitalVelocity: string;
+    keplerPeriod: string;
+    escapeVelocity: string;
+    surfaceGravity: string;
+    temperature: string;
+  };
+}
+
+export function formatSci(val: number, digits = 2): string {
+  if (!Number.isFinite(val)) return '∞';
+  if (val === 0) return '0';
+  const abs = Math.abs(val);
+  if (abs >= 0.01 && abs < 10000) {
+    return val.toLocaleString('id-ID', {maximumFractionDigits: digits});
+  }
+  const exp = Math.floor(Math.log10(abs));
+  const mant = val / Math.pow(10, exp);
+  return `${mant.toFixed(digits)} × 10^${exp}`;
+}
+
+export function computeSimToRealDaysFactor(auWorldUnits: number): number {
+  const real1AuSec =
+    2 * Math.PI * Math.sqrt(Math.pow(AU_METERS, 3) / (G_SI * M_SUN_KG));
+  const sim1AuTime =
+    2 * Math.PI * Math.sqrt(Math.pow(auWorldUnits, 3) / (G_CONST * SUN_MASS));
+  return real1AuSec / 86400 / sim1AuTime;
+}
+
+export function computeSimVelocityToKmS(
+  simSpeed: number,
+  auWorldUnits: number,
+): number {
+  const realPerSimDays = computeSimToRealDaysFactor(auWorldUnits);
+  const realPerSimSec = realPerSimDays * 86400;
+  const kmPerWorldUnit = AU_METERS / 1000 / auWorldUnits;
+  return (simSpeed * kmPerWorldUnit) / realPerSimSec;
+}
+
+export function computeBodyPhysicsMetrics(
+  body: CelestialBody,
+  hostStar: CelestialBody | undefined,
+  parentBody: CelestialBody | undefined,
+  auWorldUnits: number,
+  gravityMultiplier: number,
+  secondaryStar?: CelestialBody,
+): BodyPhysicsMetrics {
+  const gEff = G_SI * Math.max(0, gravityMultiplier);
+  const mBodyKg = Math.max(1e12, body.mass * M_EARTH_KG);
+  const rBodyM = Math.max(500, body.diameterKm * 0.5 * 1000);
+
+  // Use parent body if moon, else host star(s)
+  const primaryAttractor =
+    body.parentId && parentBody ? parentBody : hostStar;
+  const isStar = body.kind === 'sun';
+  const isBlackHole = body.kind === 'blackhole';
+
+  const hostMassEarth = primaryAttractor
+    ? primaryAttractor.mass + (secondaryStar && !body.parentId ? secondaryStar.mass : 0)
+    : SUN_MASS;
+  const mHostKg = Math.max(1e15, hostMassEarth * M_EARTH_KG);
+
+  const ax = primaryAttractor ? primaryAttractor.x : 0;
+  const ay = primaryAttractor ? primaryAttractor.y : 0;
+  const az = primaryAttractor ? primaryAttractor.z : 0;
+  const distWorld = isStar
+    ? 0
+    : Math.max(0.05, Math.hypot(body.x - ax, body.y - ay, body.z - az));
+
+  const distanceAu = body.parentId && parentBody
+    ? (Math.hypot(body.x - parentBody.x, body.y - parentBody.y, body.z - parentBody.z) * 384400 / 13.5) / (AU_METERS / 1000)
+    : distWorld / Math.max(1, auWorldUnits);
+
+  const distanceKm = body.parentId && parentBody
+    ? Math.max(1000, Math.hypot(body.x - parentBody.x, body.y - parentBody.y, body.z - parentBody.z) * (384400 / 13.5))
+    : distanceAu * (AU_METERS / 1000);
+
+  const rMeters = Math.max(1e6, distanceKm * 1000);
+
+  // Instantaneous velocity in km/s relative to parent or barycenter/star
+  const relVx = primaryAttractor ? body.vx - primaryAttractor.vx : body.vx;
+  const relVy = primaryAttractor ? body.vy - primaryAttractor.vy : body.vy;
+  const relVz = primaryAttractor ? body.vz - primaryAttractor.vz : body.vz;
+  const simRelSpeed = Math.hypot(relVx, relVy, relVz);
+  const orbitalVelocityKmS = isStar
+    ? computeSimVelocityToKmS(Math.hypot(body.vx, body.vy, body.vz), auWorldUnits)
+    : body.parentId && parentBody
+      ? (simRelSpeed / Math.max(0.01, Math.sqrt((body.localGm ?? 160) / 13.5))) * 1.022
+      : computeSimVelocityToKmS(simRelSpeed, auWorldUnits);
+
+  // 1. Newton's Law of Gravitation: F = G * (m1 * m2) / r^2
+  const gravitationalForceN =
+    isStar && !secondaryStar
+      ? 0
+      : (gEff * mHostKg * mBodyKg) / (rMeters * rMeters);
+
+  // 2. Orbital Velocity: v = sqrt(G * M / r)
+  const circularVelocityKmS =
+    isStar || gEff === 0 ? 0 : Math.sqrt((gEff * mHostKg) / rMeters) / 1000;
+
+  // 3. Kepler's 3rd Law: T^2 = (4 * pi^2 / (G * M)) * r^3
+  const periodSec =
+    isStar || gEff <= 1e-18
+      ? Infinity
+      : 2 * Math.PI * Math.sqrt(Math.pow(rMeters, 3) / (gEff * mHostKg));
+  const orbitalPeriodDays = periodSec / 86400;
+  const orbitalPeriodYears = orbitalPeriodDays / 365.25;
+
+  // 4. Escape Velocity: v_esc = sqrt(2 * G * M / R)
+  const escapeVelocityKmS = isBlackHole
+    ? 299792
+    : Math.sqrt((2 * gEff * mBodyKg) / rBodyM) / 1000;
+
+  // 5. Surface Gravity: g = G * M / R^2
+  const surfaceGravityMs2 = isBlackHole
+    ? Infinity
+    : (gEff * mBodyKg) / (rBodyM * rBodyM);
+  const surfaceGravityEarthG = Number.isFinite(surfaceGravityMs2)
+    ? surfaceGravityMs2 / 9.80665
+    : Infinity;
+
+  // 6. Surface Equilibrium Temperature: T = 278K * sqrt(R_star / (2 * r)) * (1 - albedo)^0.25
+  // Normalized cleanly with host star T_star & R_star so changing star size/distance updates T live
+  const albedo = body.albedo ?? (body.textureKind === 'ice' ? 0.55 : body.textureKind === 'venus' ? 0.75 : 0.28);
+  const starRef = hostStar ?? body;
+  const baseStarMass = Math.max(1, starRef.baseMass || SUN_MASS);
+  const starMassRatio = Math.max(0.05, starRef.mass / baseStarMass);
+  const baseStarRadiusSolar = starRef.starRadiusSolar ?? 1.0;
+  const effectiveStarRadiusSolar = baseStarRadiusSolar * Math.pow(starMassRatio, 0.75);
+  const baseStarTempK = starRef.starTempK ?? (starRef.temperatureC + 273.15);
+  const effectiveStarTempK = Math.max(1800, baseStarTempK * Math.pow(starMassRatio, 0.45));
+
+  const starDistAu = Math.max(
+    0.004,
+    distWorld / Math.max(1, auWorldUnits),
+  );
+  const starRadiusMeters = effectiveStarRadiusSolar * R_SUN_M;
+  const starDistMeters = starDistAu * AU_METERS;
+  // Stefan-Boltzmann radiative equilibrium using exact star radius & distance
+  const rawEqK = isStar
+    ? effectiveStarTempK
+    : isBlackHole
+      ? 2.7
+      : effectiveStarTempK *
+        Math.sqrt(starRadiusMeters / (2 * starDistMeters)) *
+        Math.pow(Math.max(0.02, 1 - albedo), 0.25);
+
+  const equilibriumTempK = Number.isFinite(rawEqK) ? rawEqK : 278;
+  const equilibriumTempC = equilibriumTempK - 273.15;
+  const surfaceTempC = body.temperatureC;
+  const surfaceTempK = Math.max(0, surfaceTempC + 273.15);
+
+  // Habitable Zone check (liquid water window 0°C .. 100°C & rock/terrestrial mass)
+  const isRockyCandidate =
+    body.kind === 'planet' &&
+    body.mass >= 0.08 &&
+    body.mass <= 10 &&
+    body.textureKind !== 'jupiter' &&
+    body.textureKind !== 'saturn' &&
+    body.textureKind !== 'uranus' &&
+    body.textureKind !== 'neptune';
+
+  let habitableZone = false;
+  let habitableReason = '';
+  if (isStar) {
+    habitableReason = 'Bintang plasma bersuhu ribuan Kelvin.';
+  } else if (isBlackHole) {
+    habitableReason = 'Singularitas gravitasi ekstrem.';
+  } else if (!isRockyCandidate) {
+    habitableReason =
+      body.mass > 10
+        ? 'Raksasa gas tanpa permukaan padat.'
+        : 'Massa terlalu kecil untuk menahan atmosfer stabil.';
+  } else if (surfaceTempC >= -5 && surfaceTempC <= 55) {
+    habitableZone = true;
+    habitableReason = `Air cair stabil (${Math.round(surfaceTempC)}°C) di zona Goldilocks.`;
+  } else if (surfaceTempC < -5) {
+    habitableReason = `Terlalu dingin (${Math.round(surfaceTempC)}°C), air membeku total.`;
+  } else {
+    habitableReason = `Terlalu panas (${Math.round(surfaceTempC)}°C), lautan menguap habis.`;
+  }
+
+  // Earth Similarity Index (ESI approximation based on radius, gravity, and temperature)
+  let earthSimilarityPct = 0;
+  if (!isStar && !isBlackHole && body.kind !== 'rocket') {
+    const rEarthRatio = body.diameterKm / 12742;
+    const gSim = 1 - Math.abs(surfaceGravityMs2 - 9.81) / (surfaceGravityMs2 + 9.81);
+    const rSim = 1 - Math.abs(rEarthRatio - 1) / (rEarthRatio + 1);
+    const tSim = 1 - Math.min(1, Math.abs(surfaceTempK - 288) / 288);
+    const massSim = 1 - Math.abs(body.mass - 1) / (body.mass + 1);
+    const rawEsi = Math.pow(
+      Math.max(0.01, rSim) *
+        Math.max(0.01, gSim) *
+        Math.max(0.01, tSim) *
+        Math.max(0.01, massSim),
+      0.25,
+    );
+    earthSimilarityPct =
+      body.id === 'earth' && Math.abs(body.mass - 1) < 0.05 && Math.abs(surfaceTempC - 15) < 5
+        ? 100
+        : Math.max(1, Math.min(99, Math.round(rawEsi * 100)));
+  }
+  const earthLike = isRockyCandidate && earthSimilarityPct >= 70;
+
+  const waterStatus =
+    isStar
+      ? 'Plasma Ionisasi'
+      : isBlackHole
+        ? 'Tidak Berlaku'
+        : surfaceTempC > 350
+          ? 'Permukaan Magma / Kering Ekstrem'
+          : surfaceTempC > 100
+            ? 'Uap Panas / Efek Rumah Kaca'
+            : surfaceTempC >= -2
+              ? body.textureKind === 'earth' || habitableZone
+                ? 'Air Cair Stabil (Lautan)'
+                : 'Kering / Potensi Air Cair'
+              : 'Membeku (Lapisan Es)';
+
+  const typeLabel =
+    isBlackHole
+      ? 'Black Hole'
+      : isStar
+        ? 'Bintang'
+        : body.kind === 'rocket'
+          ? 'Wahana Roket'
+          : body.kind === 'moon'
+            ? 'Bulan'
+            : body.kind === 'asteroid'
+              ? 'Asteroid'
+              : body.mass > 40
+                ? 'Raksasa Gas'
+                : body.mass > 10
+                  ? 'Raksasa Es'
+                  : 'Planet Batuan';
+
+  const surfaceTypeLabel =
+    body.surfaceTypeLabel ??
+    (isStar
+      ? 'Plasma Hidrogen-Helium'
+      : isBlackHole
+        ? 'Horizon Peristiwa Relativistik'
+        : body.mass > 40
+          ? 'Atmosfer Hidrogen-Helium Dalam'
+          : body.mass > 10
+            ? 'Mantel Es Metana & Amonia'
+            : body.textureKind === 'earth'
+              ? 'Kerak Silikat & Samudra Air'
+              : body.textureKind === 'ice' || body.textureKind === 'europa'
+                ? 'Kerak Es & Samudra Bawah'
+                : 'Kerak Batuan Silikat & Kawah');
+
+  const pAtm = body.pressureAtm ?? (body.mass > 10 ? 1000 : body.id === 'venus' ? 92 : body.id === 'earth' ? 1 : body.id === 'mars' ? 0.006 : 0.0001);
+  const pressureLabel =
+    isStar
+      ? 'Plasma Korona'
+      : isBlackHole
+        ? '∞'
+        : pAtm >= 100
+          ? '> 1.000 atm (Atmosfer Dalam)'
+          : pAtm >= 0.01
+            ? `${pAtm.toLocaleString('id-ID', {maximumFractionDigits: 2})} atm`
+            : `${pAtm.toExponential(1)} atm (Vakum Tipis)`;
+
+  const composition =
+    body.composition ??
+    (isStar
+      ? {corePct: 35, mantlePct: 55, crustPct: 0, atmoPct: 10}
+      : body.mass > 25
+        ? {corePct: 12, mantlePct: 48, crustPct: 0, atmoPct: 40}
+        : body.textureKind === 'earth' || habitableZone
+          ? {corePct: 32, mantlePct: 58, crustPct: 8, atmoPct: 2}
+          : {corePct: 28, mantlePct: 60, crustPct: 11, atmoPct: 1});
+
+  const sunScaledEq = `278K × √(R☉ / r) × (1 - A)^0.25`;
+  const tempFormula =
+    starRef.id === 'sun' && Math.abs(starMassRatio - 1) < 0.02
+      ? `${sunScaledEq} = ${Math.round(equilibriumTempK)} K`
+      : `${Math.round(effectiveStarTempK)}K × √(${formatSci(starRadiusMeters, 1)} / 2·${formatSci(starDistMeters, 1)}) × (1-${albedo.toFixed(2)})^0.25 = ${Math.round(equilibriumTempK)} K`;
+
+  return {
+    distanceAu,
+    distanceKm,
+    orbitalVelocityKmS,
+    circularVelocityKmS,
+    orbitalPeriodDays,
+    orbitalPeriodYears,
+    gravitationalForceN,
+    escapeVelocityKmS,
+    surfaceGravityMs2,
+    surfaceGravityEarthG,
+    equilibriumTempK,
+    equilibriumTempC,
+    surfaceTempK,
+    surfaceTempC,
+    habitableZone,
+    habitableReason,
+    earthLike,
+    earthSimilarityPct,
+    waterStatus,
+    typeLabel,
+    surfaceTypeLabel,
+    pressureLabel,
+    composition,
+    formulas: {
+      gravityForce: isStar && !secondaryStar
+        ? 'Pusat Gravitasi Sistem'
+        : `F = G·m₁·m₂/r² = ${formatSci(gravitationalForceN)} N`,
+      orbitalVelocity: isStar
+        ? 'Mengorbit Pusat Galaksi'
+        : `v = √(G·M/r) = ${circularVelocityKmS.toFixed(2)} km/s`,
+      keplerPeriod: isStar || !Number.isFinite(orbitalPeriodDays)
+        ? 'T = ∞'
+        : `T² = (4π²/GM)r³ → T = ${orbitalPeriodDays >= 730 ? `${orbitalPeriodYears.toFixed(2)} thn` : `${orbitalPeriodDays.toFixed(1)} hr`}`,
+      escapeVelocity: `v_esc = √(2GM/R) = ${escapeVelocityKmS.toFixed(2)} km/s`,
+      surfaceGravity: Number.isFinite(surfaceGravityMs2)
+        ? `g = GM/R² = ${surfaceGravityMs2.toFixed(2)} m/s²`
+        : 'g = ∞',
+      temperature: tempFormula,
+    },
+  };
+}
 
 interface InitialPlanetSpec {
   id: string;
@@ -625,8 +1008,8 @@ export function createInitialSolarSystem(): CelestialBody[] {
     baseRadius: 22,
     diameterKm: 1392700,
     baseDiameterKm: 1392700,
-    temperatureC: 5500,
-    baseTemperatureC: 5500,
+    temperatureC: 5505,
+    baseTemperatureC: 5505,
     gravityMs2: 274,
     baseGravityMs2: 274,
     rotationPeriodHours: 609.1,
@@ -637,6 +1020,9 @@ export function createInitialSolarSystem(): CelestialBody[] {
     axialTiltRad: (7.25 * Math.PI) / 180,
     trail: [],
     userPerturbed: false,
+    albedo: 0,
+    starTempK: 5778,
+    starRadiusSolar: 1.0,
   };
 
   const planets: CelestialBody[] = INITIAL_PLANETS.map((spec) => {
@@ -686,6 +1072,36 @@ export function createInitialSolarSystem(): CelestialBody[] {
       hp: 100,
       maxHp: 100,
       rocketHits: 0,
+      albedo:
+        spec.id === 'venus'
+          ? 0.76
+          : spec.id === 'earth'
+            ? 0.30
+            : spec.id === 'mars'
+              ? 0.25
+              : spec.id === 'mercury'
+                ? 0.088
+                : spec.id === 'jupiter'
+                  ? 0.54
+                  : spec.id === 'saturn'
+                    ? 0.50
+                    : spec.id === 'uranus'
+                      ? 0.48
+                      : spec.id === 'neptune'
+                        ? 0.44
+                        : 0.52,
+      greenhouseK: spec.id === 'venus' ? 505 : spec.id === 'earth' ? 33 : spec.id === 'mars' ? 5 : 0,
+      pressureAtm:
+        spec.id === 'earth'
+          ? 1
+          : spec.id === 'venus'
+            ? 92
+            : spec.id === 'mars'
+              ? 0.006
+              : spec.mass > 10
+                ? 1000
+                : 0.00001,
+      hasCutaway: spec.id === 'earth',
     };
   });
 
@@ -1030,10 +1446,12 @@ const bufAx = new Float64Array(MAX_FLAT_BODIES);
 const bufAy = new Float64Array(MAX_FLAT_BODIES);
 const bufAz = new Float64Array(MAX_FLAT_BODIES);
 
-function computeFlatAcc(n: number): void {
+function computeFlatAcc(n: number, gEff = G_CONST): void {
   bufAx.fill(0, 0, n);
   bufAy.fill(0, 0, n);
   bufAz.fill(0, 0, n);
+
+  if (gEff === 0) return;
 
   for (let i = 0; i < n; i++) {
     const xi = bufX[i];
@@ -1049,8 +1467,8 @@ function computeFlatAcc(n: number): void {
       const invDist = 1 / Math.sqrt(distSq);
       const invDistCube = invDist * invDist * invDist;
 
-      const fI = G_CONST * bufMass[j] * invDistCube;
-      const fJ = G_CONST * mi * invDistCube;
+      const fI = gEff * bufMass[j] * invDistCube;
+      const fJ = gEff * mi * invDistCube;
 
       if (!bufPinned[i]) {
         bufAx[i] += dx * fI;
@@ -1105,6 +1523,7 @@ export function predictRocketTrajectory3D(
   vz0: number,
   steps = 150,
   stepDt = 0.45,
+  gravityMultiplier = 1,
 ): RocketTrajectoryPrediction {
   const points: TrailPoint[] = [{x: originX, y: originY, z: originZ}];
   let x = originX;
@@ -1113,6 +1532,7 @@ export function predictRocketTrajectory3D(
   let vx = vx0;
   let vy = vy0;
   let vz = vz0;
+  const gEff = G_CONST * Math.max(0, gravityMultiplier);
 
   const attractors = bodies.filter((b) => b.kind !== 'rocket');
   let impactBodyId: string | null = null;
@@ -1125,7 +1545,6 @@ export function predictRocketTrajectory3D(
     const prevY = y;
     const prevZ = z;
 
-    // Velocity Verlet step under Sun + nearby massive bodies (accounting roughly for target linear motion)
     let ax = 0;
     let ay = 0;
     let az = 0;
@@ -1138,7 +1557,7 @@ export function predictRocketTrajectory3D(
       const dy = by - y;
       const dz = bz - z;
       const r2 = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
-      const invR3 = (G_CONST * a.mass) / (r2 * Math.sqrt(r2));
+      const invR3 = (gEff * a.mass) / (r2 * Math.sqrt(r2));
       ax += dx * invR3;
       ay += dy * invR3;
       az += dz * invR3;
@@ -1164,7 +1583,7 @@ export function predictRocketTrajectory3D(
       const dy = by - y;
       const dz = bz - z;
       const r2 = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
-      const invR3 = (G_CONST * a.mass) / (r2 * Math.sqrt(r2));
+      const invR3 = (gEff * a.mass) / (r2 * Math.sqrt(r2));
       ax2 += dx * invR3;
       ay2 += dy * invR3;
       az2 += dz * invR3;
@@ -1220,6 +1639,7 @@ export interface StepBatchResult {
   collisionIntensity: number;
   lastEventMessage: string | null;
   lastHitBodyId: string | null;
+  lastCollisionEnergyJ: number | null;
 }
 
 function segmentToPointDistSq(
@@ -1263,17 +1683,24 @@ export function stepPhysicsBatch3D(
   substeps: number,
   collisionsEnabled: boolean,
   beltObjects?: BeltObject[],
+  gravityMultiplier = 1,
+  collisionMode: CollisionMode = 'merge',
+  auWorldUnits = AU_IN_WORLD_UNITS,
 ): StepBatchResult {
   const removedIds = new Set<string>();
   let collisionIntensity = 0;
   let lastEventMessage: string | null = null;
   let lastHitBodyId: string | null = null;
+  let lastCollisionEnergyJ: number | null = null;
+  const gEff = G_CONST * Math.max(0, gravityMultiplier);
 
   // 1. Separate free N-Body objects vs hierarchical parent-bound moons
   const freeBodies: CelestialBody[] = [];
   const moons: CelestialBody[] = [];
+  let starCount = 0;
   for (let i = 0; i < bodies.length; i++) {
     const b = bodies[i];
+    if (b.kind === 'sun') starCount++;
     if (b.parentId) {
       moons.push(b);
     } else {
@@ -1281,12 +1708,14 @@ export function stepPhysicsBatch3D(
     }
   }
 
-  const hasSeverePerturbation = freeBodies.some(
-    (b) =>
-      b.kind === 'blackhole' ||
-      (b.kind === 'sun' && b.userPerturbed) ||
-      (b.kind !== 'sun' && b.mass > 5000),
-  );
+  const hasSeverePerturbation =
+    starCount > 1 ||
+    freeBodies.some(
+      (b) =>
+        b.kind === 'blackhole' ||
+        (b.kind === 'sun' && b.userPerturbed) ||
+        (b.kind !== 'sun' && b.mass > 5000),
+    );
 
   // 2. Integrate free N-Body objects (Sun, Planets, Pluto, Rockets, Black Holes, Detached Moons/Asteroids)
   const n = Math.min(freeBodies.length, MAX_FLAT_BODIES);
@@ -1489,7 +1918,7 @@ export function stepPhysicsBatch3D(
         bufY[i] += Y_C1 * dt * bufVy[i];
         bufZ[i] += Y_C1 * dt * bufVz[i];
       }
-      computeFlatAcc(n);
+      computeFlatAcc(n, gEff);
       for (let i = 0; i < n; i++) {
         if (bufPinned[i] || rocketRetired[i]) continue;
         bufVx[i] += Y_D1 * dt * bufAx[i];
@@ -1503,7 +1932,7 @@ export function stepPhysicsBatch3D(
         bufY[i] += Y_C2 * dt * bufVy[i];
         bufZ[i] += Y_C2 * dt * bufVz[i];
       }
-      computeFlatAcc(n);
+      computeFlatAcc(n, gEff);
       for (let i = 0; i < n; i++) {
         if (bufPinned[i] || rocketRetired[i]) continue;
         bufVx[i] += Y_D2 * dt * bufAx[i];
@@ -1517,7 +1946,7 @@ export function stepPhysicsBatch3D(
         bufY[i] += Y_C3 * dt * bufVy[i];
         bufZ[i] += Y_C3 * dt * bufVz[i];
       }
-      computeFlatAcc(n);
+      computeFlatAcc(n, gEff);
       for (let i = 0; i < n; i++) {
         if (bufPinned[i] || rocketRetired[i]) continue;
         bufVx[i] += Y_D3 * dt * bufAx[i];
@@ -1587,8 +2016,11 @@ export function stepPhysicsBatch3D(
         continue;
       }
 
-      // Scale localGM dynamically if user changed parent planet's mass
-      const gm = (m.localGm ?? 160) * (parent.mass / Math.max(0.0001, parent.baseMass));
+      // Scale localGM dynamically with parent planet's mass AND global gravityMultiplier
+      const gm =
+        (m.localGm ?? 160) *
+        (parent.mass / Math.max(0.0001, parent.baseMass)) *
+        Math.max(0, gravityMultiplier);
       let rx = m.relX ?? m.x - parent.x;
       let ry = m.relY ?? m.y - parent.y;
       let rz = m.relZ ?? m.z - parent.z;
@@ -1644,11 +2076,10 @@ export function stepPhysicsBatch3D(
       m.vz = parent.vz + rvz;
 
       const relDist = Math.hypot(rx, ry, rz);
-      if (m.userPerturbed && relDist > parent.radius * 8 + 45) {
-        // Moon escaped parent planet's gravity well into open Solar System!
+      if ((m.userPerturbed && relDist > parent.radius * 8 + 45) || (gravityMultiplier < 0.08 && relDist > parent.radius * 10 + 55)) {
+        // Moon escaped parent planet's gravity well into open space!
         m.parentId = undefined;
       } else if (m.userPerturbed && relDist < parent.radius + m.radius * 0.7) {
-        // Moon crashed into parent planet
         spawnExplosion3D(
           particles,
           shockwaves,
@@ -1676,7 +2107,7 @@ export function stepPhysicsBatch3D(
     const sunX = sun ? sun.x : 0;
     const sunY = sun ? sun.y : 0;
     const sunZ = sun ? sun.z : 0;
-    const sunGM = G_CONST * (sun ? sun.mass : SUN_MASS);
+    const sunGM = gEff * (sun ? sun.mass : SUN_MASS);
     const blackHoles = freeBodies.filter((b) => b.kind === 'blackhole');
 
     const bSub = Math.max(1, Math.min(32, Math.ceil(Math.abs(totalSimDt) / 2.0)));
@@ -1714,7 +2145,7 @@ export function stepPhysicsBatch3D(
           const bdy = bh.y - y;
           const bdz = bh.z - z;
           const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
-          const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+          const ba = (gEff * bh.mass) / (br2 * Math.sqrt(br2));
           ax += bdx * ba;
           ay += bdy * ba;
           az += bdz * ba;
@@ -1743,7 +2174,7 @@ export function stepPhysicsBatch3D(
           const bdy = bh.y - y;
           const bdz = bh.z - z;
           const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
-          const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+          const ba = (gEff * bh.mass) / (br2 * Math.sqrt(br2));
           ax += bdx * ba;
           ay += bdy * ba;
           az += bdz * ba;
@@ -1772,7 +2203,7 @@ export function stepPhysicsBatch3D(
           const bdy = bh.y - y;
           const bdz = bh.z - z;
           const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
-          const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+          const ba = (gEff * bh.mass) / (br2 * Math.sqrt(br2));
           ax += bdx * ba;
           ay += bdy * ba;
           az += bdz * ba;
@@ -1823,7 +2254,7 @@ export function stepPhysicsBatch3D(
       const dz = b.z - p.z;
       const dSq = dx * dx + dy * dy + dz * dz + 80;
       const invD3 = 1 / (dSq * Math.sqrt(dSq));
-      const gPull = G_CONST * b.mass * invD3 * pDt * 0.25;
+      const gPull = gEff * b.mass * invD3 * pDt * 0.25;
       p.vx += dx * gPull;
       p.vy += dy * gPull;
       p.vz += dz * gPull;
@@ -1845,7 +2276,7 @@ export function stepPhysicsBatch3D(
     }
   }
 
-  // 7. Collisions ONLY happen when caused by user perturbation
+  // 7. Collisions (Merge or Bounce) with Kinetic Energy E = 1/2 m v^2
   const anyUserPerturbation = bodies.some((b) => b.userPerturbed);
   for (let i = 0; i < bodies.length; i++) {
     const a = bodies[i];
@@ -1855,14 +2286,12 @@ export function stepPhysicsBatch3D(
       const b = bodies[j];
       if (removedIds.has(b.id)) continue;
 
-      // Skip parent-moon unless moon itself was perturbed by user
       if (
         (a.parentId && a.parentId === b.id && !a.userPerturbed) ||
         (b.parentId && b.parentId === a.id && !b.userPerturbed)
       ) {
         continue;
       }
-      // Sibling moons orbiting the same planet don't collide unless perturbed
       if (a.parentId && b.parentId && a.parentId === b.parentId && !a.userPerturbed && !b.userPerturbed) {
         continue;
       }
@@ -1870,7 +2299,6 @@ export function stepPhysicsBatch3D(
       const isBlackHolePair = a.kind === 'blackhole' || b.kind === 'blackhole';
       const isRocketPair = a.kind === 'rocket' || b.kind === 'rocket';
       if (isRocketPair && a.kind !== 'moon' && b.kind !== 'moon') {
-        // Free-body rocket collisions already handled with continuous swept checks per-substep!
         continue;
       }
       const pairInvolvedUserChange =
@@ -1888,11 +2316,10 @@ export function stepPhysicsBatch3D(
         ? Math.max(a.radius, b.radius) * 1.05 + Math.min(a.radius, b.radius) * 0.35
         : isRocketPair
           ? Math.max(a.radius, b.radius) + Math.min(a.radius, b.radius) * 0.45
-          : (a.radius + b.radius) * 0.9;
+          : (a.radius + b.radius) * 0.92;
 
       if (dist < triggerDist) {
         if (isRocketPair) {
-          // Rocket hitting a moon!
           const rocket = a.kind === 'rocket' ? a : b;
           const target = a.kind === 'rocket' ? b : a;
           const rIdx = freeBodies.indexOf(rocket);
@@ -1902,6 +2329,75 @@ export function stepPhysicsBatch3D(
           continue;
         }
 
+        // Compute real SI Collision Kinetic Energy E = 1/2 * m_reduced * v_rel^2
+        const vRelSim = Math.hypot(b.vx - a.vx, b.vy - a.vy, b.vz - a.vz);
+        const vRelMs = computeSimVelocityToKmS(vRelSim, auWorldUnits) * 1000;
+        const m1Kg = Math.max(1e12, a.mass * M_EARTH_KG);
+        const m2Kg = Math.max(1e12, b.mass * M_EARTH_KG);
+        const mRedKg = (m1Kg * m2Kg) / (m1Kg + m2Kg);
+        const energyJ = 0.5 * mRedKg * vRelMs * vRelMs;
+        lastCollisionEnergyJ = energyJ;
+
+        const cx = (a.x + b.x) * 0.5;
+        const cy = (a.y + b.y) * 0.5;
+        const cz = (a.z + b.z) * 0.5;
+
+        if (collisionMode === 'bounce' && !isBlackHolePair) {
+          // True 3D momentum-conserving elastic/restitution bounce
+          const safeDist = Math.max(0.001, dist);
+          const nx = dx / safeDist;
+          const ny = dy / safeDist;
+          const nz = dz / safeDist;
+          const vRelDotN =
+            (b.vx - a.vx) * nx + (b.vy - a.vy) * ny + (b.vz - a.vz) * nz;
+          if (vRelDotN < 0) {
+            const restitution = 0.85;
+            const invMassA = 1 / Math.max(0.0001, a.mass);
+            const invMassB = 1 / Math.max(0.0001, b.mass);
+            const jImp = (-(1 + restitution) * vRelDotN) / (invMassA + invMassB);
+            a.vx -= jImp * invMassA * nx;
+            a.vy -= jImp * invMassA * ny;
+            a.vz -= jImp * invMassA * nz;
+            b.vx += jImp * invMassB * nx;
+            b.vy += jImp * invMassB * ny;
+            b.vz += jImp * invMassB * nz;
+          }
+          // Separate spheres cleanly so they don't tunnel/re-trigger continuously
+          const overlap = Math.max(0.2, triggerDist * 1.06 - dist);
+          const ratioA = b.mass / Math.max(0.0001, a.mass + b.mass);
+          const ratioB = a.mass / Math.max(0.0001, a.mass + b.mass);
+          a.x -= nx * overlap * ratioA;
+          a.y -= ny * overlap * ratioA;
+          a.z -= nz * overlap * ratioA;
+          b.x += nx * overlap * ratioB;
+          b.y += ny * overlap * ratioB;
+          b.z += nz * overlap * ratioB;
+
+          a.temperatureC = Math.min(2600, a.temperatureC + 220);
+          b.temperatureC = Math.min(2600, b.temperatureC + 220);
+          a.userPerturbed = true;
+          b.userPerturbed = true;
+
+          spawnExplosion3D(
+            particles,
+            shockwaves,
+            cx,
+            cy,
+            cz,
+            (a.vx + b.vx) * 0.5,
+            (a.vy + b.vy) * 0.5,
+            (a.vz + b.vz) * 0.5,
+            '#fde047',
+            Math.min(a.radius, b.radius),
+            38,
+            false,
+          );
+          collisionIntensity = Math.max(collisionIntensity, 0.9);
+          lastEventMessage = `PANTULAN! ${a.name} ↔ ${b.name} (E = ${formatSci(energyJ)} J)`;
+          continue;
+        }
+
+        // MERGE MODE (or Black Hole absorption)
         let survivor = a;
         let victim = b;
 
@@ -1925,20 +2421,17 @@ export function stepPhysicsBatch3D(
         if (survivor.kind === 'planet' || survivor.kind === 'dwarf') {
           survivor.radius = Math.min(
             24,
-            Math.hypot(survivor.radius, victim.radius * 0.55),
+            Math.cbrt(Math.pow(survivor.radius, 3) + Math.pow(victim.radius, 3) * 0.7),
           );
           survivor.diameterKm = Math.round(
             survivor.baseDiameterKm * (survivor.radius / survivor.baseRadius),
           );
-          survivor.gravityMs2 = computeSurfaceGravity(survivor);
-          survivor.temperatureC = Math.min(2800, survivor.temperatureC + 420);
+          survivor.gravityMs2 = computeSurfaceGravity(survivor) * Math.max(0, gravityMultiplier);
+          const heatAdd = Math.min(1800, 320 + vRelMs / 120);
+          survivor.temperatureC = Math.min(3200, survivor.temperatureC + heatAdd);
         } else if (survivor.kind === 'blackhole') {
           survivor.radius = Math.min(34, survivor.radius + victim.radius * 0.14);
         }
-
-        const cx = (a.x + b.x) * 0.5;
-        const cy = (a.y + b.y) * 0.5;
-        const cz = (a.z + b.z) * 0.5;
 
         spawnExplosion3D(
           particles,
@@ -1951,7 +2444,7 @@ export function stepPhysicsBatch3D(
           survivor.vz,
           survivor.kind === 'blackhole' ? '#c084fc' : victim.color,
           victim.radius,
-          victim.kind === 'planet' ? 64 : 36,
+          victim.kind === 'planet' ? 68 : 38,
           false,
         );
 
@@ -1964,12 +2457,18 @@ export function stepPhysicsBatch3D(
         lastEventMessage =
           survivor.kind === 'blackhole'
             ? `${victim.name} tersedot masuk ke ${survivor.name}!`
-            : `${victim.name} bertabrakan dengan ${survivor.name}!`;
+            : `GABUNG! ${victim.name} + ${survivor.name} (E = ${formatSci(energyJ)} J)`;
       }
     }
   }
 
-  return {removedIds, collisionIntensity, lastEventMessage, lastHitBodyId};
+  return {
+    removedIds,
+    collisionIntensity,
+    lastEventMessage,
+    lastHitBodyId,
+    lastCollisionEnergyJ,
+  };
 }
 
 export function createSnapshot(
@@ -2106,14 +2605,16 @@ export function stepComets3D(
   comets: CometObject[],
   bodies: CelestialBody[],
   totalSimDt: number,
+  gravityMultiplier = 1,
 ): void {
   if (comets.length === 0 || totalSimDt === 0) return;
 
+  const gEff = G_CONST * Math.max(0, gravityMultiplier);
   const sun = bodies.find((b) => b.kind === 'sun');
   const sunX = sun ? sun.x : 0;
   const sunY = sun ? sun.y : 0;
   const sunZ = sun ? sun.z : 0;
-  const sunGM = G_CONST * (sun ? sun.mass : SUN_MASS);
+  const sunGM = gEff * (sun ? sun.mass : SUN_MASS);
   const blackHoles = bodies.filter((b) => b.kind === 'blackhole');
 
   const cSub = Math.max(2, Math.min(48, Math.ceil(Math.abs(totalSimDt) / 0.8)));
@@ -2129,12 +2630,10 @@ export function stepComets3D(
     let vz = c.vz;
 
     for (let s = 0; s < cSub; s++) {
-      // Drift 1
       x += Y_C1 * cDt * vx;
       y += Y_C1 * cDt * vy;
       z += Y_C1 * cDt * vz;
 
-      // Kick 1
       let dx = sunX - x;
       let dy = sunY - y;
       let dz = sunZ - z;
@@ -2149,7 +2648,7 @@ export function stepComets3D(
         const bdy = bh.y - y;
         const bdz = bh.z - z;
         const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
-        const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+        const ba = (gEff * bh.mass) / (br2 * Math.sqrt(br2));
         ax += bdx * ba;
         ay += bdy * ba;
         az += bdz * ba;
@@ -2158,12 +2657,10 @@ export function stepComets3D(
       vy += Y_D1 * cDt * ay;
       vz += Y_D1 * cDt * az;
 
-      // Drift 2
       x += Y_C2 * cDt * vx;
       y += Y_C2 * cDt * vy;
       z += Y_C2 * cDt * vz;
 
-      // Kick 2
       dx = sunX - x;
       dy = sunY - y;
       dz = sunZ - z;
@@ -2178,7 +2675,7 @@ export function stepComets3D(
         const bdy = bh.y - y;
         const bdz = bh.z - z;
         const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
-        const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+        const ba = (gEff * bh.mass) / (br2 * Math.sqrt(br2));
         ax += bdx * ba;
         ay += bdy * ba;
         az += bdz * ba;
@@ -2187,12 +2684,10 @@ export function stepComets3D(
       vy += Y_D2 * cDt * ay;
       vz += Y_D2 * cDt * az;
 
-      // Drift 3
       x += Y_C3 * cDt * vx;
       y += Y_C3 * cDt * vy;
       z += Y_C3 * cDt * vz;
 
-      // Kick 3
       dx = sunX - x;
       dy = sunY - y;
       dz = sunZ - z;
@@ -2207,7 +2702,7 @@ export function stepComets3D(
         const bdy = bh.y - y;
         const bdz = bh.z - z;
         const br2 = bdx * bdx + bdy * bdy + bdz * bdz + 4;
-        const ba = (G_CONST * bh.mass) / (br2 * Math.sqrt(br2));
+        const ba = (gEff * bh.mass) / (br2 * Math.sqrt(br2));
         ax += bdx * ba;
         ay += bdy * ba;
         az += bdz * ba;
@@ -2216,7 +2711,6 @@ export function stepComets3D(
       vy += Y_D3 * cDt * ay;
       vz += Y_D3 * cDt * az;
 
-      // Drift 4
       x += Y_C4 * cDt * vx;
       y += Y_C4 * cDt * vy;
       z += Y_C4 * cDt * vz;
@@ -2229,4 +2723,378 @@ export function stepComets3D(
     c.vy = vy;
     c.vz = vz;
   }
+}
+
+export interface PresetScenarioResult {
+  id: PresetScenarioId;
+  title: string;
+  bodies: CelestialBody[];
+  beltObjects: BeltObject[];
+  comets: CometObject[];
+  orbitGuideRadii: number[];
+  auWorldUnits: number;
+  initialFocusId?: string;
+  initialCamPos: [number, number, number];
+  toast: string;
+}
+
+export interface SearchableSpaceObject {
+  name: string;
+  presetId: PresetScenarioId;
+  subtitle: string;
+}
+
+export const PRESET_SEARCH_CATALOG: SearchableSpaceObject[] = [
+  {name: 'Matahari', presetId: 'solar', subtitle: 'Bintang Pusat Tata Surya'},
+  {name: 'Merkurius', presetId: 'solar', subtitle: 'Planet Tata Surya (0.39 AU)'},
+  {name: 'Venus', presetId: 'solar', subtitle: 'Planet Tata Surya (0.72 AU)'},
+  {name: 'Bumi', presetId: 'solar', subtitle: 'Planet Tata Surya (1.00 AU · Layak Huni)'},
+  {name: 'Bulan', presetId: 'solar', subtitle: 'Satelit Alami Bumi'},
+  {name: 'Mars', presetId: 'solar', subtitle: 'Planet Tata Surya (1.52 AU)'},
+  {name: 'Jupiter', presetId: 'solar', subtitle: 'Raksasa Gas (5.20 AU)'},
+  {name: 'Saturnus', presetId: 'solar', subtitle: 'Raksasa Gas Bercincin (9.58 AU)'},
+  {name: 'Uranus', presetId: 'solar', subtitle: 'Raksasa Es (19.2 AU)'},
+  {name: 'Neptunus', presetId: 'solar', subtitle: 'Raksasa Es (30.1 AU)'},
+  {name: 'Pluto', presetId: 'solar', subtitle: 'Planet Kerdil Sabuk Kuiper'},
+  {name: 'TRAPPIST-1', presetId: 'trappist-1', subtitle: 'Bintang Katai Merah Ultra-Dingin'},
+  {name: 'TRAPPIST-1 b', presetId: 'trappist-1', subtitle: 'Exoplanet Berbatu Panas (0.011 AU)'},
+  {name: 'TRAPPIST-1 c', presetId: 'trappist-1', subtitle: 'Exoplanet Berbatu (0.016 AU)'},
+  {name: 'TRAPPIST-1 d', presetId: 'trappist-1', subtitle: 'Exoplanet Zona Layak Huni Dalam'},
+  {name: 'TRAPPIST-1 e', presetId: 'trappist-1', subtitle: 'Exoplanet Mirip Bumi (Zona Layak Huni)'},
+  {name: 'TRAPPIST-1 f', presetId: 'trappist-1', subtitle: 'Exoplanet Es-Air (Zona Layak Huni)'},
+  {name: 'TRAPPIST-1 g', presetId: 'trappist-1', subtitle: 'Exoplanet Super-Bumi (Zona Layak Huni)'},
+  {name: 'TRAPPIST-1 h', presetId: 'trappist-1', subtitle: 'Exoplanet Es Dingin (0.062 AU)'},
+  {name: 'Kepler-16A', presetId: 'kepler-16', subtitle: 'Bintang Primer Sistem Ganda Kepler-16'},
+  {name: 'Kepler-16B', presetId: 'kepler-16', subtitle: 'Bintang Sekunder Sistem Ganda Kepler-16'},
+  {name: 'Kepler-16 b', presetId: 'kepler-16', subtitle: 'Exoplanet Sirkumbiner (Orbit 2 Bintang)'},
+];
+
+export function createPresetScenario(presetId: PresetScenarioId): PresetScenarioResult {
+  if (presetId === 'trappist-1') {
+    const auWorldUnits = 4400;
+    const starMassEarth = 0.0898 * SUN_MASS; // 29,899 M_earth
+    const star: CelestialBody = {
+      id: 'trappist-1-star',
+      name: 'TRAPPIST-1',
+      kind: 'sun',
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      mass: starMassEarth,
+      baseMass: starMassEarth,
+      radius: 16.5,
+      baseRadius: 16.5,
+      diameterKm: 165800,
+      baseDiameterKm: 165800,
+      temperatureC: 2293,
+      baseTemperatureC: 2293,
+      gravityMs2: 520,
+      baseGravityMs2: 520,
+      rotationPeriodHours: 79.2,
+      rotationRate: 1.4,
+      color: '#ea580c',
+      glowColor: '#f97316',
+      textureKind: 'sun',
+      axialTiltRad: 0.04,
+      trail: [],
+      albedo: 0,
+      starTempK: 2566,
+      starRadiusSolar: 0.1192,
+    };
+
+    const specs = [
+      {id: 'trappist-1b', name: 'TRAPPIST-1 b', au: 0.01154, mass: 1.374, rEarth: 1.116, albedo: 0.12, greenhouseK: 45, color: '#d97757', glow: '#fb923c', tex: 'rock' as PlanetTextureKind, angle: 0.4, inc: 0.8},
+      {id: 'trappist-1c', name: 'TRAPPIST-1 c', au: 0.0158, mass: 1.308, rEarth: 1.097, albedo: 0.22, greenhouseK: 32, color: '#e2b17e', glow: '#fcd34d', tex: 'venus' as PlanetTextureKind, angle: 1.8, inc: 1.1},
+      {id: 'trappist-1d', name: 'TRAPPIST-1 d', au: 0.02227, mass: 0.388, rEarth: 0.788, albedo: 0.26, greenhouseK: 18, color: '#c48f6e', glow: '#fdba74', tex: 'mars' as PlanetTextureKind, angle: 3.1, inc: 0.5},
+      {id: 'trappist-1e', name: 'TRAPPIST-1 e', au: 0.02925, mass: 0.692, rEarth: 0.92, albedo: 0.30, greenhouseK: 28, color: '#38bdf8', glow: '#60a5fa', tex: 'earth' as PlanetTextureKind, angle: 4.3, inc: 0.2, cutaway: true},
+      {id: 'trappist-1f', name: 'TRAPPIST-1 f', au: 0.03849, mass: 1.039, rEarth: 1.045, albedo: 0.34, greenhouseK: 30, color: '#7dd3fc', glow: '#bae6fd', tex: 'europa' as PlanetTextureKind, angle: 5.4, inc: 0.4},
+      {id: 'trappist-1g', name: 'TRAPPIST-1 g', au: 0.04683, mass: 1.321, rEarth: 1.129, albedo: 0.36, greenhouseK: 32, color: '#93c5fd', glow: '#bfdbfe', tex: 'ice' as PlanetTextureKind, angle: 0.9, inc: 0.7},
+      {id: 'trappist-1h', name: 'TRAPPIST-1 h', au: 0.06189, mass: 0.326, rEarth: 0.755, albedo: 0.48, greenhouseK: 6, color: '#cbd5e1', glow: '#e2e8f0', tex: 'pluto' as PlanetTextureKind, angle: 2.5, inc: 1.4},
+    ];
+
+    const bodies: CelestialBody[] = [star];
+    const guideRadii: number[] = [];
+
+    for (const sp of specs) {
+      const dist = sp.au * auWorldUnits;
+      guideRadii.push(dist);
+      const incRad = (sp.inc * Math.PI) / 180;
+      const x = Math.cos(sp.angle) * dist;
+      const z = Math.sin(sp.angle) * dist * Math.cos(incRad);
+      const y = Math.sin(sp.angle) * dist * Math.sin(incRad);
+      const speed = Math.sqrt((G_CONST * starMassEarth) / dist);
+      const vx = -Math.sin(sp.angle) * speed;
+      const vz = Math.cos(sp.angle) * speed * Math.cos(incRad);
+      const vy = Math.cos(sp.angle) * speed * Math.sin(incRad);
+
+      const starRadM = 0.1192 * R_SUN_M;
+      const distM = sp.au * AU_METERS;
+      const tEqK = 2566 * Math.sqrt(starRadM / (2 * distM)) * Math.pow(1 - sp.albedo, 0.25);
+      const tSurfC = Math.round(tEqK + sp.greenhouseK - 273.15);
+      const diamKm = Math.round(12742 * sp.rEarth);
+      const gSurf = (G_SI * (sp.mass * M_EARTH_KG)) / Math.pow(diamKm * 500, 2);
+
+      bodies.push({
+        id: sp.id,
+        name: sp.name,
+        kind: 'planet',
+        x,
+        y,
+        z,
+        vx,
+        vy,
+        vz,
+        mass: sp.mass,
+        baseMass: sp.mass,
+        radius: 3.4 + sp.rEarth * 1.8,
+        baseRadius: 3.4 + sp.rEarth * 1.8,
+        diameterKm: diamKm,
+        baseDiameterKm: diamKm,
+        temperatureC: tSurfC,
+        baseTemperatureC: tSurfC,
+        gravityMs2: gSurf,
+        baseGravityMs2: gSurf,
+        rotationPeriodHours: 140,
+        rotationRate: 0.45,
+        color: sp.color,
+        glowColor: sp.glow,
+        textureKind: sp.tex,
+        axialTiltRad: 0.04,
+        trail: [],
+        hp: 100,
+        maxHp: 100,
+        rocketHits: 0,
+        albedo: sp.albedo,
+        greenhouseK: sp.greenhouseK,
+        pressureAtm: sp.id === 'trappist-1e' ? 1.2 : sp.id === 'trappist-1f' ? 2.1 : 0.6,
+        hasCutaway: Boolean(sp.cutaway),
+      });
+    }
+
+    return {
+      id: 'trappist-1',
+      title: 'Sistem Exoplanet TRAPPIST-1 (7 Dunia Berbatu)',
+      bodies,
+      beltObjects: [],
+      comets: [],
+      orbitGuideRadii: guideRadii,
+      auWorldUnits,
+      initialFocusId: 'trappist-1e',
+      initialCamPos: [0, 240, 420],
+      toast: 'Sistem TRAPPIST-1 aktif — 7 planet berbatu mengorbit katai merah!',
+    };
+  }
+
+  if (presetId === 'earth-mars-collision') {
+    const baseBodies = createInitialSolarSystem();
+    const earth = baseBodies.find((b) => b.id === 'earth')!;
+    const mars = baseBodies.find((b) => b.id === 'mars')!;
+    // Position Mars right ahead/inward on a dramatic intercept course toward Earth (~5.5 seconds at 1x)
+    const dirX = Math.cos(3.85);
+    const dirZ = Math.sin(3.85);
+    const offset = 52;
+    mars.x = earth.x + dirX * offset;
+    mars.y = earth.y + 1.5;
+    mars.z = earth.z + dirZ * offset;
+    // Aim velocity vector directly toward Earth's current motion plus intercept lead
+    const closingSpeed = 4.6;
+    mars.vx = earth.vx - dirX * closingSpeed;
+    mars.vy = earth.vy - 0.12;
+    mars.vz = earth.vz - dirZ * closingSpeed;
+    mars.userPerturbed = true;
+    earth.userPerturbed = true;
+
+    return {
+      id: 'earth-mars-collision',
+      title: 'Skenario Tabrakan Bumi vs Mars',
+      bodies: baseBodies,
+      beltObjects: createInitialBeltObjects(160, 120),
+      comets: [],
+      orbitGuideRadii: ORBIT_GUIDE_RADII,
+      auWorldUnits: AU_IN_WORLD_UNITS,
+      initialFocusId: 'earth',
+      initialCamPos: [earth.x + 85, 65, earth.z + 115],
+      toast: 'Skenario Tabrakan Bumi vs Mars dimulai! Pantau energi kinetiknya!',
+    };
+  }
+
+  if (presetId === 'kepler-16') {
+    const auWorldUnits = 320;
+    const mA = 0.6897 * SUN_MASS;
+    const mB = 0.20255 * SUN_MASS;
+    const mTotal = mA + mB;
+    const sep = 62;
+    const rA = (sep * mB) / mTotal;
+    const rB = (sep * mA) / mTotal;
+    const omega = Math.sqrt((G_CONST * mTotal) / Math.pow(sep, 3));
+
+    const starA: CelestialBody = {
+      id: 'kepler-16a',
+      name: 'Kepler-16A',
+      kind: 'sun',
+      x: -rA,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: -rA * omega,
+      mass: mA,
+      baseMass: mA,
+      radius: 17.5,
+      baseRadius: 17.5,
+      diameterKm: 903800,
+      baseDiameterKm: 903800,
+      temperatureC: 4177,
+      baseTemperatureC: 4177,
+      gravityMs2: 448,
+      baseGravityMs2: 448,
+      rotationPeriodHours: 840,
+      rotationRate: 1.0,
+      color: '#fb923c',
+      glowColor: '#fdba74',
+      textureKind: 'sun',
+      axialTiltRad: 0.05,
+      trail: [],
+      userPerturbed: true,
+      albedo: 0,
+      starTempK: 4450,
+      starRadiusSolar: 0.6489,
+    };
+
+    const starB: CelestialBody = {
+      id: 'kepler-16b-star',
+      name: 'Kepler-16B',
+      kind: 'sun',
+      x: rB,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: rB * omega,
+      mass: mB,
+      baseMass: mB,
+      radius: 10.5,
+      baseRadius: 10.5,
+      diameterKm: 314800,
+      baseDiameterKm: 314800,
+      temperatureC: 3038,
+      baseTemperatureC: 3038,
+      gravityMs2: 1080,
+      baseGravityMs2: 1080,
+      rotationPeriodHours: 610,
+      rotationRate: 1.3,
+      color: '#ef4444',
+      glowColor: '#f87171',
+      textureKind: 'sun',
+      axialTiltRad: 0.08,
+      trail: [],
+      userPerturbed: true,
+      albedo: 0,
+      starTempK: 3311,
+      starRadiusSolar: 0.2262,
+    };
+
+    const planetDist = 0.7048 * auWorldUnits; // ~225 world units
+    const planetSpeed = Math.sqrt((G_CONST * mTotal) / planetDist);
+    const planetB: CelestialBody = {
+      id: 'kepler-16b',
+      name: 'Kepler-16 b',
+      kind: 'planet',
+      x: 0,
+      y: 0,
+      z: planetDist,
+      vx: -planetSpeed,
+      vy: 0,
+      vz: 0,
+      mass: 105.9,
+      baseMass: 105.9,
+      radius: 9.8,
+      baseRadius: 9.8,
+      diameterKm: 105800,
+      baseDiameterKm: 105800,
+      temperatureC: -85,
+      baseTemperatureC: -85,
+      gravityMs2: 15.1,
+      baseGravityMs2: 15.1,
+      rotationPeriodHours: 11.4,
+      rotationRate: 1.5,
+      color: '#d4a373',
+      glowColor: '#fde68a',
+      textureKind: 'saturn',
+      hasRings: true,
+      axialTiltRad: 0.34,
+      trail: [],
+      hp: 100,
+      maxHp: 100,
+      rocketHits: 0,
+      albedo: 0.45,
+      greenhouseK: 15,
+      pressureAtm: 1000,
+    };
+
+    const outerPlanetDist = 1.25 * auWorldUnits;
+    const outerPlanetSpeed = Math.sqrt((G_CONST * mTotal) / outerPlanetDist);
+    const outerWorld: CelestialBody = {
+      id: 'kepler-16c-sim',
+      name: 'Kepler-16 Sirkum-II',
+      kind: 'planet',
+      x: outerPlanetDist * Math.cos(1.9),
+      y: 8,
+      z: outerPlanetDist * Math.sin(1.9),
+      vx: -Math.sin(1.9) * outerPlanetSpeed,
+      vy: 0,
+      vz: Math.cos(1.9) * outerPlanetSpeed,
+      mass: 2.1,
+      baseMass: 2.1,
+      radius: 5.2,
+      baseRadius: 5.2,
+      diameterKm: 15400,
+      baseDiameterKm: 15400,
+      temperatureC: -135,
+      baseTemperatureC: -135,
+      gravityMs2: 14.1,
+      baseGravityMs2: 14.1,
+      rotationPeriodHours: 21.5,
+      rotationRate: 1.0,
+      color: '#7dd3fc',
+      glowColor: '#bae6fd',
+      textureKind: 'ice',
+      axialTiltRad: 0.18,
+      trail: [],
+      hp: 100,
+      maxHp: 100,
+      rocketHits: 0,
+      albedo: 0.48,
+      greenhouseK: 10,
+      pressureAtm: 2.5,
+    };
+
+    return {
+      id: 'kepler-16',
+      title: 'Bintang Ganda Kepler-16 (Sirkumbiner)',
+      bodies: [starA, starB, planetB, outerWorld],
+      beltObjects: [],
+      comets: [],
+      orbitGuideRadii: [planetDist, outerPlanetDist],
+      auWorldUnits,
+      initialFocusId: 'kepler-16b',
+      initialCamPos: [0, 290, 480],
+      toast: 'Bintang Ganda Kepler-16 aktif — 2 bintang mengorbit pusat massa bersama!',
+    };
+  }
+
+  return {
+    id: 'solar',
+    title: 'Tata Surya Penuh (8 Planet + Sabuk Asteroid & Kuiper)',
+    bodies: createInitialSolarSystem(),
+    beltObjects: createInitialBeltObjects(),
+    comets: createInitialComets(),
+    orbitGuideRadii: ORBIT_GUIDE_RADII,
+    auWorldUnits: AU_IN_WORLD_UNITS,
+    initialCamPos: [0, 520, 960],
+    toast: 'Tata Surya dimuat — semua orbit berjalan dengan hukum Newton & Kepler',
+  };
 }

@@ -1256,3 +1256,81 @@ export function applyTemperatureAppearance(
     mat.emissiveIntensity = 0;
   }
 }
+
+export type BodyColorMode = 'normal' | 'temp' | 'speed' | 'mass';
+
+const modeBlue = new THREE.Color('#38bdf8');
+const modeGreen = new THREE.Color('#4ade80');
+const modeYellow = new THREE.Color('#facc15');
+const modeRed = new THREE.Color('#ef4444');
+const modeWhite = new THREE.Color('#f8fafc');
+const modeTmp = new THREE.Color();
+
+export function applyBodyColorModeAppearance(
+  mat: THREE.MeshStandardMaterial,
+  mode: BodyColorMode,
+  baseTempC: number,
+  currentTempC: number,
+  speedKmS: number,
+  massEarth: number,
+  crackEmissiveTex?: THREE.Texture | null,
+  hpPercent = 100,
+): void {
+  if (mode === 'normal') {
+    applyTemperatureAppearance(
+      mat,
+      baseTempC,
+      currentTempC,
+      crackEmissiveTex,
+      hpPercent,
+    );
+    return;
+  }
+
+  if (mode === 'temp') {
+    if (currentTempC <= 0) {
+      const t = Math.min(1, Math.max(0, (currentTempC + 220) / 220));
+      modeTmp.copy(modeBlue).lerp(modeWhite, t);
+    } else if (currentTempC <= 90) {
+      const t = currentTempC / 90;
+      modeTmp.copy(modeGreen).lerp(modeYellow, t);
+    } else {
+      const t = Math.min(1, (currentTempC - 90) / 650);
+      modeTmp.copy(modeYellow).lerp(modeRed, t);
+    }
+    mat.color.copy(modeTmp);
+    mat.emissiveMap = null;
+    mat.emissive.copy(modeTmp);
+    mat.emissiveIntensity = currentTempC > 250 ? 0.55 : 0.25;
+    return;
+  }
+
+  if (mode === 'speed') {
+    const t = Math.min(1, Math.max(0, speedKmS / 60));
+    if (t < 0.45) {
+      modeTmp.copy(modeBlue).lerp(modeGreen, t / 0.45);
+    } else if (t < 0.75) {
+      modeTmp.copy(modeGreen).lerp(modeYellow, (t - 0.45) / 0.3);
+    } else {
+      modeTmp.copy(modeYellow).lerp(modeRed, (t - 0.75) / 0.25);
+    }
+    mat.color.copy(modeTmp);
+    mat.emissiveMap = null;
+    mat.emissive.copy(modeTmp);
+    mat.emissiveIntensity = 0.26;
+    return;
+  }
+
+  const logM = Math.min(1, Math.max(0, (Math.log10(Math.max(0.001, massEarth)) + 3) / 6));
+  if (logM < 0.45) {
+    modeTmp.copy(modeGreen).lerp(modeBlue, logM / 0.45);
+  } else if (logM < 0.75) {
+    modeTmp.copy(modeBlue).lerp(modeYellow, (logM - 0.45) / 0.3);
+  } else {
+    modeTmp.copy(modeYellow).lerp(modeRed, (logM - 0.75) / 0.25);
+  }
+  mat.color.copy(modeTmp);
+  mat.emissiveMap = null;
+  mat.emissive.copy(modeTmp);
+  mat.emissiveIntensity = 0.26;
+}

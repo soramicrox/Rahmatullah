@@ -260,6 +260,10 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
             setEnteredFromGalaxy(false);
             setMode('select');
           }}
+          onSwitchToGalaxy={() => {
+            setEnteredFromGalaxy(false);
+            setMode('milkyway');
+          }}
         />
       )}
 
