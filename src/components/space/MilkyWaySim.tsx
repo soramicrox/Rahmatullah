@@ -20,11 +20,14 @@ import {
 } from 'lucide-react';
 import {
   createGlowTexture,
+  createPlanetTexture,
+  createRingTexture,
   createSharpStarTexture,
   createSpiralDustLaneTexture,
   createSpiralGalaxyNebulaTexture,
   detectSoftwareWebGL,
 } from './threeSpaceHelpers';
+import type {PlanetTextureKind} from './solarPhysics';
 import {
   FEATURED_STAR_SYSTEMS,
   type FeaturedStarSystem,
@@ -212,11 +215,13 @@ export function MilkyWaySim({
     focusSun: () => void;
     enterSunTransition: () => void;
     focusFeaturedStar: (starIdx: number) => void;
+    clearStarLock: () => void;
   } | null>(null);
 
   const [autoRotate, setAutoRotate] = useState(true);
-  const [nebulaBrightness, setNebulaBrightness] = useState(60);
+  const [nebulaBrightness, setNebulaBrightness] = useState(25);
   const [selectedStar, setSelectedStar] = useState<SelectedStarInfo | null>(null);
+  const [exoplanetMenuOpen, setExoplanetMenuOpen] = useState(false);
   const [warpingToSolar, setWarpingToSolar] = useState(false);
   const [localOrbitLines, setLocalOrbitLines] = useState(true);
   const [localTimeScale, setLocalTimeScale] = useState<1 | 10 | 100>(1);
@@ -370,96 +375,13 @@ export function MilkyWaySim({
       spiralDustTex,
     );
 
-    // Central Galactic Gravitational Parameter (G * M_pusat) with stationary core at (0,0,0)
-    const GALAXY_GM = 95;
-    const CBRT2 = Math.cbrt(2);
-    const YW1 = 1 / (2 - CBRT2);
-    const YW0 = -CBRT2 / (2 - CBRT2);
-    const YC1 = YW1 * 0.5;
-    const YC2 = (YW0 + YW1) * 0.5;
-
-    const initCircularVelocity = (
-      pos: Float64Array,
-      vel: Float64Array,
-      idx: number,
-    ) => {
-      const x = pos[idx];
-      const y = pos[idx + 1];
-      const z = pos[idx + 2];
-      const r = Math.max(10, Math.hypot(x, y, z));
-      const rXZ = Math.max(1e-4, Math.hypot(x, z));
-      const speed = Math.sqrt(GALAXY_GM / r);
-      vel[idx] = (-z / rXZ) * speed;
-      vel[idx + 1] = 0;
-      vel[idx + 2] = (x / rXZ) * speed;
-    };
-
-    const stepCentralGravityYoshida = (
-      pos64: Float64Array,
-      pos32: Float32Array,
-      vel: Float64Array,
-      count: number,
-      totalDt: number,
-      substeps: number,
-    ) => {
-      const dt = totalDt / substeps;
-      const d1dt = YW1 * dt;
-      const d2dt = YW0 * dt;
-      const c1dt = YC1 * dt;
-      const c2dt = YC2 * dt;
-
-      for (let s = 0; s < substeps; s++) {
-        for (let i = 0; i < count; i++) {
-          const k = i * 3;
-          let x = pos64[k] + c1dt * vel[k];
-          let y = pos64[k + 1] + c1dt * vel[k + 1];
-          let z = pos64[k + 2] + c1dt * vel[k + 2];
-
-          let rSq = x * x + y * y + z * z;
-          let invR3 = -GALAXY_GM / (rSq * Math.sqrt(rSq));
-          let vx = vel[k] + d1dt * x * invR3;
-          let vy = vel[k + 1] + d1dt * y * invR3;
-          let vz = vel[k + 2] + d1dt * z * invR3;
-
-          x += c2dt * vx;
-          y += c2dt * vy;
-          z += c2dt * vz;
-
-          rSq = x * x + y * y + z * z;
-          invR3 = -GALAXY_GM / (rSq * Math.sqrt(rSq));
-          vx += d2dt * x * invR3;
-          vy += d2dt * y * invR3;
-          vz += d2dt * z * invR3;
-
-          x += c2dt * vx;
-          y += c2dt * vy;
-          z += c2dt * vz;
-
-          rSq = x * x + y * y + z * z;
-          invR3 = -GALAXY_GM / (rSq * Math.sqrt(rSq));
-          vx += d1dt * x * invR3;
-          vy += d1dt * y * invR3;
-          vz += d1dt * z * invR3;
-
-          pos64[k] = x + c1dt * vx;
-          pos64[k + 1] = y + c1dt * vy;
-          pos64[k + 2] = z + c1dt * vz;
-          vel[k] = vx;
-          vel[k + 1] = vy;
-          vel[k + 2] = vz;
-        }
-      }
-
-      for (let i = 0; i < count * 3; i++) {
-        pos32[i] = pos64[i];
-      }
-    };
+    // Cohesive Galactic Rotation Speed (shared identically by stars, nebula, dust, and featured systems)
+    const GALAXY_ROTATION_SPEED = 0.022;
 
     // 1. Dense 26,000-Star Milky Way (ultra-dense luminous core, full continuous spiral arms, 10 packed star clusters)
     const starCount = 26000;
     const positions = new Float32Array(starCount * 3);
     const starPos64 = new Float64Array(starCount * 3);
-    const starVelocities = new Float64Array(starCount * 3);
     const colors = new Float32Array(starCount * 3);
 
     const arms = 4;
@@ -546,7 +468,6 @@ export function MilkyWaySim({
       positions[idx] = starPos64[idx];
       positions[idx + 1] = starPos64[idx + 1];
       positions[idx + 2] = starPos64[idx + 2];
-      initCircularVelocity(starPos64, starVelocities, idx);
 
       colors[idx] = tempColor.r;
       colors[idx + 1] = tempColor.g;
@@ -625,8 +546,6 @@ export function MilkyWaySim({
     // 2. Dense Overlapping Nebula Mist Puffs (1,100 clouds filling core, arms & inter-arm bridge)
     const nebulaCount = 1100;
     const nebPos = new Float32Array(nebulaCount * 3);
-    const nebPos64 = new Float64Array(nebulaCount * 3);
-    const nebVel = new Float64Array(nebulaCount * 3);
     const nebCol = new Float32Array(nebulaCount * 3);
     const nebWhiteWarm = new THREE.Color('#fef3c7');
     const nebAmberBrown = new THREE.Color('#d97706');
@@ -642,14 +561,9 @@ export function MilkyWaySim({
       const radius = isBridge ? 18 + Math.random() * 245 : 22 + Math.random() * 270;
       const scatter = isBridge ? (Math.random() - 0.5) * 1.4 : (Math.random() - 0.5) * 0.42;
       const angle = (armIndex / arms) * Math.PI * 2 + radius * 0.021 + scatter;
-      nebPos64[idx] = Math.cos(angle) * radius;
-      nebPos64[idx + 1] = (Math.random() - 0.5) * (radius < 80 ? 12 : 7);
-      nebPos64[idx + 2] = Math.sin(angle) * radius;
-
-      nebPos[idx] = nebPos64[idx];
-      nebPos[idx + 1] = nebPos64[idx + 1];
-      nebPos[idx + 2] = nebPos64[idx + 2];
-      initCircularVelocity(nebPos64, nebVel, idx);
+      nebPos[idx] = Math.cos(angle) * radius;
+      nebPos[idx + 1] = (Math.random() - 0.5) * (radius < 80 ? 12 : 7);
+      nebPos[idx + 2] = Math.sin(angle) * radius;
 
       if (radius < 78) {
         tempColor.copy(nebWhiteWarm).lerp(nebAmberBrown, Math.random() * 0.55);
@@ -688,8 +602,6 @@ export function MilkyWaySim({
     // 2B. Subtle Thin Dark Brown Spiral Dust Lane Clouds
     const dustCount = 380;
     const dustPos = new Float32Array(dustCount * 3);
-    const dustPos64 = new Float64Array(dustCount * 3);
-    const dustVel = new Float64Array(dustCount * 3);
     const dustCol = new Float32Array(dustCount * 3);
     const darkBrownA = new THREE.Color('#3b2010');
     const darkBrownB = new THREE.Color('#5a3219');
@@ -703,14 +615,9 @@ export function MilkyWaySim({
         radius * 0.021 -
         0.2 +
         (Math.random() - 0.5) * 0.24;
-      dustPos64[idx] = Math.cos(angle) * radius;
-      dustPos64[idx + 1] = (Math.random() - 0.5) * 4.5;
-      dustPos64[idx + 2] = Math.sin(angle) * radius;
-
-      dustPos[idx] = dustPos64[idx];
-      dustPos[idx + 1] = dustPos64[idx + 1];
-      dustPos[idx + 2] = dustPos64[idx + 2];
-      initCircularVelocity(dustPos64, dustVel, idx);
+      dustPos[idx] = Math.cos(angle) * radius;
+      dustPos[idx + 1] = (Math.random() - 0.5) * 4.5;
+      dustPos[idx + 2] = Math.sin(angle) * radius;
 
       tempColor.copy(i % 2 === 0 ? darkBrownA : darkBrownB);
       dustCol[idx] = tempColor.r;
@@ -851,11 +758,8 @@ export function MilkyWaySim({
     scene.add(new THREE.Points(bgGeo, bgMat));
     disposables.push(bgGeo, bgMat);
 
-    // 5. 26 Featured Explorable Star Systems orbiting cleanly under Yoshida gravity
+    // 5. Featured Explorable Star Systems orbiting cohesively with galaxyGroup
     const featCount = FEATURED_STAR_SYSTEMS.length;
-    const featPos64 = new Float64Array(featCount * 3);
-    const featPosBuf = new Float32Array(featCount * 3);
-    const featVelBuf = new Float64Array(featCount * 3);
     const featNodes: THREE.Group[] = [];
     const featHitMeshes: THREE.Mesh[] = [];
 
@@ -876,15 +780,6 @@ export function MilkyWaySim({
     disposables.push(reticleRingGeo, reticleRingMat);
 
     FEATURED_STAR_SYSTEMS.forEach((sys, idx) => {
-      const k = idx * 3;
-      featPos64[k] = sys.x;
-      featPos64[k + 1] = sys.y;
-      featPos64[k + 2] = sys.z;
-      featPosBuf[k] = sys.x;
-      featPosBuf[k + 1] = sys.y;
-      featPosBuf[k + 2] = sys.z;
-      initCircularVelocity(featPos64, featVelBuf, k);
-
       const node = new THREE.Group();
       node.position.set(sys.x, sys.y, sys.z);
 
@@ -920,7 +815,7 @@ export function MilkyWaySim({
       disposables.push(dotMat, glowMat);
     });
 
-    // 6. Live 3D Local Planetary System Explorer (spacious orbits, 60s Kepler speed, zero planet trails)
+    // 6. Live 3D Local Planetary System Explorer (spacious orbits, 60s Kepler speed, binary stars & textured planets)
     const localSystemGroup = new THREE.Group();
     localSystemGroup.visible = false;
     scene.add(localSystemGroup);
@@ -942,19 +837,65 @@ export function MilkyWaySim({
     localCorona.scale.set(3.8, 3.8, 1);
     localSystemGroup.add(localCorona);
 
-    const localPlanetSphereGeo = new THREE.SphereGeometry(1, 20, 16);
+    // Optional Binary Companion Star (for Alpha Centauri, Kepler-16 "Tatooine", Sirius, etc.)
+    const localCompanionStarMat = new THREE.MeshBasicMaterial({color: '#fb923c'});
+    const localCompanionStarMesh = new THREE.Mesh(localHostStarGeo, localCompanionStarMat);
+    localCompanionStarMesh.visible = false;
+    localSystemGroup.add(localCompanionStarMesh);
+
+    const localCompanionCoronaMat = new THREE.SpriteMaterial({
+      map: coreTexture,
+      color: '#fb923c',
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const localCompanionCorona = new THREE.Sprite(localCompanionCoronaMat);
+    localCompanionCorona.visible = false;
+    localSystemGroup.add(localCompanionCorona);
+
+    const localPlanetSphereGeo = new THREE.SphereGeometry(1, 24, 18);
     const localPlanetRingGeo = new THREE.RingGeometry(1.45, 2.2, 32);
+    const localRingTex = createRingTexture('#fde68a');
     const localOrbitMat = new THREE.LineBasicMaterial({
       color: '#94a3b8',
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.24,
     });
+
+    const planetTextureKinds: PlanetTextureKind[] = [
+      'earth',
+      'mars',
+      'jupiter',
+      'saturn',
+      'uranus',
+      'neptune',
+      'venus',
+      'mercury',
+      'ice',
+      'rock',
+      'custom',
+    ];
+    const localPlanetTexCache: Partial<Record<PlanetTextureKind, THREE.CanvasTexture>> = {};
+    for (const kind of planetTextureKinds) {
+      const tex = createPlanetTexture(
+        kind,
+        kind === 'ice' ? '#bae6fd' : kind === 'mercury' ? '#cbd5e1' : '#e2e8f0',
+      );
+      localPlanetTexCache[kind] = tex;
+      disposables.push(tex);
+    }
+
     disposables.push(
       localHostStarGeo,
       localHostStarMat,
       localCoronaMat,
+      localCompanionStarMat,
+      localCompanionCoronaMat,
       localPlanetSphereGeo,
       localPlanetRingGeo,
+      localRingTex,
       localOrbitMat,
     );
 
@@ -972,7 +913,7 @@ export function MilkyWaySim({
       active: boolean;
     }> = [];
 
-    const localPointLight = new THREE.PointLight('#fffbeb', 2.4, 85, 0.3);
+    const localPointLight = new THREE.PointLight('#fffbeb', 2.8, 95, 0.25);
     localSystemGroup.add(localPointLight);
 
     for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
@@ -987,20 +928,22 @@ export function MilkyWaySim({
       localSystemGroup.add(orbitLine);
 
       const pMat = new THREE.MeshStandardMaterial({
-        color: '#38bdf8',
+        color: '#ffffff',
         roughness: 0.55,
-        metalness: 0.12,
+        metalness: 0.08,
         emissive: '#1e293b',
-        emissiveIntensity: 0.35,
+        emissiveIntensity: 0.22,
       });
       const mesh = new THREE.Mesh(localPlanetSphereGeo, pMat);
       localSystemGroup.add(mesh);
 
       const rMat = new THREE.MeshBasicMaterial({
+        map: localRingTex,
         color: '#fde68a',
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.85,
+        depthWrite: false,
       });
       const ringMesh = new THREE.Mesh(localPlanetRingGeo, rMat);
       ringMesh.rotation.x = Math.PI / 2 - 0.3;
@@ -1020,6 +963,21 @@ export function MilkyWaySim({
     }
 
     let activeLocalStarIdx: number | null = null;
+    let binaryOrbitAngle = 0.6;
+    const RICH_TEXTURE_KINDS = new Set<PlanetTextureKind>([
+      'earth',
+      'mars',
+      'jupiter',
+      'saturn',
+      'uranus',
+      'neptune',
+      'venus',
+      'pluto',
+      'io',
+      'europa',
+      'titan',
+    ]);
+
     const configureLocalSystemForStar = (idx: number | null) => {
       if (idx === activeLocalStarIdx) return;
       activeLocalStarIdx = idx;
@@ -1033,6 +991,25 @@ export function MilkyWaySim({
       localHostStarMat.color.set(sys.color);
       localCoronaMat.color.set(sys.color);
       localPointLight.color.set(sys.color);
+
+      const hostScale = sys.starScale ?? 1.0;
+      localHostStarMesh.scale.setScalar(hostScale);
+      localCorona.scale.set(3.8 * hostScale, 3.8 * hostScale, 1);
+
+      if (sys.binaryStar) {
+        localCompanionStarMesh.visible = true;
+        localCompanionCorona.visible = true;
+        localCompanionStarMat.color.set(sys.binaryStar.color);
+        localCompanionCoronaMat.color.set(sys.binaryStar.color);
+        const compScale = sys.binaryStar.size / 0.62;
+        localCompanionStarMesh.scale.setScalar(compScale);
+        localCompanionCorona.scale.set(3.2 * compScale, 3.2 * compScale, 1);
+      } else {
+        localCompanionStarMesh.visible = false;
+        localCompanionCorona.visible = false;
+        localHostStarMesh.position.set(0, 0, 0);
+        localCorona.position.set(0, 0, 0);
+      }
 
       localPlanetSlots.forEach((slot, sIdx) => {
         const spec = sys.planets[sIdx];
@@ -1053,19 +1030,24 @@ export function MilkyWaySim({
         slot.angle = sIdx * 1.37;
         slot.orbitLine.scale.setScalar(spec.orbitRadius);
         slot.mesh.scale.setScalar(spec.size);
-        slot.mat.color.set(spec.color);
-        slot.mat.emissive.set(spec.color);
-        slot.mat.emissiveIntensity = 0.25;
+        const tex = localPlanetTexCache[spec.textureKind] ?? localPlanetTexCache.rock ?? null;
+        slot.mat.map = tex;
+        if (RICH_TEXTURE_KINDS.has(spec.textureKind)) {
+          slot.mat.color.set('#ffffff');
+          slot.mat.emissive.set(spec.color);
+          slot.mat.emissiveIntensity = 0.16;
+        } else {
+          slot.mat.color.set(spec.color);
+          slot.mat.emissive.set(spec.color);
+          slot.mat.emissiveIntensity = 0.22;
+        }
+        slot.mat.needsUpdate = true;
         slot.ringMesh.visible = Boolean(spec.hasRings);
       });
     };
 
     // 7. Prominent Volumetric Nebulae & Star Cluster Landmarks
     const dynamicLandmarks = GALACTIC_LANDMARKS.filter((lm) => !lm.isStatic);
-    const lmCount = dynamicLandmarks.length;
-    const lmPos64 = new Float64Array(lmCount * 3);
-    const lmPosBuf = new Float32Array(lmCount * 3);
-    const lmVelBuf = new Float64Array(lmCount * 3);
     const lmNodes: THREE.Group[] = [];
 
     const addVolumetricNebulaSprites = (
@@ -1117,16 +1099,7 @@ export function MilkyWaySim({
       disposables.push(cm);
     };
 
-    dynamicLandmarks.forEach((lm, idx) => {
-      const k = idx * 3;
-      lmPos64[k] = lm.x;
-      lmPos64[k + 1] = lm.y;
-      lmPos64[k + 2] = lm.z;
-      lmPosBuf[k] = lm.x;
-      lmPosBuf[k + 1] = lm.y;
-      lmPosBuf[k + 2] = lm.z;
-      initCircularVelocity(lmPos64, lmVelBuf, k);
-
+    dynamicLandmarks.forEach((lm) => {
       const node = new THREE.Group();
       node.position.set(lm.x, lm.y, lm.z);
 
@@ -1145,6 +1118,7 @@ export function MilkyWaySim({
     });
 
     const tmpWorldPos = new THREE.Vector3();
+    const tmpHostWorldPos = new THREE.Vector3();
     const tmpOffset = new THREE.Vector3();
     const tmpDesiredTarget = new THREE.Vector3();
     const tmpDesiredCam = new THREE.Vector3();
@@ -1200,7 +1174,7 @@ export function MilkyWaySim({
       focusSun: () => {
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
-        prevLockedStarPos.copy(featNodes[SUN_INDEX].position);
+        featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'orion_then_sun';
         setSelectedStar({
           kind: 'featured',
@@ -1210,7 +1184,7 @@ export function MilkyWaySim({
       enterSunTransition: () => {
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
-        prevLockedStarPos.copy(featNodes[SUN_INDEX].position);
+        featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'warp_to_solar';
         setSelectedStar({
           kind: 'featured',
@@ -1220,12 +1194,18 @@ export function MilkyWaySim({
       focusFeaturedStar: (starIdx: number) => {
         flightStarIdx = starIdx;
         lockedStarIdx = starIdx;
-        prevLockedStarPos.copy(featNodes[starIdx].position);
+        featNodes[starIdx].getWorldPosition(prevLockedStarPos);
         flightMode = 'focus_star';
         setSelectedStar({
           kind: 'featured',
           system: FEATURED_STAR_SYSTEMS[starIdx],
         });
+      },
+      clearStarLock: () => {
+        lockedStarIdx = null;
+        if (flightMode === 'focus_star' || flightMode === 'orion_then_sun') {
+          flightMode = 'none';
+        }
       },
     };
 
@@ -1341,18 +1321,22 @@ export function MilkyWaySim({
         lockedStarIdx = null;
       }
 
-      // Check proximity to Featured Star Systems first so we know if user is inside a planetary system
+      // Check proximity to Featured Star Systems using world coordinates
       let closestIdx: number | null = null;
       let closestDist = Infinity;
       for (let i = 0; i < featCount; i++) {
-        const d = camera.position.distanceTo(featNodes[i].position);
+        featNodes[i].getWorldPosition(tmpHostWorldPos);
+        const d = camera.position.distanceTo(tmpHostWorldPos);
         if (d < 46 && d < closestDist) {
           closestDist = d;
           closestIdx = i;
         }
       }
-      if (lockedStarIdx !== null && camera.position.distanceTo(featNodes[lockedStarIdx].position) > 95 && flightMode === 'none') {
-        lockedStarIdx = null;
+      if (lockedStarIdx !== null && flightMode === 'none') {
+        featNodes[lockedStarIdx].getWorldPosition(tmpHostWorldPos);
+        if (camera.position.distanceTo(tmpHostWorldPos) > 95) {
+          lockedStarIdx = null;
+        }
       }
 
       // Automatically slow down galactic rotation when entering/viewing any star system; restore when back in Galaxy!
@@ -1364,81 +1348,23 @@ export function MilkyWaySim({
       const targetGalaxyDrift = isInStarSystem ? 0.03 : 1.0;
       galaxyDriftScale += (targetGalaxyDrift - galaxyDriftScale) * Math.min(1, dt * 4.5);
 
+      // Cohesive Galaxy Rotation: stars, nebula, dust, core, and star systems rotate together as ONE unified body
       if (autoRotateRef.current) {
         const galDt = dt * galaxyDriftScale;
-        const substeps = Math.max(2, Math.ceil(galDt / 0.015));
-        stepCentralGravityYoshida(
-          starPos64,
-          positions,
-          starVelocities,
-          starCount,
-          galDt,
-          substeps,
-        );
-        stepCentralGravityYoshida(
-          nebPos64,
-          nebPos,
-          nebVel,
-          nebulaCount,
-          galDt,
-          substeps,
-        );
-        stepCentralGravityYoshida(
-          dustPos64,
-          dustPos,
-          dustVel,
-          dustCount,
-          galDt,
-          substeps,
-        );
-        stepCentralGravityYoshida(
-          featPos64,
-          featPosBuf,
-          featVelBuf,
-          featCount,
-          galDt,
-          substeps,
-        );
-        stepCentralGravityYoshida(
-          lmPos64,
-          lmPosBuf,
-          lmVelBuf,
-          lmCount,
-          galDt,
-          substeps,
-        );
-
-        starPosAttr.needsUpdate = true;
-        nebPosAttr.needsUpdate = true;
-        dustPosAttr.needsUpdate = true;
-        for (let i = 0; i < featCount; i++) {
-          const k = i * 3;
-          featNodes[i].position.set(
-            featPosBuf[k],
-            featPosBuf[k + 1],
-            featPosBuf[k + 2],
-          );
-        }
-        for (let i = 0; i < lmCount; i++) {
-          const k = i * 3;
-          lmNodes[i].position.set(lmPosBuf[k], lmPosBuf[k + 1], lmPosBuf[k + 2]);
-        }
-
-        // Rotate continuous nebula & dark dust disk smoothly in sync with spiral arms
-        spiralFogMesh.rotation.y -= galDt * 0.022;
-        innerGlowMesh.rotation.y -= galDt * 0.028;
-        dustPlaneMesh.rotation.y -= galDt * 0.022;
+        galaxyGroup.rotation.y -= galDt * GALAXY_ROTATION_SPEED;
+        galaxyGroup.updateMatrixWorld(true);
+        sgrDiskMesh.rotation.z -= dt * 0.65 * galaxyDriftScale;
       }
 
       // Keep camera locked gently to focused star system so planets stay centered in view
       if (lockedStarIdx !== null && flightMode === 'none') {
-        const host = featNodes[lockedStarIdx].position;
-        tmpCamDelta.copy(host).sub(prevLockedStarPos);
+        featNodes[lockedStarIdx].getWorldPosition(tmpHostWorldPos);
+        tmpCamDelta.copy(tmpHostWorldPos).sub(prevLockedStarPos);
         controls.target.add(tmpCamDelta);
         camera.position.add(tmpCamDelta);
       }
       if (lockedStarIdx !== null) {
-        prevLockedStarPos.copy(featNodes[lockedStarIdx].position);
+        featNodes[lockedStarIdx].getWorldPosition(prevLockedStarPos);
       }
 
       // Smooth Camera Transitions (Galaxy -> Lengan Orion -> Matahari -> Tata Surya OR Focus Featured Star)
@@ -1455,17 +1381,18 @@ export function MilkyWaySim({
         }
       } else if (flightMode === 'focus_star') {
         const targetNode = featNodes[flightStarIdx];
+        targetNode.getWorldPosition(tmpHostWorldPos);
         const sys = FEATURED_STAR_SYSTEMS[flightStarIdx];
         const maxOrbitR = Math.max(8, ...sys.planets.map((p) => p.orbitRadius));
         const standOff = Math.max(15, maxOrbitR * 1.15);
         const dampAlpha = 1 - Math.exp(-4.8 * Math.max(0.016, dt));
-        tmpDesiredTarget.copy(targetNode.position);
+        tmpDesiredTarget.copy(tmpHostWorldPos);
         tmpDesiredCam
-          .copy(targetNode.position)
+          .copy(tmpHostWorldPos)
           .normalize()
           .multiplyScalar(standOff);
         tmpDesiredCam.y += standOff * 0.68;
-        tmpDesiredCam.add(targetNode.position);
+        tmpDesiredCam.add(tmpHostWorldPos);
 
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
@@ -1478,19 +1405,20 @@ export function MilkyWaySim({
         }
       } else if (flightMode === 'orion_then_sun') {
         const sunNode = featNodes[SUN_INDEX];
-        const distToSun = camera.position.distanceTo(sunNode.position);
+        sunNode.getWorldPosition(tmpHostWorldPos);
+        const distToSun = camera.position.distanceTo(tmpHostWorldPos);
         const dampAlpha = 1 - Math.exp(-4.2 * Math.max(0.016, dt));
-        tmpDesiredTarget.copy(sunNode.position);
+        tmpDesiredTarget.copy(tmpHostWorldPos);
 
         // Stage 1: glide through Lengan Orion overview, Stage 2: zoom into Sun's spacious planetary system
         const desiredStandOff = distToSun > 95 ? 55 : 22;
         const desiredElev = distToSun > 95 ? 36 : 15;
         tmpDesiredCam
-          .copy(sunNode.position)
+          .copy(tmpHostWorldPos)
           .normalize()
           .multiplyScalar(desiredStandOff);
         tmpDesiredCam.y += desiredElev;
-        tmpDesiredCam.add(sunNode.position);
+        tmpDesiredCam.add(tmpHostWorldPos);
 
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
@@ -1500,18 +1428,19 @@ export function MilkyWaySim({
         }
       } else if (flightMode === 'warp_to_solar') {
         const sunNode = featNodes[SUN_INDEX];
-        const distToSun = camera.position.distanceTo(sunNode.position);
+        sunNode.getWorldPosition(tmpHostWorldPos);
+        const distToSun = camera.position.distanceTo(tmpHostWorldPos);
         const dampAlpha = 1 - Math.exp(-5.4 * Math.max(0.016, dt));
-        tmpDesiredTarget.copy(sunNode.position);
+        tmpDesiredTarget.copy(tmpHostWorldPos);
         // Smoothly glide Galaxy -> Orion Arm (if far) -> straight into Matahari!
         const standOff = distToSun > 85 ? 42 : 4.2;
         const elev = distToSun > 85 ? 28 : 2.2;
         tmpDesiredCam
-          .copy(sunNode.position)
+          .copy(tmpHostWorldPos)
           .normalize()
           .multiplyScalar(standOff);
         tmpDesiredCam.y += elev;
-        tmpDesiredCam.add(sunNode.position);
+        tmpDesiredCam.add(tmpHostWorldPos);
 
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
@@ -1521,7 +1450,7 @@ export function MilkyWaySim({
         }
       }
 
-      // Dynamic Zoom-In Fog Transparency + User "Kecerahan Kabut / Nebula" Slider (default 60%)
+      // Dynamic Zoom-In Fog Transparency + User "Kecerahan Kabut / Nebula" Slider (default 25%)
       const camDist = camera.position.length();
       const globalFade = THREE.MathUtils.clamp((camDist - 58) / 145, 0.08, 1);
       const starProximityFade =
@@ -1541,20 +1470,31 @@ export function MilkyWaySim({
       coreHaloSpriteMat.opacity = 0.16 * (0.2 + 0.8 * hazeFactor) * Math.min(1.45, nebScale);
       coreVioletAuraMat.opacity = 0.1 * (0.15 + 0.85 * hazeFactor) * Math.min(1.45, nebScale);
 
-      // Display live 3D orbiting planets around hovered/focused Featured Star System (Kepler 60s reference pace, zero trails)
-      const displayIdx =
-        closestIdx !== null
-          ? closestIdx
-          : lockedStarIdx;
+      // Display live 3D orbiting planets around focused/hovered Featured Star System (Kepler 60s reference pace)
+      const displayIdx = lockedStarIdx !== null ? lockedStarIdx : closestIdx;
       configureLocalSystemForStar(displayIdx);
       if (displayIdx !== null) {
         const hostNode = featNodes[displayIdx];
-        const distToHost = camera.position.distanceTo(hostNode.position);
-        localSystemGroup.position.copy(hostNode.position);
+        hostNode.getWorldPosition(tmpHostWorldPos);
+        const distToHost = camera.position.distanceTo(tmpHostWorldPos);
+        localSystemGroup.position.copy(tmpHostWorldPos);
         const sysScale = THREE.MathUtils.clamp((48 - Math.min(48, distToHost)) / 18, 0.45, 0.85);
         localSystemGroup.scale.setScalar(sysScale);
         const showLines = localOrbitLinesRef.current;
         const speedMul = localTimeScaleRef.current;
+
+        const sys = FEATURED_STAR_SYSTEMS[displayIdx];
+        if (sys.binaryStar) {
+          binaryOrbitAngle += dt * sys.binaryStar.orbitSpeed * speedMul;
+          const sep = sys.binaryStar.separation;
+          const cosB = Math.cos(binaryOrbitAngle);
+          const sinB = Math.sin(binaryOrbitAngle);
+          localHostStarMesh.position.set(cosB * sep * 0.4, 0, sinB * sep * 0.4);
+          localCorona.position.copy(localHostStarMesh.position);
+          localCompanionStarMesh.position.set(-cosB * sep * 0.6, 0, -sinB * sep * 0.6);
+          localCompanionCorona.position.copy(localCompanionStarMesh.position);
+        }
+
         for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
           const slot = localPlanetSlots[p];
           if (!slot.active) continue;
@@ -1565,6 +1505,7 @@ export function MilkyWaySim({
             0,
             Math.sin(slot.angle) * slot.orbitR,
           );
+          slot.mesh.rotation.y += dt * 0.55;
         }
         // If user manually zooms all the way into Matahari, smoothly warp into full Solar System!
         if (displayIdx === SUN_INDEX && distToHost < 9.5 && flightMode === 'none') {
@@ -1576,7 +1517,6 @@ export function MilkyWaySim({
       const pulse = 1 + 0.18 * Math.sin(now * 0.004);
       sunReticleRing.scale.set(pulse, pulse, 1);
       sunReticleRing.lookAt(camera.position);
-      sgrDiskMesh.rotation.z -= dt * 0.65 * galaxyDriftScale;
 
       controls.update();
       if (composer && !isSoftwareGl) {
@@ -1620,15 +1560,25 @@ export function MilkyWaySim({
         }
       }
 
-      // Project select famous star badges when camera zooms closer (< 220) to keep wide view uncluttered
+      // Project clickable badges for priority exoplanet systems + nearby notable stars
       const camDistFromCenter = camera.position.length();
       FEATURED_STAR_SYSTEMS.forEach((sys, i) => {
         if (sys.isSun) return;
         const btn = featuredLabelRefs.current[sys.id];
         if (!btn) return;
-        const distToStar = camera.position.distanceTo(featNodes[i].position);
-        const shouldShow =
-          camDistFromCenter < 290 ? distToStar < 155 : i % 3 === 0 && distToStar < 360;
+        featNodes[i].getWorldPosition(tmpHostWorldPos);
+        const distToStar = camera.position.distanceTo(tmpHostWorldPos);
+
+        let shouldShow = false;
+        if (lockedStarIdx !== null) {
+          shouldShow = lockedStarIdx === i || distToStar < 36;
+        } else if (sys.isPriorityExoplanet) {
+          shouldShow = distToStar < 520;
+        } else {
+          shouldShow =
+            camDistFromCenter < 290 ? distToStar < 165 : i % 3 === 0 && distToStar < 360;
+        }
+
         if (!shouldShow) {
           btn.style.opacity = '0';
           btn.style.pointerEvents = 'none';
@@ -1748,8 +1698,8 @@ export function MilkyWaySim({
         <span>Matahari (Tata Surya)</span>
       </button>
 
-      {/* Top-Left Mode & Navigation Controls */}
-      <div className="pointer-events-none absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2 sm:top-4 sm:left-4">
+      {/* Top-Left Mode, Navigation & Exoplanet System Explorer */}
+      <div className="pointer-events-none absolute top-3 left-3 z-20 flex max-w-[calc(100vw-110px)] flex-wrap items-center gap-2 sm:top-4 sm:left-4">
         <button
           type="button"
           onClick={onBackToModes}
@@ -1776,19 +1726,102 @@ export function MilkyWaySim({
           <Sun className="h-4 w-4" />
           <span>Masuk ke Tata Surya</span>
         </button>
+
+        <div className="pointer-events-auto relative">
+          <button
+            type="button"
+            onClick={() => setExoplanetMenuOpen((v) => !v)}
+            className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
+              exoplanetMenuOpen
+                ? 'border-violet-400 bg-[#28018a] text-white'
+                : 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500 hover:text-slate-950'
+            }`}
+          >
+            <Orbit className="h-4 w-4" />
+            <span>Jelajahi Exoplanet ({FEATURED_STAR_SYSTEMS.length})</span>
+          </button>
+
+          {exoplanetMenuOpen && (
+            <div className="absolute top-[calc(100%+8px)] left-0 z-40 max-h-[60dvh] w-[310px] overflow-y-auto rounded-2xl border border-violet-400/40 bg-[#090e20]/96 p-2 shadow-2xl sm:w-[340px]">
+              <div className="flex items-center justify-between border-b border-white/10 px-2 py-1.5">
+                <span className="text-[11px] font-semibold tracking-wider text-violet-300 uppercase">
+                  Pilih Sistem Bintang & Exoplanet
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExoplanetMenuOpen(false)}
+                  aria-label="Tutup daftar exoplanet"
+                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <ul className="mt-1.5 space-y-1">
+                {FEATURED_STAR_SYSTEMS.map((sys, idx) => {
+                  const hzCount = sys.planets.filter((p) => p.habitableZone).length;
+                  const isActive =
+                    selectedStar?.kind === 'featured' &&
+                    selectedStar.system.id === sys.id;
+                  return (
+                    <li key={sys.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExoplanetMenuOpen(false);
+                          cameraApiRef.current?.focusFeaturedStar(idx);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                          isActive
+                            ? 'bg-[#28018a] text-white ring-1 ring-violet-400'
+                            : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{backgroundColor: sys.color}}
+                            />
+                            <span className="truncate text-xs font-bold text-white">
+                              {sys.name}
+                            </span>
+                            {sys.binaryStar && (
+                              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
+                                2 Matahari
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate pl-4.5 text-[10px] text-slate-400">
+                            {sys.distanceFromSunLy} · {sys.planets.length} planet
+                            {hzCount > 0 ? ` · ${hzCount} layak huni` : ''}
+                          </p>
+                        </div>
+                        <span className="shrink-0 text-[10px] font-semibold text-sky-300">
+                          Masuk →
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Selected Star / Exoplanet System Explorer Card */}
       {selectedStar && (
         <aside
           aria-label="Informasi Bintang"
-          className="pointer-events-auto fixed top-16 right-2 z-30 max-h-[calc(100dvh-185px)] w-[285px] overflow-y-auto rounded-2xl border border-violet-400/35 bg-[#0a0f22]/95 p-3.5 shadow-2xl sm:top-16 sm:right-4 sm:w-[320px]"
+          className="pointer-events-auto fixed top-16 right-2 z-30 max-h-[calc(100dvh-185px)] w-[300px] overflow-y-auto rounded-2xl border border-violet-400/35 bg-[#0a0f22]/95 p-3.5 shadow-2xl sm:top-16 sm:right-4 sm:w-[350px]"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-[10px] font-semibold tracking-wider text-violet-300 uppercase">
                 {selectedStar.kind === 'featured'
-                  ? 'Sistem Bintang Terjelajahi'
+                  ? selectedStar.system.binaryStar
+                    ? 'Sistem Bintang Ganda · Terjelajahi'
+                    : 'Sistem Bintang Terjelajahi'
                   : 'Informasi Bintang'}
               </p>
               <h3 className="mt-0.5 font-[var(--font-display)] text-base font-bold text-white">
@@ -1799,7 +1832,10 @@ export function MilkyWaySim({
             </div>
             <button
               type="button"
-              onClick={() => setSelectedStar(null)}
+              onClick={() => {
+                cameraApiRef.current?.clearStarLock();
+                setSelectedStar(null);
+              }}
               aria-label="Tutup info bintang"
               className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
             >
@@ -1848,6 +1884,12 @@ export function MilkyWaySim({
 
           {selectedStar.kind === 'featured' && (
             <>
+              {selectedStar.system.binaryStar && (
+                <div className="mt-2 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2.5 py-1.5 text-[11px] font-medium text-amber-200">
+                  Bintang Pasangan: {selectedStar.system.binaryStar.name} (2 Matahari)
+                </div>
+              )}
+
               <p className="mt-2.5 text-xs leading-relaxed text-slate-300">
                 {selectedStar.system.description}
               </p>
@@ -1888,20 +1930,59 @@ export function MilkyWaySim({
                     ))}
                   </div>
                 </div>
-                <ul className="mt-1.5 space-y-1">
+                <ul className="mt-2 space-y-2">
                   {selectedStar.system.planets.map((pl) => (
                     <li
                       key={pl.name}
-                      className="flex items-center justify-between rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-xs"
+                      className="rounded-xl border border-white/10 bg-white/[0.05] p-2.5 text-xs"
                     >
-                      <span className="inline-flex items-center gap-2 font-medium text-white">
-                        <span
-                          className="inline-block h-2.5 w-2.5 rounded-full"
-                          style={{backgroundColor: pl.color}}
-                        />
-                        <span>{pl.name}</span>
-                      </span>
-                      <span className="text-[10px] text-slate-300">{pl.type}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 font-bold text-white">
+                          <span
+                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{backgroundColor: pl.color}}
+                          />
+                          <span>{pl.name}</span>
+                        </span>
+                        <span className="text-[10px] font-medium text-slate-300">
+                          {pl.type}
+                        </span>
+                      </div>
+
+                      <dl className="mt-2 grid grid-cols-2 gap-x-2.5 gap-y-1.5 text-[11px]">
+                        <div>
+                          <dt className="text-[10px] text-slate-400">Ukuran</dt>
+                          <dd className="font-mono font-medium text-slate-100">
+                            {pl.sizeLabel}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] text-slate-400">Jarak dari Bintang</dt>
+                          <dd className="font-mono font-medium text-slate-100">
+                            {pl.distanceLabel}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] text-slate-400">Zona Layak Huni</dt>
+                          <dd
+                            className={`font-semibold ${
+                              pl.habitableZone ? 'text-emerald-300' : 'text-slate-300'
+                            }`}
+                          >
+                            {pl.habitableZone ? 'Ya (Layak Huni)' : 'Tidak'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] text-slate-400">Mirip Bumi</dt>
+                          <dd
+                            className={`font-semibold ${
+                              pl.earthLike ? 'text-sky-300' : 'text-slate-300'
+                            }`}
+                          >
+                            {pl.earthLike ? 'Ya (Mirip Bumi)' : 'Tidak'}
+                          </dd>
+                        </div>
+                      </dl>
                     </li>
                   ))}
                 </ul>
@@ -1939,8 +2020,8 @@ export function MilkyWaySim({
             Galaksi Bima Sakti 3D · 26.000+ Bintang
           </h2>
           <p className="mt-1 text-xs leading-relaxed text-slate-300">
-            Klik bintang mana saja untuk lihat info · Zoom / klik Alpha Centauri,
-            Sirius, Betelgeuse, atau Matahari untuk jelajahi planetnya.
+            Klik bintang mana saja atau buka menu Jelajahi Exoplanet (TRAPPIST-1,
+            Proxima Centauri, Kepler-16b, Kepler-452b, dll) untuk melihat orbit planetnya.
           </p>
         </div>
 
