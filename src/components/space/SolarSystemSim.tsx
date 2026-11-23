@@ -52,6 +52,7 @@ import {
   predictRocketTrajectory3D,
   PRESET_SEARCH_CATALOG,
   restoreSnapshot,
+  shatterBodyIntoDebris,
   SOFTENING_SQ,
   spawnExplosion3D,
   stepComets3D,
@@ -70,20 +71,29 @@ import {
 } from './solarPhysics';
 import {
   applyBodyColorModeAppearance,
+  coolPlanetDamage,
+  createAnimatedStarMaterial,
   createCrackEmissiveTexture,
   createEarthCloudTexture,
   createFresnelAtmosphereMaterial,
   createGlowTexture,
+  createJaggedRockGeometry,
+  createPlanetaryParticleRing,
+  createPlanetDamageOverlay,
   createPlanetSurfaceMaps,
   createRingTexture,
   createRocketMeshGroup,
   createSharpStarTexture,
+  createStarCoronaShellMaterial,
   createStarFlareTexture,
   createTwinklingStarfieldMaterial,
   createZodiacalGlowTexture,
   detectLikelyMobile,
   detectSoftwareWebGL,
+  stampPlanetDamage,
   type BodyColorMode,
+  type ParticleRingBundle,
+  type PlanetDamageOverlay,
   type PlanetSurfaceMaps,
 } from './threeSpaceHelpers';
 import {
@@ -97,6 +107,8 @@ interface SolarSystemSimProps {
   enteredFromGalaxy?: boolean;
   initialPreset?: PresetScenarioId;
   initialSearchFocusName?: string;
+  hudVisible?: boolean;
+  onToggleHud?: () => void;
 }
 
 type SandboxTool =
@@ -140,12 +152,16 @@ interface BodyVisualEntry {
   spinGroup: THREE.Group;
   surfaceMesh: THREE.Mesh | null;
   surfaceMat: THREE.MeshStandardMaterial | null;
-  sunMat: THREE.MeshBasicMaterial | null;
+  sunShaderMat: THREE.ShaderMaterial | null;
+  sunCoronaMat: THREE.ShaderMaterial | null;
+  sunHeatBoost: number;
   cloudMesh: THREE.Mesh | null;
   atmoMat: THREE.ShaderMaterial | null;
   sunFlareSprite: THREE.Sprite | null;
   sunFlareMat: THREE.SpriteMaterial | null;
   ringMesh: THREE.Mesh | null;
+  ringBundle: ParticleRingBundle | null;
+  damageOverlay: PlanetDamageOverlay | null;
   hitMesh: THREE.Mesh;
   trailLine: THREE.Line;
   trailGeo: THREE.BufferGeometry;
@@ -260,6 +276,8 @@ export function SolarSystemSim({
   enteredFromGalaxy = false,
   initialPreset = 'solar',
   initialSearchFocusName,
+  hudVisible: controlledHudVisible,
+  onToggleHud,
 }: SolarSystemSimProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const labelsLayerRef = useRef<HTMLDivElement | null>(null);
@@ -331,12 +349,20 @@ export function SolarSystemSim({
     index: 0,
   });
 
-  const [hudVisible, setHudVisible] = useState(true);
+  const [localHudVisible, setLocalHudVisible] = useState(true);
+  const hudVisible = controlledHudVisible ?? localHudVisible;
+  const toggleHud = useCallback(() => {
+    if (onToggleHud) {
+      onToggleHud();
+    } else {
+      setLocalHudVisible((v) => !v);
+    }
+  }, [onToggleHud]);
   const [topCollapsed, setTopCollapsed] = useState(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [toolsCollapsed, setToolsCollapsed] = useState(false);
 
-  // View / Display toggles
+  // View / Display toggles (labels automatically hidden in system/planet focus, visible only on far zoom)
   const [showOrbitLines, setShowOrbitLines] = useState(true);
   const [showLabels, setShowLabels] = useState(true);
   const [showTrails, setShowTrails] = useState(false);
@@ -453,19 +479,23 @@ export function SolarSystemSim({
     return () => window.clearTimeout(id);
   }, [toast]);
 
-  // Spacebar Play/Pause shortcut
+  // Spacebar Play/Pause + fallback H/Tab Hide UI shortcut (when not controlled by modal)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      e.preventDefault();
-      setIsRewinding(false);
-      setIsPlaying((p) => !p);
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setIsRewinding(false);
+        setIsPlaying((p) => !p);
+      } else if (!onToggleHud && (e.key === 'h' || e.key === 'H' || e.key === 'Tab')) {
+        e.preventDefault();
+        toggleHud();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [onToggleHud, toggleHud]);
 
   const refreshInspector = useCallback((targetId: string | null) => {
     if (!targetId) {
@@ -1359,21 +1389,15 @@ export function SolarSystemSim({
         return;
       }
 
-      spawnExplosion3D(
+      shatterBodyIntoDebris(
+        target,
+        beltObjectsRef.current,
         particlesRef.current,
         shockwavesRef.current,
-        target.x,
-        target.y,
-        target.z,
-        target.vx,
-        target.vy,
-        target.vz,
-        target.color,
-        target.radius,
-        90,
-        false,
+        target.kind === 'moon' || target.kind === 'asteroid' ? 12 : 26,
+        1.15,
       );
-      shakeIntensityRef.current = 1.45;
+      shakeIntensityRef.current = 1.65;
       bodies.splice(idx, 1);
 
       if (cameraFollowIdRef.current === target.id) {
@@ -1388,7 +1412,7 @@ export function SolarSystemSim({
         setInspectorData(null);
       }
       threeApiRef.current?.syncBodiesImmediately();
-      showToast(`${target.name} hancur meledak menjadi puing!`);
+      showToast(`${target.name} hancur meledak menjadi serpihan batu!`);
     },
     [handleSkipToStarExplosion, selectedId, showToast],
   );
@@ -1635,7 +1659,8 @@ export function SolarSystemSim({
       isSoftwareGl ? 24 : isMobile ? 36 : 48,
       isSoftwareGl ? 18 : isMobile ? 28 : 36,
     );
-    const rockGeo = new THREE.DodecahedronGeometry(1, 1);
+    const rockGeo = createJaggedRockGeometry(1337, 1);
+    const ringBoulderGeo = createJaggedRockGeometry(9001, 0);
     const hitGeo = new THREE.SphereGeometry(1, 10, 10);
     const hitMat = new THREE.MeshBasicMaterial({visible: false});
     const ringGeo = new THREE.RingGeometry(1.38, 2.38, 72);
@@ -1659,12 +1684,11 @@ export function SolarSystemSim({
       64,
     );
     const ringTextureGold = createRingTexture('#e8d5a8');
-    const ringTextureIce = createRingTexture('#a5d8e6');
     const earthCloudTex = createEarthCloudTexture(
       'earth',
       0.5,
-      isMobile ? 256 : 512,
-      isMobile ? 128 : 256,
+      isMobile ? 384 : 768,
+      isMobile ? 192 : 384,
     );
     const crackEmissiveTex = createCrackEmissiveTexture();
     const sharpStarTex = createSharpStarTexture(64);
@@ -1672,6 +1696,7 @@ export function SolarSystemSim({
     disposables.push(
       sphereGeo,
       rockGeo,
+      ringBoulderGeo,
       hitGeo,
       hitMat,
       ringGeo,
@@ -1680,14 +1705,13 @@ export function SolarSystemSim({
       bhGlowTex,
       particleTex,
       ringTextureGold,
-      ringTextureIce,
       earthCloudTex,
       crackEmissiveTex,
       sharpStarTex,
       zodiacalGlowTex,
     );
 
-    // 3D Force Drag Arrow Indicator & 3D Laser Heating Beam
+    // 3D Force Drag Arrow Indicator & 3D Laser Heating Beam + Impact Hotspot
     const forceArrow = new THREE.ArrowHelper(
       new THREE.Vector3(1, 0, 0),
       new THREE.Vector3(0, 0, 0),
@@ -1712,7 +1736,19 @@ export function SolarSystemSim({
     const laserBeamMesh = new THREE.Mesh(laserGeo, laserMat);
     laserBeamMesh.visible = false;
     worldGroup.add(laserBeamMesh);
-    disposables.push(laserGeo, laserMat);
+
+    const laserHotspotMat = new THREE.SpriteMaterial({
+      map: sunGlowTex,
+      color: '#fff7d6',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const laserHotspotSprite = new THREE.Sprite(laserHotspotMat);
+    laserHotspotSprite.visible = false;
+    worldGroup.add(laserHotspotSprite);
+    disposables.push(laserGeo, laserMat, laserHotspotMat);
 
     // Dynamic Orbit Guide Rings (rebuilt cleanly on preset changes)
     const orbitGuideGroup = new THREE.Group();
@@ -2096,8 +2132,8 @@ export function SolarSystemSim({
       const key = `${b.textureKind}:${b.color}:${seedName}`;
       let maps = textureCache.get(key);
       if (!maps) {
-        const texW = isMobile ? 256 : b.kind === 'planet' ? 512 : 384;
-        const texH = isMobile ? 128 : b.kind === 'planet' ? 256 : 192;
+        const texW = isMobile ? 384 : b.kind === 'planet' ? 768 : 512;
+        const texH = isMobile ? 192 : b.kind === 'planet' ? 384 : 256;
         maps = createPlanetSurfaceMaps({
           kind: b.textureKind,
           baseColorHex: b.color,
@@ -2136,26 +2172,66 @@ export function SolarSystemSim({
       titan: {color: '#e0a04f', intensity: 0.92, power: 3.5, scale: 1.046},
     };
 
+    const resolveAtmoSpec = (b: CelestialBody) => {
+      if (ATMOSPHERE_SPECS[b.id]) return ATMOSPHERE_SPECS[b.id];
+      switch (b.textureKind) {
+        case 'earth':
+          return {color: '#4ea8ff', intensity: 1.2, power: 3.4, scale: 1.046};
+        case 'venus':
+          return {color: '#f5d996', intensity: 0.95, power: 3.6, scale: 1.043};
+        case 'mars':
+          return {color: '#e08962', intensity: 0.5, power: 4.1, scale: 1.035};
+        case 'jupiter':
+          return {color: '#e3b384', intensity: 0.5, power: 4.2, scale: 1.032};
+        case 'saturn':
+          return {color: '#e6cf9c', intensity: 0.48, power: 4.2, scale: 1.032};
+        case 'uranus':
+          return {color: '#8fe1eb', intensity: 0.7, power: 3.8, scale: 1.038};
+        case 'neptune':
+        case 'ice':
+          return {color: '#528dff', intensity: 0.8, power: 3.6, scale: 1.04};
+        case 'titan':
+          return {color: '#e0a04f', intensity: 0.88, power: 3.5, scale: 1.044};
+        case 'custom':
+          return {color: b.glowColor || '#60a5fa', intensity: 0.62, power: 3.9, scale: 1.038};
+        default:
+          return null;
+      }
+    };
+
     const bodyMeshes = new Map<string, BodyVisualEntry>();
     const labelDomMap = new Map<string, HTMLDivElement>();
 
     const attachRingToEntry = (entry: BodyVisualEntry, b: CelestialBody) => {
-      const ringMat = new THREE.MeshStandardMaterial({
-        map: b.id === 'uranus' ? ringTextureIce : ringTextureGold,
-        side: THREE.DoubleSide,
-        transparent: true,
-        alphaTest: 0.08,
-        roughness: 0.78,
-        metalness: 0.02,
-        envMapIntensity: 0.08,
+      const isIceRing =
+        b.id === 'uranus' ||
+        b.id === 'saturn' ||
+        b.textureKind === 'ice' ||
+        b.textureKind === 'uranus';
+      const ringBundle = createPlanetaryParticleRing({
+        seedKey: b.id,
+        isIceRing,
+        rockCount: isSoftwareGl ? 320 : isMobile ? 950 : 1750,
+        dustCount: isSoftwareGl ? 240 : isMobile ? 700 : 1350,
+        sharedRockGeo: ringBoulderGeo,
       });
-      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-      ringMesh.rotation.x = Math.PI / 2;
-      ringMesh.castShadow = !isSoftwareGl;
-      ringMesh.receiveShadow = !isSoftwareGl;
-      entry.spinGroup.add(ringMesh);
-      entry.ringMesh = ringMesh;
-      disposables.push(ringMat);
+      entry.spinGroup.add(ringBundle.group);
+      entry.ringBundle = ringBundle;
+    };
+
+    const ensureDamageOverlay = (entry: BodyVisualEntry, b: CelestialBody) => {
+      if (entry.damageOverlay) return entry.damageOverlay;
+      if (b.kind === 'sun' || b.kind === 'blackhole' || b.kind === 'rocket') return null;
+      const overlay = createPlanetDamageOverlay(
+        b.kind === 'asteroid' ? rockGeo : sphereGeo,
+        isMobile ? 256 : 384,
+        isMobile ? 128 : 192,
+      );
+      if (overlay) {
+        entry.spinGroup.add(overlay.mesh);
+        entry.damageOverlay = overlay;
+      }
+      return overlay;
     };
 
     const createBodyVisual = (b: CelestialBody): BodyVisualEntry => {
@@ -2168,7 +2244,8 @@ export function SolarSystemSim({
 
       let surfaceMesh: THREE.Mesh | null = null;
       let surfaceMat: THREE.MeshStandardMaterial | null = null;
-      let sunMat: THREE.MeshBasicMaterial | null = null;
+      let sunShaderMat: THREE.ShaderMaterial | null = null;
+      let sunCoronaMat: THREE.ShaderMaterial | null = null;
       let cloudMesh: THREE.Mesh | null = null;
       let atmoMat: THREE.ShaderMaterial | null = null;
       let sunFlareSprite: THREE.Sprite | null = null;
@@ -2176,41 +2253,41 @@ export function SolarSystemSim({
       let ringMesh: THREE.Mesh | null = null;
 
       if (b.kind === 'sun') {
-        const sunMaps = getBodyMaps(b);
-        const isRedDwarf = (b.starTempK ?? 5778) < 3900;
-        sunMat = new THREE.MeshBasicMaterial({
-          map: sunMaps.map,
-          color: isRedDwarf
-            ? new THREE.Color().setRGB(2.25, 0.95, 0.45)
-            : new THREE.Color().setRGB(2.05, 1.82, 1.32),
-        });
-        surfaceMesh = new THREE.Mesh(sphereGeo, sunMat);
+        const starTemp = b.starTempK ?? 5778;
+        const isRedDwarf = starTemp < 3950;
+        sunShaderMat = createAnimatedStarMaterial(starTemp, b.color || '#fbbf24');
+        surfaceMesh = new THREE.Mesh(sphereGeo, sunShaderMat);
         spinGroup.add(surfaceMesh);
+
+        sunCoronaMat = createStarCoronaShellMaterial(b.glowColor || '#fb923c');
+        const coronaShell = new THREE.Mesh(sphereGeo, sunCoronaMat);
+        coronaShell.scale.setScalar(1.13);
+        root.add(coronaShell);
 
         const coronaMat = new THREE.SpriteMaterial({
           map: sunGlowTex,
           color: b.glowColor || '#fbbf24',
           transparent: true,
-          opacity: 0.88,
+          opacity: 0.68,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const corona = new THREE.Sprite(coronaMat);
-        corona.scale.set(4.8, 4.8, 1);
+        corona.scale.set(4.5, 4.5, 1);
         root.add(corona);
 
         sunFlareMat = new THREE.SpriteMaterial({
           map: sunFlareTex,
           color: isRedDwarf ? '#fed7aa' : '#fff4d6',
           transparent: true,
-          opacity: 0.42,
+          opacity: 0.38,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         sunFlareSprite = new THREE.Sprite(sunFlareMat);
-        sunFlareSprite.scale.set(9.6, 9.6, 1);
+        sunFlareSprite.scale.set(9.0, 9.0, 1);
         root.add(sunFlareSprite);
-        disposables.push(sunMat, coronaMat, sunFlareMat);
+        disposables.push(sunShaderMat, sunCoronaMat, coronaMat, sunFlareMat);
       } else if (b.kind === 'blackhole') {
         const coreMat = new THREE.MeshBasicMaterial({color: '#000000'});
         surfaceMesh = new THREE.Mesh(sphereGeo, coreMat);
@@ -2265,7 +2342,7 @@ export function SolarSystemSim({
         spinGroup.add(surfaceMesh);
         disposables.push(surfaceMat);
 
-        if (b.id === 'earth' || b.id === 'trappist-1e') {
+        if (b.textureKind === 'earth' || b.id === 'trappist-1e') {
           const cloudMat = new THREE.MeshStandardMaterial({
             map: earthCloudTex,
             transparent: true,
@@ -2281,7 +2358,7 @@ export function SolarSystemSim({
           disposables.push(cloudMat);
         }
 
-        const atmoSpec = ATMOSPHERE_SPECS[b.id];
+        const atmoSpec = resolveAtmoSpec(b);
         if (atmoSpec) {
           atmoMat = createFresnelAtmosphereMaterial(
             atmoSpec.color,
@@ -2322,12 +2399,16 @@ export function SolarSystemSim({
         spinGroup,
         surfaceMesh,
         surfaceMat,
-        sunMat,
+        sunShaderMat,
+        sunCoronaMat,
+        sunHeatBoost: 0,
         cloudMesh,
         atmoMat,
         sunFlareSprite,
         sunFlareMat,
         ringMesh,
+        ringBundle: null,
+        damageOverlay: null,
         hitMesh,
         trailLine,
         trailGeo,
@@ -2348,17 +2429,26 @@ export function SolarSystemSim({
     const tmpSunWorldPos = new THREE.Vector3(0, 0, 0);
     const tmpSecondStarPos = new THREE.Vector3(0, 0, 0);
     const tmpProjVec = new THREE.Vector3();
+    const tmpSuperNovaCool = new THREE.Color('#60a5fa');
+    const tmpSuperNovaMid = new THREE.Color('#bfdbfe');
+    const tmpSuperNovaHot = new THREE.Color('#ffffff');
 
-    const syncVisualsWithBodies = (rotDt: number) => {
+    const syncVisualsWithBodies = (
+      rotDt: number,
+      nowSec = 0,
+      realDt = 0.016,
+    ) => {
       const bodies = bodiesRef.current;
       const aliveIds = new Set(bodies.map((b) => b.id));
       const state = simStateRef.current;
 
-      // Cleanup dead body meshes + DOM labels
+      // Cleanup dead body meshes + DOM labels + per-body ring/damage resources
       for (const [id, entry] of bodyMeshes.entries()) {
         if (!aliveIds.has(id)) {
           worldGroup.remove(entry.root);
           worldGroup.remove(entry.trailLine);
+          entry.ringBundle?.dispose();
+          entry.damageOverlay?.dispose();
           bodyMeshes.delete(id);
         }
       }
@@ -2421,6 +2511,9 @@ export function SolarSystemSim({
           if (entry.cloudMesh) {
             entry.cloudMesh.rotation.y += rotDt * 0.14;
           }
+          if (entry.ringBundle) {
+            entry.ringBundle.group.rotation.y += rotDt * 0.22;
+          }
         }
 
         if (entry.atmoMat) {
@@ -2435,11 +2528,12 @@ export function SolarSystemSim({
           Boolean(b.hasRings) &&
           (b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon');
         if (wantsRings !== entry.lastHasRings) {
-          if (wantsRings && !entry.ringMesh) {
+          if (wantsRings && !entry.ringBundle) {
             attachRingToEntry(entry, b);
-          } else if (!wantsRings && entry.ringMesh) {
-            entry.spinGroup.remove(entry.ringMesh);
-            entry.ringMesh = null;
+          } else if (!wantsRings && entry.ringBundle) {
+            entry.spinGroup.remove(entry.ringBundle.group);
+            entry.ringBundle.dispose();
+            entry.ringBundle = null;
           }
           entry.lastHasRings = wantsRings;
         }
@@ -2459,15 +2553,24 @@ export function SolarSystemSim({
             crackEmissiveTex,
             b.hp ?? 100,
           );
-        } else if (entry.sunMat) {
-          const isRed = (b.starTempK ?? 5778) < 3900;
+        } else if (entry.sunShaderMat) {
+          const isRed = (b.starTempK ?? 5778) < 3950;
+          entry.sunHeatBoost = Math.max(0, entry.sunHeatBoost - realDt * 0.55);
+          entry.sunShaderMat.uniforms.uTime.value = nowSec;
+          entry.sunShaderMat.uniforms.uHeatBoost.value =
+            entry.sunHeatBoost + (b.temperatureC > 12000 ? 0.75 : 0);
+
           if (b.temperatureC > 15000) {
-            entry.sunMat.color.setRGB(1.85, 2.1, 2.35);
-          } else if (isRed) {
-            entry.sunMat.color.setRGB(2.25, 0.95, 0.45);
-          } else {
-            entry.sunMat.color.setRGB(2.05, 1.82, 1.32);
+            entry.sunShaderMat.uniforms.uCoolColor.value.copy(tmpSuperNovaCool);
+            entry.sunShaderMat.uniforms.uMidColor.value.copy(tmpSuperNovaMid);
+            entry.sunShaderMat.uniforms.uHotColor.value.copy(tmpSuperNovaHot);
           }
+
+          if (entry.sunCoronaMat) {
+            entry.sunCoronaMat.uniforms.uTime.value = nowSec;
+            entry.sunCoronaMat.uniforms.uHeatBoost.value = entry.sunHeatBoost;
+          }
+
           if (b === primaryStar) {
             sunPointLight.color.set(
               b.temperatureC > 15000 ? '#e0f2fe' : isRed ? '#fed7aa' : '#fff8eb',
@@ -2482,8 +2585,10 @@ export function SolarSystemSim({
             tmpToSunDir.set(b.x, b.y, b.z).sub(camera.position).normalize();
             const facing = Math.max(0, tmpCamDir.dot(tmpToSunDir));
             const flareBoost = Math.pow(facing, 2.2);
-            entry.sunFlareMat.opacity = 0.28 + flareBoost * 0.62;
-            const flareScale = 8.4 + flareBoost * 4.6;
+            entry.sunFlareMat.opacity =
+              0.24 + flareBoost * 0.55 + entry.sunHeatBoost * 0.18;
+            const flareScale =
+              7.8 + flareBoost * 4.4 + entry.sunHeatBoost * 2.2;
             entry.sunFlareSprite.scale.set(flareScale, flareScale, 1);
           }
         }
@@ -2580,7 +2685,9 @@ export function SolarSystemSim({
     const tmpLaserFrom = new THREE.Vector3();
     const tmpLaserTo = new THREE.Vector3();
     const tmpLaserDir = new THREE.Vector3();
-    let currentPickTargets: THREE.Object3D[] = syncVisualsWithBodies(0);
+    const tmpHitLocal = new THREE.Vector3();
+    const tmpSurfaceNormal = new THREE.Vector3();
+    let currentPickTargets: THREE.Object3D[] = syncVisualsWithBodies(0, 0, 0);
 
     threeApiRef.current = {
       zoomBy: (factor: number) => {
@@ -2634,12 +2741,39 @@ export function SolarSystemSim({
     let isAimDragging = false;
     let forceDragBodyId: string | null = null;
     let laserTargetId: string | null = null;
+    const laserLocalDir = new THREE.Vector3(0, 0, 1);
+    let lastLaserStampTime = 0;
+    let lastLaserSparkTime = 0;
 
     const getNdcFromPointer = (e: globalThis.PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
       tmpNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       tmpNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       return rect;
+    };
+
+    const updateLaserHitDir = (targetId: string) => {
+      const entry = bodyMeshes.get(targetId);
+      const targetBody = bodiesRef.current.find((b) => b.id === targetId);
+      if (!entry || !targetBody) return;
+      if (entry.surfaceMesh) {
+        const surfHits = raycaster.intersectObject(entry.surfaceMesh, false);
+        if (surfHits.length > 0) {
+          tmpHitLocal.copy(surfHits[0].point);
+          entry.spinGroup.worldToLocal(tmpHitLocal);
+          if (tmpHitLocal.lengthSq() > 0.0001) {
+            laserLocalDir.copy(tmpHitLocal).normalize();
+            return;
+          }
+        }
+      }
+      // Fallback: aim toward surface point facing the camera
+      tmpHitLocal.copy(camera.position).sub(entry.root.position).normalize();
+      tmpHitLocal.multiplyScalar(Math.max(1, targetBody.radius)).add(entry.root.position);
+      entry.spinGroup.worldToLocal(tmpHitLocal);
+      if (tmpHitLocal.lengthSq() > 0.0001) {
+        laserLocalDir.copy(tmpHitLocal).normalize();
+      }
     };
 
     const updateAimFromPointer = (e: globalThis.PointerEvent) => {
@@ -2702,6 +2836,9 @@ export function SolarSystemSim({
               refreshInspector(hitId);
             } else if (state.activeTool === 'laser') {
               laserTargetId = hitId;
+              lastLaserStampTime = 0;
+              lastLaserSparkTime = 0;
+              updateLaserHitDir(hitId);
               controls.enabled = false;
               setSelectedId(hitId);
               refreshInspector(hitId);
@@ -2714,6 +2851,12 @@ export function SolarSystemSim({
     const onPointerMove = (e: globalThis.PointerEvent) => {
       if (isAimDragging) {
         updateAimFromPointer(e);
+        return;
+      }
+      if (laserTargetId) {
+        getNdcFromPointer(e);
+        raycaster.setFromCamera(tmpNdc, camera);
+        updateLaserHitDir(laserTargetId);
         return;
       }
       if (forceDragBodyId) {
@@ -2747,6 +2890,7 @@ export function SolarSystemSim({
       if (laserTargetId) {
         laserTargetId = null;
         laserBeamMesh.visible = false;
+        laserHotspotSprite.visible = false;
         controls.enabled = true;
         return;
       }
@@ -2768,6 +2912,20 @@ export function SolarSystemSim({
               body.vx += dx * dvScale;
               body.vz += dz * dvScale;
               body.userPerturbed = true;
+              spawnExplosion3D(
+                particlesRef.current,
+                shockwavesRef.current,
+                body.x,
+                body.y,
+                body.z,
+                body.vx,
+                body.vy,
+                body.vz,
+                '#38bdf8',
+                Math.max(2, body.radius * 0.65),
+                26,
+                false,
+              );
               const dvKmS = computeSimVelocityToKmS(
                 dragLen * dvScale,
                 auWorldUnitsRef.current,
@@ -2884,17 +3042,22 @@ export function SolarSystemSim({
               (b) => b.id === state.collideFirstId,
             );
             if (actor) {
-              // Detach moon if parented and aim toward target's intercept point
+              // Detach moons if parented and launch actor along intercept lead vector
               actor.parentId = undefined;
               picked.parentId = undefined;
-              const dx = picked.x - actor.x;
-              const dy = picked.y - actor.y;
-              const dz = picked.z - actor.z;
-              const dist = Math.max(1, Math.hypot(dx, dy, dz));
-              const interceptSpeed = Math.max(8, Math.min(24, dist * 0.14));
-              actor.vx = picked.vx + (dx / dist) * interceptSpeed;
-              actor.vy = picked.vy + (dy / dist) * interceptSpeed;
-              actor.vz = picked.vz + (dz / dist) * interceptSpeed;
+              const baseDx = picked.x - actor.x;
+              const baseDy = picked.y - actor.y;
+              const baseDz = picked.z - actor.z;
+              const baseDist = Math.max(1, Math.hypot(baseDx, baseDy, baseDz));
+              const interceptSpeed = Math.max(11, Math.min(34, baseDist * 0.2));
+              const leadSec = Math.min(10, baseDist / interceptSpeed) * 0.32;
+              const aimX = picked.x + picked.vx * leadSec - actor.x;
+              const aimY = picked.y + picked.vy * leadSec - actor.y;
+              const aimZ = picked.z + picked.vz * leadSec - actor.z;
+              const aimDist = Math.max(1, Math.hypot(aimX, aimY, aimZ));
+              actor.vx = picked.vx + (aimX / aimDist) * interceptSpeed;
+              actor.vy = picked.vy + (aimY / aimDist) * interceptSpeed;
+              actor.vz = picked.vz + (aimZ / aimDist) * interceptSpeed;
               actor.userPerturbed = true;
               picked.userPerturbed = true;
               setCollisionsEnabled(true);
@@ -2985,18 +3148,32 @@ export function SolarSystemSim({
 
       const state = simStateRef.current;
 
-      // Active 3D Laser Heating
+      // Active 3D Laser Heating + Exact Surface Impact Hotspot + Molten Sparks + Scorch Craters + Shatter at 0% HP
       if (laserTargetId && state.activeTool === 'laser') {
-        const target = bodiesRef.current.find((b) => b.id === laserTargetId);
+        const targetIdx = bodiesRef.current.findIndex((b) => b.id === laserTargetId);
+        const target = targetIdx !== -1 ? bodiesRef.current[targetIdx] : undefined;
         if (target) {
-          target.temperatureC = Math.min(3500, target.temperatureC + 680 * realDt);
+          const entry = bodyMeshes.get(target.id);
+          if (entry && target.kind !== 'rocket') {
+            tmpLaserTo.copy(laserLocalDir);
+            entry.spinGroup.localToWorld(tmpLaserTo);
+            tmpSurfaceNormal
+              .subVectors(tmpLaserTo, entry.root.position)
+              .normalize();
+          } else {
+            tmpLaserTo.set(target.x, target.y, target.z);
+            tmpSurfaceNormal
+              .subVectors(camera.position, tmpLaserTo)
+              .normalize();
+          }
+
           tmpLaserFrom
             .copy(camera.position)
             .addScaledVector(camera.getWorldDirection(tmpCamDir), 6)
             .add(new THREE.Vector3(0, -2.5, 0));
-          tmpLaserTo.set(target.x, target.y, target.z);
           const beamDist = Math.max(1, tmpLaserFrom.distanceTo(tmpLaserTo));
           tmpLaserDir.subVectors(tmpLaserTo, tmpLaserFrom).normalize();
+
           laserBeamMesh.visible = true;
           laserBeamMesh.position.copy(tmpLaserFrom);
           laserBeamMesh.quaternion.setFromUnitVectors(tmpUpAxis, tmpLaserDir);
@@ -3005,15 +3182,130 @@ export function SolarSystemSim({
             beamDist,
             1 + Math.sin(now * 0.03) * 0.25,
           );
-          if (frameCount % 6 === 0 && state.selectedId === target.id) {
+
+          laserHotspotSprite.visible = true;
+          laserHotspotSprite.position
+            .copy(tmpLaserTo)
+            .addScaledVector(tmpSurfaceNormal, Math.max(0.18, target.radius * 0.05));
+          const hsScale =
+            Math.max(1.4, target.radius * 0.58) * (1 + Math.sin(now * 0.045) * 0.18);
+          laserHotspotSprite.scale.set(hsScale, hsScale, 1);
+
+          if (target.kind === 'sun') {
+            target.temperatureC = Math.min(28000, target.temperatureC + 1400 * realDt);
+            if (entry) {
+              entry.sunHeatBoost = Math.min(1.65, entry.sunHeatBoost + 2.4 * realDt);
+            }
+            if (now - lastLaserSparkTime >= 110) {
+              lastLaserSparkTime = now;
+              spawnExplosion3D(
+                particlesRef.current,
+                shockwavesRef.current,
+                tmpLaserTo.x,
+                tmpLaserTo.y,
+                tmpLaserTo.z,
+                target.vx + tmpSurfaceNormal.x * 4.5,
+                target.vy + tmpSurfaceNormal.y * 4.5,
+                target.vz + tmpSurfaceNormal.z * 4.5,
+                '#fef08a',
+                Math.max(2.5, target.radius * 0.22),
+                18,
+                false,
+              );
+            }
+          } else if (target.kind !== 'blackhole') {
+            target.temperatureC = Math.min(4500, target.temperatureC + 920 * realDt);
+            const hpDrainRate =
+              target.kind === 'rocket'
+                ? 95
+                : target.kind === 'asteroid' || target.kind === 'moon'
+                  ? 42
+                  : target.mass > 40
+                    ? 18
+                    : 28;
+            target.hp = Math.max(0, (target.hp ?? 100) - hpDrainRate * realDt);
+
+            if (entry && now - lastLaserStampTime >= 85) {
+              lastLaserStampTime = now;
+              const overlay = ensureDamageOverlay(entry, target);
+              if (overlay) {
+                stampPlanetDamage(
+                  overlay,
+                  laserLocalDir,
+                  target.kind === 'moon' ? 0.13 : 0.09,
+                  1.0,
+                  Math.random() < 0.65,
+                );
+              }
+            }
+
+            if (now - lastLaserSparkTime >= 50) {
+              lastLaserSparkTime = now;
+              const particles = particlesRef.current;
+              for (let s = 0; s < 5 && particles.length < MAX_PARTICLES; s++) {
+                const spd = 2.5 + Math.random() * 5.2;
+                particles.push({
+                  x: tmpLaserTo.x + tmpSurfaceNormal.x * 0.35,
+                  y: tmpLaserTo.y + tmpSurfaceNormal.y * 0.35,
+                  z: tmpLaserTo.z + tmpSurfaceNormal.z * 0.35,
+                  vx:
+                    target.vx +
+                    (tmpSurfaceNormal.x + (Math.random() - 0.5) * 0.85) * spd,
+                  vy:
+                    target.vy +
+                    (tmpSurfaceNormal.y + (Math.random() - 0.5) * 0.85) * spd,
+                  vz:
+                    target.vz +
+                    (tmpSurfaceNormal.z + (Math.random() - 0.5) * 0.85) * spd,
+                  size: 0.7 + Math.random() * 1.15,
+                  life: 0.45 + Math.random() * 0.45,
+                  maxLife: 0.9,
+                  color: s % 2 === 0 ? '#fffbeb' : '#fb923c',
+                });
+              }
+            }
+
+            if (target.hp <= 0) {
+              shatterBodyIntoDebris(
+                target,
+                beltObjectsRef.current,
+                particlesRef.current,
+                shockwavesRef.current,
+                target.kind === 'moon' || target.kind === 'asteroid' ? 12 : 24,
+                1.2,
+              );
+              bodiesRef.current.splice(targetIdx, 1);
+              shakeIntensityRef.current = 1.65;
+              if (state.selectedId === target.id) {
+                setSelectedId(null);
+                setInspectorData(null);
+              }
+              if (cameraFollowIdRef.current === target.id) {
+                cameraFollowIdRef.current = null;
+              }
+              if (surfaceViewIdRef.current === target.id) {
+                surfaceViewIdRef.current = null;
+                setSurfaceViewActive(false);
+              }
+              showToast(`${target.name} hancur terbelah oleh laser panas!`);
+              laserTargetId = null;
+              laserBeamMesh.visible = false;
+              laserHotspotSprite.visible = false;
+              controls.enabled = true;
+            }
+          }
+
+          if (laserTargetId && frameCount % 4 === 0 && state.selectedId === target.id) {
             refreshInspector(target.id);
           }
         } else {
           laserBeamMesh.visible = false;
+          laserHotspotSprite.visible = false;
           laserTargetId = null;
         }
       } else {
         laserBeamMesh.visible = false;
+        laserHotspotSprite.visible = false;
       }
 
       // 1. Rewind OR Live Newton N-Body Simulation
@@ -3062,6 +3354,7 @@ export function SolarSystemSim({
           lastEventMessage,
           lastHitBodyId,
           lastCollisionEnergyJ: impactEnergy,
+          impactEvents,
         } = stepPhysicsBatch3D(
           bodiesRef.current,
           particlesRef.current,
@@ -3075,6 +3368,30 @@ export function SolarSystemSim({
           state.collisionMode,
           auWorldUnitsRef.current,
         );
+
+        // Stamp permanent scorch craters & molten fissures from collision / rocket impacts
+        if (impactEvents.length > 0) {
+          for (let k = 0; k < impactEvents.length; k++) {
+            const ev = impactEvents[k];
+            const b = bodiesRef.current.find((item) => item.id === ev.bodyId);
+            const entry = bodyMeshes.get(ev.bodyId);
+            if (!b || !entry) continue;
+            const overlay = ensureDamageOverlay(entry, b);
+            if (!overlay) continue;
+            tmpHitLocal.set(ev.hitX, ev.hitY, ev.hitZ);
+            entry.spinGroup.worldToLocal(tmpHitLocal);
+            if (tmpHitLocal.lengthSq() > 0.0001) {
+              tmpHitLocal.normalize();
+              stampPlanetDamage(
+                overlay,
+                tmpHitLocal,
+                ev.radiusFrac,
+                ev.heatIntensity,
+                true,
+              );
+            }
+          }
+        }
 
         stepComets3D(
           cometsRef.current,
@@ -3180,11 +3497,25 @@ export function SolarSystemSim({
         }
       }
 
-      // 2. Sync Meshes, Trails, Comets, Particles
+      // 2. Sync Meshes, Trails, Comets, Particles, & Crater Damage Cooling
       orbitGuideGroup.visible = state.showOrbitLines;
       const visualRotDt = state.isPlaying && !state.isRewinding ? realDt : 0;
-      currentPickTargets = syncVisualsWithBodies(visualRotDt);
+      currentPickTargets = syncVisualsWithBodies(visualRotDt, now * 0.001, realDt);
       syncBeltInstancedMeshes();
+
+      for (const entry of bodyMeshes.values()) {
+        const ov = entry.damageOverlay;
+        if (!ov) continue;
+        if (state.isPlaying && !laserTargetId && now - ov.lastCoolTime >= 150) {
+          ov.lastCoolTime = now;
+          coolPlanetDamage(ov, 0.028);
+        }
+        if (ov.needsTextureUpload) {
+          ov.albedoTex.needsUpdate = true;
+          ov.emissiveTex.needsUpdate = true;
+          ov.needsTextureUpload = false;
+        }
+      }
 
       const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
       const sx = sunBody ? sunBody.x : 0;
@@ -3417,10 +3748,18 @@ export function SolarSystemSim({
         predImpactRing.visible = false;
       }
 
-      // Screen-space projected Name Labels (direct DOM updates, zero React overhead)
+      // Screen-space projected Name Labels (ONLY shown on wide system overview, hidden automatically in planet focus / close zoom)
       const labelsRoot = labelsLayerRef.current;
       if (labelsRoot) {
-        if (!state.hudVisible || !state.showLabels) {
+        const camToTargetDist = camera.position.distanceTo(controls.target);
+        const showWideLabels =
+          state.hudVisible &&
+          state.showLabels &&
+          cameraFollowIdRef.current === null &&
+          surfaceViewIdRef.current === null &&
+          camToTargetDist >= 1120;
+
+        if (!showWideLabels) {
           labelsRoot.style.display = 'none';
         } else {
           labelsRoot.style.display = 'block';
@@ -3536,6 +3875,10 @@ export function SolarSystemSim({
       vignettePass?.dispose();
       fxaaPass?.dispose();
       composer?.dispose();
+      for (const entry of bodyMeshes.values()) {
+        entry.ringBundle?.dispose();
+        entry.damageOverlay?.dispose();
+      }
       for (const d of disposables) {
         d.dispose();
       }
@@ -3642,37 +3985,43 @@ export function SolarSystemSim({
         className="pointer-events-none fixed inset-0 z-10 overflow-hidden"
       />
 
-      {/* A. TOP BAR: Navigation, Time & Gravity Panel, Search, Presets */}
-      <div className="pointer-events-none fixed inset-x-2 top-2 z-30 flex flex-col gap-1.5 pr-20 sm:inset-x-3 sm:top-3 sm:pr-24">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onBackToModes}
-            className="pointer-events-auto inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-[#0a0f22]/94 px-2.5 py-1.5 text-xs font-semibold text-white hover:border-violet-400 hover:bg-[#28018a]"
-          >
-            <Compass className="h-3.5 w-3.5 text-violet-300" />
-            <span className="hidden sm:inline">Mode</span>
-          </button>
+      {/* Standalone corner Restore UI button when used outside modal */}
+      {!onToggleHud && !hudVisible && (
+        <button
+          type="button"
+          onClick={toggleHud}
+          aria-label="Tampilkan semua menu"
+          className="fixed top-3 right-3 z-40 inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0a0f22]/88 px-3.5 py-2 text-xs font-semibold text-white shadow-xl hover:border-violet-400 hover:bg-[#28018a]"
+        >
+          <Eye className="h-4 w-4 text-violet-300" />
+          <span>Tampilkan Menu</span>
+        </button>
+      )}
 
-          <button
-            type="button"
-            onClick={() => setHudVisible((v) => !v)}
-            className="pointer-events-auto inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-[#0a0f22]/94 px-2.5 py-1.5 text-xs font-semibold text-white hover:border-violet-400 hover:bg-[#28018a]"
-          >
-            {hudVisible ? (
-              <>
+      {/* A. TOP BAR: Navigation, Time & Gravity Panel, Search, Presets */}
+      {hudVisible && (
+        <div className="pointer-events-none fixed inset-x-2 top-2 z-30 flex flex-col gap-1.5 pr-48 sm:inset-x-3 sm:top-3 sm:pr-56">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onBackToModes}
+              className="pointer-events-auto inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-[#0a0f22]/94 px-2.5 py-1.5 text-xs font-semibold text-white hover:border-violet-400 hover:bg-[#28018a]"
+            >
+              <Compass className="h-3.5 w-3.5 text-violet-300" />
+              <span className="hidden sm:inline">Mode</span>
+            </button>
+
+            {!onToggleHud && (
+              <button
+                type="button"
+                onClick={toggleHud}
+                className="pointer-events-auto inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-[#0a0f22]/94 px-2.5 py-1.5 text-xs font-semibold text-white hover:border-violet-400 hover:bg-[#28018a]"
+              >
                 <EyeOff className="h-3.5 w-3.5 text-violet-300" />
                 <span className="hidden md:inline">Sembunyikan UI</span>
-              </>
-            ) : (
-              <>
-                <Eye className="h-3.5 w-3.5 text-violet-300" />
-                <span>Tampilkan UI</span>
-              </>
+              </button>
             )}
-          </button>
 
-          {hudVisible && (
             <>
               {/* Play/Pause, Speed & Gravity Strip */}
               <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-white/15 bg-[#0a0f22]/94 px-2 py-1">
@@ -3795,11 +4144,10 @@ export function SolarSystemSim({
                 </button>
               </div>
             </>
-          )}
-        </div>
+          </div>
 
-        {/* Collapsible Time Rate + Gravity G + Scenario Presets Row */}
-        {hudVisible && !topCollapsed && (
+          {/* Collapsible Time Rate + Gravity G + Scenario Presets Row */}
+          {!topCollapsed && (
           <div className="pointer-events-auto flex max-w-4xl flex-col gap-2 rounded-2xl border border-white/15 bg-[#0a0f22]/94 px-3 py-2 shadow-xl">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-3">
               {/* Time Scale Slider (0.1x .. 10000x, shows 1 detik nyata = X hari simulasi) */}
@@ -3958,53 +4306,55 @@ export function SolarSystemSim({
             </div>
           </div>
         )}
-      </div>
-
-      {/* Status Toast / Active Tool Hint */}
-      {(toast ||
-        activeTool === 'force' ||
-        activeTool === 'laser' ||
-        activeTool === 'collide' ||
-        activeTool === 'explode' ||
-        activeTool === 'delete' ||
-        surfaceViewActive ||
-        lastCollisionEnergyJ !== null) && (
-        <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 -translate-x-1/2 sm:bottom-24">
-          <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-violet-400/45 bg-[#12092e]/95 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xl">
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-            <span>
-              {toast
-                ? toast
-                : surfaceViewActive
-                  ? 'Mode Permukaan aktif — lihat langit & bintang dari permukaan planet'
-                  : activeTool === 'force'
-                    ? 'Mode Dorong: Klik planet & tarik garis vektor untuk memberi impuls Δv!'
-                    : activeTool === 'laser'
-                      ? 'Mode Laser Panas: Klik & tahan planet untuk memanaskan permukaannya!'
-                      : activeTool === 'collide'
-                        ? collideFirstId
-                          ? 'Klik objek KEDUA sebagai target tabrakan!'
-                          : `Mode Tabrak (${collisionMode === 'merge' ? 'Gabung' : 'Mental'}): Klik objek PERTAMA!`
-                        : activeTool === 'explode'
-                          ? 'Mode Ledakkan: Klik planet/bintang manapun untuk diledakkan!'
-                          : activeTool === 'delete'
-                            ? 'Mode Hapus: Klik objek manapun untuk dihapus!'
-                            : lastCollisionEnergyJ !== null
-                              ? `Energi Kinetik Tabrakan: E = ${formatSci(lastCollisionEnergyJ)} J`
-                              : ''}
-            </span>
-            {surfaceViewActive && (
-              <button
-                type="button"
-                onClick={handleToggleSurfaceView}
-                className="cursor-pointer rounded-md bg-white/15 px-2 py-0.5 text-[10px] hover:bg-white/25"
-              >
-                Keluar Permukaan
-              </button>
-            )}
-          </div>
         </div>
       )}
+
+      {/* Status Toast / Active Tool Hint */}
+      {hudVisible &&
+        (toast ||
+          activeTool === 'force' ||
+          activeTool === 'laser' ||
+          activeTool === 'collide' ||
+          activeTool === 'explode' ||
+          activeTool === 'delete' ||
+          surfaceViewActive ||
+          lastCollisionEnergyJ !== null) && (
+          <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 -translate-x-1/2 sm:bottom-24">
+            <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-violet-400/45 bg-[#12092e]/95 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xl">
+              <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+              <span>
+                {toast
+                  ? toast
+                  : surfaceViewActive
+                    ? 'Mode Permukaan aktif — lihat langit & bintang dari permukaan planet'
+                    : activeTool === 'force'
+                      ? 'Mode Dorong: Klik planet & tarik garis vektor untuk memberi impuls Δv!'
+                      : activeTool === 'laser'
+                        ? 'Mode Laser Panas: Klik & tahan permukaan planet untuk membakar kawah & memanaskan!'
+                        : activeTool === 'collide'
+                          ? collideFirstId
+                            ? 'Klik objek KEDUA sebagai target tabrakan!'
+                            : `Mode Tabrak (${collisionMode === 'merge' ? 'Gabung' : 'Mental'}): Klik objek PERTAMA!`
+                          : activeTool === 'explode'
+                            ? 'Mode Ledakkan: Klik planet/bintang manapun untuk diledakkan!'
+                            : activeTool === 'delete'
+                              ? 'Mode Hapus: Klik objek manapun untuk dihapus!'
+                              : lastCollisionEnergyJ !== null
+                                ? `Energi Kinetik Tabrakan: E = ${formatSci(lastCollisionEnergyJ)} J`
+                                : ''}
+              </span>
+              {surfaceViewActive && (
+                <button
+                  type="button"
+                  onClick={handleToggleSurfaceView}
+                  className="cursor-pointer rounded-md bg-white/15 px-2 py-0.5 text-[10px] hover:bg-white/25"
+                >
+                  Keluar Permukaan
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
       {/* B. RIGHT SIDE: 4-Tab Properties Panel */}
       {hudVisible && inspectorData && (
@@ -4277,7 +4627,7 @@ export function SolarSystemSim({
                       : 'bg-white/10 text-slate-400'
                   }`}
                 >
-                  Label Nama: {showLabels ? 'ON' : 'OFF'}
+                  Label Zoom Jauh: {showLabels ? 'Auto' : 'Mati'}
                 </button>
                 <button
                   type="button"

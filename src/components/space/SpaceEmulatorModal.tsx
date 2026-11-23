@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useState} from 'react';
-import {Orbit, RotateCw, Smartphone, Sparkles, Sun, X} from 'lucide-react';
+import {Eye, EyeOff, Orbit, RotateCw, Smartphone, Sparkles, Sun, X} from 'lucide-react';
 import {MilkyWaySim} from './MilkyWaySim';
 import {SolarSystemSim} from './SolarSystemSim';
 
@@ -23,6 +23,7 @@ function isLikelyMobileDevice(): boolean {
 
 export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
   const [mode, setMode] = useState<EmulatorMode>('select');
+  const [hudVisible, setHudVisible] = useState(true);
   const [enteredFromGalaxy, setEnteredFromGalaxy] = useState(false);
   const [solarEntryBloom, setSolarEntryBloom] = useState(false);
   const [isPortraitMobile, setIsPortraitMobile] = useState<boolean>(() => {
@@ -109,6 +110,13 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         void restoreOrientationAndExit();
+        return;
+      }
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (mode !== 'select' && (e.key === 'h' || e.key === 'H' || e.key === 'Tab')) {
+        e.preventDefault();
+        setHudVisible((v) => !v);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -124,7 +132,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       screen.orientation?.removeEventListener?.('change', checkOrientation);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [restoreOrientationAndExit]);
+  }, [mode, restoreOrientationAndExit]);
 
   return (
     <div
@@ -133,16 +141,46 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       aria-label="SPACE EMULATOR - Jelajahi Bima Sakti"
       className="fixed inset-0 z-50 overflow-hidden bg-[#04060e] text-white"
     >
-      {/* Top-Right Close / Keluar Button */}
-      <button
-        type="button"
-        onClick={() => void restoreOrientationAndExit()}
-        aria-label="Keluar dari Space Emulator"
-        className="fixed top-3 right-3 z-[80] inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:border-rose-400 hover:bg-rose-600 sm:top-4 sm:right-4 sm:text-sm"
-      >
-        <X className="h-4 w-4" strokeWidth={2.2} />
-        <span>Keluar</span>
-      </button>
+      {/* Top-Right Hide/Show Menu Toggle (available whenever inside a 3D simulation) */}
+      {mode !== 'select' && (
+        <button
+          type="button"
+          onClick={() => setHudVisible((v) => !v)}
+          title="Sembunyikan / Tampilkan Semua Menu (H / Tab)"
+          aria-label={hudVisible ? 'Sembunyikan semua menu' : 'Tampilkan semua menu'}
+          className={`fixed top-3 z-[80] inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 px-3 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:border-violet-400 hover:bg-[#28018a] sm:top-4 sm:text-sm ${
+            hudVisible
+              ? 'right-[96px] bg-[#0b1022]/95 sm:right-[112px]'
+              : 'right-3 bg-[#0b1022]/75 sm:right-4'
+          }`}
+        >
+          {hudVisible ? (
+            <>
+              <EyeOff className="h-4 w-4 text-violet-300" strokeWidth={2.1} />
+              <span className="hidden sm:inline">Sembunyikan Menu</span>
+              <span className="sm:hidden">Hide</span>
+            </>
+          ) : (
+            <>
+              <Eye className="h-4 w-4 text-violet-300" strokeWidth={2.1} />
+              <span>Tampilkan Menu</span>
+            </>
+          )}
+        </button>
+      )}
+
+      {/* Top-Right Close / Keluar Button (hidden during clean Hide UI mode) */}
+      {(mode === 'select' || hudVisible) && (
+        <button
+          type="button"
+          onClick={() => void restoreOrientationAndExit()}
+          aria-label="Keluar dari Space Emulator"
+          className="fixed top-3 right-3 z-[80] inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:border-rose-400 hover:bg-rose-600 sm:top-4 sm:right-4 sm:text-sm"
+        >
+          <X className="h-4 w-4" strokeWidth={2.2} />
+          <span>Keluar</span>
+        </button>
+      )}
 
       {/* Mobile Portrait Blocker Overlay */}
       {isPortraitMobile && (
@@ -241,7 +279,10 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       {/* Active Simulation */}
       {mode === 'milkyway' && (
         <MilkyWaySim
+          hudVisible={hudVisible}
+          onToggleHud={() => setHudVisible((v) => !v)}
           onBackToModes={() => {
+            setHudVisible(true);
             setEnteredFromGalaxy(false);
             setMode('select');
           }}
@@ -255,8 +296,11 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
 
       {mode === 'solar' && (
         <SolarSystemSim
+          hudVisible={hudVisible}
+          onToggleHud={() => setHudVisible((v) => !v)}
           enteredFromGalaxy={enteredFromGalaxy}
           onBackToModes={() => {
+            setHudVisible(true);
             setEnteredFromGalaxy(false);
             setMode('select');
           }}

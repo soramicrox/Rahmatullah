@@ -11,6 +11,8 @@ import {VignetteShader} from 'three/examples/jsm/shaders/VignetteShader.js';
 import {
   Compass,
   Crosshair,
+  Eye,
+  EyeOff,
   Minus,
   Orbit,
   Pause,
@@ -22,18 +24,22 @@ import {
   X,
 } from 'lucide-react';
 import {
+  createAnimatedStarMaterial,
   createEarthCloudTexture,
   createFresnelAtmosphereMaterial,
   createGlowTexture,
+  createJaggedRockGeometry,
+  createPlanetaryParticleRing,
   createPlanetSurfaceMaps,
-  createRingTexture,
   createSharpStarTexture,
   createSpiralDustLaneTexture,
   createSpiralGalaxyNebulaTexture,
+  createStarCoronaShellMaterial,
   createStarFlareTexture,
   createTwinklingStarfieldMaterial,
   detectLikelyMobile,
   detectSoftwareWebGL,
+  type ParticleRingBundle,
   type PlanetSurfaceMaps,
 } from './threeSpaceHelpers';
 import {
@@ -44,6 +50,8 @@ import {
 interface MilkyWaySimProps {
   onBackToModes: () => void;
   onEnterSolarSystem: () => void;
+  hudVisible?: boolean;
+  onToggleHud?: () => void;
 }
 
 interface GalacticLandmark {
@@ -211,6 +219,8 @@ function classifyStarFromRgb(
 export function MilkyWaySim({
   onBackToModes,
   onEnterSolarSystem,
+  hudVisible: controlledHudVisible,
+  onToggleHud,
 }: MilkyWaySimProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const labelRef = useRef<HTMLButtonElement | null>(null);
@@ -226,6 +236,16 @@ export function MilkyWaySim({
     clearStarLock: () => void;
   } | null>(null);
 
+  const [localHudVisible, setLocalHudVisible] = useState(true);
+  const hudVisible = controlledHudVisible ?? localHudVisible;
+  const toggleHud = () => {
+    if (onToggleHud) {
+      onToggleHud();
+    } else {
+      setLocalHudVisible((v) => !v);
+    }
+  };
+
   const [autoRotate, setAutoRotate] = useState(true);
   const [nebulaBrightness, setNebulaBrightness] = useState(25);
   const [selectedStar, setSelectedStar] = useState<SelectedStarInfo | null>(null);
@@ -234,12 +254,17 @@ export function MilkyWaySim({
   const [localOrbitLines, setLocalOrbitLines] = useState(true);
   const [localTimeScale, setLocalTimeScale] = useState<1 | 10 | 100>(1);
 
+  const hudVisibleRef = useRef(hudVisible);
   const autoRotateRef = useRef(autoRotate);
   const nebulaBrightnessRef = useRef(nebulaBrightness);
   const onEnterSolarRef = useRef(onEnterSolarSystem);
   const selectedStarRef = useRef<SelectedStarInfo | null>(selectedStar);
   const localOrbitLinesRef = useRef(localOrbitLines);
   const localTimeScaleRef = useRef(localTimeScale);
+
+  useEffect(() => {
+    hudVisibleRef.current = hudVisible;
+  }, [hudVisible]);
 
   useEffect(() => {
     autoRotateRef.current = autoRotate;
@@ -873,46 +898,59 @@ export function MilkyWaySim({
       isMobile ? 256 : 384,
       isMobile ? 128 : 192,
     );
-    const localHostStarGeo = new THREE.SphereGeometry(0.62, 28, 24);
-    const localHostStarMat = new THREE.MeshBasicMaterial({color: '#fde047'});
+    const localHostStarGeo = new THREE.SphereGeometry(0.62, 32, 26);
+    const localHostStarMat = createAnimatedStarMaterial(5778, '#fde047');
     const localHostStarMesh = new THREE.Mesh(localHostStarGeo, localHostStarMat);
     localSystemGroup.add(localHostStarMesh);
+
+    const localHostCoronaShellMat = createStarCoronaShellMaterial('#fb923c');
+    const localHostCoronaShell = new THREE.Mesh(localHostStarGeo, localHostCoronaShellMat);
+    localHostCoronaShell.scale.setScalar(1.14);
+    localSystemGroup.add(localHostCoronaShell);
 
     const localCoronaMat = new THREE.SpriteMaterial({
       map: coreTexture,
       color: '#fde047',
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const localCorona = new THREE.Sprite(localCoronaMat);
-    localCorona.scale.set(4.0, 4.0, 1);
+    localCorona.scale.set(3.8, 3.8, 1);
     localSystemGroup.add(localCorona);
 
     const localHostFlareMat = new THREE.SpriteMaterial({
       map: localStarFlareTex,
       color: '#fff4d6',
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.4,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const localHostFlare = new THREE.Sprite(localHostFlareMat);
-    localHostFlare.scale.set(7.5, 7.5, 1);
+    localHostFlare.scale.set(7.2, 7.2, 1);
     localSystemGroup.add(localHostFlare);
 
     // Optional Binary Companion Star (for Alpha Centauri, Kepler-16 "Tatooine", Sirius, etc.)
-    const localCompanionStarMat = new THREE.MeshBasicMaterial({color: '#fb923c'});
+    const localCompanionStarMat = createAnimatedStarMaterial(3600, '#fb923c');
     const localCompanionStarMesh = new THREE.Mesh(localHostStarGeo, localCompanionStarMat);
     localCompanionStarMesh.visible = false;
     localSystemGroup.add(localCompanionStarMesh);
+
+    const localCompanionCoronaShellMat = createStarCoronaShellMaterial('#fb923c');
+    const localCompanionCoronaShell = new THREE.Mesh(
+      localHostStarGeo,
+      localCompanionCoronaShellMat,
+    );
+    localCompanionCoronaShell.visible = false;
+    localSystemGroup.add(localCompanionCoronaShell);
 
     const localCompanionCoronaMat = new THREE.SpriteMaterial({
       map: coreTexture,
       color: '#fb923c',
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -925,8 +963,7 @@ export function MilkyWaySim({
       isSoftwareGl ? 20 : isMobile ? 28 : 38,
       isSoftwareGl ? 16 : isMobile ? 22 : 28,
     );
-    const localPlanetRingGeo = new THREE.RingGeometry(1.42, 2.28, 64);
-    const localRingTex = createRingTexture('#e6d4a3');
+    const localRingBoulderGeo = createJaggedRockGeometry(777, 0);
     const localOrbitMat = new THREE.LineBasicMaterial({
       color: '#94a3b8',
       transparent: true,
@@ -942,8 +979,8 @@ export function MilkyWaySim({
       const key = `${systemId}:${spec.name}:${spec.textureKind}:${spec.color}`;
       let cached = localPlanetMapCache.get(key);
       if (!cached) {
-        const w = isMobile ? 256 : 384;
-        const h = isMobile ? 128 : 192;
+        const w = isMobile ? 256 : 512;
+        const h = isMobile ? 128 : 256;
         cached = createPlanetSurfaceMaps({
           kind: spec.textureKind,
           baseColorHex: spec.color,
@@ -965,13 +1002,14 @@ export function MilkyWaySim({
       localEarthCloudTex,
       localHostStarGeo,
       localHostStarMat,
+      localHostCoronaShellMat,
       localCoronaMat,
       localHostFlareMat,
       localCompanionStarMat,
+      localCompanionCoronaShellMat,
       localCompanionCoronaMat,
       localPlanetSphereGeo,
-      localPlanetRingGeo,
-      localRingTex,
+      localRingBoulderGeo,
       localOrbitMat,
     );
 
@@ -985,7 +1023,8 @@ export function MilkyWaySim({
       cloudMesh: THREE.Mesh;
       atmoMesh: THREE.Mesh;
       atmoMat: THREE.ShaderMaterial;
-      ringMesh: THREE.Mesh;
+      ringBundle: ParticleRingBundle | null;
+      ringKey: string;
       orbitR: number;
       omega: number;
       angle: number;
@@ -1036,22 +1075,7 @@ export function MilkyWaySim({
       atmoMesh.visible = false;
       mesh.add(atmoMesh);
 
-      const rMat = new THREE.MeshStandardMaterial({
-        map: localRingTex,
-        color: '#ffffff',
-        side: THREE.DoubleSide,
-        transparent: true,
-        alphaTest: 0.08,
-        roughness: 0.78,
-        metalness: 0.02,
-      });
-      const ringMesh = new THREE.Mesh(localPlanetRingGeo, rMat);
-      ringMesh.rotation.x = Math.PI / 2 - 0.3;
-      ringMesh.castShadow = !isSoftwareGl;
-      ringMesh.receiveShadow = !isSoftwareGl;
-      mesh.add(ringMesh);
-
-      disposables.push(oGeo, pMat, cloudMat, atmoMat, rMat);
+      disposables.push(oGeo, pMat, cloudMat, atmoMat);
       localPlanetSlots.push({
         orbitLine,
         mesh,
@@ -1059,7 +1083,8 @@ export function MilkyWaySim({
         cloudMesh,
         atmoMesh,
         atmoMat,
-        ringMesh,
+        ringBundle: null,
+        ringKey: '',
         orbitR: 4 + p * 2.5,
         omega: LOCAL_OMEGA_AT_1X,
         angle: p * 1.37,
@@ -1071,6 +1096,24 @@ export function MilkyWaySim({
     let binaryOrbitAngle = 0.6;
     const hdrStarColor = new THREE.Color();
 
+    const applyStarShaderColors = (
+      mat: THREE.ShaderMaterial,
+      tempK: number,
+      baseHex: string,
+    ) => {
+      const isRed = tempK < 3950;
+      const isBlue = tempK > 9500;
+      mat.uniforms.uCoolColor.value.set(
+        isBlue ? '#3b82f6' : isRed ? '#7c1d08' : '#b83b0a',
+      );
+      mat.uniforms.uMidColor.value.set(
+        isBlue ? '#93c5fd' : isRed ? '#ea580c' : baseHex,
+      );
+      mat.uniforms.uHotColor.value.set(
+        isBlue ? '#f8fafc' : isRed ? '#fed7aa' : '#fff7d6',
+      );
+    };
+
     const configureLocalSystemForStar = (idx: number | null) => {
       if (idx === activeLocalStarIdx) return;
       activeLocalStarIdx = idx;
@@ -1081,33 +1124,38 @@ export function MilkyWaySim({
 
       const sys = FEATURED_STAR_SYSTEMS[idx];
       localSystemGroup.visible = true;
-      hdrStarColor.set(sys.color).multiplyScalar(1.75);
-      localHostStarMat.color.copy(hdrStarColor);
+      applyStarShaderColors(localHostStarMat, sys.tempK, sys.color);
+      localHostCoronaShellMat.uniforms.uColor.value.set(sys.color);
       localCoronaMat.color.set(sys.color);
       localHostFlareMat.color.set(sys.color).lerp(hdrStarColor.set('#ffffff'), 0.45);
       localPointLight.color.set(sys.color).lerp(hdrStarColor.set('#fffaf0'), 0.38);
 
       const hostScale = sys.starScale ?? 1.0;
       localHostStarMesh.scale.setScalar(hostScale);
-      localCorona.scale.set(4.0 * hostScale, 4.0 * hostScale, 1);
-      localHostFlare.scale.set(7.8 * hostScale, 7.8 * hostScale, 1);
+      localHostCoronaShell.scale.setScalar(hostScale * 1.14);
+      localCorona.scale.set(3.8 * hostScale, 3.8 * hostScale, 1);
+      localHostFlare.scale.set(7.4 * hostScale, 7.4 * hostScale, 1);
 
       if (sys.binaryStar) {
         localCompanionStarMesh.visible = true;
+        localCompanionCoronaShell.visible = true;
         localCompanionCorona.visible = true;
-        hdrStarColor.set(sys.binaryStar.color).multiplyScalar(1.65);
-        localCompanionStarMat.color.copy(hdrStarColor);
+        applyStarShaderColors(localCompanionStarMat, 3600, sys.binaryStar.color);
+        localCompanionCoronaShellMat.uniforms.uColor.value.set(sys.binaryStar.color);
         localCompanionCoronaMat.color.set(sys.binaryStar.color);
         localCompanionPointLight.color.set(sys.binaryStar.color);
         localCompanionPointLight.intensity = 2.4;
         const compScale = sys.binaryStar.size / 0.62;
         localCompanionStarMesh.scale.setScalar(compScale);
-        localCompanionCorona.scale.set(3.4 * compScale, 3.4 * compScale, 1);
+        localCompanionCoronaShell.scale.setScalar(compScale * 1.14);
+        localCompanionCorona.scale.set(3.2 * compScale, 3.2 * compScale, 1);
       } else {
         localCompanionStarMesh.visible = false;
+        localCompanionCoronaShell.visible = false;
         localCompanionCorona.visible = false;
         localCompanionPointLight.intensity = 0;
         localHostStarMesh.position.set(0, 0, 0);
+        localHostCoronaShell.position.set(0, 0, 0);
         localCorona.position.set(0, 0, 0);
         localHostFlare.position.set(0, 0, 0);
         localPointLight.position.set(0, 0, 0);
@@ -1119,6 +1167,9 @@ export function MilkyWaySim({
           slot.active = false;
           slot.orbitLine.visible = false;
           slot.mesh.visible = false;
+          if (slot.ringBundle) {
+            slot.ringBundle.group.visible = false;
+          }
           return;
         }
         slot.active = true;
@@ -1193,7 +1244,34 @@ export function MilkyWaySim({
           slot.atmoMesh.visible = false;
         }
 
-        slot.ringMesh.visible = Boolean(spec.hasRings);
+        if (spec.hasRings) {
+          const desiredKey = `${sys.id}:${spec.name}:${spec.textureKind}`;
+          if (slot.ringBundle && slot.ringKey !== desiredKey) {
+            slot.mesh.remove(slot.ringBundle.group);
+            slot.ringBundle.dispose();
+            slot.ringBundle = null;
+          }
+          if (!slot.ringBundle) {
+            const isIce =
+              spec.textureKind === 'ice' ||
+              spec.textureKind === 'saturn' ||
+              spec.textureKind === 'uranus';
+            const bundle = createPlanetaryParticleRing({
+              seedKey: desiredKey,
+              isIceRing: isIce,
+              rockCount: isSoftwareGl ? 220 : isMobile ? 480 : 750,
+              dustCount: isSoftwareGl ? 160 : isMobile ? 360 : 560,
+              sharedRockGeo: localRingBoulderGeo,
+            });
+            bundle.group.rotation.x = 0.28;
+            slot.mesh.add(bundle.group);
+            slot.ringBundle = bundle;
+            slot.ringKey = desiredKey;
+          }
+          slot.ringBundle.group.visible = true;
+        } else if (slot.ringBundle) {
+          slot.ringBundle.group.visible = false;
+        }
       });
     };
 
@@ -1652,10 +1730,12 @@ export function MilkyWaySim({
           const cosB = Math.cos(binaryOrbitAngle);
           const sinB = Math.sin(binaryOrbitAngle);
           localHostStarMesh.position.set(cosB * sep * 0.4, 0, sinB * sep * 0.4);
+          localHostCoronaShell.position.copy(localHostStarMesh.position);
           localCorona.position.copy(localHostStarMesh.position);
           localHostFlare.position.copy(localHostStarMesh.position);
           localPointLight.position.copy(localHostStarMesh.position);
           localCompanionStarMesh.position.set(-cosB * sep * 0.6, 0, -sinB * sep * 0.6);
+          localCompanionCoronaShell.position.copy(localCompanionStarMesh.position);
           localCompanionCorona.position.copy(localCompanionStarMesh.position);
           localCompanionPointLight.position.copy(localCompanionStarMesh.position);
         }
@@ -1666,13 +1746,21 @@ export function MilkyWaySim({
           localCompanionStarMesh.getWorldPosition(tmpDesiredTarget);
         }
 
+        const starTimeSec = now * 0.001;
+        localHostStarMat.uniforms.uTime.value = starTimeSec;
+        localHostCoronaShellMat.uniforms.uTime.value = starTimeSec;
+        if (sys.binaryStar) {
+          localCompanionStarMat.uniforms.uTime.value = starTimeSec;
+          localCompanionCoronaShellMat.uniforms.uTime.value = starTimeSec;
+        }
+
         // Dynamic lens flare glare when camera looks toward host star
         camera.getWorldDirection(tmpCamDelta);
         tmpOffset.copy(tmpWorldPos).sub(camera.position).normalize();
         const starFacing = Math.max(0, tmpCamDelta.dot(tmpOffset));
         const starScale = sys.starScale ?? 1.0;
-        localHostFlareMat.opacity = 0.28 + Math.pow(starFacing, 2.0) * 0.56;
-        const fScale = (6.8 + Math.pow(starFacing, 2.0) * 3.8) * starScale;
+        localHostFlareMat.opacity = 0.24 + Math.pow(starFacing, 2.0) * 0.52;
+        const fScale = (6.4 + Math.pow(starFacing, 2.0) * 3.5) * starScale;
         localHostFlare.scale.set(fScale, fScale, 1);
 
         for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
@@ -1717,22 +1805,29 @@ export function MilkyWaySim({
 
       const cw = container.clientWidth;
       const ch = container.clientHeight;
+      const hideAllLabels =
+        !hudVisibleRef.current || lockedStarIdx !== null || closestIdx !== null;
 
-      // Project Sun callout button
+      // Project Sun callout button (hidden when zoomed into a system or UI hidden)
       const labelEl = labelRef.current;
       if (labelEl) {
-        const proj = projectToScreen(sunNode, tmpWorldPos, cw, ch);
-        if (proj.visible) {
-          labelEl.style.opacity = '1';
-          labelEl.style.pointerEvents = 'auto';
-          labelEl.style.transform = `translate3d(${proj.sx + 14}px, ${proj.sy - 18}px, 0)`;
-        } else {
+        if (hideAllLabels) {
           labelEl.style.opacity = '0';
           labelEl.style.pointerEvents = 'none';
+        } else {
+          const proj = projectToScreen(sunNode, tmpWorldPos, cw, ch);
+          if (proj.visible) {
+            labelEl.style.opacity = '1';
+            labelEl.style.pointerEvents = 'auto';
+            labelEl.style.transform = `translate3d(${proj.sx + 14}px, ${proj.sy - 18}px, 0)`;
+          } else {
+            labelEl.style.opacity = '0';
+            labelEl.style.pointerEvents = 'none';
+          }
         }
       }
 
-      // Project Sagittarius A*, spiral arms, nebulae, and clusters
+      // Project Sagittarius A*, spiral arms, nebulae, and clusters (Galaxy Overview mode only)
       let dynIdx = 0;
       for (const lm of GALACTIC_LANDMARKS) {
         const el = landmarkLabelRefs.current[lm.id];
@@ -1741,6 +1836,10 @@ export function MilkyWaySim({
           : lmNodes[dynIdx++];
         if (!el) continue;
 
+        if (hideAllLabels) {
+          el.style.opacity = '0';
+          continue;
+        }
         const proj = projectToScreen(worldSrc, tmpWorldPos, cw, ch);
         if (proj.visible) {
           el.style.opacity = '1';
@@ -1750,24 +1849,25 @@ export function MilkyWaySim({
         }
       }
 
-      // Project clickable badges for priority exoplanet systems + nearby notable stars
+      // Project clickable badges for priority exoplanet systems + nearby notable stars (Galaxy Overview mode only)
       const camDistFromCenter = camera.position.length();
       FEATURED_STAR_SYSTEMS.forEach((sys, i) => {
         if (sys.isSun) return;
         const btn = featuredLabelRefs.current[sys.id];
         if (!btn) return;
+        if (hideAllLabels) {
+          btn.style.opacity = '0';
+          btn.style.pointerEvents = 'none';
+          return;
+        }
         featNodes[i].getWorldPosition(tmpHostWorldPos);
         const distToStar = camera.position.distanceTo(tmpHostWorldPos);
 
-        let shouldShow = false;
-        if (lockedStarIdx !== null) {
-          shouldShow = lockedStarIdx === i || distToStar < 36;
-        } else if (sys.isPriorityExoplanet) {
-          shouldShow = distToStar < 520;
-        } else {
-          shouldShow =
-            camDistFromCenter < 290 ? distToStar < 165 : i % 3 === 0 && distToStar < 360;
-        }
+        const shouldShow = sys.isPriorityExoplanet
+          ? distToStar < 520
+          : camDistFromCenter < 290
+            ? distToStar < 165
+            : i % 3 === 0 && distToStar < 360;
 
         if (!shouldShow) {
           btn.style.opacity = '0';
@@ -1805,6 +1905,9 @@ export function MilkyWaySim({
       vignettePass?.dispose();
       fxaaPass?.dispose();
       composer?.dispose();
+      for (const slot of localPlanetSlots) {
+        slot.ringBundle?.dispose();
+      }
       for (const item of disposables) {
         item.dispose();
       }
@@ -1890,119 +1993,144 @@ export function MilkyWaySim({
         <span>Matahari (Tata Surya)</span>
       </button>
 
+      {/* Standalone corner Restore UI button if rendered outside modal */}
+      {!onToggleHud && !hudVisible && (
+        <button
+          type="button"
+          onClick={toggleHud}
+          className="fixed top-3 right-3 z-40 inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/88 px-3.5 py-2 text-xs font-semibold text-white shadow-xl hover:border-violet-400 hover:bg-[#28018a]"
+        >
+          <Eye className="h-4 w-4 text-violet-300" />
+          <span>Tampilkan Menu</span>
+        </button>
+      )}
+
       {/* Top-Left Mode, Navigation & Exoplanet System Explorer */}
-      <div className="pointer-events-none absolute top-3 left-3 z-20 flex max-w-[calc(100vw-110px)] flex-wrap items-center gap-2 sm:top-4 sm:left-4">
-        <button
-          type="button"
-          onClick={onBackToModes}
-          className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#0b1022]/92 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#7c3aed] hover:bg-[#28018a] sm:text-sm"
-        >
-          <Compass className="h-4 w-4 text-violet-300" />
-          <span>Pilih Mode</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => cameraApiRef.current?.focusSun()}
-          className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-sky-400/45 bg-sky-500/20 px-3.5 py-2 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-400 hover:text-slate-950 sm:text-sm"
-        >
-          <Crosshair className="h-4 w-4" />
-          <span>Cari Matahari</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => cameraApiRef.current?.enterSunTransition()}
-          className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500 hover:text-slate-950 sm:text-sm"
-        >
-          <Sun className="h-4 w-4" />
-          <span>Masuk ke Tata Surya</span>
-        </button>
-
-        <div className="pointer-events-auto relative">
+      {hudVisible && (
+        <div className="pointer-events-none absolute top-3 left-3 z-20 flex max-w-[calc(100vw-215px)] flex-wrap items-center gap-2 sm:top-4 sm:left-4 sm:max-w-[calc(100vw-250px)]">
           <button
             type="button"
-            onClick={() => setExoplanetMenuOpen((v) => !v)}
-            className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
-              exoplanetMenuOpen
-                ? 'border-violet-400 bg-[#28018a] text-white'
-                : 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500 hover:text-slate-950'
-            }`}
+            onClick={onBackToModes}
+            className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#0b1022]/92 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#7c3aed] hover:bg-[#28018a] sm:text-sm"
           >
-            <Orbit className="h-4 w-4" />
-            <span>Jelajahi Exoplanet ({FEATURED_STAR_SYSTEMS.length})</span>
+            <Compass className="h-4 w-4 text-violet-300" />
+            <span>Pilih Mode</span>
           </button>
 
-          {exoplanetMenuOpen && (
-            <div className="absolute top-[calc(100%+8px)] left-0 z-40 max-h-[60dvh] w-[310px] overflow-y-auto rounded-2xl border border-violet-400/40 bg-[#090e20]/96 p-2 shadow-2xl sm:w-[340px]">
-              <div className="flex items-center justify-between border-b border-white/10 px-2 py-1.5">
-                <span className="text-[11px] font-semibold tracking-wider text-violet-300 uppercase">
-                  Pilih Sistem Bintang & Exoplanet
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setExoplanetMenuOpen(false)}
-                  aria-label="Tutup daftar exoplanet"
-                  className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <ul className="mt-1.5 space-y-1">
-                {FEATURED_STAR_SYSTEMS.map((sys, idx) => {
-                  const hzCount = sys.planets.filter((p) => p.habitableZone).length;
-                  const isActive =
-                    selectedStar?.kind === 'featured' &&
-                    selectedStar.system.id === sys.id;
-                  return (
-                    <li key={sys.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExoplanetMenuOpen(false);
-                          cameraApiRef.current?.focusFeaturedStar(idx);
-                        }}
-                        className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
-                          isActive
-                            ? 'bg-[#28018a] text-white ring-1 ring-violet-400'
-                            : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.12]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                              style={{backgroundColor: sys.color}}
-                            />
-                            <span className="truncate text-xs font-bold text-white">
-                              {sys.name}
-                            </span>
-                            {sys.binaryStar && (
-                              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
-                                2 Matahari
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 truncate pl-4.5 text-[10px] text-slate-400">
-                            {sys.distanceFromSunLy} · {sys.planets.length} planet
-                            {hzCount > 0 ? ` · ${hzCount} layak huni` : ''}
-                          </p>
-                        </div>
-                        <span className="shrink-0 text-[10px] font-semibold text-sky-300">
-                          Masuk →
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+          {!onToggleHud && (
+            <button
+              type="button"
+              onClick={toggleHud}
+              className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-white/15 bg-[#0b1022]/92 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-[#7c3aed] hover:bg-[#28018a] sm:text-sm"
+            >
+              <EyeOff className="h-4 w-4 text-violet-300" />
+              <span className="hidden md:inline">Sembunyikan UI</span>
+            </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => cameraApiRef.current?.focusSun()}
+            className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-sky-400/45 bg-sky-500/20 px-3.5 py-2 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-400 hover:text-slate-950 sm:text-sm"
+          >
+            <Crosshair className="h-4 w-4" />
+            <span>Cari Matahari</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => cameraApiRef.current?.enterSunTransition()}
+            className="pointer-events-auto inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/20 px-3.5 py-2 text-xs font-semibold text-amber-200 transition-colors hover:bg-amber-500 hover:text-slate-950 sm:text-sm"
+          >
+            <Sun className="h-4 w-4" />
+            <span>Masuk ke Tata Surya</span>
+          </button>
+
+          <div className="pointer-events-auto relative">
+            <button
+              type="button"
+              onClick={() => setExoplanetMenuOpen((v) => !v)}
+              className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
+                exoplanetMenuOpen
+                  ? 'border-violet-400 bg-[#28018a] text-white'
+                  : 'border-emerald-400/45 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500 hover:text-slate-950'
+              }`}
+            >
+              <Orbit className="h-4 w-4" />
+              <span>Jelajahi Exoplanet ({FEATURED_STAR_SYSTEMS.length})</span>
+            </button>
+
+            {exoplanetMenuOpen && (
+              <div className="absolute top-[calc(100%+8px)] left-0 z-40 max-h-[60dvh] w-[310px] overflow-y-auto rounded-2xl border border-violet-400/40 bg-[#090e20]/96 p-2 shadow-2xl sm:w-[340px]">
+                <div className="flex items-center justify-between border-b border-white/10 px-2 py-1.5">
+                  <span className="text-[11px] font-semibold tracking-wider text-violet-300 uppercase">
+                    Pilih Sistem Bintang & Exoplanet
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setExoplanetMenuOpen(false)}
+                    aria-label="Tutup daftar exoplanet"
+                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <ul className="mt-1.5 space-y-1">
+                  {FEATURED_STAR_SYSTEMS.map((sys, idx) => {
+                    const hzCount = sys.planets.filter((p) => p.habitableZone).length;
+                    const isActive =
+                      selectedStar?.kind === 'featured' &&
+                      selectedStar.system.id === sys.id;
+                    return (
+                      <li key={sys.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExoplanetMenuOpen(false);
+                            cameraApiRef.current?.focusFeaturedStar(idx);
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                            isActive
+                              ? 'bg-[#28018a] text-white ring-1 ring-violet-400'
+                              : 'bg-white/[0.04] text-slate-200 hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{backgroundColor: sys.color}}
+                              />
+                              <span className="truncate text-xs font-bold text-white">
+                                {sys.name}
+                              </span>
+                              {sys.binaryStar && (
+                                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">
+                                  2 Matahari
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate pl-4.5 text-[10px] text-slate-400">
+                              {sys.distanceFromSunLy} · {sys.planets.length} planet
+                              {hzCount > 0 ? ` · ${hzCount} layak huni` : ''}
+                            </p>
+                          </div>
+                          <span className="shrink-0 text-[10px] font-semibold text-sky-300">
+                            Masuk →
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Selected Star / Exoplanet System Explorer Card */}
-      {selectedStar && (
+      {hudVisible && selectedStar && (
         <aside
           aria-label="Informasi Bintang"
           className="pointer-events-auto fixed top-16 right-2 z-30 max-h-[calc(100dvh-185px)] w-[300px] overflow-y-auto rounded-2xl border border-violet-400/35 bg-[#0a0f22]/95 p-3.5 shadow-2xl sm:top-16 sm:right-4 sm:w-[350px]"
@@ -2206,81 +2334,83 @@ export function MilkyWaySim({
       )}
 
       {/* Bottom Controls HUD */}
-      <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-end justify-between gap-3 sm:inset-x-4 sm:bottom-4">
-        <div className="pointer-events-auto max-w-sm rounded-2xl border border-white/15 bg-[#0b1022]/92 px-4 py-3">
-          <h2 className="font-[var(--font-display)] text-sm font-bold text-white sm:text-base">
-            Galaksi Bima Sakti 3D · 26.000+ Bintang
-          </h2>
-          <p className="mt-1 text-xs leading-relaxed text-slate-300">
-            Klik bintang mana saja atau buka menu Jelajahi Exoplanet (TRAPPIST-1,
-            Proxima Centauri, Kepler-16b, Kepler-452b, dll) untuk melihat orbit planetnya.
-          </p>
-        </div>
-
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-[#0b1022]/92 p-2">
-          <div className="flex items-center gap-2 rounded-xl bg-white/[0.06] px-3 py-1.5">
-            <label
-              htmlFor="nebula-brightness-slider"
-              className="text-[11px] font-medium whitespace-nowrap text-slate-300"
-            >
-              Kecerahan Kabut / Nebula
-            </label>
-            <input
-              id="nebula-brightness-slider"
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={nebulaBrightness}
-              onChange={(e) => setNebulaBrightness(Number(e.target.value))}
-              className="h-1.5 w-20 cursor-pointer accent-violet-400 sm:w-24"
-            />
-            <span className="w-8 text-right font-mono text-[11px] font-semibold text-violet-200 tabular-nums">
-              {nebulaBrightness}%
-            </span>
+      {hudVisible && (
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-end justify-between gap-3 sm:inset-x-4 sm:bottom-4">
+          <div className="pointer-events-auto max-w-sm rounded-2xl border border-white/15 bg-[#0b1022]/92 px-4 py-3">
+            <h2 className="font-[var(--font-display)] text-sm font-bold text-white sm:text-base">
+              Galaksi Bima Sakti 3D · 26.000+ Bintang
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-300">
+              Klik bintang mana saja atau buka menu Jelajahi Exoplanet (TRAPPIST-1,
+              Proxima Centauri, Kepler-16b, Kepler-452b, dll) untuk melihat orbit planetnya.
+            </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setAutoRotate((prev) => !prev)}
-            className={`inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
-              autoRotate
-                ? 'bg-[#28018a] text-white'
-                : 'bg-white/10 text-slate-200 hover:bg-[#28018a]'
-            }`}
-          >
-            {autoRotate ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-            <span>{autoRotate ? 'Jeda Rotasi' : 'Putar'}</span>
-          </button>
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl border border-white/15 bg-[#0b1022]/92 p-2">
+            <div className="flex items-center gap-2 rounded-xl bg-white/[0.06] px-3 py-1.5">
+              <label
+                htmlFor="nebula-brightness-slider"
+                className="text-[11px] font-medium whitespace-nowrap text-slate-300"
+              >
+                Kecerahan Kabut / Nebula
+              </label>
+              <input
+                id="nebula-brightness-slider"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={nebulaBrightness}
+                onChange={(e) => setNebulaBrightness(Number(e.target.value))}
+                className="h-1.5 w-20 cursor-pointer accent-violet-400 sm:w-24"
+              />
+              <span className="w-8 text-right font-mono text-[11px] font-semibold text-violet-200 tabular-nums">
+                {nebulaBrightness}%
+              </span>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => cameraApiRef.current?.zoomBy(0.76)}
-            aria-label="Zoom in"
-            className="inline-flex h-[42px] w-[42px] cursor-pointer items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-[#28018a]"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => setAutoRotate((prev) => !prev)}
+              className={`inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
+                autoRotate
+                  ? 'bg-[#28018a] text-white'
+                  : 'bg-white/10 text-slate-200 hover:bg-[#28018a]'
+              }`}
+            >
+              {autoRotate ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              <span>{autoRotate ? 'Jeda Rotasi' : 'Putar'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => cameraApiRef.current?.zoomBy(1.3)}
-            aria-label="Zoom out"
-            className="inline-flex h-[42px] w-[42px] cursor-pointer items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-[#28018a]"
-          >
-            <Minus className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={() => cameraApiRef.current?.zoomBy(0.76)}
+              aria-label="Zoom in"
+              className="inline-flex h-[42px] w-[42px] cursor-pointer items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-[#28018a]"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => cameraApiRef.current?.resetView()}
-            className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#28018a]"
-          >
-            <RotateCcw className="h-4 w-4" />
-            <span>Reset Kamera</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => cameraApiRef.current?.zoomBy(1.3)}
+              aria-label="Zoom out"
+              className="inline-flex h-[42px] w-[42px] cursor-pointer items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-[#28018a]"
+            >
+              <Minus className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => cameraApiRef.current?.resetView()}
+              className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#28018a]"
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>Reset Kamera</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

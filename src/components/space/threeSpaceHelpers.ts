@@ -561,57 +561,69 @@ export function createPlanetSurfaceMaps({
       let roughVal = 0.85;
 
       if (kind === 'sun') {
-        const gran = fbm3D(nx * 7.5, ny * 7.5, nz * 7.5, seed, 4);
-        const flare = fbm3D(nx * 3.2 + 2.1, ny * 3.2, nz * 3.2, seed + 51, 3);
+        const gran = fbm3D(nx * 9.5, ny * 9.5, nz * 9.5, seed, 4);
+        const flare = fbm3D(nx * 3.8 + 2.1, ny * 3.8, nz * 3.8, seed + 51, 3);
         const heat = clamp01(gran * 0.65 + flare * 0.45);
-        rgb = lerpRgb([214, 92, 18], [255, 244, 198], clamp01((heat - 0.22) * 1.45));
+        rgb = lerpRgb([214, 92, 18], [255, 244, 198], clamp01((heat - 0.2) * 1.5));
         bumpVal = heat;
         roughVal = 0.9;
       } else if (isHabitableOceanWorld) {
-        const cont = fbm3D(nx * 2.15, ny * 2.15, nz * 2.15, seed, 4);
-        const detail = fbm3D(nx * 6.8, ny * 6.8, nz * 6.8, seed + 77, 3);
-        const elev = cont * 0.74 + detail * 0.26;
-        const polarEdge = (kind === 'earth' ? 0.83 : 0.78) + (detail - 0.5) * 0.1;
+        const cont = fbm3D(nx * 2.25, ny * 2.25, nz * 2.25, seed, 5);
+        const ridge = Math.abs(fbm3D(nx * 5.2, ny * 5.2, nz * 5.2, seed + 31, 4) - 0.5) * 2;
+        const detail = fbm3D(nx * 9.4, ny * 9.4, nz * 9.4, seed + 77, 3);
+        const elev = cont * 0.68 + detail * 0.24 + (1 - ridge) * 0.08;
+        const polarEdge = (kind === 'earth' ? 0.82 : 0.77) + (detail - 0.5) * 0.11;
 
         if (latAbs > polarEdge) {
           // Polar ice caps
-          rgb = lerpRgb([216, 226, 236], [240, 245, 250], detail);
-          bumpVal = 0.55 + detail * 0.2;
-          roughVal = 0.58;
+          rgb = lerpRgb([214, 226, 238], [244, 248, 252], detail);
+          bumpVal = 0.55 + detail * 0.22;
+          roughVal = 0.56;
         } else if (elev < seaLevel) {
-          // Ocean depth variation
-          const depthT = clamp01((seaLevel - elev) / 0.24);
-          rgb = lerpRgb(exoOceanShallow, exoOceanDeep, depthT);
-          bumpVal = 0.18;
-          roughVal = 0.24; // Subtle ocean specular glint!
+          // Ocean depth variation + turquoise coastal continental shelf
+          const depthT = clamp01((seaLevel - elev) / 0.22);
+          const shelfBoost = depthT < 0.16 ? 1 - depthT / 0.16 : 0;
+          rgb = lerpRgb(exoOceanShallow, exoOceanDeep, Math.pow(depthT, 0.82));
+          if (shelfBoost > 0) {
+            rgb = lerpRgb(rgb, [46, 134, 158], shelfBoost * 0.55);
+          }
+          bumpVal = 0.15;
+          roughVal = 0.2; // Natural ocean specular reflection
         } else {
-          // Continents: biome gradient by latitude & elevation
-          const landT = clamp01((elev - seaLevel) / 0.3);
-          const aridBelt = Math.exp(-Math.pow((latAbs - 0.28) / 0.16, 2)) * detail;
-          let ground = lerpRgb(exoLandLow, exoLandHigh, clamp01(aridBelt * 1.15 + landT * 0.35));
-          if (landT > 0.62) {
-            ground = lerpRgb(ground, exoMountain, (landT - 0.62) / 0.38);
+          // Continents: lush forests, arid deserts, alpine mountain ridges
+          const landT = clamp01((elev - seaLevel) / 0.32);
+          const aridBelt = Math.exp(-Math.pow((latAbs - 0.27) / 0.15, 2)) * (0.45 + detail * 0.75);
+          const tundraT = clamp01((latAbs - 0.62) / 0.22);
+          let ground = lerpRgb(exoLandLow, exoLandHigh, clamp01(aridBelt * 1.15 + landT * 0.32));
+          if (tundraT > 0) {
+            ground = lerpRgb(ground, [118, 120, 108], tundraT * 0.65);
+          }
+          if (landT > 0.56) {
+            ground = lerpRgb(ground, exoMountain, (landT - 0.56) / 0.44);
+          }
+          if (landT > 0.84) {
+            ground = lerpRgb(ground, [226, 232, 238], (landT - 0.84) / 0.16);
           }
           rgb = ground;
-          bumpVal = 0.38 + landT * 0.58;
-          roughVal = 0.82 + landT * 0.12;
+          bumpVal = 0.36 + landT * 0.62;
+          roughVal = 0.85 + landT * 0.11;
         }
       } else if (kind === 'mars') {
-        const macro = fbm3D(nx * 2.4, ny * 2.4, nz * 2.4, seed, 4);
-        const micro = fbm3D(nx * 8.2, ny * 8.2, nz * 8.2, seed + 33, 3);
-        let h = macro * 0.68 + micro * 0.32;
+        const macro = fbm3D(nx * 2.5, ny * 2.5, nz * 2.5, seed, 5);
+        const micro = fbm3D(nx * 10.2, ny * 10.2, nz * 10.2, seed + 33, 3);
+        let h = macro * 0.66 + micro * 0.34;
 
         for (let c = 0; c < craters.length; c++) {
           const cr = craters[c];
           const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
           const dist = Math.acos(dot);
-          if (dist < cr.angRadius * 1.35) {
+          if (dist < cr.angRadius * 1.4) {
             const u = dist / cr.angRadius;
             if (u < 0.85) {
-              h -= (1 - (u / 0.85) * (u / 0.85)) * 0.18 * cr.depth;
+              h -= (1 - (u / 0.85) * (u / 0.85)) * 0.21 * cr.depth;
             } else {
-              const rim = Math.exp(-Math.pow((u - 0.98) / 0.18, 2));
-              h += rim * 0.13 * cr.depth;
+              const rim = Math.exp(-Math.pow((u - 0.98) / 0.17, 2));
+              h += rim * 0.15 * cr.depth;
             }
           }
         }
@@ -623,10 +635,10 @@ export function createPlanetSurfaceMaps({
           roughVal = 0.68;
         } else {
           // Dark basaltic plains vs rusty dusty highlands
-          const basalt = lerpRgb([96, 48, 32], [164, 82, 46], clamp01(h * 1.35));
-          rgb = lerpRgb(basalt, [198, 126, 78], clamp01((h - 0.52) * 1.7));
+          const basalt = lerpRgb([86, 42, 28], [166, 82, 45], clamp01(h * 1.38));
+          rgb = lerpRgb(basalt, [204, 128, 76], clamp01((h - 0.5) * 1.75));
           bumpVal = h;
-          roughVal = 0.92;
+          roughVal = 0.93;
         }
       } else if (
         kind === 'jupiter' ||
@@ -635,23 +647,29 @@ export function createPlanetSurfaceMaps({
         kind === 'uranus' ||
         kind === 'neptune'
       ) {
-        const turb = fbm3D(nx * 3.8, ny * 5.2, nz * 3.8, seed, 4);
-        const fine = fbm3D(nx * 9.5, ny * 9.5, nz * 9.5, seed + 91, 3);
-        const warpedV = clamp01(v + (turb - 0.5) * bandWarpStrength + (fine - 0.5) * 0.04);
+        const turb = fbm3D(nx * 4.2, ny * 5.8, nz * 4.2, seed, 5);
+        const fine = fbm3D(nx * 11.0, ny * 11.0, nz * 11.0, seed + 91, 3);
+        const eddy = fbm3D(nx * 7.5 + turb * 1.8, ny * 7.5, nz * 7.5 + fine * 1.2, seed + 149, 3);
+        const warpedV = clamp01(v + (turb - 0.5) * bandWarpStrength + (fine - 0.5) * 0.045);
 
         if (kind === 'jupiter') {
           const bandWave =
-            Math.sin(warpedV * Math.PI * 13.5) * 0.5 +
-            Math.sin(warpedV * Math.PI * 26.0 + turb * 2.2) * 0.28 +
-            (fine - 0.5) * 0.35;
+            Math.sin(warpedV * Math.PI * 14.5) * 0.48 +
+            Math.sin(warpedV * Math.PI * 29.0 + turb * 2.5) * 0.28 +
+            (eddy - 0.5) * 0.36 +
+            (fine - 0.5) * 0.22;
           const tBand = clamp01(bandWave * 0.5 + 0.5);
-          rgb = lerpRgb([138, 86, 52], [224, 206, 182], tBand);
-          if (warpedV > 0.42 && warpedV < 0.56) {
-            rgb = lerpRgb(rgb, [176, 108, 62], 0.45);
+          rgb = lerpRgb([130, 80, 48], [226, 208, 184], tBand);
+          if (warpedV > 0.41 && warpedV < 0.56) {
+            rgb = lerpRgb(rgb, [178, 106, 58], 0.48);
+          }
+          // Subtle bluish-slate equatorial festoons
+          if (Math.abs(v - 0.48) < 0.04 && eddy > 0.62) {
+            rgb = lerpRgb(rgb, [126, 144, 162], (eddy - 0.62) * 1.4);
           }
           // Polar darkening
           if (latAbs > 0.72) {
-            rgb = lerpRgb(rgb, [106, 98, 92], (latAbs - 0.72) / 0.28 * 0.65);
+            rgb = lerpRgb(rgb, [98, 92, 86], ((latAbs - 0.72) / 0.28) * 0.68);
           }
           // Great Red Spot near southern tropical belt
           const u = (x + 0.5) / width;
@@ -659,13 +677,13 @@ export function createPlanetSurfaceMaps({
           const dySpot = (v - 0.63) * 13.5;
           const spotR = Math.hypot(dxSpot, dySpot);
           if (spotR < 1.15) {
-            const swirl = Math.cos(spotR * Math.PI * 2) * 0.15;
+            const swirl = Math.cos(spotR * Math.PI * 2.3) * 0.18;
             const spotBlend = clamp01(1 - spotR / 1.12);
-            const spotRgb = lerpRgb([184, 82, 52], [224, 148, 112], clamp01(0.4 + swirl));
-            rgb = lerpRgb(rgb, spotRgb, spotBlend * 0.92);
+            const spotRgb = lerpRgb([180, 76, 46], [228, 148, 110], clamp01(0.42 + swirl));
+            rgb = lerpRgb(rgb, spotRgb, spotBlend * 0.94);
           }
-          bumpVal = 0.46 + tBand * 0.14;
-          roughVal = 0.62;
+          bumpVal = 0.46 + tBand * 0.16;
+          roughVal = 0.64;
         } else if (kind === 'saturn') {
           const band = Math.sin(warpedV * Math.PI * 11.0) * 0.5 + 0.5;
           rgb = lerpRgb([178, 152, 108], [224, 206, 168], clamp01(band * 0.78 + fine * 0.22));
@@ -1333,4 +1351,562 @@ export function applyBodyColorModeAppearance(
   mat.emissiveMap = null;
   mat.emissive.copy(modeTmp);
   mat.emissiveIntensity = 0.26;
+}
+
+/**
+ * Irregular faceted boulder/asteroid geometry (avoids uniform polyhedron look).
+ */
+export function createJaggedRockGeometry(seed = 1337, detail = 1): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1, detail);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const rand = mulberry32(seed);
+  const rx = 0.78 + rand() * 0.42;
+  const ry = 0.66 + rand() * 0.42;
+  const rz = 0.78 + rand() * 0.42;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const n = fbm3D(x * 1.85, y * 1.85, z * 1.85, seed, 3);
+    const factor = 0.76 + n * 0.48;
+    pos.setXYZ(i, x * rx * factor, y * ry * factor, z * rz * factor);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Animated GLSL Solar/Stellar Plasma Shader with boiling convection granules,
+ * dark magnetic sunspots, limb darkening, and chromospheric rim glow.
+ */
+export function createAnimatedStarMaterial(
+  tempK = 5778,
+  baseHex = '#fbbf24',
+): THREE.ShaderMaterial {
+  const isRedDwarf = tempK < 3950;
+  const isHotBlue = tempK > 9500;
+  const coolCol = new THREE.Color(
+    isHotBlue ? '#3b82f6' : isRedDwarf ? '#7c1d08' : '#b83b0a',
+  );
+  const midCol = new THREE.Color(
+    isHotBlue ? '#93c5fd' : isRedDwarf ? '#ea580c' : baseHex,
+  );
+  const hotCol = new THREE.Color(
+    isHotBlue ? '#f8fafc' : isRedDwarf ? '#fed7aa' : '#fff7d6',
+  );
+
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: {value: 0},
+      uCoolColor: {value: coolCol},
+      uMidColor: {value: midCol},
+      uHotColor: {value: hotCol},
+      uHeatBoost: {value: 0},
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vLocalPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vLocalPos = normalize(position);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uCoolColor;
+      uniform vec3 uMidColor;
+      uniform vec3 uHotColor;
+      uniform float uHeatBoost;
+      varying vec3 vLocalPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+
+      float hash31(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float vnoise(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
+              mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
+              mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      float fbm(vec3 p) {
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p = p * 2.06 + vec3(1.7, -1.3, 0.9);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float ndotv = clamp(dot(N, V), 0.0, 1.0);
+
+        float t = uTime * 0.28;
+        vec3 p = vLocalPos * 4.2 + vec3(t * 0.35, -t * 0.22, t * 0.28);
+        float swirl = fbm(p * 0.72 + vec3(0.0, t * 0.18, 0.0));
+        float gran = fbm(vLocalPos * 10.5 + vec3(swirl * 2.4, -t * 0.45, swirl * 1.6));
+        float fineCells = vnoise(vLocalPos * 24.0 + vec3(t * 0.8, swirl * 3.0, -t * 0.6));
+
+        // Magnetic sunspots / cooler dark convective lanes
+        float spotMask = smoothstep(0.28, 0.16, swirl);
+        float plasma = clamp(gran * 0.62 + fineCells * 0.28 + swirl * 0.22 - spotMask * 0.45, 0.0, 1.0);
+
+        vec3 col = mix(uCoolColor, uMidColor, smoothstep(0.15, 0.58, plasma));
+        col = mix(col, uHotColor, smoothstep(0.55, 0.95, plasma));
+
+        // Physical stellar limb darkening + fiery chromospheric edge glow
+        float limbDark = mix(0.62, 1.08, pow(ndotv, 0.45));
+        float rimFlare = pow(1.0 - ndotv, 2.6);
+        col *= limbDark;
+        col += mix(uMidColor, uHotColor, 0.55) * rimFlare * (1.25 + uHeatBoost * 1.1);
+
+        // HDR brightness for cinematic UnrealBloom without washing out granules
+        float hdr = (1.35 + uHeatBoost * 0.95) * (0.85 + 0.38 * plasma);
+        gl_FragColor = vec4(col * hdr, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * Animated outer chromosphere / solar corona plasma shell around stars.
+ */
+export function createStarCoronaShellMaterial(colorHex = '#fb923c'): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: {value: 0},
+      uColor: {value: new THREE.Color(colorHex)},
+      uHeatBoost: {value: 0},
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vLocalPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vLocalPos = normalize(position);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uHeatBoost;
+      varying vec3 vLocalPos;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+
+      float hash31(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float vnoise(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
+              mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
+              mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float rim = clamp(1.0 - abs(dot(N, V)), 0.0, 1.0);
+        float wisps = 0.65 + 0.55 * vnoise(vLocalPos * 7.5 + vec3(uTime * 0.35, -uTime * 0.25, 0.0));
+        float alpha = pow(rim, 2.75) * wisps * (0.58 + uHeatBoost * 0.55);
+        gl_FragColor = vec4(uColor * (1.25 + uHeatBoost * 0.75), clamp(alpha, 0.0, 0.85));
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.FrontSide,
+  });
+}
+
+export interface ParticleRingBundle {
+  group: THREE.Group;
+  rocksInstanced: THREE.InstancedMesh;
+  dustPoints: THREE.Points;
+  dispose: () => void;
+}
+
+/**
+ * Builds an authentic 3D planetary ring out of thousands of individual jagged orbiting
+ * asteroid rocks & ice/silicate dust particles with realistic Cassini & Encke gaps.
+ */
+export function createPlanetaryParticleRing(options: {
+  seedKey: string;
+  isIceRing?: boolean;
+  rockCount?: number;
+  dustCount?: number;
+  sharedRockGeo?: THREE.BufferGeometry;
+}): ParticleRingBundle {
+  const {
+    seedKey,
+    isIceRing = false,
+    rockCount = 1600,
+    dustCount = 1400,
+    sharedRockGeo,
+  } = options;
+
+  const group = new THREE.Group();
+  const seed = hashString(`ring:${seedKey}`);
+  const rand = mulberry32(seed);
+
+  const ownRockGeo = !sharedRockGeo;
+  const rockGeo = sharedRockGeo ?? createJaggedRockGeometry(seed + 19, 0);
+
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    roughness: isIceRing ? 0.68 : 0.92,
+    metalness: 0.06,
+    envMapIntensity: 0.08,
+  });
+
+  const rocksInstanced = new THREE.InstancedMesh(rockGeo, rockMat, rockCount);
+  rocksInstanced.frustumCulled = false;
+
+  const sampleRingRadius = (): number => {
+    const bandRoll = rand();
+    if (bandRoll < 0.14) {
+      // Faint inner C-ring (1.38 .. 1.57)
+      return 1.38 + rand() * 0.19;
+    } else if (bandRoll < 0.64) {
+      // Dense main B-ring (1.57 .. 1.97)
+      return 1.57 + Math.pow(rand(), 0.92) * 0.4;
+    } else if (bandRoll < 0.89) {
+      // Outer A-ring inner zone after Cassini Division gap (2.06 .. 2.23)
+      return 2.06 + rand() * 0.17;
+    } else if (bandRoll < 0.97) {
+      // Outer A-ring beyond narrow Encke gap (2.26 .. 2.36)
+      return 2.26 + rand() * 0.1;
+    }
+    // Narrow clumpy shepherd F-ring (2.40 .. 2.45)
+    return 2.4 + rand() * 0.05;
+  };
+
+  const rockyPalette = isIceRing
+    ? ['#c8bfb0', '#b2a694', '#8f8578', '#dcd6c8', '#9e8f7d', '#736a60']
+    : ['#8c8277', '#786b5f', '#5c554e', '#a3978a', '#6e5e4e', '#4d4640'];
+
+  const dummyPos = new THREE.Vector3();
+  const dummyQuat = new THREE.Quaternion();
+  const dummyEuler = new THREE.Euler();
+  const dummyScale = new THREE.Vector3();
+  const dummyMat = new THREE.Matrix4();
+  const tmpCol = new THREE.Color();
+
+  for (let i = 0; i < rockCount; i++) {
+    const r = sampleRingRadius();
+    const angle = rand() * Math.PI * 2;
+    const thickness = r < 1.57 ? 0.045 : 0.028;
+    const y = (rand() - 0.5) * thickness;
+
+    dummyPos.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
+    dummyEuler.set(rand() * Math.PI * 2, rand() * Math.PI * 2, rand() * Math.PI * 2);
+    dummyQuat.setFromEuler(dummyEuler);
+
+    // Power-law asteroid boulder sizing: lots of pebbles + varied boulders + rare moonlets
+    const baseSize = 0.0085 + Math.pow(rand(), 3.2) * 0.036;
+    dummyScale.set(
+      baseSize * (0.75 + rand() * 0.65),
+      baseSize * (0.55 + rand() * 0.55),
+      baseSize * (0.75 + rand() * 0.65),
+    );
+    dummyMat.compose(dummyPos, dummyQuat, dummyScale);
+    rocksInstanced.setMatrixAt(i, dummyMat);
+
+    const shade = 0.72 + rand() * 0.36;
+    tmpCol.set(rockyPalette[i % rockyPalette.length]).multiplyScalar(shade);
+    rocksInstanced.setColorAt(i, tmpCol);
+  }
+  rocksInstanced.instanceMatrix.needsUpdate = true;
+  if (rocksInstanced.instanceColor) rocksInstanced.instanceColor.needsUpdate = true;
+  group.add(rocksInstanced);
+
+  // Fine icy/silicate micro-debris cloud between boulders (zero flat disc!)
+  const dustPos = new Float32Array(dustCount * 3);
+  const dustCol = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    const r = sampleRingRadius();
+    const angle = rand() * Math.PI * 2;
+    dustPos[i * 3] = Math.cos(angle) * r;
+    dustPos[i * 3 + 1] = (rand() - 0.5) * 0.022;
+    dustPos[i * 3 + 2] = Math.sin(angle) * r;
+
+    tmpCol
+      .set(rockyPalette[(i * 7) % rockyPalette.length])
+      .multiplyScalar(0.65 + rand() * 0.45);
+    dustCol[i * 3] = tmpCol.r;
+    dustCol[i * 3 + 1] = tmpCol.g;
+    dustCol[i * 3 + 2] = tmpCol.b;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+  const dustMat = new THREE.PointsMaterial({
+    size: 0.042,
+    sizeAttenuation: true,
+    vertexColors: true,
+    transparent: true,
+    opacity: isIceRing ? 0.5 : 0.4,
+    depthWrite: false,
+  });
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  dustPoints.frustumCulled = false;
+  group.add(dustPoints);
+
+  return {
+    group,
+    rocksInstanced,
+    dustPoints,
+    dispose: () => {
+      if (ownRockGeo) rockGeo.dispose();
+      rockMat.dispose();
+      dustGeo.dispose();
+      dustMat.dispose();
+    },
+  };
+}
+
+export interface PlanetDamageOverlay {
+  mesh: THREE.Mesh;
+  material: THREE.MeshStandardMaterial;
+  albedoCanvas: HTMLCanvasElement;
+  albedoCtx: CanvasRenderingContext2D;
+  emissiveCanvas: HTMLCanvasElement;
+  emissiveCtx: CanvasRenderingContext2D;
+  albedoTex: THREE.CanvasTexture;
+  emissiveTex: THREE.CanvasTexture;
+  needsTextureUpload: boolean;
+  lastCoolTime: number;
+  dispose: () => void;
+}
+
+/**
+ * Per-planet lazy-allocated spherical damage & scorch crater canvas overlay.
+ * Stamps charred craters, ash soot, cracks, and glowing magma at exact impact coordinates.
+ */
+export function createPlanetDamageOverlay(
+  sphereGeo: THREE.BufferGeometry,
+  width = 256,
+  height = 128,
+): PlanetDamageOverlay | null {
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = width;
+  albedoCanvas.height = height;
+  const albedoCtx = albedoCanvas.getContext('2d');
+
+  const emissiveCanvas = document.createElement('canvas');
+  emissiveCanvas.width = width;
+  emissiveCanvas.height = height;
+  const emissiveCtx = emissiveCanvas.getContext('2d');
+
+  if (!albedoCtx || !emissiveCtx) return null;
+
+  albedoCtx.clearRect(0, 0, width, height);
+  emissiveCtx.fillStyle = '#000000';
+  emissiveCtx.fillRect(0, 0, width, height);
+
+  const albedoTex = new THREE.CanvasTexture(albedoCanvas);
+  albedoTex.colorSpace = THREE.SRGBColorSpace;
+  albedoTex.wrapS = THREE.RepeatWrapping;
+
+  const emissiveTex = new THREE.CanvasTexture(emissiveCanvas);
+  emissiveTex.colorSpace = THREE.SRGBColorSpace;
+  emissiveTex.wrapS = THREE.RepeatWrapping;
+
+  const material = new THREE.MeshStandardMaterial({
+    map: albedoTex,
+    emissiveMap: emissiveTex,
+    emissive: new THREE.Color('#ff5a1f'),
+    emissiveIntensity: 1.95,
+    transparent: true,
+    roughness: 0.94,
+    metalness: 0.05,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const mesh = new THREE.Mesh(sphereGeo, material);
+  mesh.scale.setScalar(1.0035);
+  mesh.renderOrder = 2;
+
+  return {
+    mesh,
+    material,
+    albedoCanvas,
+    albedoCtx,
+    emissiveCanvas,
+    emissiveCtx,
+    albedoTex,
+    emissiveTex,
+    needsTextureUpload: false,
+    lastCoolTime: 0,
+    dispose: () => {
+      albedoTex.dispose();
+      emissiveTex.dispose();
+      material.dispose();
+    },
+  };
+}
+
+/**
+ * Stamps a charred blast crater, radiating fractures, and glowing magma onto a planet's
+ * damage overlay at a given local unit direction on the sphere.
+ */
+export function stampPlanetDamage(
+  overlay: PlanetDamageOverlay,
+  localDir: THREE.Vector3,
+  radiusFrac = 0.08,
+  heatIntensity = 1.0,
+  drawCracks = true,
+): void {
+  const {albedoCtx, emissiveCtx, albedoCanvas} = overlay;
+  const w = albedoCanvas.width;
+  const h = albedoCanvas.height;
+
+  const dir = localDir.clone().normalize();
+  // Three.js SphereGeometry UV mapping: u = 0.5 + atan2(-z, x) / (2π), v = acos(y) / π
+  let u = 0.5 - Math.atan2(dir.z, dir.x) / (Math.PI * 2);
+  if (u < 0) u += 1;
+  if (u >= 1) u -= 1;
+  const v = Math.acos(Math.max(-1, Math.min(1, dir.y))) / Math.PI;
+
+  const cx = u * w;
+  const cy = v * h;
+  const rPx = Math.max(4, radiusFrac * h);
+  const latStretch = 1 / Math.max(0.32, Math.sin(v * Math.PI));
+
+  const paintAt = (px: number) => {
+    // 1. Charred crater pit + pulverized ash rim on Albedo overlay
+    albedoCtx.save();
+    albedoCtx.translate(px, cy);
+    albedoCtx.scale(latStretch, 1);
+
+    const scorchGrad = albedoCtx.createRadialGradient(0, 0, rPx * 0.1, 0, 0, rPx * 1.45);
+    scorchGrad.addColorStop(0, 'rgba(10, 8, 9, 0.96)');
+    scorchGrad.addColorStop(0.42, 'rgba(26, 20, 18, 0.92)');
+    scorchGrad.addColorStop(0.72, 'rgba(74, 58, 48, 0.72)');
+    scorchGrad.addColorStop(1, 'rgba(30, 24, 22, 0)');
+    albedoCtx.fillStyle = scorchGrad;
+    albedoCtx.beginPath();
+    albedoCtx.arc(0, 0, rPx * 1.45, 0, Math.PI * 2);
+    albedoCtx.fill();
+
+    if (drawCracks) {
+      const arms = 4 + Math.floor(Math.random() * 4);
+      for (let a = 0; a < arms; a++) {
+        let ang = (a / arms) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
+        let rx = 0;
+        let ry = 0;
+        albedoCtx.beginPath();
+        albedoCtx.moveTo(0, 0);
+        const segs = 3 + Math.floor(Math.random() * 3);
+        for (let s = 0; s < segs; s++) {
+          ang += (Math.random() - 0.5) * 0.65;
+          const step = rPx * (0.45 + Math.random() * 0.55);
+          rx += Math.cos(ang) * step;
+          ry += Math.sin(ang) * step;
+          albedoCtx.lineTo(rx, ry);
+        }
+        albedoCtx.strokeStyle = 'rgba(14, 10, 10, 0.88)';
+        albedoCtx.lineWidth = Math.max(1.2, rPx * 0.16);
+        albedoCtx.stroke();
+      }
+    }
+    albedoCtx.restore();
+
+    // 2. Glowing molten core + incandescent lava fissures on Emissive overlay
+    if (heatIntensity > 0.05) {
+      emissiveCtx.save();
+      emissiveCtx.translate(px, cy);
+      emissiveCtx.scale(latStretch, 1);
+
+      const glowGrad = emissiveCtx.createRadialGradient(0, 0, 0, 0, 0, rPx * 1.15);
+      const a0 = Math.min(1, 0.95 * heatIntensity);
+      const a1 = Math.min(1, 0.72 * heatIntensity);
+      glowGrad.addColorStop(0, `rgba(255, 244, 190, ${a0.toFixed(2)})`);
+      glowGrad.addColorStop(0.38, `rgba(255, 118, 28, ${a1.toFixed(2)})`);
+      glowGrad.addColorStop(0.75, `rgba(185, 28, 28, ${(a1 * 0.55).toFixed(2)})`);
+      glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      emissiveCtx.globalCompositeOperation = 'lighter';
+      emissiveCtx.fillStyle = glowGrad;
+      emissiveCtx.beginPath();
+      emissiveCtx.arc(0, 0, rPx * 1.15, 0, Math.PI * 2);
+      emissiveCtx.fill();
+
+      if (drawCracks) {
+        const arms = 4 + Math.floor(Math.random() * 3);
+        for (let a = 0; a < arms; a++) {
+          let ang = (a / arms) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
+          let rx = 0;
+          let ry = 0;
+          emissiveCtx.beginPath();
+          emissiveCtx.moveTo(0, 0);
+          for (let s = 0; s < 3; s++) {
+            ang += (Math.random() - 0.5) * 0.5;
+            const step = rPx * (0.45 + Math.random() * 0.5);
+            rx += Math.cos(ang) * step;
+            ry += Math.sin(ang) * step;
+            emissiveCtx.lineTo(rx, ry);
+          }
+          emissiveCtx.strokeStyle = `rgba(255, 130, 35, ${Math.min(0.95, 0.7 * heatIntensity).toFixed(2)})`;
+          emissiveCtx.lineWidth = Math.max(1.0, rPx * 0.14);
+          emissiveCtx.stroke();
+        }
+      }
+      emissiveCtx.restore();
+    }
+  };
+
+  paintAt(cx);
+  // Seamless wrap across u = 0 / u = 1 seam
+  if (cx < rPx * latStretch * 2) paintAt(cx + w);
+  if (cx > w - rPx * latStretch * 2) paintAt(cx - w);
+
+  overlay.needsTextureUpload = true;
+}
+
+/**
+ * Gently cools molten crater glow while leaving permanent black impact scars intact.
+ */
+export function coolPlanetDamage(overlay: PlanetDamageOverlay, amount = 0.045): void {
+  const {emissiveCtx, emissiveCanvas} = overlay;
+  emissiveCtx.globalCompositeOperation = 'source-over';
+  emissiveCtx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.35, Math.max(0.01, amount)).toFixed(3)})`;
+  emissiveCtx.fillRect(0, 0, emissiveCanvas.width, emissiveCanvas.height);
+  overlay.needsTextureUpload = true;
 }
