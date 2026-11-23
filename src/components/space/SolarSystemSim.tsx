@@ -2,6 +2,13 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {RoomEnvironment} from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {EffectComposer} from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import {RenderPass} from 'three/examples/jsm/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import {OutputPass} from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {ShaderPass} from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import {FXAAShader} from 'three/examples/jsm/shaders/FXAAShader.js';
+import {VignetteShader} from 'three/examples/jsm/shaders/VignetteShader.js';
 import {
   CircleDot,
   Compass,
@@ -48,13 +55,19 @@ import {
 import {
   applyTemperatureAppearance,
   createCrackEmissiveTexture,
+  createEarthCloudTexture,
+  createFresnelAtmosphereMaterial,
   createGlowTexture,
-  createPlanetTexture,
+  createPlanetSurfaceMaps,
   createRingTexture,
   createRocketMeshGroup,
   createSharpStarTexture,
+  createStarFlareTexture,
+  createTwinklingStarfieldMaterial,
   createZodiacalGlowTexture,
+  detectLikelyMobile,
   detectSoftwareWebGL,
+  type PlanetSurfaceMaps,
 } from './threeSpaceHelpers';
 import {
   PlanetInspectorPanel,
@@ -86,6 +99,10 @@ interface BodyVisualEntry {
   surfaceMesh: THREE.Mesh | null;
   surfaceMat: THREE.MeshStandardMaterial | null;
   sunMat: THREE.MeshBasicMaterial | null;
+  cloudMesh: THREE.Mesh | null;
+  atmoMat: THREE.ShaderMaterial | null;
+  sunFlareSprite: THREE.Sprite | null;
+  sunFlareMat: THREE.SpriteMaterial | null;
   ringMesh: THREE.Mesh | null;
   hitMesh: THREE.Mesh;
   trailLine: THREE.Line;
@@ -906,16 +923,28 @@ export function SolarSystemSim({
       camera.position.set(0, 520, 960);
     }
 
+    const isMobile = detectLikelyMobile();
+    const isSoftwareGl = (() => {
+      const probeGl = document.createElement('canvas').getContext('webgl2');
+      if (!probeGl) return false;
+      const sw = detectSoftwareWebGL(probeGl);
+      probeGl.getExtension('WEBGL_lose_context')?.loseContext();
+      return sw;
+    })();
+
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
-    const isSoftwareGl = detectSoftwareWebGL(renderer.getContext());
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const maxPixelRatio = isSoftwareGl ? 1 : isMobile ? 1.5 : 2;
+    let activePixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
+    renderer.setPixelRatio(activePixelRatio);
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 1.1;
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -927,7 +956,43 @@ export function SolarSystemSim({
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.07;
     pmrem.dispose();
+
+    // Cinematic Post-Processing Pipeline: Render -> UnrealBloom -> Output (ACES + SRGB) -> Vignette -> FXAA
+    let composer: EffectComposer | null = null;
+    let renderPass: RenderPass | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let outputPass: OutputPass | null = null;
+    let vignettePass: ShaderPass | null = null;
+    let fxaaPass: ShaderPass | null = null;
+
+    if (!isSoftwareGl) {
+      composer = new EffectComposer(renderer);
+      renderPass = new RenderPass(scene, camera);
+      const bloomW = isMobile ? Math.max(1, Math.floor(width * 0.5)) : width;
+      const bloomH = isMobile ? Math.max(1, Math.floor(height * 0.5)) : height;
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(bloomW, bloomH),
+        0.42,
+        0.52,
+        0.88,
+      );
+      outputPass = new OutputPass();
+      vignettePass = new ShaderPass(VignetteShader);
+      vignettePass.uniforms['offset'].value = 1.06;
+      vignettePass.uniforms['darkness'].value = 0.92;
+      fxaaPass = new ShaderPass(FXAAShader);
+      fxaaPass.material.uniforms['resolution'].value.set(
+        1 / (width * activePixelRatio),
+        1 / (height * activePixelRatio),
+      );
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(outputPass);
+      composer.addPass(vignettePass);
+      composer.addPass(fxaaPass);
+    }
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -945,24 +1010,40 @@ export function SolarSystemSim({
     const worldGroup = new THREE.Group();
     scene.add(worldGroup);
 
-    // Lighting
-    const ambientLight = new THREE.AmbientLight('#475569', 0.55);
-    const hemiLight = new THREE.HemisphereLight('#c4b5fd', '#0f172a', 0.45);
-    const sunPointLight = new THREE.PointLight('#fff7ed', 2.8, 0, 0.02);
-    worldGroup.add(ambientLight, hemiLight, sunPointLight);
+    // Universe Sandbox Lighting: very small ambient fill so night side stays deeply shadowed, primary light from Sun
+    const ambientLight = new THREE.AmbientLight('#475569', 0.075);
+    const hemiLight = new THREE.HemisphereLight('#94a3b8', '#020617', 0.04);
+    const sunPointLight = new THREE.PointLight('#fff8eb', 2.45, 0, 0.01);
+    const sunShadowLight = new THREE.SpotLight('#fff8eb', 1.45, 0, 0.08, 0.35, 0);
+    sunShadowLight.castShadow = !isSoftwareGl;
+    sunShadowLight.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
+    sunShadowLight.shadow.bias = -0.00045;
+    sunShadowLight.shadow.normalBias = 0.025;
+    worldGroup.add(
+      ambientLight,
+      hemiLight,
+      sunPointLight,
+      sunShadowLight,
+      sunShadowLight.target,
+    );
 
     const disposables: Array<{dispose: () => void}> = [envRT];
-    const sphereGeo = new THREE.SphereGeometry(1, isSoftwareGl ? 20 : 32, isSoftwareGl ? 16 : 24);
+    const sphereGeo = new THREE.SphereGeometry(
+      1,
+      isSoftwareGl ? 24 : isMobile ? 36 : 48,
+      isSoftwareGl ? 18 : isMobile ? 28 : 36,
+    );
     const rockGeo = new THREE.DodecahedronGeometry(1, 1);
     const hitGeo = new THREE.SphereGeometry(1, 10, 10);
     const hitMat = new THREE.MeshBasicMaterial({visible: false});
-    const ringGeo = new THREE.RingGeometry(1.38, 2.35, 48);
+    const ringGeo = new THREE.RingGeometry(1.38, 2.38, 72);
     const sunGlowTex = createGlowTexture(
       'rgba(255,251,235,1)',
       'rgba(251,191,36,0.52)',
       'rgba(0,0,0,0)',
       128,
     );
+    const sunFlareTex = createStarFlareTexture(256);
     const bhGlowTex = createGlowTexture(
       'rgba(192,132,252,0.95)',
       'rgba(249,115,22,0.4)',
@@ -975,8 +1056,14 @@ export function SolarSystemSim({
       'rgba(0,0,0,0)',
       64,
     );
-    const ringTextureGold = createRingTexture('#fde68a');
-    const ringTextureIce = createRingTexture('#a5f3fc');
+    const ringTextureGold = createRingTexture('#e8d5a8');
+    const ringTextureIce = createRingTexture('#a5d8e6');
+    const earthCloudTex = createEarthCloudTexture(
+      'earth',
+      0.5,
+      isMobile ? 256 : 512,
+      isMobile ? 128 : 256,
+    );
     const crackEmissiveTex = createCrackEmissiveTexture();
     const sharpStarTex = createSharpStarTexture(64);
     const zodiacalGlowTex = createZodiacalGlowTexture(256);
@@ -987,10 +1074,12 @@ export function SolarSystemSim({
       hitMat,
       ringGeo,
       sunGlowTex,
+      sunFlareTex,
       bhGlowTex,
       particleTex,
       ringTextureGold,
       ringTextureIce,
+      earthCloudTex,
       crackEmissiveTex,
       sharpStarTex,
       zodiacalGlowTex,
@@ -1127,10 +1216,13 @@ export function SolarSystemSim({
     worldGroup.add(predImpactRing);
     disposables.push(predGeo, predMat, predRingGeo, predRingMat);
 
-    // 1. Background Starfield (thousands of tiny, dim distant stars so deep space feels vast)
-    const bgStarCount = 4800;
+    // 1. Background Starfield (varied sizes, natural spectral colors, subtle twinkling)
+    const bgStarCount = isMobile ? 3600 : 5200;
     const gPos = new Float32Array(bgStarCount * 3);
     const gCol = new Float32Array(bgStarCount * 3);
+    const gSize = new Float32Array(bgStarCount);
+    const gPhase = new Float32Array(bgStarCount);
+    const gSpeed = new Float32Array(bgStarCount);
     const cTemp = new THREE.Color();
     for (let i = 0; i < bgStarCount; i++) {
       const idx = i * 3;
@@ -1141,32 +1233,32 @@ export function SolarSystemSim({
       gPos[idx + 1] = r * Math.cos(phi);
       gPos[idx + 2] = r * Math.sin(phi) * Math.sin(theta);
 
-      const tintRoll = i % 10;
-      if (tintRoll < 2) {
-        cTemp.set('#bfdbfe');
-      } else if (tintRoll === 3) {
-        cTemp.set('#fef3c7');
+      const tintRoll = i % 12;
+      if (tintRoll < 3) {
+        cTemp.set('#c7dfff'); // blue-white O/B/A star
+      } else if (tintRoll < 5) {
+        cTemp.set('#fff3d1'); // warm yellow G star
+      } else if (tintRoll === 5) {
+        cTemp.set('#ffd2a6'); // soft orange K star
       } else {
-        cTemp.set('#e2e8f0');
+        cTemp.set('#f1f5f9'); // crisp white F star
       }
-      const dim = 0.45 + Math.random() * 0.45;
-      gCol[idx] = cTemp.r * dim;
-      gCol[idx + 1] = cTemp.g * dim;
-      gCol[idx + 2] = cTemp.b * dim;
+      const bright = 0.35 + Math.pow(Math.random(), 1.6) * 0.65;
+      gCol[idx] = cTemp.r * bright;
+      gCol[idx + 1] = cTemp.g * bright;
+      gCol[idx + 2] = cTemp.b * bright;
+      gSize[i] = 1.4 + Math.pow(Math.random(), 2.2) * 3.4;
+      gPhase[i] = Math.random() * Math.PI * 2;
+      gSpeed[i] = 0.7 + Math.random() * 1.9;
     }
     const gGeo = new THREE.BufferGeometry();
     gGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
-    gGeo.setAttribute('color', new THREE.BufferAttribute(gCol, 3));
-    const gMat = new THREE.PointsMaterial({
-      size: 3.4,
-      map: sharpStarTex,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.44,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      sizeAttenuation: false,
-    });
+    gGeo.setAttribute('aColor', new THREE.BufferAttribute(gCol, 3));
+    gGeo.setAttribute('aSize', new THREE.BufferAttribute(gSize, 1));
+    gGeo.setAttribute('aPhase', new THREE.BufferAttribute(gPhase, 1));
+    gGeo.setAttribute('aSpeed', new THREE.BufferAttribute(gSpeed, 1));
+    const gMat = createTwinklingStarfieldMaterial(0.76);
+    gMat.uniforms.uPixelRatio.value = activePixelRatio;
     scene.add(new THREE.Points(gGeo, gMat));
     disposables.push(gGeo, gMat);
 
@@ -1335,31 +1427,62 @@ export function SolarSystemSim({
     disposables.push(shockwaveGeo);
     const shockwaveMeshes: THREE.Mesh[] = [];
 
-    // Body texture cache
-    const textureCache = new Map<string, THREE.CanvasTexture>();
-    const getBodyTexture = (b: CelestialBody) => {
-      const key = `${b.textureKind}:${b.color}`;
-      let tex = textureCache.get(key);
-      if (!tex) {
-        tex = createPlanetTexture(b.textureKind, b.color);
-        textureCache.set(key, tex);
-        disposables.push(tex);
+    // Body PBR texture cache (albedo + bump + roughness per planet)
+    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const textureCache = new Map<string, PlanetSurfaceMaps>();
+    const getBodyMaps = (b: CelestialBody): PlanetSurfaceMaps => {
+      const seedName = b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon' ? b.id : b.textureKind;
+      const key = `${b.textureKind}:${b.color}:${seedName}`;
+      let maps = textureCache.get(key);
+      if (!maps) {
+        const texW = isMobile ? 256 : b.kind === 'planet' ? 512 : 384;
+        const texH = isMobile ? 128 : b.kind === 'planet' ? 256 : 192;
+        maps = createPlanetSurfaceMaps({
+          kind: b.textureKind,
+          baseColorHex: b.color,
+          seedKey: seedName,
+          habitableZone: b.id === 'earth',
+          earthLike: b.id === 'earth',
+          width: texW,
+          height: texH,
+          maxAnisotropy,
+        });
+        textureCache.set(key, maps);
+        disposables.push(maps.map, maps.bumpMap, maps.roughnessMap);
       }
-      return tex;
+      return maps;
+    };
+
+    const ATMOSPHERE_SPECS: Record<
+      string,
+      {color: string; intensity: number; power: number; scale: number}
+    > = {
+      earth: {color: '#4ea8ff', intensity: 1.32, power: 3.3, scale: 1.048},
+      venus: {color: '#f5d996', intensity: 1.05, power: 3.6, scale: 1.045},
+      mars: {color: '#e08962', intensity: 0.56, power: 4.1, scale: 1.036},
+      jupiter: {color: '#e3b384', intensity: 0.52, power: 4.2, scale: 1.032},
+      saturn: {color: '#e6cf9c', intensity: 0.48, power: 4.2, scale: 1.032},
+      uranus: {color: '#8fe1eb', intensity: 0.72, power: 3.8, scale: 1.038},
+      neptune: {color: '#528dff', intensity: 0.85, power: 3.6, scale: 1.04},
+      titan: {color: '#e0a04f', intensity: 0.92, power: 3.5, scale: 1.046},
     };
 
     const bodyMeshes = new Map<string, BodyVisualEntry>();
 
     const attachRingToEntry = (entry: BodyVisualEntry, b: CelestialBody) => {
-      const ringMat = new THREE.MeshBasicMaterial({
+      const ringMat = new THREE.MeshStandardMaterial({
         map: b.id === 'uranus' ? ringTextureIce : ringTextureGold,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
+        alphaTest: 0.08,
+        roughness: 0.78,
+        metalness: 0.02,
+        envMapIntensity: 0.08,
       });
       const ringMesh = new THREE.Mesh(ringGeo, ringMat);
       ringMesh.rotation.x = Math.PI / 2;
+      ringMesh.castShadow = !isSoftwareGl;
+      ringMesh.receiveShadow = !isSoftwareGl;
       entry.spinGroup.add(ringMesh);
       entry.ringMesh = ringMesh;
       disposables.push(ringMat);
@@ -1376,12 +1499,17 @@ export function SolarSystemSim({
       let surfaceMesh: THREE.Mesh | null = null;
       let surfaceMat: THREE.MeshStandardMaterial | null = null;
       let sunMat: THREE.MeshBasicMaterial | null = null;
+      let cloudMesh: THREE.Mesh | null = null;
+      let atmoMat: THREE.ShaderMaterial | null = null;
+      let sunFlareSprite: THREE.Sprite | null = null;
+      let sunFlareMat: THREE.SpriteMaterial | null = null;
       let ringMesh: THREE.Mesh | null = null;
 
       if (b.kind === 'sun') {
+        const sunMaps = getBodyMaps(b);
         sunMat = new THREE.MeshBasicMaterial({
-          map: getBodyTexture(b),
-          color: '#ffffff',
+          map: sunMaps.map,
+          color: new THREE.Color().setRGB(2.05, 1.82, 1.32),
         });
         surfaceMesh = new THREE.Mesh(sphereGeo, sunMat);
         spinGroup.add(surfaceMesh);
@@ -1390,14 +1518,26 @@ export function SolarSystemSim({
           map: sunGlowTex,
           color: '#fbbf24',
           transparent: true,
-          opacity: 0.92,
+          opacity: 0.88,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         const corona = new THREE.Sprite(coronaMat);
-        corona.scale.set(5.4, 5.4, 1);
+        corona.scale.set(4.8, 4.8, 1);
         root.add(corona);
-        disposables.push(sunMat, coronaMat);
+
+        sunFlareMat = new THREE.SpriteMaterial({
+          map: sunFlareTex,
+          color: '#fff4d6',
+          transparent: true,
+          opacity: 0.42,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        sunFlareSprite = new THREE.Sprite(sunFlareMat);
+        sunFlareSprite.scale.set(9.6, 9.6, 1);
+        root.add(sunFlareSprite);
+        disposables.push(sunMat, coronaMat, sunFlareMat);
       } else if (b.kind === 'blackhole') {
         const coreMat = new THREE.MeshBasicMaterial({color: '#000000'});
         surfaceMesh = new THREE.Mesh(sphereGeo, coreMat);
@@ -1405,7 +1545,7 @@ export function SolarSystemSim({
 
         const accretionMat = new THREE.MeshBasicMaterial({
           map: ringTextureGold,
-          color: '#f97316',
+          color: new THREE.Color().setRGB(1.85, 0.92, 0.25),
           side: THREE.DoubleSide,
           transparent: true,
           opacity: 0.92,
@@ -1433,17 +1573,55 @@ export function SolarSystemSim({
         rocketGroup.scale.setScalar(0.55);
         spinGroup.add(rocketGroup);
       } else {
+        const maps = getBodyMaps(b);
         surfaceMat = new THREE.MeshStandardMaterial({
-          map: getBodyTexture(b),
-          roughness: b.kind === 'asteroid' ? 0.9 : 0.65,
-          metalness: 0.08,
+          map: maps.map,
+          bumpMap: maps.bumpMap,
+          bumpScale: maps.bumpScale,
+          roughnessMap: maps.roughnessMap,
+          roughness: maps.roughness,
+          metalness: maps.metalness,
+          envMapIntensity: 0.1,
         });
         surfaceMesh = new THREE.Mesh(
           b.kind === 'asteroid' ? rockGeo : sphereGeo,
           surfaceMat,
         );
+        surfaceMesh.castShadow = !isSoftwareGl;
+        surfaceMesh.receiveShadow = !isSoftwareGl;
         spinGroup.add(surfaceMesh);
         disposables.push(surfaceMat);
+
+        // Separate slowly rotating Earth cloud sphere
+        if (b.id === 'earth') {
+          const cloudMat = new THREE.MeshStandardMaterial({
+            map: earthCloudTex,
+            transparent: true,
+            opacity: 0.88,
+            roughness: 0.9,
+            metalness: 0.0,
+            depthWrite: false,
+            envMapIntensity: 0.06,
+          });
+          cloudMesh = new THREE.Mesh(sphereGeo, cloudMat);
+          cloudMesh.scale.setScalar(1.016);
+          spinGroup.add(cloudMesh);
+          disposables.push(cloudMat);
+        }
+
+        // Fresnel Atmosphere Glow Shader
+        const atmoSpec = ATMOSPHERE_SPECS[b.id];
+        if (atmoSpec) {
+          atmoMat = createFresnelAtmosphereMaterial(
+            atmoSpec.color,
+            atmoSpec.intensity,
+            atmoSpec.power,
+          );
+          const atmoMesh = new THREE.Mesh(sphereGeo, atmoMat);
+          atmoMesh.scale.setScalar(atmoSpec.scale);
+          root.add(atmoMesh);
+          disposables.push(atmoMat);
+        }
       }
 
       // Generous invisible raycast hit sphere for effortless planet/moon/rocket clicking
@@ -1476,6 +1654,10 @@ export function SolarSystemSim({
         surfaceMesh,
         surfaceMat,
         sunMat,
+        cloudMesh,
+        atmoMat,
+        sunFlareSprite,
+        sunFlareMat,
         ringMesh,
         hitMesh,
         trailLine,
@@ -1492,6 +1674,10 @@ export function SolarSystemSim({
       return entry;
     };
 
+    const tmpCamDir = new THREE.Vector3();
+    const tmpToSunDir = new THREE.Vector3();
+    const tmpSunWorldPos = new THREE.Vector3(0, 0, 0);
+
     const syncVisualsWithBodies = (rotDt: number) => {
       const bodies = bodiesRef.current;
       const aliveIds = new Set(bodies.map((b) => b.id));
@@ -1503,6 +1689,11 @@ export function SolarSystemSim({
           worldGroup.remove(entry.trailLine);
           bodyMeshes.delete(id);
         }
+      }
+
+      const sunBodyNow = bodies.find((item) => item.kind === 'sun');
+      if (sunBodyNow) {
+        tmpSunWorldPos.set(sunBodyNow.x, sunBodyNow.y, sunBodyNow.z);
       }
 
       const pickList: THREE.Object3D[] = [];
@@ -1528,11 +1719,19 @@ export function SolarSystemSim({
           }
         }
 
-        // Spin around local Y axis
+        // Spin around local Y axis (+ slow independent atmospheric cloud drift on Earth)
         if (b.kind !== 'rocket') {
           const spinSign = b.rotationPeriodHours < 0 ? -1 : 1;
           const baseSpinSpeed = b.kind === 'blackhole' ? 1.8 : 0.45;
           entry.spinGroup.rotation.y += rotDt * baseSpinSpeed * b.rotationRate * spinSign;
+          if (entry.cloudMesh) {
+            entry.cloudMesh.rotation.y += rotDt * 0.14;
+          }
+        }
+
+        // Update Fresnel atmosphere star position
+        if (entry.atmoMat) {
+          entry.atmoMat.uniforms.uStarWorldPos.value.copy(tmpSunWorldPos);
         }
 
         // Update ring visibility if toggled dynamically
@@ -1559,9 +1758,25 @@ export function SolarSystemSim({
             b.hp ?? 100,
           );
         } else if (entry.sunMat) {
-          entry.sunMat.color.set(b.temperatureC > 15000 ? '#bae6fd' : '#ffffff');
+          if (b.temperatureC > 15000) {
+            entry.sunMat.color.setRGB(1.85, 2.1, 2.35);
+          } else {
+            entry.sunMat.color.setRGB(2.05, 1.82, 1.32);
+          }
           sunPointLight.position.set(b.x, b.y, b.z);
-          sunPointLight.color.set(b.temperatureC > 15000 ? '#e0f2fe' : '#fff7ed');
+          sunPointLight.color.set(b.temperatureC > 15000 ? '#e0f2fe' : '#fff8eb');
+          sunShadowLight.position.set(b.x, b.y, b.z);
+          sunShadowLight.color.set(b.temperatureC > 15000 ? '#e0f2fe' : '#fff8eb');
+
+          if (entry.sunFlareSprite && entry.sunFlareMat) {
+            camera.getWorldDirection(tmpCamDir);
+            tmpToSunDir.set(b.x, b.y, b.z).sub(camera.position).normalize();
+            const facing = Math.max(0, tmpCamDir.dot(tmpToSunDir));
+            const flareBoost = Math.pow(facing, 2.2);
+            entry.sunFlareMat.opacity = 0.28 + flareBoost * 0.62;
+            const flareScale = 8.4 + flareBoost * 4.6;
+            entry.sunFlareSprite.scale.set(flareScale, flareScale, 1);
+          }
         }
 
         // Only rockets draw flight trails; planets & moons have ZERO trailing tails
@@ -1582,6 +1797,60 @@ export function SolarSystemSim({
         }
 
         pickList.push(entry.hitMesh);
+      }
+
+      // Aim Sun's tight shadow SpotLight at focused/closest ringed or planet body for crisp ring/planet shadows
+      if (sunShadowLight.castShadow && sunBodyNow) {
+        let shadowTargetBody: CelestialBody | undefined =
+          bodies.find(
+            (item) =>
+              (item.id === simStateRef.current.selectedId ||
+                item.id === cameraFollowIdRef.current) &&
+              item.kind !== 'sun',
+          ) ?? undefined;
+        if (!shadowTargetBody) {
+          let bestDist = Infinity;
+          for (let i = 0; i < bodies.length; i++) {
+            const item = bodies[i];
+            if (item.kind !== 'planet') continue;
+            const dCam = Math.hypot(
+              item.x - camera.position.x,
+              item.y - camera.position.y,
+              item.z - camera.position.z,
+            );
+            const weightedDist = item.hasRings ? dCam * 0.55 : dCam;
+            if (weightedDist < bestDist) {
+              bestDist = weightedDist;
+              shadowTargetBody = item;
+            }
+          }
+        }
+        if (shadowTargetBody) {
+          const distFromSun = Math.max(
+            20,
+            Math.hypot(
+              shadowTargetBody.x - sunBodyNow.x,
+              shadowTargetBody.y - sunBodyNow.y,
+              shadowTargetBody.z - sunBodyNow.z,
+            ),
+          );
+          const spanRadius = shadowTargetBody.hasRings
+            ? shadowTargetBody.radius * 3.1
+            : shadowTargetBody.radius * 2.2;
+          sunShadowLight.target.position.set(
+            shadowTargetBody.x,
+            shadowTargetBody.y,
+            shadowTargetBody.z,
+          );
+          sunShadowLight.angle = THREE.MathUtils.clamp(
+            Math.atan2(spanRadius, distFromSun),
+            0.015,
+            0.35,
+          );
+          sunShadowLight.shadow.camera.near = Math.max(10, distFromSun - spanRadius * 3.5);
+          sunShadowLight.shadow.camera.far = distFromSun + spanRadius * 3.5;
+          sunShadowLight.shadow.camera.updateProjectionMatrix();
+        }
       }
 
       return pickList;
@@ -1787,7 +2056,22 @@ export function SolarSystemSim({
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      activePixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
+      renderer.setPixelRatio(activePixelRatio);
       renderer.setSize(w, h);
+      gMat.uniforms.uPixelRatio.value = activePixelRatio;
+      if (composer && bloomPass) {
+        composer.setSize(w, h);
+        const bw = isMobile ? Math.max(1, Math.floor(w * 0.5)) : w;
+        const bh = isMobile ? Math.max(1, Math.floor(h * 0.5)) : h;
+        bloomPass.resolution.set(bw, bh);
+      }
+      if (fxaaPass) {
+        fxaaPass.material.uniforms['resolution'].value.set(
+          1 / (w * activePixelRatio),
+          1 / (h * activePixelRatio),
+        );
+      }
     };
     window.addEventListener('resize', handleResize);
 
@@ -2155,8 +2439,13 @@ export function SolarSystemSim({
         }
       }
 
+      gMat.uniforms.uTime.value = now * 0.001;
       controls.update();
-      renderer.render(scene, camera);
+      if (composer && !isSoftwareGl) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       frameCount++;
       scheduleNext();
@@ -2174,6 +2463,12 @@ export function SolarSystemSim({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.removeEventListener('start', cancelEntryGlide);
       controls.dispose();
+      renderPass?.dispose();
+      bloomPass?.dispose();
+      outputPass?.dispose();
+      vignettePass?.dispose();
+      fxaaPass?.dispose();
+      composer?.dispose();
       for (const d of disposables) {
         d.dispose();
       }

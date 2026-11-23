@@ -12,6 +12,15 @@ export function detectSoftwareWebGL(gl: WebGLRenderingContext | WebGL2RenderingC
   }
 }
 
+export function detectLikelyMobile(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const smallViewport = Math.min(window.innerWidth || 1024, window.innerHeight || 768) < 768;
+  return coarse || smallViewport;
+}
+
 export function createGlowTexture(
   innerColor = 'rgba(255,255,255,1)',
   midColor = 'rgba(196,181,253,0.45)',
@@ -27,6 +36,7 @@ export function createGlowTexture(
     const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
     grad.addColorStop(0, innerColor);
     grad.addColorStop(0.28, midColor);
+    grad.addColorStop(0.68, outerColor);
     grad.addColorStop(1, outerColor);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -52,6 +62,54 @@ export function createSharpStarTexture(size = 64): THREE.CanvasTexture {
     grad.addColorStop(1.0, 'rgba(0,0,0,0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createStarFlareTexture(size = 256): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const c = size * 0.5;
+    ctx.clearRect(0, 0, size, size);
+
+    // Wide soft atmospheric corona glow
+    const outer = ctx.createRadialGradient(c, c, 0, c, c, c);
+    outer.addColorStop(0.0, 'rgba(255,255,255,0.95)');
+    outer.addColorStop(0.14, 'rgba(255,248,230,0.58)');
+    outer.addColorStop(0.38, 'rgba(255,230,185,0.16)');
+    outer.addColorStop(0.75, 'rgba(255,220,170,0.03)');
+    outer.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = outer;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle horizontal anamorphic & 4-point optical lens flare streaks
+    ctx.globalCompositeOperation = 'lighter';
+    const drawStreak = (rx: number, ry: number, angle: number, alpha: number) => {
+      ctx.save();
+      ctx.translate(c, c);
+      ctx.rotate(angle);
+      ctx.scale(1, ry / rx);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+      g.addColorStop(0.35, `rgba(255,246,220,${(alpha * 0.45).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+    drawStreak(size * 0.49, size * 0.022, 0, 0.52);
+    drawStreak(size * 0.36, size * 0.016, Math.PI * 0.5, 0.34);
+    drawStreak(size * 0.24, size * 0.011, Math.PI * 0.25, 0.14);
+    drawStreak(size * 0.24, size * 0.011, -Math.PI * 0.25, 0.14);
+    ctx.globalCompositeOperation = 'source-over';
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -93,7 +151,6 @@ export function createSpiralGalaxyNebulaTexture(size = 1024): THREE.CanvasTextur
 
     ctx.clearRect(0, 0, size, size);
 
-    // 1. Broad continuous inter-arm stellar mist & outer violet-amber disk so there are ZERO black gaps
     const diskGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, maxR);
     diskGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
     diskGrad.addColorStop(0.11, 'rgba(254, 249, 195, 0.88)');
@@ -107,7 +164,6 @@ export function createSpiralGalaxyNebulaTexture(size = 1024): THREE.CanvasTextur
     ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
     ctx.fill();
 
-    // 2. Elliptical golden-white barred core aligned with galaxy bar tilt (0.55 rad)
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(0.55);
@@ -123,9 +179,8 @@ export function createSpiralGalaxyNebulaTexture(size = 1024): THREE.CanvasTextur
     ctx.fill();
     ctx.restore();
 
-    // 3. 4 continuous overlapping luminous spiral arm ribbons (matching r*0.021 twist across r=0..330)
     const rand = mulberry32(42071);
-    const worldToPx = (maxR / 330);
+    const worldToPx = maxR / 330;
     ctx.globalCompositeOperation = 'lighter';
     for (let arm = 0; arm < 4; arm++) {
       const baseBranch = (arm / 4) * Math.PI * 2;
@@ -143,7 +198,10 @@ export function createSpiralGalaxyNebulaTexture(size = 1024): THREE.CanvasTextur
           g.addColorStop(0, 'rgba(254, 243, 199, 0.16)');
           g.addColorStop(0.5, 'rgba(217, 119, 6, 0.08)');
         } else if (t < 0.65) {
-          g.addColorStop(0, arm % 2 === 0 ? 'rgba(196, 181, 253, 0.14)' : 'rgba(253, 230, 138, 0.12)');
+          g.addColorStop(
+            0,
+            arm % 2 === 0 ? 'rgba(196, 181, 253, 0.14)' : 'rgba(253, 230, 138, 0.12)',
+          );
           g.addColorStop(0.5, 'rgba(139, 92, 246, 0.06)');
         } else {
           g.addColorStop(0, 'rgba(147, 197, 253, 0.11)');
@@ -157,7 +215,6 @@ export function createSpiralGalaxyNebulaTexture(size = 1024): THREE.CanvasTextur
       }
     }
 
-    // 4. Orion Spur ribbon glow around Matahari region
     for (let s = 0; s < 36; s++) {
       const t = s / 35;
       const rWorld = 104 + t * 134;
@@ -197,7 +254,6 @@ export function createSpiralDustLaneTexture(size = 1024): THREE.CanvasTexture {
 
     ctx.clearRect(0, 0, size, size);
 
-    // Rich dark brown filamentary dust lanes winding along the inner edge of all 4 spiral arms
     for (let arm = 0; arm < 4; arm++) {
       const baseBranch = (arm / 4) * Math.PI * 2;
       const steps = 135;
@@ -239,184 +295,611 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+function hashString(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function hash3i(ix: number, iy: number, iz: number, seed: number): number {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(iz, 2147483647) + seed;
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function smooth(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function noise3D(x: number, y: number, z: number, seed: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  const fx = smooth(x - ix);
+  const fy = smooth(y - iy);
+  const fz = smooth(z - iz);
+
+  const n000 = hash3i(ix, iy, iz, seed);
+  const n100 = hash3i(ix + 1, iy, iz, seed);
+  const n010 = hash3i(ix, iy + 1, iz, seed);
+  const n110 = hash3i(ix + 1, iy + 1, iz, seed);
+  const n001 = hash3i(ix, iy, iz + 1, seed);
+  const n101 = hash3i(ix + 1, iy, iz + 1, seed);
+  const n011 = hash3i(ix, iy + 1, iz + 1, seed);
+  const n111 = hash3i(ix + 1, iy + 1, iz + 1, seed);
+
+  const nx00 = lerpNum(n000, n100, fx);
+  const nx10 = lerpNum(n010, n110, fx);
+  const nx01 = lerpNum(n001, n101, fx);
+  const nx11 = lerpNum(n011, n111, fx);
+
+  const nxy0 = lerpNum(nx00, nx10, fy);
+  const nxy1 = lerpNum(nx01, nx11, fy);
+
+  return lerpNum(nxy0, nxy1, fz);
+}
+
+function fbm3D(x: number, y: number, z: number, seed: number, octaves = 4): number {
+  let sum = 0;
+  let amp = 0.52;
+  let freq = 1;
+  let norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    sum += amp * noise3D(x * freq, y * freq, z * freq, seed + o * 1013);
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.04;
+  }
+  return sum / norm;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const c = new THREE.Color(hex);
+  return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)];
+}
+
+function lerpRgb(
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number,
+): [number, number, number] {
+  const u = clamp01(t);
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * u),
+    Math.round(a[1] + (b[1] - a[1]) * u),
+    Math.round(a[2] + (b[2] - a[2]) * u),
+  ];
+}
+
+export interface PlanetSurfaceMaps {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  roughness: number;
+  metalness: number;
+  bumpScale: number;
+}
+
+export interface PlanetSurfaceOptions {
+  kind: PlanetTextureKind;
+  baseColorHex: string;
+  seedKey?: string;
+  habitableZone?: boolean;
+  earthLike?: boolean;
+  width?: number;
+  height?: number;
+  maxAnisotropy?: number;
+}
+
+export function createPlanetSurfaceMaps({
+  kind,
+  baseColorHex,
+  seedKey,
+  habitableZone = false,
+  earthLike = false,
+  width = 384,
+  height = 192,
+  maxAnisotropy = 4,
+}: PlanetSurfaceOptions): PlanetSurfaceMaps {
+  const seed = hashString(`${kind}:${baseColorHex}:${seedKey ?? kind}`);
+  const rand = mulberry32(seed);
+
+  const albedoCanvas = document.createElement('canvas');
+  albedoCanvas.width = width;
+  albedoCanvas.height = height;
+  const albedoCtx = albedoCanvas.getContext('2d');
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = width;
+  bumpCanvas.height = height;
+  const bumpCtx = bumpCanvas.getContext('2d');
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = width;
+  roughCanvas.height = height;
+  const roughCtx = roughCanvas.getContext('2d');
+
+  if (!albedoCtx || !bumpCtx || !roughCtx) {
+    const fallback = new THREE.CanvasTexture(albedoCanvas);
+    fallback.colorSpace = THREE.SRGBColorSpace;
+    const fallbackLinear = new THREE.CanvasTexture(bumpCanvas);
+    fallbackLinear.colorSpace = THREE.NoColorSpace;
+    return {
+      map: fallback,
+      bumpMap: fallbackLinear,
+      roughnessMap: fallbackLinear,
+      roughness: 0.75,
+      metalness: 0.05,
+      bumpScale: 0.03,
+    };
+  }
+
+  const albedoImg = albedoCtx.createImageData(width, height);
+  const bumpImg = bumpCtx.createImageData(width, height);
+  const roughImg = roughCtx.createImageData(width, height);
+  const aData = albedoImg.data;
+  const bData = bumpImg.data;
+  const rData = roughImg.data;
+
+  // Natural NASA-grade reference tones
+  const baseRgb = hexToRgb(baseColorHex);
+  const isHabitableOceanWorld =
+    kind === 'earth' || (earthLike && habitableZone);
+  const isGenericRocky =
+    kind === 'mercury' || kind === 'moon' || kind === 'rock' || kind === 'custom';
+
+  // Seeded mineral palette for unique exoplanets & rocky worlds
+  const variantRoll = rand();
+  const exoOceanDeep: [number, number, number] =
+    kind === 'earth'
+      ? [11, 46, 86]
+      : variantRoll < 0.33
+        ? [13, 52, 92]
+        : variantRoll < 0.66
+          ? [16, 62, 88]
+          : [22, 48, 82];
+  const exoOceanShallow: [number, number, number] =
+    kind === 'earth' ? [26, 98, 138] : [28, 108, 136];
+  const exoLandLow: [number, number, number] =
+    kind === 'earth'
+      ? [47, 94, 52]
+      : variantRoll < 0.35
+        ? [62, 98, 60]
+        : variantRoll < 0.7
+          ? [96, 84, 52]
+          : [78, 66, 56];
+  const exoLandHigh: [number, number, number] =
+    kind === 'earth' ? [126, 108, 76] : [132, 114, 90];
+  const exoMountain: [number, number, number] = [122, 115, 108];
+
+  // For unique rocky exoplanets: desaturate & shift toward natural silicate/basalt/ochre tones
+  const neutralStone: [number, number, number] = [116, 114, 110];
+  const rockyTone = lerpRgb(baseRgb, neutralStone, kind === 'mercury' ? 0.45 : 0.34);
+  const rockyDark = lerpRgb(rockyTone, [34, 34, 38], 0.56);
+  const rockyLight = lerpRgb(rockyTone, [188, 182, 174], 0.38);
+
+  // Precompute spherical craters for cratered worlds
+  const craters: Array<{
+    cx: number;
+    cy: number;
+    cz: number;
+    angRadius: number;
+    depth: number;
+  }> = [];
+  if (
+    kind === 'mercury' ||
+    kind === 'moon' ||
+    kind === 'mars' ||
+    kind === 'rock' ||
+    kind === 'pluto' ||
+    kind === 'custom'
+  ) {
+    const craterCount =
+      kind === 'mercury' || kind === 'moon' ? 68 : kind === 'mars' ? 38 : 44;
+    for (let c = 0; c < craterCount; c++) {
+      const th = rand() * Math.PI * 2;
+      const ph = Math.acos(2 * rand() - 1);
+      craters.push({
+        cx: Math.sin(ph) * Math.cos(th),
+        cy: Math.cos(ph),
+        cz: Math.sin(ph) * Math.sin(th),
+        angRadius: 0.045 + Math.pow(rand(), 2.1) * 0.19,
+        depth: 0.45 + rand() * 0.55,
+      });
+    }
+  }
+
+  // Precompute sinusoidal latitude tables for fast seamless 3D noise projection
+  const cosPhiArr = new Float32Array(height);
+  const sinPhiArr = new Float32Array(height);
+  const latNormArr = new Float32Array(height);
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const phi = v * Math.PI;
+    cosPhiArr[y] = Math.cos(phi);
+    sinPhiArr[y] = Math.sin(phi);
+    latNormArr[y] = Math.abs(v - 0.5) * 2; // 0 equator .. 1 poles
+  }
+
+  const cosThetaArr = new Float32Array(width);
+  const sinThetaArr = new Float32Array(width);
+  for (let x = 0; x < width; x++) {
+    const theta = ((x + 0.5) / width) * Math.PI * 2;
+    cosThetaArr[x] = Math.cos(theta);
+    sinThetaArr[x] = Math.sin(theta);
+  }
+
+  const seaLevel = kind === 'earth' ? 0.49 : 0.44 + (rand() - 0.5) * 0.12;
+  const bandWarpStrength =
+    kind === 'jupiter' ? 0.24 : kind === 'saturn' ? 0.11 : kind === 'venus' ? 0.28 : 0.16;
+
+  for (let y = 0; y < height; y++) {
+    const sy = sinPhiArr[y];
+    const ny = cosPhiArr[y];
+    const latAbs = latNormArr[y];
+    const v = (y + 0.5) / height;
+
+    for (let x = 0; x < width; x++) {
+      const nx = sy * cosThetaArr[x];
+      const nz = sy * sinThetaArr[x];
+      const pIdx = (y * width + x) * 4;
+
+      let rgb: [number, number, number] = [140, 140, 140];
+      let bumpVal = 0.5;
+      let roughVal = 0.85;
+
+      if (kind === 'sun') {
+        const gran = fbm3D(nx * 7.5, ny * 7.5, nz * 7.5, seed, 4);
+        const flare = fbm3D(nx * 3.2 + 2.1, ny * 3.2, nz * 3.2, seed + 51, 3);
+        const heat = clamp01(gran * 0.65 + flare * 0.45);
+        rgb = lerpRgb([214, 92, 18], [255, 244, 198], clamp01((heat - 0.22) * 1.45));
+        bumpVal = heat;
+        roughVal = 0.9;
+      } else if (isHabitableOceanWorld) {
+        const cont = fbm3D(nx * 2.15, ny * 2.15, nz * 2.15, seed, 4);
+        const detail = fbm3D(nx * 6.8, ny * 6.8, nz * 6.8, seed + 77, 3);
+        const elev = cont * 0.74 + detail * 0.26;
+        const polarEdge = (kind === 'earth' ? 0.83 : 0.78) + (detail - 0.5) * 0.1;
+
+        if (latAbs > polarEdge) {
+          // Polar ice caps
+          rgb = lerpRgb([216, 226, 236], [240, 245, 250], detail);
+          bumpVal = 0.55 + detail * 0.2;
+          roughVal = 0.58;
+        } else if (elev < seaLevel) {
+          // Ocean depth variation
+          const depthT = clamp01((seaLevel - elev) / 0.24);
+          rgb = lerpRgb(exoOceanShallow, exoOceanDeep, depthT);
+          bumpVal = 0.18;
+          roughVal = 0.24; // Subtle ocean specular glint!
+        } else {
+          // Continents: biome gradient by latitude & elevation
+          const landT = clamp01((elev - seaLevel) / 0.3);
+          const aridBelt = Math.exp(-Math.pow((latAbs - 0.28) / 0.16, 2)) * detail;
+          let ground = lerpRgb(exoLandLow, exoLandHigh, clamp01(aridBelt * 1.15 + landT * 0.35));
+          if (landT > 0.62) {
+            ground = lerpRgb(ground, exoMountain, (landT - 0.62) / 0.38);
+          }
+          rgb = ground;
+          bumpVal = 0.38 + landT * 0.58;
+          roughVal = 0.82 + landT * 0.12;
+        }
+      } else if (kind === 'mars') {
+        const macro = fbm3D(nx * 2.4, ny * 2.4, nz * 2.4, seed, 4);
+        const micro = fbm3D(nx * 8.2, ny * 8.2, nz * 8.2, seed + 33, 3);
+        let h = macro * 0.68 + micro * 0.32;
+
+        for (let c = 0; c < craters.length; c++) {
+          const cr = craters[c];
+          const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          const dist = Math.acos(dot);
+          if (dist < cr.angRadius * 1.35) {
+            const u = dist / cr.angRadius;
+            if (u < 0.85) {
+              h -= (1 - (u / 0.85) * (u / 0.85)) * 0.18 * cr.depth;
+            } else {
+              const rim = Math.exp(-Math.pow((u - 0.98) / 0.18, 2));
+              h += rim * 0.13 * cr.depth;
+            }
+          }
+        }
+        h = clamp01(h);
+
+        if (latAbs > 0.88 + (micro - 0.5) * 0.06) {
+          rgb = [228, 224, 218];
+          bumpVal = 0.6;
+          roughVal = 0.68;
+        } else {
+          // Dark basaltic plains vs rusty dusty highlands
+          const basalt = lerpRgb([96, 48, 32], [164, 82, 46], clamp01(h * 1.35));
+          rgb = lerpRgb(basalt, [198, 126, 78], clamp01((h - 0.52) * 1.7));
+          bumpVal = h;
+          roughVal = 0.92;
+        }
+      } else if (
+        kind === 'jupiter' ||
+        kind === 'saturn' ||
+        kind === 'venus' ||
+        kind === 'uranus' ||
+        kind === 'neptune'
+      ) {
+        const turb = fbm3D(nx * 3.8, ny * 5.2, nz * 3.8, seed, 4);
+        const fine = fbm3D(nx * 9.5, ny * 9.5, nz * 9.5, seed + 91, 3);
+        const warpedV = clamp01(v + (turb - 0.5) * bandWarpStrength + (fine - 0.5) * 0.04);
+
+        if (kind === 'jupiter') {
+          const bandWave =
+            Math.sin(warpedV * Math.PI * 13.5) * 0.5 +
+            Math.sin(warpedV * Math.PI * 26.0 + turb * 2.2) * 0.28 +
+            (fine - 0.5) * 0.35;
+          const tBand = clamp01(bandWave * 0.5 + 0.5);
+          rgb = lerpRgb([138, 86, 52], [224, 206, 182], tBand);
+          if (warpedV > 0.42 && warpedV < 0.56) {
+            rgb = lerpRgb(rgb, [176, 108, 62], 0.45);
+          }
+          // Polar darkening
+          if (latAbs > 0.72) {
+            rgb = lerpRgb(rgb, [106, 98, 92], (latAbs - 0.72) / 0.28 * 0.65);
+          }
+          // Great Red Spot near southern tropical belt
+          const u = (x + 0.5) / width;
+          const dxSpot = ((u - 0.62 + 1.5) % 1 - 0.5) * 5.2;
+          const dySpot = (v - 0.63) * 13.5;
+          const spotR = Math.hypot(dxSpot, dySpot);
+          if (spotR < 1.15) {
+            const swirl = Math.cos(spotR * Math.PI * 2) * 0.15;
+            const spotBlend = clamp01(1 - spotR / 1.12);
+            const spotRgb = lerpRgb([184, 82, 52], [224, 148, 112], clamp01(0.4 + swirl));
+            rgb = lerpRgb(rgb, spotRgb, spotBlend * 0.92);
+          }
+          bumpVal = 0.46 + tBand * 0.14;
+          roughVal = 0.62;
+        } else if (kind === 'saturn') {
+          const band = Math.sin(warpedV * Math.PI * 11.0) * 0.5 + 0.5;
+          rgb = lerpRgb([178, 152, 108], [224, 206, 168], clamp01(band * 0.78 + fine * 0.22));
+          if (latAbs > 0.76) {
+            rgb = lerpRgb(rgb, [138, 142, 130], ((latAbs - 0.76) / 0.24) * 0.55);
+          }
+          bumpVal = 0.48 + band * 0.08;
+          roughVal = 0.6;
+        } else if (kind === 'venus') {
+          const chevron = Math.sin(warpedV * Math.PI * 6.5 + Math.abs(nx) * 1.4) * 0.5 + 0.5;
+          rgb = lerpRgb([188, 154, 98], [234, 218, 178], clamp01(chevron * 0.65 + turb * 0.35));
+          bumpVal = 0.45 + turb * 0.15;
+          roughVal = 0.72;
+        } else if (kind === 'uranus') {
+          const haze = Math.sin(warpedV * Math.PI * 5.0) * 0.5 + 0.5;
+          rgb = lerpRgb([124, 188, 198], [172, 216, 222], clamp01(haze * 0.5 + fine * 0.35));
+          bumpVal = 0.5;
+          roughVal = 0.52;
+        } else {
+          // Neptune
+          const band = Math.sin(warpedV * Math.PI * 8.0) * 0.5 + 0.5;
+          rgb = lerpRgb([46, 84, 168], [88, 138, 218], clamp01(band * 0.6 + turb * 0.4));
+          if (fine > 0.72 && latAbs < 0.65) {
+            rgb = lerpRgb(rgb, [212, 228, 248], (fine - 0.72) * 2.4);
+          }
+          bumpVal = 0.48 + fine * 0.08;
+          roughVal = 0.5;
+        }
+      } else if (kind === 'io') {
+        const sulfur = fbm3D(nx * 3.4, ny * 3.4, nz * 3.4, seed, 4);
+        const caldera = fbm3D(nx * 10.5, ny * 10.5, nz * 10.5, seed + 19, 3);
+        rgb = lerpRgb([196, 158, 52], [226, 212, 118], sulfur);
+        if (caldera > 0.68) {
+          rgb = lerpRgb(rgb, [146, 46, 26], clamp01((caldera - 0.68) * 3.2));
+        } else if (caldera < 0.27) {
+          rgb = lerpRgb(rgb, [46, 36, 32], 0.7);
+        }
+        bumpVal = sulfur * 0.65 + caldera * 0.35;
+        roughVal = 0.86;
+      } else if (kind === 'europa' || kind === 'ice') {
+        const iceBase = fbm3D(nx * 2.8, ny * 2.8, nz * 2.8, seed, 4);
+        const ridgeA = Math.abs(fbm3D(nx * 7.5, ny * 7.5, nz * 7.5, seed + 29, 3) - 0.5);
+        const ridgeB = Math.abs(fbm3D(nx * 11.2 + 1.3, ny * 11.2, nz * 11.2, seed + 71, 2) - 0.5);
+        const crack = clamp01(1 - Math.min(ridgeA, ridgeB) * 18);
+        const tintIce =
+          kind === 'europa'
+            ? lerpRgb([194, 200, 206], [228, 232, 236], iceBase)
+            : lerpRgb(lerpRgb(baseRgb, [175, 206, 224], 0.65), [228, 238, 246], iceBase);
+        const crackColor: [number, number, number] =
+          kind === 'europa' ? [146, 98, 68] : [108, 156, 186];
+        rgb = lerpRgb(tintIce, crackColor, crack * 0.72);
+        bumpVal = clamp01(0.55 + iceBase * 0.25 - crack * 0.35);
+        roughVal = 0.34 + crack * 0.38;
+      } else if (kind === 'titan') {
+        const haze = fbm3D(nx * 2.6, ny * 4.2, nz * 2.6, seed, 4);
+        const band = Math.sin(v * Math.PI * 5 + haze * 1.6) * 0.5 + 0.5;
+        rgb = lerpRgb([168, 108, 44], [218, 168, 92], clamp01(band * 0.6 + haze * 0.4));
+        bumpVal = 0.5;
+        roughVal = 0.68;
+      } else if (kind === 'pluto') {
+        const terrain = fbm3D(nx * 3.1, ny * 3.1, nz * 3.1, seed, 4);
+        const micro = fbm3D(nx * 8.4, ny * 8.4, nz * 8.4, seed + 41, 3);
+        let h = terrain * 0.68 + micro * 0.32;
+        rgb = lerpRgb([108, 78, 62], [198, 184, 168], h);
+        // Tombaugh Regio bright nitrogen-ice heart
+        const u = (x + 0.5) / width;
+        const dxH = ((u - 0.55 + 1.5) % 1 - 0.5) * 4.4;
+        const dyH = (v - 0.52) * 5.8;
+        const distH = Math.hypot(dxH, dyH);
+        if (distH < 1.0) {
+          const blend = clamp01(1 - distH);
+          rgb = lerpRgb(rgb, [232, 228, 222], blend * 0.85);
+          h = lerpNum(h, 0.42, blend * 0.6);
+        }
+        bumpVal = h;
+        roughVal = 0.78;
+      } else {
+        // Unique seeded rocky exoplanets, Mercury, Moon, Asteroids
+        const macro = fbm3D(nx * 2.6, ny * 2.6, nz * 2.6, seed, 4);
+        const micro = fbm3D(nx * 9.2, ny * 9.2, nz * 9.2, seed + 61, 3);
+        let h = macro * 0.64 + micro * 0.36;
+
+        for (let c = 0; c < craters.length; c++) {
+          const cr = craters[c];
+          const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          const dist = Math.acos(dot);
+          if (dist < cr.angRadius * 1.4) {
+            const u = dist / cr.angRadius;
+            if (u < 0.84) {
+              h -= (1 - (u / 0.84) * (u / 0.84)) * 0.24 * cr.depth;
+            } else {
+              const rim = Math.exp(-Math.pow((u - 0.98) / 0.19, 2));
+              h += rim * 0.16 * cr.depth;
+            }
+          }
+        }
+        h = clamp01(h);
+
+        // Optional thin ice caps or warm mineral bands for non-Earth habitable-zone worlds
+        if (habitableZone && latAbs > 0.8) {
+          rgb = lerpRgb(rockyLight, [224, 232, 238], (latAbs - 0.8) / 0.2);
+          roughVal = 0.65;
+        } else {
+          rgb = h < 0.45
+            ? lerpRgb(rockyDark, rockyTone, h / 0.45)
+            : lerpRgb(rockyTone, rockyLight, (h - 0.45) / 0.55);
+          roughVal = isGenericRocky ? 0.88 + (1 - h) * 0.08 : 0.86;
+        }
+        bumpVal = h;
+      }
+
+      aData[pIdx] = rgb[0];
+      aData[pIdx + 1] = rgb[1];
+      aData[pIdx + 2] = rgb[2];
+      aData[pIdx + 3] = 255;
+
+      const bByte = Math.round(clamp01(bumpVal) * 255);
+      bData[pIdx] = bByte;
+      bData[pIdx + 1] = bByte;
+      bData[pIdx + 2] = bByte;
+      bData[pIdx + 3] = 255;
+
+      const rByte = Math.round(clamp01(roughVal) * 255);
+      rData[pIdx] = rByte;
+      rData[pIdx + 1] = rByte;
+      rData[pIdx + 2] = rByte;
+      rData[pIdx + 3] = 255;
+    }
+  }
+
+  albedoCtx.putImageData(albedoImg, 0, 0);
+  bumpCtx.putImageData(bumpImg, 0, 0);
+  roughCtx.putImageData(roughImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(albedoCanvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.anisotropy = maxAnisotropy;
+  map.needsUpdate = true;
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.colorSpace = THREE.NoColorSpace;
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.anisotropy = maxAnisotropy;
+  bumpMap.needsUpdate = true;
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = maxAnisotropy;
+  roughnessMap.needsUpdate = true;
+
+  const isGasOrIceGiant =
+    kind === 'jupiter' ||
+    kind === 'saturn' ||
+    kind === 'uranus' ||
+    kind === 'neptune' ||
+    kind === 'venus' ||
+    kind === 'titan';
+
+  return {
+    map,
+    bumpMap,
+    roughnessMap,
+    roughness: isGasOrIceGiant ? 0.72 : 1.0, // roughnessMap modulates material roughness directly
+    metalness: kind === 'mercury' || kind === 'rock' ? 0.08 : 0.03,
+    bumpScale:
+      kind === 'mars'
+        ? 0.075
+        : isGenericRocky
+          ? 0.068
+          : isHabitableOceanWorld
+            ? 0.048
+            : isGasOrIceGiant
+              ? 0.012
+              : 0.045,
+  };
+}
+
 export function createPlanetTexture(
   kind: PlanetTextureKind,
   baseColorHex: string,
 ): THREE.CanvasTexture {
-  const w = 256;
-  const h = 128;
+  const {map, bumpMap, roughnessMap} = createPlanetSurfaceMaps({
+    kind,
+    baseColorHex,
+    width: 256,
+    height: 128,
+  });
+  bumpMap.dispose();
+  roughnessMap.dispose();
+  return map;
+}
+
+export function createEarthCloudTexture(
+  seedKey = 'earth',
+  coverage = 0.48,
+  width = 384,
+  height = 192,
+): THREE.CanvasTexture {
+  const seed = hashString(`clouds:${seedKey}`);
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+  if (ctx) {
+    const img = ctx.createImageData(width, height);
+    const data = img.data;
+    const threshold = 1 - coverage;
+
+    for (let y = 0; y < height; y++) {
+      const phi = ((y + 0.5) / height) * Math.PI;
+      const sy = Math.sin(phi);
+      const ny = Math.cos(phi);
+      for (let x = 0; x < width; x++) {
+        const theta = ((x + 0.5) / width) * Math.PI * 2;
+        const nx = sy * Math.cos(theta);
+        const nz = sy * Math.sin(theta);
+
+        // Gently stretch horizontally into cyclone/trade-wind swirls
+        const swirl = fbm3D(nx * 2.7, ny * 4.4, nz * 2.7, seed, 4);
+        const wisp = fbm3D(nx * 6.4 + swirl * 1.4, ny * 7.2, nz * 6.4, seed + 173, 3);
+        const density = clamp01((swirl * 0.62 + wisp * 0.38 - threshold) / (1 - threshold));
+        const alpha = Math.round(Math.pow(density, 1.35) * 232);
+
+        const idx = (y * width + x) * 4;
+        data[idx] = 248;
+        data[idx + 1] = 250;
+        data[idx + 2] = 255;
+        data[idx + 3] = alpha;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
   }
-
-  const rand = mulberry32(
-    kind.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17),
-  );
-
-  if (kind === 'sun') {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#f59e0b');
-    grad.addColorStop(0.5, '#fde047');
-    grad.addColorStop(1, '#ea580c');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    for (let i = 0; i < 240; i++) {
-      const x = rand() * w;
-      const y = rand() * h;
-      const r = 3 + rand() * 14;
-      ctx.fillStyle =
-        i % 3 === 0
-          ? 'rgba(255, 251, 235, 0.36)'
-          : i % 2 === 0
-            ? 'rgba(234, 88, 12, 0.34)'
-            : 'rgba(251, 191, 36, 0.35)';
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (kind === 'earth') {
-    ctx.fillStyle = '#0c4a6e';
-    ctx.fillRect(0, 0, w, h);
-
-    // Subtle ocean variation
-    for (let i = 0; i < 50; i++) {
-      ctx.fillStyle = 'rgba(2, 132, 199, 0.25)';
-      ctx.beginPath();
-      ctx.ellipse(rand() * w, rand() * h, 18 + rand() * 28, 8 + rand() * 16, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Continents
-    for (let i = 0; i < 22; i++) {
-      const cx = rand() * w;
-      const cy = 18 + rand() * (h - 36);
-      const rx = 10 + rand() * 24;
-      const ry = 7 + rand() * 15;
-      ctx.fillStyle = i % 4 === 0 ? '#a16207' : '#15803d';
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Polar ice caps
-    ctx.fillStyle = '#f1f5f9';
-    ctx.fillRect(0, 0, w, 9);
-    ctx.fillRect(0, h - 9, w, 9);
-
-    // Wispy cloud bands
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
-    for (let i = 0; i < 28; i++) {
-      ctx.beginPath();
-      ctx.ellipse(rand() * w, rand() * h, 14 + rand() * 28, 2 + rand() * 4, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (kind === 'jupiter' || kind === 'saturn' || kind === 'venus' || kind === 'uranus' || kind === 'neptune') {
-    const palettes: Record<string, string[]> = {
-      jupiter: ['#d97706', '#fde68a', '#b45309', '#fed7aa', '#92400e', '#fef3c7'],
-      saturn: ['#fcd34d', '#fde68a', '#d97706', '#fef3c7', '#eab308'],
-      venus: ['#f59e0b', '#fbbf24', '#fcd34d', '#d97706', '#fde68a'],
-      uranus: ['#67e8f9', '#22d3ee', '#a5f3fc', '#06b6d4'],
-      neptune: ['#3b82f6', '#1d4ed8', '#60a5fa', '#2563eb', '#93c5fd'],
-    };
-    const bands = palettes[kind];
-    ctx.fillStyle = baseColorHex;
-    ctx.fillRect(0, 0, w, h);
-
-    let y = 0;
-    while (y < h) {
-      const bandH = 4 + rand() * 10;
-      ctx.fillStyle = bands[Math.floor(rand() * bands.length)];
-      ctx.globalAlpha = 0.55 + rand() * 0.35;
-      ctx.fillRect(0, y, w, bandH);
-      y += bandH * 0.85;
-    }
-    ctx.globalAlpha = 1;
-
-    if (kind === 'jupiter') {
-      // Great Red Spot
-      ctx.fillStyle = '#dc2626';
-      ctx.beginPath();
-      ctx.ellipse(w * 0.62, h * 0.63, 18, 9, 0.08, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fed7aa';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-  } else if (kind === 'mars') {
-    ctx.fillStyle = '#c2410c';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 65; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(124, 45, 18, 0.45)' : 'rgba(251, 146, 60, 0.35)';
-      ctx.beginPath();
-      ctx.arc(rand() * w, rand() * h, 3 + rand() * 12, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#f8fafc';
-    ctx.fillRect(0, 0, w, 7);
-    ctx.fillRect(0, h - 7, w, 7);
-  } else if (kind === 'io') {
-    ctx.fillStyle = '#eab308';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 55; i++) {
-      ctx.fillStyle = i % 3 === 0 ? '#b91c1c' : i % 2 === 0 ? '#fef08a' : '#ea580c';
-      ctx.beginPath();
-      ctx.arc(rand() * w, rand() * h, 3 + rand() * 9, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (kind === 'europa' || kind === 'ice') {
-    ctx.fillStyle = kind === 'europa' ? '#e2e8f0' : '#bae6fd';
-    ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = kind === 'europa' ? 'rgba(180, 83, 9, 0.42)' : 'rgba(56, 189, 248, 0.42)';
-    ctx.lineWidth = 1.4;
-    for (let i = 0; i < 36; i++) {
-      ctx.beginPath();
-      ctx.moveTo(rand() * w, rand() * h);
-      ctx.lineTo(rand() * w, rand() * h);
-      ctx.stroke();
-    }
-  } else if (kind === 'titan') {
-    ctx.fillStyle = '#d97706';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 16; i++) {
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.35)';
-      ctx.fillRect(0, rand() * h, w, 5 + rand() * 8);
-    }
-  } else if (kind === 'pluto') {
-    ctx.fillStyle = '#b89f8a';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 45; i++) {
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(120, 82, 58, 0.35)' : 'rgba(231, 213, 195, 0.35)';
-      ctx.beginPath();
-      ctx.arc(rand() * w, rand() * h, 4 + rand() * 14, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Bright heart-like Tombaugh Regio
-    ctx.fillStyle = 'rgba(245, 245, 244, 0.72)';
-    ctx.beginPath();
-    ctx.ellipse(w * 0.55, h * 0.52, 22, 16, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-  } else {
-    // Moon, Mercury, Asteroid rock, or Custom planet
-    ctx.fillStyle = baseColorHex;
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 80; i++) {
-      const x = rand() * w;
-      const y = rand() * h;
-      const r = 2 + rand() * 8;
-      ctx.fillStyle = i % 2 === 0 ? 'rgba(15, 23, 42, 0.25)' : 'rgba(255, 255, 255, 0.18)';
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
@@ -424,31 +907,156 @@ export function createPlanetTexture(
   return tex;
 }
 
-export function createRingTexture(tintHex = '#fde68a'): THREE.CanvasTexture {
-  const size = 256;
+export function createRingTexture(tintHex = '#e6d4a3'): THREE.CanvasTexture {
+  const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = 32;
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, size, 32);
+    const base = hexToRgb(tintHex);
+    const innerTint = lerpRgb(base, [145, 128, 102], 0.45);
+    const outerTint = lerpRgb(base, [238, 228, 206], 0.3);
+
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      // Cassini-style gap near u=0.62
-      const gap = Math.abs(u - 0.62) < 0.055 ? 0.12 : 1;
-      const edgeFade = Math.sin(u * Math.PI);
-      const ripple = 0.65 + 0.35 * Math.sin(u * 68);
-      const alpha = Math.max(0, Math.min(0.88, edgeFade * gap * ripple));
-      ctx.fillStyle = tintHex;
-      ctx.globalAlpha = alpha;
+      // C-ring (faint inner), B-ring (dense), Cassini Division (~0.60..0.66), A-ring, Encke gap (~0.84)
+      let density = 1.0;
+      if (u < 0.18) {
+        density = 0.25 + (u / 0.18) * 0.35;
+      } else if (Math.abs(u - 0.625) < 0.036) {
+        density = 0.03; // Crisp Cassini division
+      } else if (Math.abs(u - 0.84) < 0.012) {
+        density = 0.06; // Encke gap
+      }
+      const edgeFade = Math.sin(clamp01(u) * Math.PI);
+      const fineBands =
+        0.72 +
+        0.18 * Math.sin(u * 94) +
+        0.1 * Math.cos(u * 215);
+      const alpha = clamp01(edgeFade * density * fineBands * 0.92);
+      const c = lerpRgb(innerTint, outerTint, clamp01(u * 1.1));
+      ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},${alpha.toFixed(3)})`;
       ctx.fillRect(x, 0, 1, 32);
     }
-    ctx.globalAlpha = 1;
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
+}
+
+export function createFresnelAtmosphereMaterial(
+  colorHex: string,
+  intensity = 1.15,
+  power = 3.6,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: {value: new THREE.Color(colorHex)},
+      uStarWorldPos: {value: new THREE.Vector3(0, 0, 0)},
+      uSecondaryStarWorldPos: {value: new THREE.Vector3(0, 0, 0)},
+      uHasSecondaryStar: {value: 0.0},
+      uIntensity: {value: intensity},
+      uPower: {value: power},
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform vec3 uStarWorldPos;
+      uniform vec3 uSecondaryStarWorldPos;
+      uniform float uHasSecondaryStar;
+      uniform float uIntensity;
+      uniform float uPower;
+      varying vec3 vWorldNormal;
+      varying vec3 vWorldPos;
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float rim = pow(1.0 - max(dot(N, V), 0.0), uPower);
+
+        vec3 L1 = normalize(uStarWorldPos - vWorldPos);
+        float day1 = smoothstep(-0.28, 0.58, dot(N, L1));
+
+        float day = day1;
+        if (uHasSecondaryStar > 0.5) {
+          vec3 L2 = normalize(uSecondaryStarWorldPos - vWorldPos);
+          float day2 = smoothstep(-0.28, 0.58, dot(N, L2));
+          day = max(day1, day2 * 0.85);
+        }
+
+        // Keep slight twilight rim scatter on night limb while shining clearly on lit limb
+        float sunWeight = mix(0.08, 1.0, day);
+        float alpha = clamp(rim * uIntensity * sunWeight, 0.0, 0.92);
+        vec3 finalCol = uColor * (0.75 + 0.55 * day);
+        gl_FragColor = vec4(finalCol, alpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.FrontSide,
+  });
+}
+
+export function createTwinklingStarfieldMaterial(
+  baseOpacity = 0.78,
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: {value: 0},
+      uPixelRatio: {value: 1},
+      uOpacity: {value: baseOpacity},
+    },
+    vertexShader: /* glsl */ `
+      attribute float aSize;
+      attribute vec3 aColor;
+      attribute float aPhase;
+      attribute float aSpeed;
+      uniform float uTime;
+      uniform float uPixelRatio;
+      varying vec3 vColor;
+      varying float vTwinkle;
+
+      void main() {
+        vColor = aColor;
+        float tw = 0.72 + 0.28 * sin(uTime * aSpeed + aPhase);
+        vTwinkle = tw;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * uPixelRatio * (0.9 + 0.14 * tw), 1.0, 7.5);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      varying vec3 vColor;
+      varying float vTwinkle;
+
+      void main() {
+        vec2 uv = gl_PointCoord - vec2(0.5);
+        float d = length(uv);
+        if (d > 0.5) discard;
+        float core = smoothstep(0.32, 0.02, d);
+        float halo = smoothstep(0.5, 0.08, d) * 0.42;
+        float alpha = (core + halo) * vTwinkle * uOpacity;
+        gl_FragColor = vec4(vColor * (0.9 + 0.35 * core), alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
 }
 
 export function createCrackEmissiveTexture(): THREE.CanvasTexture {
@@ -544,7 +1152,6 @@ export function createRocketMeshGroup(
   const radiusScale = variant === 'nuclear' ? 1.38 : variant === 'small_destroyer' ? 1.12 : 0.95;
   const lenScale = variant === 'nuclear' ? 1.28 : 1.0;
 
-  // Fuselage aligned along +Z (nose forward)
   const fuselage = new THREE.Mesh(
     new THREE.CylinderGeometry(0.95 * radiusScale, 1.05 * radiusScale, 4.2 * lenScale, 14),
     bodyMat,
@@ -552,7 +1159,6 @@ export function createRocketMeshGroup(
   fuselage.rotation.x = Math.PI / 2;
   group.add(fuselage);
 
-  // Warhead / Nose cone
   const nose = new THREE.Mesh(
     new THREE.ConeGeometry(0.98 * radiusScale, 2.2 * lenScale, 14),
     noseMat,
@@ -561,7 +1167,6 @@ export function createRocketMeshGroup(
   nose.position.z = 3.15 * lenScale;
   group.add(nose);
 
-  // Hazard collar ring for tactical/nuclear rockets
   if (variant !== 'explorer') {
     const band = new THREE.Mesh(
       new THREE.CylinderGeometry(1.06 * radiusScale, 1.06 * radiusScale, 0.55, 14),
@@ -572,7 +1177,6 @@ export function createRocketMeshGroup(
     group.add(band);
   }
 
-  // Engine nozzle
   const nozzle = new THREE.Mesh(
     new THREE.CylinderGeometry(0.6 * radiusScale, 0.85 * radiusScale, 0.9, 12),
     accentMat,
@@ -581,7 +1185,6 @@ export function createRocketMeshGroup(
   nozzle.position.z = -2.45 * lenScale;
   group.add(nozzle);
 
-  // Glowing exhaust plume
   const plume = new THREE.Mesh(
     new THREE.ConeGeometry(0.75 * radiusScale, variant === 'nuclear' ? 3.2 : 2.4, 12),
     plumeMat,
@@ -591,7 +1194,6 @@ export function createRocketMeshGroup(
   plume.name = 'thrusterPlume';
   group.add(plume);
 
-  // 4 tail fins
   const finGeo = new THREE.BoxGeometry(0.16, 1.25 * radiusScale, 1.4);
   for (let i = 0; i < 4; i++) {
     const fin = new THREE.Mesh(finGeo, accentMat);
@@ -623,7 +1225,6 @@ export function applyTemperatureAppearance(
   const isCracked = hpPercent <= 55;
 
   if (currentTempC >= 180) {
-    // Hot molten red-orange transition
     const t = Math.min(1, (currentTempC - Math.max(120, baseTempC)) / 1200);
     const clampedT = Math.max(0.15, t);
     mat.color.copy(neutralTint).lerp(hotTint, clampedT * 0.75);
@@ -631,7 +1232,6 @@ export function applyTemperatureAppearance(
     mat.emissive.set('#ef4444');
     mat.emissiveIntensity = Math.max(0.25 + clampedT * 1.15, isCracked ? 1.4 : 0);
   } else if (currentTempC <= -90 && currentTempC < baseTempC - 25) {
-    // Deep freeze icy blue shift
     const t = Math.min(1, (baseTempC - currentTempC) / 260);
     mat.color.copy(neutralTint).lerp(coldTint, t * 0.85);
     mat.emissiveMap = isCracked && crackEmissiveTex ? crackEmissiveTex : null;
@@ -644,7 +1244,6 @@ export function applyTemperatureAppearance(
     mat.emissive.set('#f97316');
     mat.emissiveIntensity = Math.max(t * 0.65, isCracked ? 1.25 : 0);
   } else if (isCracked && crackEmissiveTex) {
-    // Tectonically cracked planet showing glowing magma fissures
     const severity = Math.min(1, (65 - hpPercent) / 55);
     mat.color.copy(neutralTint).lerp(crackedTint, 0.25 + severity * 0.3);
     mat.emissiveMap = crackEmissiveTex;
