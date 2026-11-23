@@ -47,8 +47,10 @@ import {
   createPresetScenario,
   createSnapshot,
   formatSci,
+  getImpactSpeedSim,
   G_CONST,
   ORBIT_GUIDE_RADII,
+  PLANET_ATTACK_TEMPLATES,
   predictRocketTrajectory3D,
   PRESET_SEARCH_CATALOG,
   restoreSnapshot,
@@ -59,11 +61,16 @@ import {
   stepPhysicsBatch3D,
   SUN_MASS,
   triggerStarExplosion3D,
+  computeImpactorLaunchState,
+  computeMeteorProfile,
   type BeltObject,
   type CelestialBody,
   type CollisionMode,
   type CometObject,
   type DebrisParticle,
+  type ImpactSpeedPreset,
+  type MeteorKind,
+  type MeteorSize,
   type PresetScenarioId,
   type RocketVariant,
   type Shockwave,
@@ -127,6 +134,9 @@ type AddBodySubType =
   | 'asteroid'
   | 'star'
   | 'blackhole';
+
+type CollideSubMode = 'meteor' | 'planet' | 'manual';
+type CustomPlanetStyle = 'rocky' | 'gas' | 'ice_ring';
 
 interface ChartSample {
   t: number;
@@ -323,6 +333,8 @@ export function SolarSystemSim({
     star: 1,
     blackhole: 1,
     rocket: 1,
+    meteor: 1,
+    collidePlanet: 1,
   });
 
   // Chart telemetry samples for selected object
@@ -332,7 +344,7 @@ export function SolarSystemSim({
   const threeApiRef = useRef<{
     zoomBy: (factor: number) => void;
     resetCamera: (pos?: [number, number, number]) => void;
-    focusBody: (id: string) => void;
+    focusBody: (id: string, distScale?: number) => void;
     syncBodiesImmediately: () => void;
     rebuildOrbitGuides: () => void;
     rebuildCometVisuals: () => void;
@@ -375,6 +387,14 @@ export function SolarSystemSim({
   const [activeTool, setActiveTool] = useState<SandboxTool>('select');
   const [addSubType, setAddSubType] = useState<AddBodySubType>('rocky_planet');
   const [collideFirstId, setCollideFirstId] = useState<string | null>(null);
+  const [collideSubMode, setCollideSubMode] = useState<CollideSubMode>('meteor');
+  const [meteorKind, setMeteorKind] = useState<MeteorKind>('stone');
+  const [meteorSize, setMeteorSize] = useState<MeteorSize>('medium');
+  const [collidePlanetChoice, setCollidePlanetChoice] = useState<string>('mars');
+  const [customPlanetMass, setCustomPlanetMass] = useState<number>(2.5);
+  const [customPlanetStyle, setCustomPlanetStyle] = useState<CustomPlanetStyle>('rocky');
+  const [collideSpeedPreset, setCollideSpeedPreset] = useState<ImpactSpeedPreset>('medium');
+  const [collideTargetId, setCollideTargetId] = useState<string>('earth');
   const [lastCollisionEnergyJ, setLastCollisionEnergyJ] = useState<number | null>(null);
   const [surfaceViewActive, setSurfaceViewActive] = useState(false);
 
@@ -407,6 +427,7 @@ export function SolarSystemSim({
     activeTool,
     addSubType,
     collideFirstId,
+    collideSubMode,
     selectedId,
     hudVisible,
     showOrbitLines,
@@ -432,6 +453,7 @@ export function SolarSystemSim({
       activeTool,
       addSubType,
       collideFirstId,
+      collideSubMode,
       selectedId,
       hudVisible,
       showOrbitLines,
@@ -455,6 +477,7 @@ export function SolarSystemSim({
     activeTool,
     addSubType,
     collideFirstId,
+    collideSubMode,
     selectedId,
     hudVisible,
     showOrbitLines,
@@ -554,6 +577,9 @@ export function SolarSystemSim({
         scenario.bodies[0]?.id ??
         '';
       setRocketOriginId(defaultOrigin);
+      setCollideTargetId(
+        scenario.bodies.find((b) => b.id === 'earth')?.id ?? defaultOrigin,
+      );
 
       threeApiRef.current?.rebuildOrbitGuides();
       threeApiRef.current?.rebuildCometVisuals();
@@ -662,12 +688,12 @@ export function SolarSystemSim({
           const relX = wx - nearestPlanet.x;
           const relZ = wz - nearestPlanet.z;
           const minClear = nearestPlanet.hasRings
-            ? nearestPlanet.radius * 2.65 + 4
-            : Math.max(nearestPlanet.radius * 2.4 + 4, nearestPlanet.radius + 11);
+            ? nearestPlanet.radius * 4.5 + 10
+            : Math.max(nearestPlanet.radius * 6.0 + 8, nearestPlanet.radius + 26);
           const orbitR = Math.max(minClear, Math.hypot(relX, relZ));
           const ux = relX / Math.max(0.01, Math.hypot(relX, relZ));
           const uz = relZ / Math.max(0.01, Math.hypot(relX, relZ));
-          const localGm = Math.max(45, Math.min(800, 140 * Math.pow(nearestPlanet.mass, 0.32)));
+          const localGm = Math.max(380, orbitR * 24);
           const relSpd = Math.sqrt((localGm * Math.max(0.05, gMult)) / orbitR);
           newBody = {
             id: `custom-moon-${Date.now()}-${count}`,
@@ -942,11 +968,11 @@ export function SolarSystemSim({
     const parent = bodiesRef.current.find((b) => b.id === selectedId);
     if (!parent || (parent.kind !== 'planet' && parent.kind !== 'dwarf')) return;
     const count = spawnCounterRef.current.moon++;
-    const minRingClear = parent.hasRings ? parent.radius * 2.65 : parent.radius * 2.15;
-    const orbitR = Math.max(parent.radius + 12, minRingClear + 5 + (count % 4) * 4.5);
+    const minRingClear = parent.hasRings ? parent.radius * 4.5 : parent.radius * 5.8;
+    const orbitR = Math.max(parent.radius + 26, minRingClear + 8 + (count % 4) * 9);
     const angle = Math.random() * Math.PI * 2;
     const gMult = Math.max(0.05, simStateRef.current.gravityMultiplier);
-    const localGm = Math.max(85, Math.min(680, 175 * Math.pow(parent.mass, 0.3)));
+    const localGm = Math.max(380, orbitR * 24);
     const speed = Math.sqrt((localGm * gMult) / orbitR);
     const relX = Math.cos(angle) * orbitR;
     const relZ = Math.sin(angle) * orbitR;
@@ -1189,6 +1215,306 @@ export function SolarSystemSim({
       showToast,
     ],
   );
+
+  const handleLaunchMeteorImpact = useCallback(() => {
+    const bodies = bodiesRef.current;
+    const target =
+      bodies.find((b) => b.id === collideTargetId) ??
+      bodies.find((b) => b.id === 'earth') ??
+      bodies.find((b) => b.kind === 'planet') ??
+      bodies[0];
+    if (!target) return;
+
+    historyRef.current.push(
+      createSnapshot(
+        bodies,
+        particlesRef.current,
+        shockwavesRef.current,
+        simYearsRef.current,
+      ),
+    );
+    if (historyRef.current.length > MAX_SNAPSHOTS) historyRef.current.shift();
+    historyCursorRef.current = historyRef.current.length - 1;
+
+    const profile = computeMeteorProfile(meteorKind, meteorSize);
+    const closingSpeed = getImpactSpeedSim(collideSpeedPreset);
+    const speedPad =
+      collideSpeedPreset === 'fast' ? 72 : collideSpeedPreset === 'medium' ? 52 : 34;
+    const spawnDist = Math.max(60, target.radius * 5.2 + speedPad);
+
+    const sun = bodies.find((b) => b.kind === 'sun');
+    const rx = sun ? target.x - sun.x : target.x;
+    const rz = sun ? target.z - sun.z : target.z;
+    const rLen = Math.max(1, Math.hypot(rx, rz));
+    const outX = rx / rLen;
+    const outZ = rz / rLen;
+    const tanX = -outZ;
+    const tanZ = outX;
+    const spread = (Math.random() - 0.5) * 0.55;
+    const dir = {
+      x: outX * 0.62 + tanX * (0.76 + spread),
+      y: 0.18 + Math.random() * 0.14,
+      z: outZ * 0.62 + tanZ * (0.76 - spread),
+    };
+
+    const launch = computeImpactorLaunchState(
+      bodies,
+      target,
+      dir,
+      spawnDist,
+      closingSpeed,
+      simStateRef.current.gravityMultiplier,
+    );
+
+    const count = spawnCounterRef.current.meteor++;
+    const meteor: CelestialBody = {
+      id: `meteor-${Date.now()}-${count}`,
+      name: `${profile.label} #${count}`,
+      kind: 'asteroid',
+      x: launch.x,
+      y: launch.y,
+      z: launch.z,
+      vx: launch.vx,
+      vy: launch.vy,
+      vz: launch.vz,
+      mass: profile.massEarth,
+      baseMass: profile.massEarth,
+      radius: profile.radius,
+      baseRadius: profile.radius,
+      diameterKm: profile.diameterKm,
+      baseDiameterKm: profile.diameterKm,
+      temperatureC: profile.temperatureC,
+      baseTemperatureC: profile.temperatureC,
+      gravityMs2: 0.45,
+      baseGravityMs2: 0.45,
+      rotationPeriodHours: 4.5,
+      rotationRate: 2.8,
+      color: profile.color,
+      glowColor: profile.glowColor,
+      textureKind: profile.textureKind,
+      axialTiltRad: 0.35,
+      trail: [],
+      userPerturbed: true,
+      hp: 100,
+      maxHp: 100,
+      isIncomingImpactor: true,
+      meteorKind,
+      meteorSize,
+      impactTargetId: target.id,
+    };
+
+    bodies.push(meteor);
+    setCollisionsEnabled(true);
+    setIsRewinding(false);
+    setIsPlaying(true);
+    surfaceViewIdRef.current = null;
+    setSurfaceViewActive(false);
+    setSelectedId(target.id);
+    refreshInspector(target.id);
+    threeApiRef.current?.syncBodiesImmediately();
+    threeApiRef.current?.focusBody(target.id, Math.max(8.5, Math.min(13, spawnDist * 0.14 / Math.max(1, target.radius) + 7.2)));
+
+    const relVx = launch.vx - target.vx;
+    const relVy = launch.vy - target.vy;
+    const relVz = launch.vz - target.vz;
+    const relSpeedSim = Math.hypot(relVx, relVy, relVz);
+    const vRelMs =
+      computeSimVelocityToKmS(relSpeedSim, auWorldUnitsRef.current) * 1000;
+    const m1Kg = meteor.mass * 5.9722e24;
+    const m2Kg = target.mass * 5.9722e24;
+    const mRed = (m1Kg * m2Kg) / Math.max(1, m1Kg + m2Kg);
+    const predE = 0.5 * mRed * vRelMs * vRelMs;
+    setLastCollisionEnergyJ(predE);
+    showToast(
+      `${meteor.name} meluncur dari luar angkasa menuju ${target.name}! E ≈ ${formatSci(predE)} J`,
+    );
+  }, [
+    collideSpeedPreset,
+    collideTargetId,
+    meteorKind,
+    meteorSize,
+    refreshInspector,
+    showToast,
+  ]);
+
+  const handleLaunchPlanetImpact = useCallback(() => {
+    const bodies = bodiesRef.current;
+    const target =
+      bodies.find((b) => b.id === collideTargetId) ??
+      bodies.find((b) => b.id === 'earth') ??
+      bodies.find((b) => b.kind === 'planet') ??
+      bodies[0];
+    if (!target) return;
+
+    historyRef.current.push(
+      createSnapshot(
+        bodies,
+        particlesRef.current,
+        shockwavesRef.current,
+        simYearsRef.current,
+      ),
+    );
+    if (historyRef.current.length > MAX_SNAPSHOTS) historyRef.current.shift();
+    historyCursorRef.current = historyRef.current.length - 1;
+
+    const tmpl =
+      collidePlanetChoice !== 'custom'
+        ? PLANET_ATTACK_TEMPLATES.find((p) => p.id === collidePlanetChoice)
+        : undefined;
+
+    const count = spawnCounterRef.current.collidePlanet++;
+    const clampedCustomMass = Math.max(0.05, Math.min(400, customPlanetMass));
+    const isGasCustom = customPlanetStyle === 'gas';
+    const isIceCustom = customPlanetStyle === 'ice_ring';
+
+    const attackerName = tmpl
+      ? `${tmpl.name} Penabrak #${count}`
+      : isGasCustom
+        ? `Raksasa Gas Kustom #${count}`
+        : isIceCustom
+          ? `Planet Es Bercincin #${count}`
+          : `Planet Kustom #${count}`;
+    const attackerMass = tmpl ? tmpl.mass : clampedCustomMass;
+    const attackerRadius = tmpl
+      ? tmpl.radius
+      : isGasCustom
+        ? Math.max(5.5, Math.min(13.5, 6.2 * Math.pow(Math.max(5, clampedCustomMass) / 15, 0.2)))
+        : Math.max(2.8, Math.min(10.5, 3.8 * Math.pow(clampedCustomMass, 1 / 3.4)));
+    const attackerDiameterKm = tmpl
+      ? tmpl.diameterKm
+      : Math.round(attackerRadius * 2550);
+    const attackerTempC = tmpl ? tmpl.temperatureC : isIceCustom ? -150 : 12;
+    const attackerColor = tmpl
+      ? tmpl.color
+      : isGasCustom
+        ? '#d8b482'
+        : isIceCustom
+          ? '#7dd3fc'
+          : '#a78bfa';
+    const attackerGlow = tmpl
+      ? tmpl.glowColor
+      : isGasCustom
+        ? '#fde68a'
+        : isIceCustom
+          ? '#bae6fd'
+          : '#c4b5fd';
+    const attackerTex = tmpl
+      ? tmpl.textureKind
+      : isGasCustom
+        ? 'jupiter'
+        : isIceCustom
+          ? 'ice'
+          : 'custom';
+    const attackerRings = tmpl ? Boolean(tmpl.hasRings) : isIceCustom;
+
+    const closingSpeed = getImpactSpeedSim(collideSpeedPreset);
+    const speedPad =
+      collideSpeedPreset === 'fast' ? 78 : collideSpeedPreset === 'medium' ? 58 : 38;
+    const spawnDist = Math.max(
+      70,
+      (target.radius + attackerRadius) * 5.2 + speedPad,
+    );
+
+    const sun = bodies.find((b) => b.kind === 'sun');
+    const rx = sun ? target.x - sun.x : target.x;
+    const rz = sun ? target.z - sun.z : target.z;
+    const rLen = Math.max(1, Math.hypot(rx, rz));
+    const outX = rx / rLen;
+    const outZ = rz / rLen;
+    const tanX = -outZ;
+    const tanZ = outX;
+    const spread = (Math.random() - 0.5) * 0.45;
+    const dir = {
+      x: outX * 0.65 + tanX * (0.74 + spread),
+      y: 0.14 + Math.random() * 0.12,
+      z: outZ * 0.65 + tanZ * (0.74 - spread),
+    };
+
+    const launch = computeImpactorLaunchState(
+      bodies,
+      target,
+      dir,
+      spawnDist,
+      closingSpeed,
+      simStateRef.current.gravityMultiplier,
+    );
+
+    const attacker: CelestialBody = {
+      id: `impactor-planet-${Date.now()}-${count}`,
+      name: attackerName,
+      kind: tmpl?.kind ?? 'planet',
+      x: launch.x,
+      y: launch.y,
+      z: launch.z,
+      vx: launch.vx,
+      vy: launch.vy,
+      vz: launch.vz,
+      mass: attackerMass,
+      baseMass: attackerMass,
+      radius: attackerRadius,
+      baseRadius: attackerRadius,
+      diameterKm: attackerDiameterKm,
+      baseDiameterKm: attackerDiameterKm,
+      temperatureC: attackerTempC,
+      baseTemperatureC: attackerTempC,
+      gravityMs2: tmpl?.gravityMs2 ?? 10.5,
+      baseGravityMs2: tmpl?.gravityMs2 ?? 10.5,
+      rotationPeriodHours: tmpl?.rotationPeriodHours ?? 22,
+      rotationRate: 1.1,
+      color: attackerColor,
+      glowColor: attackerGlow,
+      textureKind: attackerTex,
+      hasRings: attackerRings,
+      axialTiltRad: 0.22,
+      trail: [],
+      userPerturbed: true,
+      hp: 100,
+      maxHp: 100,
+      albedo: tmpl?.albedo ?? 0.35,
+      pressureAtm: 1.0,
+      isIncomingImpactor: true,
+      impactorCollisionMode: collisionMode,
+      impactTargetId: target.id,
+    };
+
+    bodies.push(attacker);
+    setCollisionsEnabled(true);
+    setIsRewinding(false);
+    setIsPlaying(true);
+    surfaceViewIdRef.current = null;
+    setSurfaceViewActive(false);
+    setSelectedId(target.id);
+    refreshInspector(target.id);
+    threeApiRef.current?.syncBodiesImmediately();
+    threeApiRef.current?.focusBody(
+      target.id,
+      Math.max(9.5, ((target.radius + attackerRadius) * 7.2) / Math.max(1, target.radius)),
+    );
+
+    const relVx = launch.vx - target.vx;
+    const relVy = launch.vy - target.vy;
+    const relVz = launch.vz - target.vz;
+    const relSpeedSim = Math.hypot(relVx, relVy, relVz);
+    const vRelMs =
+      computeSimVelocityToKmS(relSpeedSim, auWorldUnitsRef.current) * 1000;
+    const m1Kg = attacker.mass * 5.9722e24;
+    const m2Kg = target.mass * 5.9722e24;
+    const mRed = (m1Kg * m2Kg) / Math.max(1, m1Kg + m2Kg);
+    const predE = 0.5 * mRed * vRelMs * vRelMs;
+    setLastCollisionEnergyJ(predE);
+    showToast(
+      `${attacker.name} diluncurkan (${collisionMode === 'merge' ? 'Gabung' : 'Mental'}) ke ${target.name}! E ≈ ${formatSci(predE)} J`,
+    );
+  }, [
+    collidePlanetChoice,
+    collideSpeedPreset,
+    collideTargetId,
+    collisionMode,
+    customPlanetMass,
+    customPlanetStyle,
+    refreshInspector,
+    showToast,
+  ]);
 
   const handleSkipToStarExplosion = useCallback(() => {
     historyRef.current.push(
@@ -2120,7 +2446,7 @@ export function SolarSystemSim({
         b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon'
           ? b.id
           : b.textureKind;
-      const key = `${b.textureKind}:${b.color}:${seedName}`;
+      const key = `${b.textureKind}:${b.color}:${b.meteorKind ?? ''}:${seedName}`;
       let maps = textureCache.get(key);
       if (!maps) {
         const texW = isMobile ? 384 : b.kind === 'planet' ? 768 : 512;
@@ -2315,15 +2641,16 @@ export function SolarSystemSim({
         spinGroup.add(rocketGroup);
       } else {
         const maps = getBodyMaps(b);
+        const isIronMeteor = b.meteorKind === 'iron';
         surfaceMat = new THREE.MeshStandardMaterial({
           map: maps.map,
           bumpMap: maps.bumpMap,
           bumpScale: maps.bumpScale,
           roughnessMap: maps.roughnessMap,
-          roughness: maps.roughness,
-          metalness: maps.metalness,
+          roughness: isIronMeteor ? 0.36 : maps.roughness,
+          metalness: isIronMeteor ? 0.72 : maps.metalness,
           envMapIntensity:
-            b.kind === 'moon' || b.kind === 'asteroid' ? 0.015 : 0.08,
+            isIronMeteor ? 0.32 : b.kind === 'moon' || b.kind === 'asteroid' ? 0.015 : 0.08,
         });
         surfaceMesh = new THREE.Mesh(
           b.kind === 'asteroid' ? rockGeo : sphereGeo,
@@ -2333,6 +2660,21 @@ export function SolarSystemSim({
         surfaceMesh.receiveShadow = !isSoftwareGl;
         spinGroup.add(surfaceMesh);
         disposables.push(surfaceMat);
+
+        if (b.meteorKind === 'ice') {
+          const comaMat = new THREE.SpriteMaterial({
+            map: sunGlowTex,
+            color: '#7dd3fc',
+            transparent: true,
+            opacity: 0.62,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          const coma = new THREE.Sprite(comaMat);
+          coma.scale.set(4.2, 4.2, 1);
+          root.add(coma);
+          disposables.push(comaMat);
+        }
 
         if (b.textureKind === 'earth' || b.id === 'trappist-1e') {
           const cloudMat = new THREE.MeshStandardMaterial({
@@ -2364,10 +2706,14 @@ export function SolarSystemSim({
         }
       }
 
+      if (surfaceMesh) {
+        surfaceMesh.userData.bodyId = b.id;
+      }
+
       const hitMesh = new THREE.Mesh(hitGeo, hitMat);
       hitMesh.userData.bodyId = b.id;
       hitMesh.scale.setScalar(
-        b.kind === 'rocket' ? 4.8 : b.kind === 'moon' || b.kind === 'dwarf' ? 2.8 : 1.75,
+        b.kind === 'rocket' ? 4.2 : b.kind === 'moon' || b.kind === 'dwarf' ? 1.45 : 1.55,
       );
       root.add(hitMesh);
 
@@ -2476,6 +2822,7 @@ export function SolarSystemSim({
       }
 
       const pickList: THREE.Object3D[] = [];
+      const surfacePickList: THREE.Object3D[] = [];
       for (let i = 0; i < bodies.length; i++) {
         const b = bodies[i];
         let entry = bodyMeshes.get(b.id);
@@ -2593,8 +2940,9 @@ export function SolarSystemSim({
           }
         }
 
-        // Trails: always for rockets, or for ALL bodies when showTrails is toggled ON
-        const drawTrail = b.kind === 'rocket' || state.showTrails;
+        // Trails: always for rockets and incoming impactors, or for ALL bodies when showTrails is toggled ON
+        const drawTrail =
+          b.kind === 'rocket' || Boolean(b.isIncomingImpactor) || state.showTrails;
         if (drawTrail && b.trail.length > 1) {
           entry.trailLine.visible = true;
           const tLen = Math.min(b.trail.length, MAX_TRAIL_POINTS);
@@ -2613,6 +2961,9 @@ export function SolarSystemSim({
         }
 
         pickList.push(entry.hitMesh);
+        if (entry.surfaceMesh) {
+          surfacePickList.push(entry.surfaceMesh);
+        }
       }
 
       // Tight SpotLight shadow tracking
@@ -2672,6 +3023,7 @@ export function SolarSystemSim({
         }
       }
 
+      currentSurfacePickTargets = surfacePickList;
       return pickList;
     };
 
@@ -2687,6 +3039,7 @@ export function SolarSystemSim({
     const tmpLaserDir = new THREE.Vector3();
     const tmpHitLocal = new THREE.Vector3();
     const tmpSurfaceNormal = new THREE.Vector3();
+    let currentSurfacePickTargets: THREE.Object3D[] = [];
     let currentPickTargets: THREE.Object3D[] = syncVisualsWithBodies(0, 0, 0);
 
     threeApiRef.current = {
@@ -2712,7 +3065,7 @@ export function SolarSystemSim({
         }
         controls.update();
       },
-      focusBody: (id: string) => {
+      focusBody: (id: string, distScale = 5.4) => {
         const target = bodiesRef.current.find((b) => b.id === id);
         if (!target) return;
         surfaceViewIdRef.current = null;
@@ -2720,7 +3073,7 @@ export function SolarSystemSim({
         cameraFollowIdRef.current = id;
         const dist = Math.max(
           target.kind === 'moon' || target.kind === 'asteroid' ? 8.5 : 16,
-          target.radius * 5.4,
+          target.radius * distScale,
         );
         controls.target.set(target.x, target.y, target.z);
         camera.position.set(
@@ -2828,7 +3181,11 @@ export function SolarSystemSim({
       if (state.activeTool === 'force' || state.activeTool === 'laser') {
         getNdcFromPointer(e);
         raycaster.setFromCamera(tmpNdc, camera);
-        const hits = raycaster.intersectObjects(currentPickTargets, false);
+        const surfHits = raycaster.intersectObjects(currentSurfacePickTargets, false);
+        const hits =
+          surfHits.length > 0
+            ? surfHits
+            : raycaster.intersectObjects(currentPickTargets, false);
         if (hits.length > 0) {
           const hitId = hits[0].object.userData.bodyId as string | undefined;
           if (hitId) {
@@ -2963,10 +3320,14 @@ export function SolarSystemSim({
         return;
       }
 
-      const hits = raycaster.intersectObjects(
-        [...currentPickTargets, asteroidInstanced, kuiperInstanced],
+      const surfHits = raycaster.intersectObjects(
+        [...currentSurfacePickTargets, asteroidInstanced, kuiperInstanced],
         false,
       );
+      const hits =
+        surfHits.length > 0
+          ? surfHits
+          : raycaster.intersectObjects(currentPickTargets, false);
       if (hits.length > 0) {
         const topHit = hits[0];
         let hitId = topHit.object.userData.bodyId as string | undefined;
@@ -3035,6 +3396,13 @@ export function SolarSystemSim({
         if (state.activeTool === 'collide') {
           const picked = bodiesRef.current.find((b) => b.id === hitId);
           if (!picked) return;
+          if (state.collideSubMode !== 'manual') {
+            setCollideTargetId(hitId);
+            setSelectedId(hitId);
+            refreshInspector(hitId);
+            showToast(`Target tabrakan dipilih: ${picked.name}`);
+            return;
+          }
           if (!state.collideFirstId || state.collideFirstId === hitId) {
             setCollideFirstId(hitId);
             setSelectedId(hitId);
@@ -3475,7 +3843,7 @@ export function SolarSystemSim({
         if (frameCount % 2 === 0) {
           for (let i = 0; i < bodiesRef.current.length; i++) {
             const b = bodiesRef.current[i];
-            if (b.kind !== 'rocket' && !state.showTrails) continue;
+            if (b.kind !== 'rocket' && !b.isIncomingImpactor && !state.showTrails) continue;
             b.trail.push({x: b.x, y: b.y, z: b.z});
             if (b.trail.length > MAX_TRAIL_POINTS) {
               b.trail.shift();
@@ -4320,9 +4688,13 @@ export function SolarSystemSim({
                       : activeTool === 'laser'
                         ? 'Mode Laser Panas: Klik & tahan permukaan planet untuk membakar kawah & memanaskan!'
                         : activeTool === 'collide'
-                          ? collideFirstId
-                            ? 'Klik objek KEDUA sebagai target tabrakan!'
-                            : `Mode Tabrak (${collisionMode === 'merge' ? 'Gabung' : 'Mental'}): Klik objek PERTAMA!`
+                          ? collideSubMode === 'manual'
+                            ? collideFirstId
+                              ? 'Klik objek KEDUA sebagai target tabrakan!'
+                              : `Tabrak Antar-Objek (${collisionMode === 'merge' ? 'Gabung' : 'Mental'}): Klik objek PERTAMA!`
+                            : collideSubMode === 'meteor'
+                              ? 'Pilih jenis & ukuran meteor lalu klik Tabrak Meteor — atau klik planet di 3D jadi target!'
+                              : 'Pilih planet penabrak & kecepatan lalu klik Tabrak Planet — atau klik target di 3D!'
                           : activeTool === 'explode'
                             ? 'Mode Ledakkan: Klik planet/bintang manapun untuk diledakkan!'
                             : activeTool === 'delete'
@@ -4734,38 +5106,380 @@ export function SolarSystemSim({
             </div>
           )}
 
-          {!toolsCollapsed && activeTool === 'collide' && (
-            <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/40 bg-[#0a0f22]/96 px-2.5 py-1.5 text-[11px] shadow-xl">
-              <span className="text-slate-300">Mode Tabrakan:</span>
-              <button
-                type="button"
-                onClick={() => setCollisionMode('merge')}
-                className={`cursor-pointer rounded-md px-2 py-0.5 font-bold ${
-                  collisionMode === 'merge'
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-white/10 text-slate-300'
-                }`}
-              >
-                Gabung (Merge)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCollisionMode('bounce')}
-                className={`cursor-pointer rounded-md px-2 py-0.5 font-bold ${
-                  collisionMode === 'bounce'
-                    ? 'bg-sky-500 text-slate-950'
-                    : 'bg-white/10 text-slate-300'
-                }`}
-              >
-                Mental (Bounce)
-              </button>
-              {lastCollisionEnergyJ !== null && (
-                <span className="font-mono text-[10px] text-amber-200">
-                  E = {formatSci(lastCollisionEnergyJ)} J
-                </span>
-              )}
-            </div>
-          )}
+          {!toolsCollapsed &&
+            activeTool === 'collide' &&
+            (() => {
+              const allTargets = bodiesRef.current.filter(
+                (b) => b.kind !== 'rocket' && !b.isIncomingImpactor,
+              );
+              const activeTarget =
+                allTargets.find((b) => b.id === collideTargetId) ??
+                allTargets.find((b) => b.id === 'earth') ??
+                allTargets.find((b) => b.kind === 'planet') ??
+                allTargets[0];
+
+              const speedKmS = computeSimVelocityToKmS(
+                getImpactSpeedSim(collideSpeedPreset),
+                auWorldUnitsRef.current,
+              );
+              const meteorProf = computeMeteorProfile(meteorKind, meteorSize);
+              const planetTmpl =
+                collidePlanetChoice !== 'custom'
+                  ? PLANET_ATTACK_TEMPLATES.find((p) => p.id === collidePlanetChoice)
+                  : undefined;
+              const actorMassEarth =
+                collideSubMode === 'meteor'
+                  ? meteorProf.massEarth
+                  : planetTmpl
+                    ? planetTmpl.mass
+                    : Math.max(0.05, Math.min(400, customPlanetMass));
+
+              const previewE = (() => {
+                if (!activeTarget) return null;
+                const m1Kg = actorMassEarth * 5.9722e24;
+                const m2Kg = activeTarget.mass * 5.9722e24;
+                const mRed = (m1Kg * m2Kg) / Math.max(1, m1Kg + m2Kg);
+                const vMs = speedKmS * 1000;
+                return 0.5 * mRed * vMs * vMs;
+              })();
+
+              return (
+                <div className="pointer-events-auto w-[min(94vw,470px)] rounded-2xl border border-amber-400/40 bg-[#0a0f22]/96 p-2.5 text-[11px] shadow-2xl">
+                  {/* Sub-menu Tabs */}
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        {id: 'meteor', label: 'Tabrak Meteor'},
+                        {id: 'planet', label: 'Tabrak Planet'},
+                        {id: 'manual', label: 'Klik 2 Objek'},
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setCollideFirstId(null);
+                          setCollideSubMode(tab.id);
+                        }}
+                        className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-bold transition-colors ${
+                          collideSubMode === tab.id
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* A. SUB-MENU TABRAK METEOR / ASTEROID */}
+                  {collideSubMode === 'meteor' && (
+                    <div className="mt-2 space-y-2">
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            {id: 'stone', label: 'Meteor Batu'},
+                            {id: 'iron', label: 'Meteor Besi'},
+                            {id: 'ice', label: 'Es / Komet'},
+                          ] as const
+                        ).map((k) => (
+                          <button
+                            key={k.id}
+                            type="button"
+                            onClick={() => setMeteorKind(k.id)}
+                            className={`cursor-pointer rounded-lg px-1.5 py-1 text-[10px] font-semibold ${
+                              meteorKind === k.id
+                                ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
+                                : 'bg-white/10 text-slate-300 hover:bg-white/15'
+                            }`}
+                          >
+                            {k.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1">
+                        {(
+                          [
+                            {id: 'small', label: 'Kecil'},
+                            {id: 'medium', label: 'Sedang'},
+                            {id: 'large', label: 'Besar'},
+                            {id: 'giant', label: 'Raksasa'},
+                          ] as const
+                        ).map((sz) => (
+                          <button
+                            key={sz.id}
+                            type="button"
+                            onClick={() => setMeteorSize(sz.id)}
+                            className={`cursor-pointer rounded-lg px-1.5 py-1 text-[10px] font-semibold ${
+                              meteorSize === sz.id
+                                ? 'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400'
+                                : 'bg-white/10 text-slate-300 hover:bg-white/15'
+                            }`}
+                          >
+                            {sz.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                          <span>Target</span>
+                          <select
+                            value={activeTarget?.id ?? ''}
+                            onChange={(e) => setCollideTargetId(e.target.value)}
+                            className="rounded-lg border border-white/15 bg-[#121936] px-2 py-1 text-[11px] text-white"
+                          >
+                            {allTargets.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <div className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                          <span>Kecepatan Datang</span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                {id: 'slow', label: 'Pelan'},
+                                {id: 'medium', label: 'Sedang'},
+                                {id: 'fast', label: 'Kencang'},
+                              ] as const
+                            ).map((sp) => (
+                              <button
+                                key={sp.id}
+                                type="button"
+                                onClick={() => setCollideSpeedPreset(sp.id)}
+                                className={`cursor-pointer rounded-md py-1 text-[10px] font-semibold ${
+                                  collideSpeedPreset === sp.id
+                                    ? 'bg-sky-500 text-slate-950'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                {sp.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2 py-1 text-[10px] text-slate-300">
+                        <span className="font-mono">
+                          m ≈ {formatSci(meteorProf.massEarth * 5.9722e24)} kg · v ≈{' '}
+                          {speedKmS.toFixed(1)} km/s
+                        </span>
+                        {previewE !== null && (
+                          <span className="font-mono text-amber-200">
+                            E ≈ {formatSci(previewE)} J
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleLaunchMeteorImpact}
+                        className="w-full cursor-pointer rounded-xl bg-amber-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                      >
+                        Tabrak Meteor ke {activeTarget?.name ?? 'Target'}!
+                      </button>
+                    </div>
+                  )}
+
+                  {/* B. SUB-MENU TABRAK PLANET */}
+                  {collideSubMode === 'planet' && (
+                    <div className="mt-2 space-y-2">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <label className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                          <span>Planet Penabrak</span>
+                          <select
+                            value={collidePlanetChoice}
+                            onChange={(e) => setCollidePlanetChoice(e.target.value)}
+                            className="rounded-lg border border-white/15 bg-[#121936] px-2 py-1 text-[11px] text-white"
+                          >
+                            {PLANET_ATTACK_TEMPLATES.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} ({p.mass} M⊕)
+                              </option>
+                            ))}
+                            <option value="custom">Planet Kustom...</option>
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                          <span>Target</span>
+                          <select
+                            value={activeTarget?.id ?? ''}
+                            onChange={(e) => setCollideTargetId(e.target.value)}
+                            className="rounded-lg border border-white/15 bg-[#121936] px-2 py-1 text-[11px] text-white"
+                          >
+                            {allTargets.map((b) => (
+                              <option key={b.id} value={b.id}>
+                                {b.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      {collidePlanetChoice === 'custom' && (
+                        <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-white/5 p-1.5">
+                          <label className="text-[10px] text-slate-300">
+                            <div className="flex justify-between">
+                              <span>Massa</span>
+                              <span className="font-mono text-amber-200">
+                                {customPlanetMass.toFixed(1)} M⊕
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.1}
+                              max={120}
+                              step={0.1}
+                              value={customPlanetMass}
+                              onChange={(e) => setCustomPlanetMass(Number(e.target.value))}
+                              className="mt-0.5 h-1.5 w-full cursor-pointer accent-amber-400"
+                            />
+                          </label>
+                          <div className="grid grid-cols-3 gap-1 self-end">
+                            {(
+                              [
+                                {id: 'rocky', label: 'Batu'},
+                                {id: 'gas', label: 'Gas'},
+                                {id: 'ice_ring', label: 'Cincin'},
+                              ] as const
+                            ).map((st) => (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => setCustomPlanetStyle(st.id)}
+                                className={`cursor-pointer rounded py-1 text-[9px] font-semibold ${
+                                  customPlanetStyle === st.id
+                                    ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                          <span>Kecepatan</span>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                {id: 'slow', label: 'Pelan'},
+                                {id: 'medium', label: 'Sedang'},
+                                {id: 'fast', label: 'Kencang'},
+                              ] as const
+                            ).map((sp) => (
+                              <button
+                                key={sp.id}
+                                type="button"
+                                onClick={() => setCollideSpeedPreset(sp.id)}
+                                className={`cursor-pointer rounded-md py-1 text-[10px] font-semibold ${
+                                  collideSpeedPreset === sp.id
+                                    ? 'bg-sky-500 text-slate-950'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                {sp.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-0.5 text-[10px] text-slate-300">
+                          <span>Hasil Tumbukan</span>
+                          <div className="grid grid-cols-2 gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setCollisionMode('merge')}
+                              className={`cursor-pointer rounded-md py-1 text-[10px] font-bold ${
+                                collisionMode === 'merge'
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              Gabung
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setCollisionMode('bounce')}
+                              className={`cursor-pointer rounded-md py-1 text-[10px] font-bold ${
+                                collisionMode === 'bounce'
+                                  ? 'bg-sky-500 text-slate-950'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              Mental
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2 py-1 text-[10px] text-slate-300">
+                        <span className="font-mono">
+                          m = {actorMassEarth} M⊕ · v ≈ {speedKmS.toFixed(1)} km/s
+                        </span>
+                        {previewE !== null && (
+                          <span className="font-mono text-amber-200">
+                            E ≈ {formatSci(previewE)} J
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleLaunchPlanetImpact}
+                        className="w-full cursor-pointer rounded-xl bg-rose-600 py-1.5 text-xs font-bold text-white hover:bg-rose-500"
+                      >
+                        Tabrak Planet ke {activeTarget?.name ?? 'Target'}!
+                      </button>
+                    </div>
+                  )}
+
+                  {/* C. KLIK 2 OBJEK MANUAL */}
+                  {collideSubMode === 'manual' && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-slate-300">Mode:</span>
+                        <button
+                          type="button"
+                          onClick={() => setCollisionMode('merge')}
+                          className={`cursor-pointer rounded-md px-2 py-0.5 font-bold ${
+                            collisionMode === 'merge'
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          Gabung (Merge)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCollisionMode('bounce')}
+                          className={`cursor-pointer rounded-md px-2 py-0.5 font-bold ${
+                            collisionMode === 'bounce'
+                              ? 'bg-sky-500 text-slate-950'
+                              : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          Mental (Bounce)
+                        </button>
+                      </div>
+                      {lastCollisionEnergyJ !== null && (
+                        <span className="font-mono text-[10px] text-amber-200">
+                          E = {formatSci(lastCollisionEnergyJ)} J
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
           {/* Main Tools Dock */}
           <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-[#0a0f22]/95 p-1 shadow-2xl">

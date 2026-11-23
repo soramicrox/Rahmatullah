@@ -95,7 +95,17 @@ export interface CelestialBody {
     atmoPct: number;
   };
   hasCutaway?: boolean;
+  /** Incoming impactor metadata for Tabrak Meteor / Tabrak Planet */
+  isIncomingImpactor?: boolean;
+  meteorKind?: MeteorKind;
+  meteorSize?: MeteorSize;
+  impactorCollisionMode?: CollisionMode;
+  impactTargetId?: string;
 }
+
+export type MeteorKind = 'stone' | 'iron' | 'ice';
+export type MeteorSize = 'small' | 'medium' | 'large' | 'giant';
+export type ImpactSpeedPreset = 'slow' | 'medium' | 'fast';
 
 export interface BeltObject {
   id: string;
@@ -299,11 +309,11 @@ export function computeBodyPhysicsMetrics(
     : Math.max(0.05, Math.hypot(body.x - ax, body.y - ay, body.z - az));
 
   const distanceAu = body.parentId && parentBody
-    ? (Math.hypot(body.x - parentBody.x, body.y - parentBody.y, body.z - parentBody.z) * 384400 / 13.5) / (AU_METERS / 1000)
+    ? (Math.hypot(body.x - parentBody.x, body.y - parentBody.y, body.z - parentBody.z) * 384400 / 42.0) / (AU_METERS / 1000)
     : distWorld / Math.max(1, auWorldUnits);
 
   const distanceKm = body.parentId && parentBody
-    ? Math.max(1000, Math.hypot(body.x - parentBody.x, body.y - parentBody.y, body.z - parentBody.z) * (384400 / 13.5))
+    ? Math.max(1000, Math.hypot(body.x - parentBody.x, body.y - parentBody.y, body.z - parentBody.z) * (384400 / 42.0))
     : distanceAu * (AU_METERS / 1000);
 
   const rMeters = Math.max(1e6, distanceKm * 1000);
@@ -316,7 +326,7 @@ export function computeBodyPhysicsMetrics(
   const orbitalVelocityKmS = isStar
     ? computeSimVelocityToKmS(Math.hypot(body.vx, body.vy, body.vz), auWorldUnits)
     : body.parentId && parentBody
-      ? (simRelSpeed / Math.max(0.01, Math.sqrt((body.localGm ?? 160) / 13.5))) * 1.022
+      ? (simRelSpeed / Math.max(0.01, Math.sqrt((body.localGm ?? 1150) / Math.max(1, distWorld)))) * 1.022
       : computeSimVelocityToKmS(simRelSpeed, auWorldUnits);
 
   // 1. Newton's Law of Gravitation: F = G * (m1 * m2) / r^2
@@ -764,13 +774,13 @@ interface InitialMoonSpec {
 }
 
 const INITIAL_MOONS: InitialMoonSpec[] = [
-  // Earth
+  // Earth (far enough out that Moon never blocks Earth or Laser shots)
   {
     id: 'moon',
     name: 'Bulan',
     parentId: 'earth',
-    orbitRadius: 22.0,
-    localGm: 210,
+    orbitRadius: 42.0,
+    localGm: 1150,
     mass: 0.0123,
     radius: 1.45,
     diameterKm: 3474,
@@ -788,8 +798,8 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     id: 'phobos',
     name: 'Phobos',
     parentId: 'mars',
-    orbitRadius: 11.5,
-    localGm: 85,
+    orbitRadius: 22.0,
+    localGm: 340,
     mass: 0.0000018,
     radius: 0.85,
     diameterKm: 22,
@@ -806,8 +816,8 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     id: 'deimos',
     name: 'Deimos',
     parentId: 'mars',
-    orbitRadius: 16.8,
-    localGm: 85,
+    orbitRadius: 34.0,
+    localGm: 340,
     mass: 0.00000025,
     radius: 0.72,
     diameterKm: 12,
@@ -825,8 +835,8 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     id: 'io',
     name: 'Io',
     parentId: 'jupiter',
-    orbitRadius: 24.5,
-    localGm: 680,
+    orbitRadius: 44.0,
+    localGm: 2200,
     mass: 0.015,
     radius: 1.55,
     diameterKm: 3643,
@@ -843,8 +853,8 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     id: 'europa',
     name: 'Europa',
     parentId: 'jupiter',
-    orbitRadius: 32.0,
-    localGm: 680,
+    orbitRadius: 56.0,
+    localGm: 2200,
     mass: 0.008,
     radius: 1.38,
     diameterKm: 3122,
@@ -861,8 +871,8 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     id: 'ganymede',
     name: 'Ganymede',
     parentId: 'jupiter',
-    orbitRadius: 41.0,
-    localGm: 680,
+    orbitRadius: 70.0,
+    localGm: 2200,
     mass: 0.025,
     radius: 2.05,
     diameterKm: 5268,
@@ -879,8 +889,8 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     id: 'callisto',
     name: 'Callisto',
     parentId: 'jupiter',
-    orbitRadius: 51.5,
-    localGm: 680,
+    orbitRadius: 84.0,
+    localGm: 2200,
     mass: 0.018,
     radius: 1.85,
     diameterKm: 4821,
@@ -893,13 +903,13 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     angle: 5.3,
     inclinationDeg: 0.5,
   },
-  // Saturn (clear outside Saturn's rings!)
+  // Saturn (far outside Saturn's rings!)
   {
     id: 'rhea',
     name: 'Rhea',
     parentId: 'saturn',
-    orbitRadius: 30.5,
-    localGm: 500,
+    orbitRadius: 52.0,
+    localGm: 1800,
     mass: 0.00039,
     radius: 1.15,
     diameterKm: 1527,
@@ -916,8 +926,8 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     id: 'titan',
     name: 'Titan',
     parentId: 'saturn',
-    orbitRadius: 41.0,
-    localGm: 500,
+    orbitRadius: 72.0,
+    localGm: 1800,
     mass: 0.0225,
     radius: 1.95,
     diameterKm: 5150,
@@ -930,13 +940,13 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     angle: 4.4,
     inclinationDeg: 0.35,
   },
-  // Uranus (clear outside Uranus's rings!)
+  // Uranus (far outside Uranus's rings!)
   {
     id: 'titania',
     name: 'Titania',
     parentId: 'uranus',
-    orbitRadius: 24.0,
-    localGm: 260,
+    orbitRadius: 42.0,
+    localGm: 1050,
     mass: 0.00059,
     radius: 1.18,
     diameterKm: 1578,
@@ -953,8 +963,8 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     id: 'oberon',
     name: 'Oberon',
     parentId: 'uranus',
-    orbitRadius: 31.5,
-    localGm: 260,
+    orbitRadius: 58.0,
+    localGm: 1050,
     mass: 0.0005,
     radius: 1.12,
     diameterKm: 1523,
@@ -967,13 +977,13 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     angle: 3.4,
     inclinationDeg: 0.1,
   },
-  // Neptune (Triton orbits RETROGRADE!)
+  // Neptune (Triton orbits RETROGRADE, clearly separated from planet)
   {
     id: 'triton',
     name: 'Triton',
     parentId: 'neptune',
-    orbitRadius: 23.5,
-    localGm: 260,
+    orbitRadius: 44.0,
+    localGm: 1100,
     mass: 0.00359,
     radius: 1.48,
     diameterKm: 2707,
@@ -988,6 +998,240 @@ const INITIAL_MOONS: InitialMoonSpec[] = [
     retrograde: true,
   },
 ];
+
+export interface PlanetAttackTemplate {
+  id: string;
+  name: string;
+  kind: 'planet' | 'dwarf';
+  mass: number;
+  radius: number;
+  diameterKm: number;
+  temperatureC: number;
+  gravityMs2: number;
+  rotationPeriodHours: number;
+  color: string;
+  glowColor: string;
+  textureKind: PlanetTextureKind;
+  hasRings?: boolean;
+  albedo: number;
+}
+
+export const PLANET_ATTACK_TEMPLATES: PlanetAttackTemplate[] = INITIAL_PLANETS.map((p) => ({
+  id: p.id,
+  name: p.name,
+  kind: p.kind,
+  mass: p.mass,
+  radius: p.radius,
+  diameterKm: p.diameterKm,
+  temperatureC: p.temperatureC,
+  gravityMs2: p.gravityMs2,
+  rotationPeriodHours: p.rotationPeriodHours,
+  color: p.color,
+  glowColor: p.glowColor,
+  textureKind: p.textureKind,
+  hasRings: p.hasRings,
+  albedo: p.id === 'venus' ? 0.76 : p.id === 'earth' ? 0.3 : p.id === 'mars' ? 0.25 : 0.45,
+}));
+
+export function getImpactSpeedSim(preset: ImpactSpeedPreset): number {
+  return preset === 'fast' ? 17.6 : preset === 'medium' ? 8.8 : 4.2;
+}
+
+export interface MeteorProfile {
+  label: string;
+  densityGcm3: number;
+  massEarth: number;
+  radius: number;
+  diameterKm: number;
+  color: string;
+  glowColor: string;
+  textureKind: PlanetTextureKind;
+  temperatureC: number;
+}
+
+export function computeMeteorProfile(kind: MeteorKind, size: MeteorSize): MeteorProfile {
+  const sizeTable: Record<
+    MeteorSize,
+    {stoneMass: number; radius: number; diameterKm: number; label: string}
+  > = {
+    small: {stoneMass: 0.00018, radius: 1.35, diameterKm: 28, label: 'Kecil'},
+    medium: {stoneMass: 0.0018, radius: 2.1, diameterKm: 180, label: 'Sedang'},
+    large: {stoneMass: 0.018, radius: 3.15, diameterKm: 920, label: 'Besar'},
+    giant: {stoneMass: 0.115, radius: 4.45, diameterKm: 3100, label: 'Raksasa'},
+  };
+  const kindTable: Record<
+    MeteorKind,
+    {
+      label: string;
+      densityMul: number;
+      densityGcm3: number;
+      color: string;
+      glowColor: string;
+      textureKind: PlanetTextureKind;
+      temperatureC: number;
+    }
+  > = {
+    stone: {
+      label: 'Meteor Batu',
+      densityMul: 1.0,
+      densityGcm3: 3.3,
+      color: '#9b8d7e',
+      glowColor: '#fb923c',
+      textureKind: 'rock',
+      temperatureC: -95,
+    },
+    iron: {
+      label: 'Meteor Besi',
+      densityMul: 2.4,
+      densityGcm3: 7.8,
+      color: '#8f96a3',
+      glowColor: '#fde047',
+      textureKind: 'mercury',
+      temperatureC: -70,
+    },
+    ice: {
+      label: 'Meteor Es / Komet',
+      densityMul: 0.36,
+      densityGcm3: 1.1,
+      color: '#bae6fd',
+      glowColor: '#7dd3fc',
+      textureKind: 'ice',
+      temperatureC: -195,
+    },
+  };
+
+  const s = sizeTable[size];
+  const k = kindTable[kind];
+  return {
+    label: `${k.label} (${s.label})`,
+    densityGcm3: k.densityGcm3,
+    massEarth: Number((s.stoneMass * k.densityMul).toPrecision(3)),
+    radius: s.radius,
+    diameterKm: s.diameterKm,
+    color: k.color,
+    glowColor: k.glowColor,
+    textureKind: k.textureKind,
+    temperatureC: k.temperatureC,
+  };
+}
+
+/**
+ * Solves a 2nd-order Newton ballistic intercept from deep space toward a moving target body,
+ * compensating solar/barycenter gravity along the incoming flight arc.
+ */
+export function computeImpactorLaunchState(
+  bodies: CelestialBody[],
+  target: CelestialBody,
+  spawnDirUnit: {x: number; y: number; z: number},
+  spawnDistance: number,
+  closingSpeedSim: number,
+  gravityMultiplier = 1,
+): {x: number; y: number; z: number; vx: number; vy: number; vz: number; flightSimTime: number} {
+  const dLen = Math.max(0.001, Math.hypot(spawnDirUnit.x, spawnDirUnit.y, spawnDirUnit.z));
+  const ux = spawnDirUnit.x / dLen;
+  const uy = spawnDirUnit.y / dLen;
+  const uz = spawnDirUnit.z / dLen;
+
+  const sx = target.x + ux * spawnDistance;
+  const sy = target.y + uy * spawnDistance;
+  const sz = target.z + uz * spawnDistance;
+
+  const gEff = G_CONST * Math.max(0, gravityMultiplier);
+  const stars = bodies.filter((b) => b.kind === 'sun' || b.kind === 'blackhole');
+
+  const sampleGravityAt = (px: number, py: number, pz: number) => {
+    let ax = 0;
+    let ay = 0;
+    let az = 0;
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      if (s.id === target.id) continue;
+      const dx = s.x - px;
+      const dy = s.y - py;
+      const dz = s.z - pz;
+      const r2 = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
+      const invR3 = (gEff * s.mass) / (r2 * Math.sqrt(r2));
+      ax += dx * invR3;
+      ay += dy * invR3;
+      az += dz * invR3;
+    }
+    return {ax, ay, az};
+  };
+
+  const propagateUnderStarGravity = (
+    x0: number,
+    y0: number,
+    z0: number,
+    vx0: number,
+    vy0: number,
+    vz0: number,
+    totalT: number,
+    steps = 16,
+  ) => {
+    const dt = totalT / steps;
+    let px = x0;
+    let py = y0;
+    let pz = z0;
+    let pvx = vx0;
+    let pvy = vy0;
+    let pvz = vz0;
+    let acc = sampleGravityAt(px, py, pz);
+    for (let k = 0; k < steps; k++) {
+      pvx += acc.ax * dt * 0.5;
+      pvy += acc.ay * dt * 0.5;
+      pvz += acc.az * dt * 0.5;
+      px += pvx * dt;
+      py += pvy * dt;
+      pz += pvz * dt;
+      acc = sampleGravityAt(px, py, pz);
+      pvx += acc.ax * dt * 0.5;
+      pvy += acc.ay * dt * 0.5;
+      pvz += acc.az * dt * 0.5;
+    }
+    return {x: px, y: py, z: pz};
+  };
+
+  let tHit = Math.max(1.4, spawnDistance / Math.max(1.0, closingSpeedSim));
+  let vx = target.vx - ux * closingSpeedSim;
+  let vy = target.vy - uy * closingSpeedSim;
+  let vz = target.vz - uz * closingSpeedSim;
+
+  for (let iter = 0; iter < 5; iter++) {
+    const tFut = propagateUnderStarGravity(
+      target.x,
+      target.y,
+      target.z,
+      target.vx,
+      target.vy,
+      target.vz,
+      tHit,
+    );
+    if (iter === 0) {
+      const chord = Math.hypot(tFut.x - sx, tFut.y - sy, tFut.z - sz);
+      tHit = Math.max(1.2, chord / Math.max(1.0, closingSpeedSim));
+      const tFut2 = propagateUnderStarGravity(
+        target.x,
+        target.y,
+        target.z,
+        target.vx,
+        target.vy,
+        target.vz,
+        tHit,
+      );
+      vx = (tFut2.x - sx) / tHit;
+      vy = (tFut2.y - sy) / tHit;
+      vz = (tFut2.z - sz) / tHit;
+      continue;
+    }
+
+    const sEnd = propagateUnderStarGravity(sx, sy, sz, vx, vy, vz, tHit);
+    vx += (tFut.x - sEnd.x) / tHit;
+    vy += (tFut.y - sEnd.y) / tHit;
+    vz += (tFut.z - sEnd.z) / tHit;
+  }
+
+  return {x: sx, y: sy, z: sz, vx, vy, vz, flightSimTime: tHit};
+}
 
 export const ORBIT_GUIDE_RADII = INITIAL_PLANETS.map((p) => p.distance);
 
@@ -2148,7 +2392,7 @@ export function stepPhysicsBatch3D(
       m.vz = parent.vz + rvz;
 
       const relDist = Math.hypot(rx, ry, rz);
-      if ((m.userPerturbed && relDist > parent.radius * 8 + 45) || (gravityMultiplier < 0.08 && relDist > parent.radius * 10 + 55)) {
+      if ((m.userPerturbed && relDist > Math.max(parent.radius * 10 + 70, 145)) || (gravityMultiplier < 0.08 && relDist > Math.max(parent.radius * 12 + 80, 165))) {
         // Moon escaped parent planet's gravity well into open space!
         m.parentId = undefined;
       } else if (m.userPerturbed && relDist < parent.radius + m.radius * 0.7) {
@@ -2425,19 +2669,33 @@ export function stepPhysicsBatch3D(
         lastCollisionEnergyJ = energyJ;
 
         const safeDist = Math.max(0.001, dist);
-        const cx = a.x + (dx / safeDist) * a.radius;
-        const cy = a.y + (dy / safeDist) * a.radius;
-        const cz = a.z + (dz / safeDist) * a.radius;
+        const nx = dx / safeDist;
+        const ny = dy / safeDist;
+        const nz = dz / safeDist;
+        const cx = a.x + nx * a.radius;
+        const cy = a.y + ny * a.radius;
+        const cz = a.z + nz * a.radius;
 
-        if (collisionMode === 'bounce' && !isBlackHolePair) {
-          // True 3D momentum-conserving elastic/restitution bounce + crater damage + rock ejecta
-          const nx = dx / safeDist;
-          const ny = dy / safeDist;
-          const nz = dz / safeDist;
+        const isMeteorHit =
+          (a.kind === 'asteroid' && a.isIncomingImpactor) ||
+          (b.kind === 'asteroid' && b.isIncomingImpactor);
+        const pairMode: CollisionMode = isMeteorHit
+          ? 'merge'
+          : (a.impactorCollisionMode ?? b.impactorCollisionMode ?? collisionMode);
+
+        // Gravitational binding energy helper U = 3GM^2 / (5R)
+        const computeBindingEnergyJ = (body: CelestialBody): number => {
+          const mKg = Math.max(1e12, body.mass * M_EARTH_KG);
+          const rM = Math.max(1e4, body.diameterKm * 0.5 * 1000);
+          return (0.6 * G_SI * mKg * mKg) / rM;
+        };
+
+        if (pairMode === 'bounce' && !isBlackHolePair) {
+          // True 3D momentum-conserving elastic/restitution bounce + energy-scaled craters & shattering
           const vRelDotN =
             (b.vx - a.vx) * nx + (b.vy - a.vy) * ny + (b.vz - a.vz) * nz;
           if (vRelDotN < 0) {
-            const restitution = 0.85;
+            const restitution = 0.8;
             const invMassA = 1 / Math.max(0.0001, a.mass);
             const invMassB = 1 / Math.max(0.0001, b.mass);
             const jImp = (-(1 + restitution) * vRelDotN) / (invMassA + invMassB);
@@ -2449,7 +2707,7 @@ export function stepPhysicsBatch3D(
             b.vz += jImp * invMassB * nz;
           }
           // Separate spheres cleanly so they don't tunnel/re-trigger continuously
-          const overlap = Math.max(0.25, triggerDist * 1.08 - dist);
+          const overlap = Math.max(0.35, triggerDist * 1.12 - dist);
           const ratioA = b.mass / Math.max(0.0001, a.mass + b.mass);
           const ratioB = a.mass / Math.max(0.0001, a.mass + b.mass);
           a.x -= nx * overlap * ratioA;
@@ -2459,55 +2717,80 @@ export function stepPhysicsBatch3D(
           b.y += ny * overlap * ratioB;
           b.z += nz * overlap * ratioB;
 
-          a.temperatureC = Math.min(2800, a.temperatureC + 360);
-          b.temperatureC = Math.min(2800, b.temperatureC + 360);
+          const uA = computeBindingEnergyJ(a);
+          const uB = computeBindingEnergyJ(b);
+          const ratioBindA = energyJ / Math.max(1e24, uA);
+          const ratioBindB = energyJ / Math.max(1e24, uB);
+          const dmgA =
+            a.kind === 'sun'
+              ? 0
+              : Math.round(Math.min(100, Math.max(16, 85 * Math.pow(ratioBindA, 0.42))));
+          const dmgB =
+            b.kind === 'sun'
+              ? 0
+              : Math.round(Math.min(100, Math.max(16, 85 * Math.pow(ratioBindB, 0.42))));
+
+          const heatA = Math.min(2600, 260 + Math.pow(ratioBindA, 0.45) * 650);
+          const heatB = Math.min(2600, 260 + Math.pow(ratioBindB, 0.45) * 650);
+          a.temperatureC = Math.min(3400, a.temperatureC + heatA);
+          b.temperatureC = Math.min(3400, b.temperatureC + heatB);
           a.userPerturbed = true;
           b.userPerturbed = true;
-          a.hp = Math.max(15, (a.hp ?? 100) - 24);
-          b.hp = Math.max(15, (b.hp ?? 100) - 24);
+          a.hp = Math.max(0, (a.hp ?? 100) - dmgA);
+          b.hp = Math.max(0, (b.hp ?? 100) - dmgB);
 
-          if (a.kind !== 'sun') {
+          // Check catastrophic shattering on violent bounces
+          const craterFrac = Math.max(0.18, Math.min(0.4, 0.16 + Math.pow(Math.max(ratioBindA, ratioBindB), 0.25) * 0.12));
+          if (a.hp <= 0 && a.kind !== 'sun') {
+            removedIds.add(a.id);
+            shatterBodyIntoDebris(a, beltObjects, particles, shockwaves, 28, 1.35);
+          } else if (a.kind !== 'sun') {
             impactEvents.push({
               bodyId: a.id,
               hitX: cx,
               hitY: cy,
               hitZ: cz,
-              radiusFrac: 0.17,
-              heatIntensity: 1.15,
+              radiusFrac: craterFrac,
+              heatIntensity: 1.35,
             });
           }
-          if (b.kind !== 'sun') {
+
+          if (b.hp <= 0 && b.kind !== 'sun') {
+            removedIds.add(b.id);
+            shatterBodyIntoDebris(b, beltObjects, particles, shockwaves, 28, 1.35);
+          } else if (b.kind !== 'sun') {
             impactEvents.push({
               bodyId: b.id,
               hitX: cx,
               hitY: cy,
               hitZ: cz,
-              radiusFrac: 0.17,
-              heatIntensity: 1.15,
+              radiusFrac: craterFrac,
+              heatIntensity: 1.35,
             });
           }
 
+          const ejectaCount = ratioBindA > 0.8 || ratioBindB > 0.8 ? 20 : 12;
           if (beltObjects) {
-            for (let f = 0; f < 10; f++) {
+            for (let f = 0; f < ejectaCount; f++) {
               const theta = Math.random() * Math.PI * 2;
-              const phi = (Math.random() - 0.5) * 0.9;
-              const sp = 2.0 + Math.random() * 4.5;
+              const phi = (Math.random() - 0.5) * 0.95;
+              const sp = 2.4 + Math.random() * 5.2;
               beltObjects.push({
                 id: `ejecta-${Date.now()}-${f}-${i}-${j}`,
                 name: `Pecahan Tabrakan #${f + 1}`,
                 belt: 'asteroid',
-                x: cx + (Math.random() - 0.5) * 2,
-                y: cy + (Math.random() - 0.5) * 2,
-                z: cz + (Math.random() - 0.5) * 2,
+                x: cx + (Math.random() - 0.5) * 2.5,
+                y: cy + (Math.random() - 0.5) * 2.5,
+                z: cz + (Math.random() - 0.5) * 2.5,
                 vx: (a.vx + b.vx) * 0.5 + Math.cos(theta) * Math.cos(phi) * sp,
                 vy: (a.vy + b.vy) * 0.5 + Math.sin(phi) * sp,
                 vz: (a.vz + b.vz) * 0.5 + Math.sin(theta) * Math.cos(phi) * sp,
-                scale: 0.65 + Math.random() * 1.1,
+                scale: 0.75 + Math.random() * 1.25,
                 rotX: Math.random() * Math.PI,
                 rotY: Math.random() * Math.PI,
-                diameterKm: 240,
+                diameterKm: 280,
                 mass: 0.0005,
-                temperatureC: 720,
+                temperatureC: 850,
                 gravityMs2: 0.1,
                 rotationPeriodHours: 5,
                 color: f % 2 === 0 ? a.color : b.color,
@@ -2526,16 +2809,23 @@ export function stepPhysicsBatch3D(
             (a.vy + b.vy) * 0.5,
             (a.vz + b.vz) * 0.5,
             '#fb923c',
-            Math.max(a.radius, b.radius) * 0.9,
-            72,
+            Math.max(a.radius, b.radius) * 1.15,
+            96,
             false,
           );
-          collisionIntensity = Math.max(collisionIntensity, 1.1);
-          lastEventMessage = `PANTULAN! ${a.name} ↔ ${b.name} (E = ${formatSci(energyJ)} J)`;
+          collisionIntensity = Math.max(collisionIntensity, 1.35);
+          const shatteredNames = [
+            a.hp <= 0 && a.kind !== 'sun' ? a.name : null,
+            b.hp <= 0 && b.kind !== 'sun' ? b.name : null,
+          ].filter(Boolean);
+          lastEventMessage =
+            shatteredNames.length > 0
+              ? `TABRAKAN KERAS! ${shatteredNames.join(' & ')} HANCUR! (E = ${formatSci(energyJ)} J)`
+              : `PANTULAN! ${a.name} ↔ ${b.name} (E = ${formatSci(energyJ)} J)`;
           continue;
         }
 
-        // MERGE MODE (or Black Hole absorption)
+        // MERGE / METEOR IMPACT MODE (or Black Hole absorption)
         let survivor = a;
         let victim = b;
 
@@ -2555,32 +2845,122 @@ export function stepPhysicsBatch3D(
         survivor.vy = (survivor.vy * survivor.mass + victim.vy * victim.mass) / totalMass;
         survivor.vz = (survivor.vz * survivor.mass + victim.vz * victim.mass) / totalMass;
         survivor.mass = totalMass;
+        survivor.userPerturbed = true;
 
-        if (survivor.kind === 'planet' || survivor.kind === 'dwarf') {
+        const isIceVictim = victim.meteorKind === 'ice' || survivor.meteorKind === 'ice';
+        const isIronVictim = victim.meteorKind === 'iron' || survivor.meteorKind === 'iron';
+        const uSurv = computeBindingEnergyJ(survivor);
+        const bindRatio = energyJ / Math.max(1e24, uSurv);
+
+        let targetShattered = false;
+        if (survivor.kind === 'planet' || survivor.kind === 'dwarf' || survivor.kind === 'moon') {
+          const isRockyWorld =
+            survivor.mass < 14 &&
+            survivor.textureKind !== 'jupiter' &&
+            survivor.textureKind !== 'saturn' &&
+            survivor.textureKind !== 'uranus' &&
+            survivor.textureKind !== 'neptune';
+
+          const sizeBoost =
+            victim.meteorSize === 'giant'
+              ? 1.45
+              : victim.meteorSize === 'large'
+                ? 1.15
+                : 1.0;
+
+          const hpLoss = Math.round(
+            Math.min(
+              100,
+              Math.max(
+                victim.kind === 'asteroid' ? 10 : 28,
+                92 * Math.pow(bindRatio, 0.45) * sizeBoost,
+              ),
+            ),
+          );
+
           survivor.radius = Math.min(
             24,
-            Math.cbrt(Math.pow(survivor.radius, 3) + Math.pow(victim.radius, 3) * 0.7),
+            Math.cbrt(Math.pow(survivor.radius, 3) + Math.pow(victim.radius, 3) * (victim.kind === 'asteroid' ? 0.15 : 0.72)),
           );
           survivor.diameterKm = Math.round(
-            survivor.baseDiameterKm * (survivor.radius / survivor.baseRadius),
+            survivor.baseDiameterKm * (survivor.radius / Math.max(0.2, survivor.baseRadius)),
           );
           survivor.gravityMs2 = computeSurfaceGravity(survivor) * Math.max(0, gravityMultiplier);
-          const heatAdd = Math.min(2000, 420 + vRelMs / 100);
-          survivor.temperatureC = Math.min(3400, survivor.temperatureC + heatAdd);
-          survivor.hp = Math.max(20, (survivor.hp ?? 100) - 28);
-          impactEvents.push({
-            bodyId: survivor.id,
-            hitX: cx,
-            hitY: cy,
-            hitZ: cz,
-            radiusFrac: 0.24,
-            heatIntensity: 1.4,
-          });
+
+          const rawHeat = isIceVictim
+            ? Math.min(620, 60 + Math.pow(bindRatio, 0.45) * 420)
+            : Math.min(2800, 140 + Math.pow(bindRatio, 0.45) * 950 + (isIronVictim ? 160 : 0));
+          survivor.temperatureC = Math.min(3500, survivor.temperatureC + rawHeat);
+          const prevHp = survivor.hp ?? 100;
+          const isPlanetMerge = victim.kind === 'planet' || victim.kind === 'dwarf';
+          const effectiveHpLoss = isPlanetMerge && bindRatio < 3.4 ? Math.min(76, hpLoss) : hpLoss;
+          survivor.hp = Math.max(0, prevHp - effectiveHpLoss);
+
+          // Giant/Fast meteor or extreme hypervelocity (bindRatio >= 3.4) shatters rocky worlds completely!
+          const catastrophicPlanetSmash =
+            isPlanetMerge && (bindRatio >= 3.4 || (prevHp <= 30 && bindRatio >= 1.3));
+          const catastrophicMeteorSmash =
+            victim.kind === 'asteroid' &&
+            survivor.hp <= 0 &&
+            (isRockyWorld || victim.meteorSize === 'giant');
+
+          if (catastrophicPlanetSmash || catastrophicMeteorSmash) {
+            survivor.hp = 0;
+            targetShattered = true;
+          } else {
+            const craterFrac = Math.max(
+              0.08,
+              Math.min(
+                0.44,
+                victim.meteorSize === 'small'
+                  ? 0.085
+                  : victim.meteorSize === 'medium'
+                    ? 0.14
+                    : victim.meteorSize === 'large'
+                      ? 0.22
+                      : victim.meteorSize === 'giant'
+                        ? 0.34
+                        : 0.24 + Math.min(0.18, Math.pow(bindRatio, 0.3) * 0.12),
+              ),
+            );
+            impactEvents.push({
+              bodyId: survivor.id,
+              hitX: cx,
+              hitY: cy,
+              hitZ: cz,
+              radiusFrac: isIronVictim ? Math.min(0.45, craterFrac * 1.18) : craterFrac,
+              heatIntensity: isIceVictim ? 0.55 : isIronVictim ? 1.65 : 1.35,
+            });
+          }
         } else if (survivor.kind === 'blackhole') {
           survivor.radius = Math.min(34, survivor.radius + victim.radius * 0.14);
         }
 
-        if (survivor.kind !== 'blackhole') {
+        const impactFlashColor = isIceVictim
+          ? '#7dd3fc'
+          : isIronVictim
+            ? '#fde047'
+            : victim.color;
+
+        if (targetShattered) {
+          shatterBodyIntoDebris(
+            survivor,
+            beltObjects,
+            particles,
+            shockwaves,
+            32,
+            1.45,
+          );
+          removedIds.add(survivor.id);
+        } else if (survivor.kind !== 'blackhole') {
+          const fragCount =
+            victim.meteorSize === 'giant'
+              ? 24
+              : victim.meteorSize === 'large'
+                ? 18
+                : victim.kind === 'planet'
+                  ? 18
+                  : 10;
           shatterBodyIntoDebris(
             {
               ...victim,
@@ -2590,13 +2970,30 @@ export function stepPhysicsBatch3D(
               vx: survivor.vx,
               vy: survivor.vy,
               vz: survivor.vz,
+              color: impactFlashColor,
             },
             beltObjects,
             particles,
             shockwaves,
-            14,
-            1.15,
+            fragCount,
+            victim.kind === 'planet' ? 1.3 : 1.1,
           );
+          if (isIceVictim) {
+            spawnExplosion3D(
+              particles,
+              shockwaves,
+              cx,
+              cy,
+              cz,
+              survivor.vx,
+              survivor.vy,
+              survivor.vz,
+              '#e0f2fe',
+              Math.max(4, victim.radius * 1.9),
+              48,
+              false,
+            );
+          }
         } else {
           spawnExplosion3D(
             particles,
@@ -2615,15 +3012,24 @@ export function stepPhysicsBatch3D(
         }
 
         removedIds.add(victim.id);
+        lastHitBodyId = targetShattered ? null : survivor.id;
         collisionIntensity = Math.max(
           collisionIntensity,
-          victim.kind === 'planet' ? 1.4 : 0.75,
+          targetShattered
+            ? 2.2
+            : victim.kind === 'planet' || victim.meteorSize === 'giant'
+              ? 1.65
+              : victim.meteorSize === 'large'
+                ? 1.15
+                : 0.75,
         );
 
         lastEventMessage =
           survivor.kind === 'blackhole'
             ? `${victim.name} tersedot masuk ke ${survivor.name}!`
-            : `TUMBUKAN! ${victim.name} + ${survivor.name} (E = ${formatSci(energyJ)} J)`;
+            : targetShattered
+              ? `HANCUR TOTAL! ${victim.name} menghancurkan ${survivor.name} (E = ${formatSci(energyJ)} J)`
+              : `TUMBUKAN! ${victim.name} → ${survivor.name} (E = ${formatSci(energyJ)} J)`;
       }
     }
   }
