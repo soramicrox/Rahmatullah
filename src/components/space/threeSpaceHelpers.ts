@@ -485,10 +485,15 @@ export function createPlanetSurfaceMaps({
   const exoMountain: [number, number, number] = [122, 115, 108];
 
   // For unique rocky exoplanets: desaturate & shift toward natural silicate/basalt/ochre tones
-  const neutralStone: [number, number, number] = [116, 114, 110];
-  const rockyTone = lerpRgb(baseRgb, neutralStone, kind === 'mercury' ? 0.45 : 0.34);
-  const rockyDark = lerpRgb(rockyTone, [34, 34, 38], 0.56);
-  const rockyLight = lerpRgb(rockyTone, [188, 182, 174], 0.38);
+  const neutralStone: [number, number, number] =
+    kind === 'rock' ? [96, 89, 82] : [114, 111, 106];
+  const rockyTone = lerpRgb(
+    baseRgb,
+    neutralStone,
+    kind === 'mercury' ? 0.55 : kind === 'rock' ? 0.72 : 0.42,
+  );
+  const rockyDark = lerpRgb(rockyTone, [36, 35, 36], 0.58);
+  const rockyLight = lerpRgb(rockyTone, [164, 158, 149], 0.38);
 
   // Precompute spherical craters for cratered worlds
   const craters: Array<{
@@ -497,6 +502,7 @@ export function createPlanetSurfaceMaps({
     cz: number;
     angRadius: number;
     depth: number;
+    isFresh?: boolean;
   }> = [];
   if (
     kind === 'mercury' ||
@@ -507,16 +513,26 @@ export function createPlanetSurfaceMaps({
     kind === 'custom'
   ) {
     const craterCount =
-      kind === 'mercury' || kind === 'moon' ? 68 : kind === 'mars' ? 38 : 44;
+      kind === 'moon' || kind === 'rock'
+        ? 105
+        : kind === 'mercury'
+          ? 76
+          : kind === 'mars'
+            ? 38
+            : 44;
     for (let c = 0; c < craterCount; c++) {
       const th = rand() * Math.PI * 2;
       const ph = Math.acos(2 * rand() - 1);
+      const isMicro = (kind === 'moon' || kind === 'rock') && c >= 32;
       craters.push({
         cx: Math.sin(ph) * Math.cos(th),
         cy: Math.cos(ph),
         cz: Math.sin(ph) * Math.sin(th),
-        angRadius: 0.045 + Math.pow(rand(), 2.1) * 0.19,
-        depth: 0.45 + rand() * 0.55,
+        angRadius: isMicro
+          ? 0.02 + Math.pow(rand(), 1.8) * 0.048
+          : 0.055 + Math.pow(rand(), 2.0) * 0.16,
+        depth: isMicro ? 0.42 + rand() * 0.48 : 0.52 + rand() * 0.48,
+        isFresh: !isMicro && c < 8,
       });
     }
   }
@@ -760,11 +776,48 @@ export function createPlanetSurfaceMaps({
         }
         bumpVal = h;
         roughVal = 0.78;
+      } else if (kind === 'moon') {
+        // Photorealistic lunar regolith: dark basaltic maria + cratered silicate highlands (matte gray, no blue sheen)
+        const maria = fbm3D(nx * 1.55, ny * 1.55, nz * 1.55, seed, 4);
+        const meso = fbm3D(nx * 4.4, ny * 4.4, nz * 4.4, seed + 29, 3);
+        const micro = fbm3D(nx * 13.5, ny * 13.5, nz * 13.5, seed + 61, 3);
+        let h = maria * 0.56 + meso * 0.26 + micro * 0.18;
+        let rimHighlight = 0;
+
+        for (let c = 0; c < craters.length; c++) {
+          const cr = craters[c];
+          const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          const dist = Math.acos(dot);
+          if (dist < cr.angRadius * 1.65) {
+            const u = dist / cr.angRadius;
+            if (u < 0.82) {
+              h -= (1 - (u / 0.82) * (u / 0.82)) * 0.28 * cr.depth;
+            } else {
+              const rim = Math.exp(-Math.pow((u - 0.96) / 0.18, 2));
+              h += rim * 0.19 * cr.depth;
+              if (cr.isFresh) {
+                rimHighlight = Math.max(rimHighlight, rim * 0.72);
+              }
+            }
+          }
+        }
+        h = clamp01(h);
+
+        // Low-albedo natural lunar grays (prevents bloom blowout under bright solar light)
+        const mariaRgb = lerpRgb([52, 52, 54], [76, 75, 73], clamp01(micro * 0.85));
+        const highlandRgb = lerpRgb([94, 92, 89], [134, 131, 126], clamp01((h - 0.38) * 1.65));
+        const mariaMask = clamp01((0.49 - maria) * 5.2);
+        rgb = lerpRgb(highlandRgb, mariaRgb, mariaMask * 0.88);
+        if (rimHighlight > 0.05) {
+          rgb = lerpRgb(rgb, [156, 153, 147], clamp01(rimHighlight * 0.65));
+        }
+        bumpVal = h;
+        roughVal = 0.95 + (1 - h) * 0.04;
       } else {
-        // Unique seeded rocky exoplanets, Mercury, Moon, Asteroids
+        // Unique seeded rocky exoplanets, Mercury, Asteroids
         const macro = fbm3D(nx * 2.6, ny * 2.6, nz * 2.6, seed, 4);
-        const micro = fbm3D(nx * 9.2, ny * 9.2, nz * 9.2, seed + 61, 3);
-        let h = macro * 0.64 + micro * 0.36;
+        const micro = fbm3D(nx * 10.4, ny * 10.4, nz * 10.4, seed + 61, 3);
+        let h = macro * 0.62 + micro * 0.38;
 
         for (let c = 0; c < craters.length; c++) {
           const cr = craters[c];
@@ -773,10 +826,10 @@ export function createPlanetSurfaceMaps({
           if (dist < cr.angRadius * 1.4) {
             const u = dist / cr.angRadius;
             if (u < 0.84) {
-              h -= (1 - (u / 0.84) * (u / 0.84)) * 0.24 * cr.depth;
+              h -= (1 - (u / 0.84) * (u / 0.84)) * 0.25 * cr.depth;
             } else {
               const rim = Math.exp(-Math.pow((u - 0.98) / 0.19, 2));
-              h += rim * 0.16 * cr.depth;
+              h += rim * 0.17 * cr.depth;
             }
           }
         }
@@ -784,13 +837,13 @@ export function createPlanetSurfaceMaps({
 
         // Optional thin ice caps or warm mineral bands for non-Earth habitable-zone worlds
         if (habitableZone && latAbs > 0.8) {
-          rgb = lerpRgb(rockyLight, [224, 232, 238], (latAbs - 0.8) / 0.2);
-          roughVal = 0.65;
+          rgb = lerpRgb(rockyLight, [218, 226, 232], (latAbs - 0.8) / 0.2);
+          roughVal = 0.72;
         } else {
           rgb = h < 0.45
             ? lerpRgb(rockyDark, rockyTone, h / 0.45)
             : lerpRgb(rockyTone, rockyLight, (h - 0.45) / 0.55);
-          roughVal = isGenericRocky ? 0.88 + (1 - h) * 0.08 : 0.86;
+          roughVal = isGenericRocky ? 0.93 + (1 - h) * 0.06 : 0.88;
         }
         bumpVal = h;
       }
@@ -849,17 +902,19 @@ export function createPlanetSurfaceMaps({
     bumpMap,
     roughnessMap,
     roughness: isGasOrIceGiant ? 0.72 : 1.0, // roughnessMap modulates material roughness directly
-    metalness: kind === 'mercury' || kind === 'rock' ? 0.08 : 0.03,
+    metalness: kind === 'moon' || kind === 'rock' ? 0.0 : kind === 'mercury' ? 0.05 : 0.02,
     bumpScale:
-      kind === 'mars'
-        ? 0.075
-        : isGenericRocky
-          ? 0.068
-          : isHabitableOceanWorld
-            ? 0.048
-            : isGasOrIceGiant
-              ? 0.012
-              : 0.045,
+      kind === 'moon' || kind === 'rock'
+        ? 0.095
+        : kind === 'mars'
+          ? 0.075
+          : isGenericRocky
+            ? 0.068
+            : isHabitableOceanWorld
+              ? 0.048
+              : isGasOrIceGiant
+                ? 0.012
+                : 0.045,
   };
 }
 

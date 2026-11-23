@@ -9,10 +9,16 @@ import {ShaderPass} from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import {FXAAShader} from 'three/examples/jsm/shaders/FXAAShader.js';
 import {VignetteShader} from 'three/examples/jsm/shaders/VignetteShader.js';
 import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   Crosshair,
   Eye,
   EyeOff,
+  Focus,
+  Globe,
+  Layers,
   Minus,
   Orbit,
   Pause,
@@ -45,7 +51,17 @@ import {
 import {
   FEATURED_STAR_SYSTEMS,
   type FeaturedStarSystem,
+  type StarSystemPlanetSpec,
 } from './galaxyData';
+import {
+  AU_METERS,
+  formatSci,
+  G_SI,
+  M_EARTH_KG,
+  R_SUN_M,
+  SUN_MASS,
+  type PlanetTextureKind,
+} from './solarPhysics';
 
 interface MilkyWaySimProps {
   onBackToModes: () => void;
@@ -77,6 +93,480 @@ interface SelectedOrdinaryStar {
 type SelectedStarInfo =
   | {kind: 'featured'; system: FeaturedStarSystem}
   | SelectedOrdinaryStar;
+
+interface ComputedExoplanetDetail {
+  radiusEarth: number;
+  radiusKm: number;
+  massEarth: number;
+  massKg: number;
+  distAu: number;
+  distKm: number;
+  surfaceTempK: number;
+  surfaceTempC: number;
+  surfaceGravityMs2: number;
+  surfaceGravityEarthG: number;
+  escapeVelocityKmS: number;
+  orbitalVelocityKmS: number;
+  orbitalPeriodDays: number;
+  orbitalPeriodYears: number;
+  esiPct: number;
+  surfaceTypeLabel: string;
+  waterStatus: string;
+  pressureLabel: string;
+  composition: {
+    corePct: number;
+    mantlePct: number;
+    crustPct: number;
+    atmoPct: number;
+  };
+  hasCutaway: boolean;
+  description: string;
+  formulas: {
+    orbitalVelocity: string;
+    keplerPeriod: string;
+    escapeVelocity: string;
+    surfaceGravity: string;
+    temperature: string;
+  };
+}
+
+interface LocalMoonConfig {
+  id: string;
+  name: string;
+  parentPlanetIdx: number;
+  parentName: string;
+  orbitRadius: number;
+  size: number;
+  omega: number;
+  initialAngle: number;
+  inclinationRad: number;
+  color: string;
+  textureKind: PlanetTextureKind;
+  diameterKm: number;
+  massEarth: number;
+  tempC: number;
+  gravityMs2: number;
+  distanceKm: number;
+  description: string;
+}
+
+interface LocalAsteroidConfig {
+  id: string;
+  name: string;
+  orbitRadius: number;
+  size: number;
+  omega: number;
+  initialAngle: number;
+  yOffset: number;
+  color: string;
+  textureKind: 'rock' | 'ice';
+  diameterKm: number;
+  massKg: number;
+  tempC: number;
+  compositionType: string;
+}
+
+type SelectedLocalBodyInfo =
+  | {
+      kind: 'planet';
+      starIdx: number;
+      planetIdx: number;
+      spec: StarSystemPlanetSpec;
+      system: FeaturedStarSystem;
+      detail: ComputedExoplanetDetail;
+    }
+  | {
+      kind: 'moon';
+      starIdx: number;
+      moonIdx: number;
+      moon: LocalMoonConfig;
+      system: FeaturedStarSystem;
+    }
+  | {
+      kind: 'asteroid';
+      starIdx: number;
+      astIdx: number;
+      asteroid: LocalAsteroidConfig;
+      system: FeaturedStarSystem;
+    }
+  | {
+      kind: 'sgrA';
+    };
+
+function parseFirstLocaleNumber(text: string): number | null {
+  const m = text.replace(/\./g, '').match(/(\d+(?:,\d+)?)/);
+  if (!m) return null;
+  const v = Number(m[1].replace(',', '.'));
+  return Number.isFinite(v) ? v : null;
+}
+
+function estimateStarMassAndRadiusSolar(sys: FeaturedStarSystem): {
+  massSolar: number;
+  radiusSolar: number;
+} {
+  if (sys.isSun) return {massSolar: 1.0, radiusSolar: 1.0};
+  const scale = sys.starScale ?? 1.0;
+  if (sys.tempK < 3200) {
+    return {massSolar: 0.12, radiusSolar: 0.14};
+  }
+  if (sys.tempK < 4000) {
+    if (scale >= 1.4) return {massSolar: 14.0, radiusSolar: 650.0};
+    return {massSolar: 0.45, radiusSolar: 0.48};
+  }
+  if (sys.tempK < 5200) {
+    if (scale >= 1.2) return {massSolar: 1.6, radiusSolar: 25.0};
+    return {massSolar: 0.78, radiusSolar: 0.76};
+  }
+  if (sys.tempK < 6500) {
+    if (scale >= 1.15) return {massSolar: 5.4, radiusSolar: 38.0};
+    return {massSolar: 1.04, radiusSolar: 1.06};
+  }
+  if (sys.tempK > 15000) {
+    return {massSolar: 18.0, radiusSolar: 24.0};
+  }
+  return {massSolar: 2.1, radiusSolar: 1.75};
+}
+
+function computeExoplanetDetail(
+  sys: FeaturedStarSystem,
+  planet: StarSystemPlanetSpec,
+): ComputedExoplanetDetail {
+  const radiusEarth =
+    parseFirstLocaleNumber(planet.sizeLabel) ??
+    Math.max(0.35, Number((planet.size / 0.34).toFixed(2)));
+  const radiusKm = Math.round(radiusEarth * 6371);
+  const distAu =
+    parseFirstLocaleNumber(planet.distanceLabel) ??
+    Math.max(0.02, Number((planet.orbitRadius * 0.15).toFixed(3)));
+  const distKm = distAu * (AU_METERS / 1000);
+
+  const isGiant =
+    planet.textureKind === 'jupiter' ||
+    planet.textureKind === 'saturn' ||
+    planet.textureKind === 'uranus' ||
+    planet.textureKind === 'neptune' ||
+    radiusEarth >= 3.2;
+
+  let massEarth: number;
+  if (planet.name === 'Bumi') massEarth = 1.0;
+  else if (planet.name === 'Merkurius') massEarth = 0.055;
+  else if (planet.name === 'Venus') massEarth = 0.815;
+  else if (planet.name === 'Mars') massEarth = 0.107;
+  else if (planet.name === 'Jupiter') massEarth = 317.8;
+  else if (planet.name === 'Saturnus') massEarth = 95.2;
+  else if (planet.name === 'Uranus') massEarth = 14.5;
+  else if (planet.name === 'Neptunus') massEarth = 17.1;
+  else if (isGiant) {
+    massEarth =
+      radiusEarth >= 7.0
+        ? 95 * Math.pow(radiusEarth / 9.1, 1.55)
+        : 14.5 * Math.pow(radiusEarth / 3.9, 1.85);
+  } else {
+    massEarth =
+      radiusEarth <= 1.5
+        ? Math.pow(radiusEarth, 3.25)
+        : 2.8 * Math.pow(radiusEarth, 2.05);
+  }
+
+  const massKg = massEarth * M_EARTH_KG;
+  const radiusM = radiusKm * 1000;
+  const surfaceGravityMs2 = (G_SI * massKg) / (radiusM * radiusM);
+  const surfaceGravityEarthG = surfaceGravityMs2 / 9.81;
+  const escapeVelocityKmS = Math.sqrt((2 * G_SI * massKg) / radiusM) / 1000;
+
+  const {massSolar, radiusSolar} = estimateStarMassAndRadiusSolar(sys);
+  const starMassKg = massSolar * SUN_MASS * M_EARTH_KG;
+  const starRadiusM = radiusSolar * R_SUN_M;
+  const distM = Math.max(1e9, distAu * AU_METERS);
+
+  const albedo =
+    planet.textureKind === 'ice' || planet.textureKind === 'europa'
+      ? 0.48
+      : planet.textureKind === 'venus'
+        ? 0.72
+        : planet.earthLike
+          ? 0.3
+          : isGiant
+            ? 0.45
+            : 0.18;
+  const greenhouseK =
+    planet.textureKind === 'venus'
+      ? 360
+      : planet.earthLike && planet.habitableZone
+        ? 33
+        : isGiant
+          ? 24
+          : 6;
+
+  const tEq =
+    sys.tempK *
+    Math.sqrt(starRadiusM / (2 * distM)) *
+    Math.pow(1 - albedo, 0.25);
+  const surfaceTempK = Math.max(30, Math.round(tEq + greenhouseK));
+  const surfaceTempC = surfaceTempK - 273;
+
+  const orbitalVelocityKmS = Math.sqrt((G_SI * starMassKg) / distM) / 1000;
+  const orbitalPeriodSec =
+    2 * Math.PI * Math.sqrt(Math.pow(distM, 3) / (G_SI * starMassKg));
+  const orbitalPeriodDays = orbitalPeriodSec / 86400;
+  const orbitalPeriodYears = orbitalPeriodDays / 365.25;
+
+  const esiTempTerm = 1 - Math.abs(surfaceTempK - 288) / (surfaceTempK + 288);
+  const esiRadTerm = 1 - Math.abs(radiusEarth - 1) / (radiusEarth + 1);
+  const esiGravTerm =
+    1 - Math.abs(surfaceGravityEarthG - 1) / (surfaceGravityEarthG + 1);
+  const esiPct = Math.max(
+    4,
+    Math.min(
+      99,
+      Math.round(
+        100 *
+          Math.pow(
+            Math.max(0.05, esiTempTerm) *
+              Math.max(0.05, esiRadTerm) *
+              Math.max(0.05, esiGravTerm),
+            0.34,
+          ),
+      ),
+    ),
+  );
+
+  const composition = isGiant
+    ? planet.textureKind === 'uranus' || planet.textureKind === 'neptune'
+      ? {corePct: 16, mantlePct: 52, crustPct: 4, atmoPct: 28}
+      : {corePct: 8, mantlePct: 24, crustPct: 2, atmoPct: 66}
+    : planet.earthLike
+      ? {corePct: 32, mantlePct: 48, crustPct: 14, atmoPct: 6}
+      : {corePct: 28, mantlePct: 50, crustPct: 20, atmoPct: 2};
+
+  const surfaceTypeLabel =
+    planet.textureKind === 'jupiter' || planet.textureKind === 'saturn'
+      ? 'Atmosfer Hidrogen-Helium Dalam & Badai Pita'
+      : planet.textureKind === 'uranus' || planet.textureKind === 'neptune'
+        ? 'Mantel Fluida Es Amonia-Metana & Atmosfer Biru'
+        : planet.earthLike && planet.habitableZone
+          ? 'Samudra Air Cair, Benua Silikat & Awan Aktif'
+          : planet.textureKind === 'ice'
+            ? 'Kerak Es Nitrogen / Air & Kawah Beku'
+            : planet.textureKind === 'venus'
+              ? 'Awan Asam Tebal & Dataran Vulkanik Panas'
+              : 'Kerak Batuan Basaltik & Kawah Tumbukan';
+
+  const waterStatus =
+    planet.habitableZone && !isGiant
+      ? 'Air Cair Stabil di Permukaan'
+      : surfaceTempC > 120
+        ? 'Terlalu Panas (Uap / Kering)'
+        : surfaceTempC < -35
+          ? 'Beku (Es Permukaan / Sub-Permukaan)'
+          : isGiant
+            ? 'Inti Fluida Tekanan Tinggi'
+            : 'Jejak Es di Kutub / Kawah';
+
+  const pressureLabel =
+    planet.textureKind === 'venus'
+      ? '~92 atm (Sangat Padat)'
+      : isGiant
+        ? '> 1.000 atm (Raksasa Gas/Es)'
+        : planet.earthLike
+          ? '~1,0–1,8 atm (Atmosfer Nitrogen-Oksigen)'
+          : '< 0,05 atm (Tipis / Hampir Hampa)';
+
+  const description = planet.habitableZone
+    ? `${planet.name} berada di zona layak huni ${sys.name} (${planet.distanceLabel}), menerima radiasi yang memungkinkan air cair stabil di permukaannya.`
+    : isGiant
+      ? `${planet.name} merupakan dunia raksasa beratmosfer tebal di sistem ${sys.name}, berjarak ${planet.distanceLabel} dari bintang induknya.`
+      : `${planet.name} adalah planet ${planet.type.toLowerCase()} yang mengorbit ${sys.name} pada jarak ${planet.distanceLabel}.`;
+
+  return {
+    radiusEarth,
+    radiusKm,
+    massEarth,
+    massKg,
+    distAu,
+    distKm,
+    surfaceTempK,
+    surfaceTempC,
+    surfaceGravityMs2,
+    surfaceGravityEarthG,
+    escapeVelocityKmS,
+    orbitalVelocityKmS,
+    orbitalPeriodDays,
+    orbitalPeriodYears,
+    esiPct,
+    surfaceTypeLabel,
+    waterStatus,
+    pressureLabel,
+    composition,
+    hasCutaway: !isGiant,
+    description,
+    formulas: {
+      orbitalVelocity: `v = √(G·M★ / r) = ${orbitalVelocityKmS.toFixed(2)} km/s`,
+      keplerPeriod:
+        orbitalPeriodDays >= 730
+          ? `T = 2π√(r³ / G·M★) = ${orbitalPeriodYears.toFixed(2)} thn`
+          : `T = 2π√(r³ / G·M★) = ${orbitalPeriodDays.toFixed(1)} hari`,
+      escapeVelocity: `v_esc = √(2GM / R) = ${escapeVelocityKmS.toFixed(2)} km/s`,
+      surfaceGravity: `g = GM / R² = ${surfaceGravityMs2.toFixed(2)} m/s²`,
+      temperature: `T = T★·√(R★ / 2r)·(1-A)^0.25 = ${surfaceTempK} K`,
+    },
+  };
+}
+
+function buildLocalMoonsForSystem(sys: FeaturedStarSystem): LocalMoonConfig[] {
+  const moons: LocalMoonConfig[] = [];
+  if (sys.isSun) {
+    const earthIdx = sys.planets.findIndex((p) => p.name === 'Bumi');
+    const jupIdx = sys.planets.findIndex((p) => p.name === 'Jupiter');
+    const satIdx = sys.planets.findIndex((p) => p.name === 'Saturnus');
+    if (earthIdx >= 0) {
+      const p = sys.planets[earthIdx];
+      moons.push({
+        id: 'sun-moon',
+        name: 'Bulan',
+        parentPlanetIdx: earthIdx,
+        parentName: p.name,
+        orbitRadius: p.size * 2.85 + 0.35,
+        size: 0.115,
+        omega: 0.85,
+        initialAngle: 0.9,
+        inclinationRad: 0.09,
+        color: '#9e9b95',
+        textureKind: 'moon',
+        diameterKm: 3474,
+        massEarth: 0.0123,
+        tempC: -20,
+        gravityMs2: 1.62,
+        distanceKm: 384400,
+        description:
+          'Satelit alami Bumi dengan dataran basalt gelap (maria) dan dataran tinggi berkawah.',
+      });
+    }
+    if (jupIdx >= 0) {
+      const p = sys.planets[jupIdx];
+      moons.push({
+        id: 'sun-europa',
+        name: 'Europa',
+        parentPlanetIdx: jupIdx,
+        parentName: p.name,
+        orbitRadius: p.size * 2.35 + 0.4,
+        size: 0.11,
+        omega: 1.15,
+        initialAngle: 2.3,
+        inclinationRad: 0.02,
+        color: '#c9c6bf',
+        textureKind: 'europa',
+        diameterKm: 3122,
+        massEarth: 0.008,
+        tempC: -171,
+        gravityMs2: 1.31,
+        distanceKm: 671100,
+        description:
+          'Bulan es Jupiter yang menyimpan samudra air cair di bawah kerak esnya yang retak.',
+      });
+    }
+    if (satIdx >= 0) {
+      const p = sys.planets[satIdx];
+      moons.push({
+        id: 'sun-titan',
+        name: 'Titan',
+        parentPlanetIdx: satIdx,
+        parentName: p.name,
+        orbitRadius: p.size * 3.15 + 0.45,
+        size: 0.14,
+        omega: 0.72,
+        initialAngle: 4.1,
+        inclinationRad: 0.03,
+        color: '#d99643',
+        textureKind: 'titan',
+        diameterKm: 5150,
+        massEarth: 0.0225,
+        tempC: -179,
+        gravityMs2: 1.35,
+        distanceKm: 1221870,
+        description:
+          'Bulan terbesar Saturnus dengan atmosfer nitrogen tebal dan danau metana cair.',
+      });
+    }
+    return moons;
+  }
+
+  for (let i = 0; i < sys.planets.length && moons.length < 2; i++) {
+    const p = sys.planets[i];
+    const isGasOrHz =
+      p.habitableZone ||
+      p.textureKind === 'jupiter' ||
+      p.textureKind === 'saturn' ||
+      p.textureKind === 'neptune';
+    if (!isGasOrHz) continue;
+    const isIceMoon =
+      p.textureKind === 'jupiter' || p.textureKind === 'neptune';
+    moons.push({
+      id: `${sys.id}-moon-${i}`,
+      name: `Bulan ${p.name}`,
+      parentPlanetIdx: i,
+      parentName: p.name,
+      orbitRadius: p.hasRings
+        ? p.size * 3.15 + 0.42
+        : p.size * 2.7 + 0.34,
+      size: Math.max(0.085, Math.min(0.145, p.size * 0.28)),
+      omega: 0.95 - moons.length * 0.18,
+      initialAngle: 1.2 + i * 1.9,
+      inclinationRad: 0.06,
+      color: isIceMoon ? '#b8c4cf' : '#9e9b95',
+      textureKind: isIceMoon ? 'ice' : 'moon',
+      diameterKm: Math.round(2400 + (p.size * 1800)),
+      massEarth: Number((0.008 + p.size * 0.02).toFixed(4)),
+      tempC: p.habitableZone ? -15 : -155,
+      gravityMs2: Number((1.1 + p.size * 0.9).toFixed(2)),
+      distanceKm: Math.round(320000 + p.size * 420000),
+      description: `Satelit alami berbatu berkawah yang mengorbit ${p.name} dengan jarak stabil di luar batas Roche.`,
+    });
+  }
+  return moons;
+}
+
+function buildLocalAsteroidsForSystem(sys: FeaturedStarSystem): LocalAsteroidConfig[] {
+  const count = 14;
+  const list: LocalAsteroidConfig[] = [];
+  const baseBeltR = sys.isSun
+    ? 10.35
+    : Math.max(5.5, ...sys.planets.map((p) => p.orbitRadius)) + 2.2;
+
+  for (let i = 0; i < count; i++) {
+    const t = i / count;
+    const r = baseBeltR + ((i % 5) - 2) * 0.32;
+    const isIcy = !sys.isSun && r > 12 && i % 3 === 0;
+    list.push({
+      id: `${sys.id}-ast-${i}`,
+      name: sys.isSun
+        ? i === 0
+          ? '1 Ceres'
+          : i === 1
+            ? '4 Vesta'
+            : i === 2
+              ? '2 Pallas'
+              : `Asteroid Sabuk #${i + 1}`
+        : `Planetesimal ${sys.name} #${i + 1}`,
+      orbitRadius: r,
+      size: 0.07 + (i % 4) * 0.022,
+      omega: ((Math.PI * 2) / 60) * Math.pow(6.5 / Math.max(2, r), 1.5),
+      initialAngle: t * Math.PI * 2 + (i % 3) * 0.14,
+      yOffset: ((i % 5) - 2) * 0.14,
+      color: isIcy ? '#9fb4c7' : '#857d75',
+      textureKind: isIcy ? 'ice' : 'rock',
+      diameterKm: i === 0 && sys.isSun ? 939 : Math.round(85 + (i % 5) * 65),
+      massKg: i === 0 && sys.isSun ? 9.38e20 : 1.4e18 * (1 + (i % 4)),
+      tempC: Math.round(-110 - r * 4),
+      compositionType: isIcy
+        ? 'Kondrit Es & Silikat (Tipe-C)'
+        : i % 2 === 0
+          ? 'Batu Silikat & Besi (Tipe-S)'
+          : 'Karbonat Gelap Primitif (Tipe-C)',
+    });
+  }
+  return list;
+}
 
 const SUN_INDEX = FEATURED_STAR_SYSTEMS.findIndex((s) => s.isSun);
 const SUN_MARKER_POS = new THREE.Vector3(
@@ -234,6 +724,11 @@ export function MilkyWaySim({
     enterSunTransition: () => void;
     focusFeaturedStar: (starIdx: number) => void;
     clearStarLock: () => void;
+    focusLocalPlanet: (planetIdx: number) => void;
+    focusLocalMoon: (moonIdx: number) => void;
+    focusLocalAsteroid: (astIdx: number) => void;
+    backToStarSystem: () => void;
+    focusSgrA: () => void;
   } | null>(null);
 
   const [localHudVisible, setLocalHudVisible] = useState(true);
@@ -249,6 +744,11 @@ export function MilkyWaySim({
   const [autoRotate, setAutoRotate] = useState(true);
   const [nebulaBrightness, setNebulaBrightness] = useState(25);
   const [selectedStar, setSelectedStar] = useState<SelectedStarInfo | null>(null);
+  const [selectedLocalBody, setSelectedLocalBody] =
+    useState<SelectedLocalBodyInfo | null>(null);
+  const [localInspectorTab, setLocalInspectorTab] = useState<
+    'overview' | 'orbit' | 'surface'
+  >('overview');
   const [exoplanetMenuOpen, setExoplanetMenuOpen] = useState(false);
   const [warpingToSolar, setWarpingToSolar] = useState(false);
   const [localOrbitLines, setLocalOrbitLines] = useState(true);
@@ -259,8 +759,15 @@ export function MilkyWaySim({
   const nebulaBrightnessRef = useRef(nebulaBrightness);
   const onEnterSolarRef = useRef(onEnterSolarSystem);
   const selectedStarRef = useRef<SelectedStarInfo | null>(selectedStar);
+  const selectedLocalBodyRef = useRef<SelectedLocalBodyInfo | null>(
+    selectedLocalBody,
+  );
   const localOrbitLinesRef = useRef(localOrbitLines);
   const localTimeScaleRef = useRef(localTimeScale);
+
+  useEffect(() => {
+    selectedLocalBodyRef.current = selectedLocalBody;
+  }, [selectedLocalBody]);
 
   useEffect(() => {
     hudVisibleRef.current = hudVisible;
@@ -300,7 +807,7 @@ export function MilkyWaySim({
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
 
-    const camera = new THREE.PerspectiveCamera(52, width / height, 0.25, 3400);
+    const camera = new THREE.PerspectiveCamera(52, width / height, 0.08, 3400);
     camera.position.set(0, 215, 395);
 
     const isMobile = detectLikelyMobile();
@@ -699,7 +1206,14 @@ export function MilkyWaySim({
 
     const sgrHorizonGeo = new THREE.SphereGeometry(3.8, 24, 24);
     const sgrHorizonMat = new THREE.MeshBasicMaterial({color: '#020205'});
-    sgrGroup.add(new THREE.Mesh(sgrHorizonGeo, sgrHorizonMat));
+    const sgrHorizonMesh = new THREE.Mesh(sgrHorizonGeo, sgrHorizonMat);
+    sgrGroup.add(sgrHorizonMesh);
+
+    const sgrHitGeo = new THREE.SphereGeometry(7.2, 12, 12);
+    const sgrHitMat = new THREE.MeshBasicMaterial({visible: false});
+    const sgrHitMesh = new THREE.Mesh(sgrHitGeo, sgrHitMat);
+    sgrHitMesh.userData.isSgrA = true;
+    sgrGroup.add(sgrHitMesh);
 
     const sgrPhotonGeo = new THREE.TorusGeometry(5.6, 0.45, 12, 48);
     const sgrPhotonMat = new THREE.MeshBasicMaterial({
@@ -775,6 +1289,8 @@ export function MilkyWaySim({
     disposables.push(
       sgrHorizonGeo,
       sgrHorizonMat,
+      sgrHitGeo,
+      sgrHitMat,
       sgrPhotonGeo,
       sgrPhotonMat,
       sgrDiskGeo,
@@ -1013,12 +1529,27 @@ export function MilkyWaySim({
       localOrbitMat,
     );
 
+    const localHostHitMesh = new THREE.Mesh(hitGeo, hitMat);
+    localHostHitMesh.scale.setScalar(0.28);
+    localHostHitMesh.userData.localRole = 'host_star';
+    localHostStarMesh.add(localHostHitMesh);
+
+    const localCompanionHitMesh = new THREE.Mesh(hitGeo, hitMat);
+    localCompanionHitMesh.scale.setScalar(0.28);
+    localCompanionHitMesh.userData.localRole = 'companion_star';
+    localCompanionStarMesh.add(localCompanionHitMesh);
+
+    const localPlanetHitGeo = new THREE.SphereGeometry(1, 10, 10);
+    const localAsteroidGeo = createJaggedRockGeometry(2468, 1);
+    disposables.push(localPlanetHitGeo, localAsteroidGeo);
+
     const LOCAL_KEPLER_REF_R = 6.5; // Earth-analog reference radius (60s per full orbit at 1x)
     const LOCAL_OMEGA_AT_1X = (Math.PI * 2) / 60;
     const MAX_LOCAL_PLANETS = 8;
     const localPlanetSlots: Array<{
       orbitLine: THREE.Line;
       mesh: THREE.Mesh;
+      hitMesh: THREE.Mesh;
       mat: THREE.MeshStandardMaterial;
       cloudMesh: THREE.Mesh;
       atmoMesh: THREE.Mesh;
@@ -1027,6 +1558,27 @@ export function MilkyWaySim({
       ringKey: string;
       orbitR: number;
       omega: number;
+      angle: number;
+      active: boolean;
+    }> = [];
+
+    const MAX_LOCAL_MOONS = 4;
+    const localMoonSlots: Array<{
+      orbitLine: THREE.Line;
+      mesh: THREE.Mesh;
+      hitMesh: THREE.Mesh;
+      mat: THREE.MeshStandardMaterial;
+      config: LocalMoonConfig | null;
+      angle: number;
+      active: boolean;
+    }> = [];
+
+    const MAX_LOCAL_ASTEROIDS = 14;
+    const localAsteroidSlots: Array<{
+      mesh: THREE.Mesh;
+      hitMesh: THREE.Mesh;
+      mat: THREE.MeshStandardMaterial;
+      config: LocalAsteroidConfig | null;
       angle: number;
       active: boolean;
     }> = [];
@@ -1049,12 +1601,17 @@ export function MilkyWaySim({
       const pMat = new THREE.MeshStandardMaterial({
         color: '#ffffff',
         roughness: 0.85,
-        metalness: 0.04,
+        metalness: 0.03,
+        envMapIntensity: 0.03,
       });
       const mesh = new THREE.Mesh(localPlanetSphereGeo, pMat);
       mesh.castShadow = !isSoftwareGl;
       mesh.receiveShadow = !isSoftwareGl;
       localSystemGroup.add(mesh);
+
+      const pHitMesh = new THREE.Mesh(localPlanetHitGeo, hitMat);
+      pHitMesh.userData.localPlanetIdx = p;
+      mesh.add(pHitMesh);
 
       const cloudMat = new THREE.MeshStandardMaterial({
         map: localEarthCloudTex,
@@ -1079,6 +1636,7 @@ export function MilkyWaySim({
       localPlanetSlots.push({
         orbitLine,
         mesh,
+        hitMesh: pHitMesh,
         mat: pMat,
         cloudMesh,
         atmoMesh,
@@ -1092,7 +1650,98 @@ export function MilkyWaySim({
       });
     }
 
+    for (let m = 0; m < MAX_LOCAL_MOONS; m++) {
+      const mPts: THREE.Vector3[] = [];
+      for (let k = 0; k <= 64; k++) {
+        const a = (k / 64) * Math.PI * 2;
+        mPts.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)));
+      }
+      const mOrbitGeo = new THREE.BufferGeometry().setFromPoints(mPts);
+      const mOrbitLine = new THREE.Line(mOrbitGeo, localOrbitMat);
+      mOrbitLine.visible = false;
+      localSystemGroup.add(mOrbitLine);
+
+      const mMat = new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.96,
+        metalness: 0.0,
+        envMapIntensity: 0.015,
+      });
+      const mMesh = new THREE.Mesh(localPlanetSphereGeo, mMat);
+      mMesh.castShadow = !isSoftwareGl;
+      mMesh.receiveShadow = !isSoftwareGl;
+      mMesh.visible = false;
+      localSystemGroup.add(mMesh);
+
+      const mHitMesh = new THREE.Mesh(localPlanetHitGeo, hitMat);
+      mHitMesh.userData.localMoonIdx = m;
+      mHitMesh.scale.setScalar(3.4);
+      mMesh.add(mHitMesh);
+
+      disposables.push(mOrbitGeo, mMat);
+      localMoonSlots.push({
+        orbitLine: mOrbitLine,
+        mesh: mMesh,
+        hitMesh: mHitMesh,
+        mat: mMat,
+        config: null,
+        angle: m * 1.7,
+        active: false,
+      });
+    }
+
+    for (let a = 0; a < MAX_LOCAL_ASTEROIDS; a++) {
+      const aMat = new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        roughness: 0.96,
+        metalness: 0.0,
+        envMapIntensity: 0.015,
+      });
+      const aMesh = new THREE.Mesh(localAsteroidGeo, aMat);
+      aMesh.visible = false;
+      localSystemGroup.add(aMesh);
+
+      const aHitMesh = new THREE.Mesh(localPlanetHitGeo, hitMat);
+      aHitMesh.userData.localAsteroidIdx = a;
+      aHitMesh.scale.setScalar(4.4);
+      aMesh.add(aHitMesh);
+
+      disposables.push(aMat);
+      localAsteroidSlots.push({
+        mesh: aMesh,
+        hitMesh: aHitMesh,
+        mat: aMat,
+        config: null,
+        angle: a * 0.45,
+        active: false,
+      });
+    }
+
+    const getLocalGenericMaps = (
+      kind: PlanetTextureKind,
+      colorHex: string,
+      seedKey: string,
+    ): PlanetSurfaceMaps => {
+      const key = `local-aux:${kind}:${colorHex}:${seedKey}`;
+      let cached = localPlanetMapCache.get(key);
+      if (!cached) {
+        cached = createPlanetSurfaceMaps({
+          kind,
+          baseColorHex: colorHex,
+          seedKey,
+          width: isMobile ? 256 : 384,
+          height: isMobile ? 128 : 192,
+          maxAnisotropy,
+        });
+        localPlanetMapCache.set(key, cached);
+        disposables.push(cached.map, cached.bumpMap, cached.roughnessMap);
+      }
+      return cached;
+    };
+
     let activeLocalStarIdx: number | null = null;
+    let activeLocalMoons: LocalMoonConfig[] = [];
+    let activeLocalAsteroids: LocalAsteroidConfig[] = [];
     let binaryOrbitAngle = 0.6;
     const hdrStarColor = new THREE.Color();
 
@@ -1119,6 +1768,8 @@ export function MilkyWaySim({
       activeLocalStarIdx = idx;
       if (idx === null) {
         localSystemGroup.visible = false;
+        activeLocalMoons = [];
+        activeLocalAsteroids = [];
         return;
       }
 
@@ -1183,6 +1834,8 @@ export function MilkyWaySim({
         slot.angle = sIdx * 1.37;
         slot.orbitLine.scale.setScalar(spec.orbitRadius);
         slot.mesh.scale.setScalar(spec.size);
+        // Generous invisible click hitbox so even tiny rocky planets are effortless to tap/click
+        slot.hitMesh.scale.setScalar(Math.max(2.15, 0.56 / Math.max(0.18, spec.size)));
 
         const maps = getLocalPlanetMaps(sys.id, spec);
         slot.mat.map = maps.map;
@@ -1273,6 +1926,68 @@ export function MilkyWaySim({
           slot.ringBundle.group.visible = false;
         }
       });
+
+      // Configure orbiting Moons with natural matte textures & clear orbital distance
+      activeLocalMoons = buildLocalMoonsForSystem(sys);
+      localMoonSlots.forEach((mSlot, mIdx) => {
+        const cfg = activeLocalMoons[mIdx];
+        if (!cfg) {
+          mSlot.active = false;
+          mSlot.config = null;
+          mSlot.mesh.visible = false;
+          mSlot.orbitLine.visible = false;
+          return;
+        }
+        mSlot.active = true;
+        mSlot.config = cfg;
+        mSlot.angle = cfg.initialAngle;
+        mSlot.mesh.visible = true;
+        mSlot.mesh.scale.setScalar(cfg.size);
+        mSlot.hitMesh.scale.setScalar(Math.max(3.0, 0.42 / Math.max(0.08, cfg.size)));
+        mSlot.orbitLine.visible = localOrbitLinesRef.current;
+        mSlot.orbitLine.scale.setScalar(cfg.orbitRadius);
+        mSlot.orbitLine.rotation.x = cfg.inclinationRad;
+
+        const mMaps = getLocalGenericMaps(cfg.textureKind, cfg.color, cfg.id);
+        mSlot.mat.map = mMaps.map;
+        mSlot.mat.bumpMap = mMaps.bumpMap;
+        mSlot.mat.bumpScale = mMaps.bumpScale;
+        mSlot.mat.roughnessMap = mMaps.roughnessMap;
+        mSlot.mat.roughness = mMaps.roughness;
+        mSlot.mat.metalness = mMaps.metalness;
+        mSlot.mat.emissive.set('#000000');
+        mSlot.mat.emissiveIntensity = 0;
+        mSlot.mat.needsUpdate = true;
+      });
+
+      // Configure clickable Asteroids / Planetesimals in the system's belt
+      activeLocalAsteroids = buildLocalAsteroidsForSystem(sys);
+      localAsteroidSlots.forEach((aSlot, aIdx) => {
+        const cfg = activeLocalAsteroids[aIdx];
+        if (!cfg) {
+          aSlot.active = false;
+          aSlot.config = null;
+          aSlot.mesh.visible = false;
+          return;
+        }
+        aSlot.active = true;
+        aSlot.config = cfg;
+        aSlot.angle = cfg.initialAngle;
+        aSlot.mesh.visible = true;
+        aSlot.mesh.scale.setScalar(cfg.size);
+        aSlot.hitMesh.scale.setScalar(Math.max(4.2, 0.36 / Math.max(0.06, cfg.size)));
+
+        const aMaps = getLocalGenericMaps(cfg.textureKind, cfg.color, cfg.id);
+        aSlot.mat.map = aMaps.map;
+        aSlot.mat.bumpMap = aMaps.bumpMap;
+        aSlot.mat.bumpScale = aMaps.bumpScale;
+        aSlot.mat.roughnessMap = aMaps.roughnessMap;
+        aSlot.mat.roughness = aMaps.roughness;
+        aSlot.mat.metalness = aMaps.metalness;
+        aSlot.mat.emissive.set('#000000');
+        aSlot.mat.emissiveIntensity = 0;
+        aSlot.mat.needsUpdate = true;
+      });
     };
 
     // 7. Prominent Volumetric Nebulae & Star Cluster Landmarks
@@ -1356,13 +2071,58 @@ export function MilkyWaySim({
     raycaster.params.Points.threshold = 4.2;
     const tmpNdc = new THREE.Vector2();
 
-    // Smooth camera flight state machine (supports multi-stage Galaxy -> Orion -> Sun -> Tata Surya transition!)
-    let flightMode: 'none' | 'focus_star' | 'orion_then_sun' | 'warp_to_solar' | 'reset' = 'none';
+    // Smooth camera flight state machine
+    let flightMode:
+      | 'none'
+      | 'focus_star'
+      | 'focus_local_body'
+      | 'focus_sgr_a'
+      | 'orion_then_sun'
+      | 'warp_to_solar'
+      | 'reset' = 'none';
     let flightStarIdx = SUN_INDEX;
     let lockedStarIdx: number | null = null;
+    let lockedLocalTarget: {
+      kind: 'planet' | 'moon' | 'asteroid';
+      idx: number;
+    } | null = null;
     let galaxyDriftScale = 1.0;
     let warpTriggered = false;
     const prevLockedStarPos = new THREE.Vector3();
+    const prevLockedLocalPos = new THREE.Vector3();
+    const tmpLocalBodyWorldPos = new THREE.Vector3();
+
+    const getLockedLocalTargetWorldPos = (out: THREE.Vector3): boolean => {
+      if (!lockedLocalTarget) return false;
+      if (lockedLocalTarget.kind === 'planet') {
+        const slot = localPlanetSlots[lockedLocalTarget.idx];
+        if (!slot?.active) return false;
+        slot.mesh.getWorldPosition(out);
+        return true;
+      }
+      if (lockedLocalTarget.kind === 'moon') {
+        const mSlot = localMoonSlots[lockedLocalTarget.idx];
+        if (!mSlot?.active) return false;
+        mSlot.mesh.getWorldPosition(out);
+        return true;
+      }
+      const aSlot = localAsteroidSlots[lockedLocalTarget.idx];
+      if (!aSlot?.active) return false;
+      aSlot.mesh.getWorldPosition(out);
+      return true;
+    };
+
+    const getLockedLocalWorldRadius = (): number => {
+      if (!lockedLocalTarget) return 0.5;
+      const s = localSystemGroup.scale.x;
+      if (lockedLocalTarget.kind === 'planet') {
+        return (localPlanetSlots[lockedLocalTarget.idx]?.mesh.scale.x ?? 0.4) * s;
+      }
+      if (lockedLocalTarget.kind === 'moon') {
+        return (localMoonSlots[lockedLocalTarget.idx]?.mesh.scale.x ?? 0.12) * s;
+      }
+      return (localAsteroidSlots[lockedLocalTarget.idx]?.mesh.scale.x ?? 0.1) * s;
+    };
 
     const cancelCameraFlight = () => {
       if (flightMode !== 'warp_to_solar') {
@@ -1398,47 +2158,176 @@ export function MilkyWaySim({
       resetView: () => {
         flightMode = 'reset';
         lockedStarIdx = null;
+        lockedLocalTarget = null;
+        controls.minDistance = 4.5;
+        setSelectedLocalBody(null);
+        selectedStarRef.current = null;
         setSelectedStar(null);
       },
       focusSun: () => {
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
+        lockedLocalTarget = null;
+        controls.minDistance = 1.6;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'orion_then_sun';
-        setSelectedStar({
+        setSelectedLocalBody(null);
+        const nextSel: SelectedStarInfo = {
           kind: 'featured',
           system: FEATURED_STAR_SYSTEMS[SUN_INDEX],
-        });
+        };
+        selectedStarRef.current = nextSel;
+        setSelectedStar(nextSel);
       },
       enterSunTransition: () => {
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
+        lockedLocalTarget = null;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'warp_to_solar';
-        setSelectedStar({
+        setSelectedLocalBody(null);
+        const nextSel: SelectedStarInfo = {
           kind: 'featured',
           system: FEATURED_STAR_SYSTEMS[SUN_INDEX],
-        });
+        };
+        selectedStarRef.current = nextSel;
+        setSelectedStar(nextSel);
       },
       focusFeaturedStar: (starIdx: number) => {
         flightStarIdx = starIdx;
         lockedStarIdx = starIdx;
+        lockedLocalTarget = null;
+        controls.minDistance = 1.6;
         featNodes[starIdx].getWorldPosition(prevLockedStarPos);
         flightMode = 'focus_star';
-        setSelectedStar({
+        setSelectedLocalBody(null);
+        const nextSel: SelectedStarInfo = {
           kind: 'featured',
           system: FEATURED_STAR_SYSTEMS[starIdx],
-        });
+        };
+        selectedStarRef.current = nextSel;
+        setSelectedStar(nextSel);
       },
       clearStarLock: () => {
         lockedStarIdx = null;
-        if (flightMode === 'focus_star' || flightMode === 'orion_then_sun') {
+        lockedLocalTarget = null;
+        controls.minDistance = 4.5;
+        setSelectedLocalBody(null);
+        selectedStarRef.current = null;
+        if (
+          flightMode === 'focus_star' ||
+          flightMode === 'orion_then_sun' ||
+          flightMode === 'focus_local_body'
+        ) {
           flightMode = 'none';
         }
       },
+      focusLocalPlanet: (planetIdx: number) => {
+        const starIdx =
+          lockedStarIdx !== null ? lockedStarIdx : activeLocalStarIdx;
+        if (starIdx === null) return;
+        const sys = FEATURED_STAR_SYSTEMS[starIdx];
+        const spec = sys.planets[planetIdx];
+        if (!spec) return;
+        lockedStarIdx = starIdx;
+        configureLocalSystemForStar(starIdx);
+        localSystemGroup.scale.setScalar(0.85);
+        localSystemGroup.updateMatrixWorld(true);
+        lockedLocalTarget = {kind: 'planet', idx: planetIdx};
+        getLockedLocalTargetWorldPos(prevLockedLocalPos);
+        const worldR = getLockedLocalWorldRadius();
+        controls.minDistance = Math.max(0.24, worldR * 2.05);
+        flightMode = 'focus_local_body';
+        setLocalInspectorTab('overview');
+        const nextSel: SelectedStarInfo = {kind: 'featured', system: sys};
+        selectedStarRef.current = nextSel;
+        setSelectedStar(nextSel);
+        setSelectedLocalBody({
+          kind: 'planet',
+          starIdx,
+          planetIdx,
+          spec,
+          system: sys,
+          detail: computeExoplanetDetail(sys, spec),
+        });
+      },
+      focusLocalMoon: (moonIdx: number) => {
+        const starIdx =
+          lockedStarIdx !== null ? lockedStarIdx : activeLocalStarIdx;
+        if (starIdx === null) return;
+        const moon = activeLocalMoons[moonIdx];
+        if (!moon) return;
+        const sys = FEATURED_STAR_SYSTEMS[starIdx];
+        lockedStarIdx = starIdx;
+        configureLocalSystemForStar(starIdx);
+        localSystemGroup.scale.setScalar(0.85);
+        localSystemGroup.updateMatrixWorld(true);
+        lockedLocalTarget = {kind: 'moon', idx: moonIdx};
+        getLockedLocalTargetWorldPos(prevLockedLocalPos);
+        const worldR = getLockedLocalWorldRadius();
+        controls.minDistance = Math.max(0.18, worldR * 2.2);
+        flightMode = 'focus_local_body';
+        const nextSel: SelectedStarInfo = {kind: 'featured', system: sys};
+        selectedStarRef.current = nextSel;
+        setSelectedStar(nextSel);
+        setSelectedLocalBody({
+          kind: 'moon',
+          starIdx,
+          moonIdx,
+          moon,
+          system: sys,
+        });
+      },
+      focusLocalAsteroid: (astIdx: number) => {
+        const starIdx =
+          lockedStarIdx !== null ? lockedStarIdx : activeLocalStarIdx;
+        if (starIdx === null) return;
+        const asteroid = activeLocalAsteroids[astIdx];
+        if (!asteroid) return;
+        const sys = FEATURED_STAR_SYSTEMS[starIdx];
+        lockedStarIdx = starIdx;
+        configureLocalSystemForStar(starIdx);
+        localSystemGroup.scale.setScalar(0.85);
+        localSystemGroup.updateMatrixWorld(true);
+        lockedLocalTarget = {kind: 'asteroid', idx: astIdx};
+        getLockedLocalTargetWorldPos(prevLockedLocalPos);
+        const worldR = getLockedLocalWorldRadius();
+        controls.minDistance = Math.max(0.16, worldR * 2.2);
+        flightMode = 'focus_local_body';
+        const nextSel: SelectedStarInfo = {kind: 'featured', system: sys};
+        selectedStarRef.current = nextSel;
+        setSelectedStar(nextSel);
+        setSelectedLocalBody({
+          kind: 'asteroid',
+          starIdx,
+          astIdx,
+          asteroid,
+          system: sys,
+        });
+      },
+      backToStarSystem: () => {
+        const starIdx =
+          lockedStarIdx !== null ? lockedStarIdx : activeLocalStarIdx;
+        lockedLocalTarget = null;
+        controls.minDistance = 1.6;
+        setSelectedLocalBody(null);
+        if (starIdx !== null) {
+          flightStarIdx = starIdx;
+          flightMode = 'focus_star';
+        }
+      },
+      focusSgrA: () => {
+        lockedStarIdx = null;
+        lockedLocalTarget = null;
+        controls.minDistance = 8.0;
+        flightMode = 'focus_sgr_a';
+        selectedStarRef.current = null;
+        setSelectedStar(null);
+        setSelectedLocalBody({kind: 'sgrA'});
+      },
     };
 
-    // Click Raycaster: Featured Star System -> Ordinary Star Info
+    // Click Raycaster: Local Planets/Moons/Asteroids/Stars -> Sagittarius A* -> Featured Stars -> Ordinary Stars
     let downX = 0;
     let downY = 0;
     const onPointerDown = (e: globalThis.PointerEvent) => {
@@ -1455,30 +2344,84 @@ export function MilkyWaySim({
       tmpNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(tmpNdc, camera);
 
-      // 1. Check 26 Featured Star Systems first
-      const featHits = raycaster.intersectObjects(featHitMeshes, false);
+      // 1. Inside any local star system: check Planets, Moons, Asteroids & Local Stars FIRST!
+      if (activeLocalStarIdx !== null && localSystemGroup.visible) {
+        const localTargets: THREE.Object3D[] = [];
+        for (const slot of localPlanetSlots) {
+          if (slot.active) localTargets.push(slot.hitMesh);
+        }
+        for (const mSlot of localMoonSlots) {
+          if (mSlot.active) localTargets.push(mSlot.hitMesh);
+        }
+        for (const aSlot of localAsteroidSlots) {
+          if (aSlot.active) localTargets.push(aSlot.hitMesh);
+        }
+        localTargets.push(localHostHitMesh);
+        if (localCompanionStarMesh.visible) {
+          localTargets.push(localCompanionHitMesh);
+        }
+
+        const localHits = raycaster.intersectObjects(localTargets, false);
+        if (localHits.length > 0) {
+          const ud = localHits[0].object.userData;
+          if (typeof ud.localPlanetIdx === 'number') {
+            cameraApiRef.current?.focusLocalPlanet(ud.localPlanetIdx);
+            return;
+          }
+          if (typeof ud.localMoonIdx === 'number') {
+            cameraApiRef.current?.focusLocalMoon(ud.localMoonIdx);
+            return;
+          }
+          if (typeof ud.localAsteroidIdx === 'number') {
+            cameraApiRef.current?.focusLocalAsteroid(ud.localAsteroidIdx);
+            return;
+          }
+          if (ud.localRole === 'host_star' || ud.localRole === 'companion_star') {
+            cameraApiRef.current?.backToStarSystem();
+            return;
+          }
+        }
+      }
+
+      // 2. Check Sagittarius A* and 26 Featured Star Systems
+      const featHits = raycaster.intersectObjects(
+        [sgrHitMesh, ...featHitMeshes],
+        false,
+      );
       if (featHits.length > 0) {
-        const idx = featHits[0].object.userData.featuredIdx as number | undefined;
+        const ud = featHits[0].object.userData;
+        if (ud.isSgrA) {
+          cameraApiRef.current?.focusSgrA();
+          return;
+        }
+        const idx = ud.featuredIdx as number | undefined;
         if (idx !== undefined) {
           cameraApiRef.current?.focusFeaturedStar(idx);
           return;
         }
       }
 
-      // 2. Check ordinary stars in the 26,000-star galaxy field
-      const ptHits = raycaster.intersectObject(galaxyPoints, false);
-      if (ptHits.length > 0 && ptHits[0].index !== undefined) {
-        const sIdx = ptHits[0].index;
-        const k = sIdx * 3;
-        const distCore = Math.hypot(starPos64[k], starPos64[k + 1], starPos64[k + 2]);
-        const info = classifyStarFromRgb(
-          colors[k],
-          colors[k + 1],
-          colors[k + 2],
-          sIdx,
-          distCore,
-        );
-        setSelectedStar(info);
+      // 3. Check ordinary stars in Galaxy Overview (avoid hijacking clicks while inspecting a local planet/moon/system)
+      if (activeLocalStarIdx === null && lockedLocalTarget === null) {
+        const ptHits = raycaster.intersectObject(galaxyPoints, false);
+        if (ptHits.length > 0 && ptHits[0].index !== undefined) {
+          const sIdx = ptHits[0].index;
+          const k = sIdx * 3;
+          const distCore = Math.hypot(
+            starPos64[k],
+            starPos64[k + 1],
+            starPos64[k + 2],
+          );
+          const info = classifyStarFromRgb(
+            colors[k],
+            colors[k + 1],
+            colors[k + 2],
+            sIdx,
+            distCore,
+          );
+          setSelectedLocalBody(null);
+          setSelectedStar(info);
+        }
       }
     };
 
@@ -1557,7 +2500,14 @@ export function MilkyWaySim({
       lastTime = now;
 
       // Clear star lock if user closed the card or zoomed far away
-      if (selectedStarRef.current?.kind !== 'featured' && flightMode !== 'warp_to_solar' && flightMode !== 'orion_then_sun') {
+      if (
+        selectedStarRef.current?.kind !== 'featured' &&
+        lockedLocalTarget === null &&
+        flightMode !== 'warp_to_solar' &&
+        flightMode !== 'orion_then_sun' &&
+        flightMode !== 'focus_star' &&
+        flightMode !== 'focus_local_body'
+      ) {
         lockedStarIdx = null;
       }
 
@@ -1596,8 +2546,180 @@ export function MilkyWaySim({
         sgrDiskMesh.rotation.z -= dt * 0.65 * galaxyDriftScale;
       }
 
-      // Keep camera locked gently to focused star system so planets stay centered in view
-      if (lockedStarIdx !== null && flightMode === 'none') {
+      // Dynamic Zoom-In Fog Transparency + User "Kecerahan Kabut / Nebula" Slider (default 25%)
+      const camDist = camera.position.length();
+      const globalFade = THREE.MathUtils.clamp((camDist - 58) / 145, 0.08, 1);
+      const starProximityFade =
+        closestIdx !== null
+          ? THREE.MathUtils.clamp((closestDist - 22) / 26, 0.08, 1)
+          : 1;
+      const hazeFactor = Math.min(globalFade, starProximityFade);
+      const nebScale = Math.max(0, nebulaBrightnessRef.current / 60);
+
+      spiralFogMat.opacity = 0.48 * hazeFactor * nebScale;
+      innerGlowMat.opacity = 0.22 * hazeFactor * nebScale;
+      dustPlaneMat.opacity = 0.36 * hazeFactor * (0.2 + 0.8 * Math.min(1.4, nebScale));
+      dustPointsMat.opacity = 0.19 * hazeFactor * (0.2 + 0.8 * Math.min(1.4, nebScale));
+      nebMat.opacity = 0.13 * (0.14 + 0.86 * hazeFactor) * nebScale;
+      coreWhiteMat.opacity = (0.35 + 0.47 * hazeFactor) * (0.55 + 0.45 * Math.min(1.4, nebScale));
+      coreSpriteMat.opacity = 0.36 * (0.25 + 0.75 * hazeFactor) * Math.min(1.45, nebScale);
+      coreHaloSpriteMat.opacity = 0.16 * (0.2 + 0.8 * hazeFactor) * Math.min(1.45, nebScale);
+      coreVioletAuraMat.opacity = 0.1 * (0.15 + 0.85 * hazeFactor) * Math.min(1.45, nebScale);
+
+      // Display live 3D orbiting planets, moons & asteroids around focused/nearby Featured Star System
+      const displayIdx = lockedStarIdx !== null ? lockedStarIdx : closestIdx;
+      configureLocalSystemForStar(displayIdx);
+      if (displayIdx !== null) {
+        const hostNode = featNodes[displayIdx];
+        hostNode.getWorldPosition(tmpHostWorldPos);
+        const distToHost = camera.position.distanceTo(tmpHostWorldPos);
+        localSystemGroup.position.copy(tmpHostWorldPos);
+        const sysScale =
+          lockedLocalTarget !== null
+            ? 0.85
+            : THREE.MathUtils.clamp((48 - Math.min(48, distToHost)) / 18, 0.45, 0.85);
+        localSystemGroup.scale.setScalar(sysScale);
+        const showLines = localOrbitLinesRef.current;
+        const speedMul = localTimeScaleRef.current;
+
+        const sys = FEATURED_STAR_SYSTEMS[displayIdx];
+        if (sys.binaryStar) {
+          binaryOrbitAngle += dt * sys.binaryStar.orbitSpeed * speedMul;
+          const sep = sys.binaryStar.separation;
+          const cosB = Math.cos(binaryOrbitAngle);
+          const sinB = Math.sin(binaryOrbitAngle);
+          localHostStarMesh.position.set(cosB * sep * 0.4, 0, sinB * sep * 0.4);
+          localHostCoronaShell.position.copy(localHostStarMesh.position);
+          localCorona.position.copy(localHostStarMesh.position);
+          localHostFlare.position.copy(localHostStarMesh.position);
+          localPointLight.position.copy(localHostStarMesh.position);
+          localCompanionStarMesh.position.set(-cosB * sep * 0.6, 0, -sinB * sep * 0.6);
+          localCompanionCoronaShell.position.copy(localCompanionStarMesh.position);
+          localCompanionCorona.position.copy(localCompanionStarMesh.position);
+          localCompanionPointLight.position.copy(localCompanionStarMesh.position);
+        }
+
+        const starTimeSec = now * 0.001;
+        localHostStarMat.uniforms.uTime.value = starTimeSec;
+        localHostCoronaShellMat.uniforms.uTime.value = starTimeSec;
+        if (sys.binaryStar) {
+          localCompanionStarMat.uniforms.uTime.value = starTimeSec;
+          localCompanionCoronaShellMat.uniforms.uTime.value = starTimeSec;
+        }
+
+        for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
+          const slot = localPlanetSlots[p];
+          if (!slot.active) continue;
+          slot.orbitLine.visible = showLines;
+          slot.angle += dt * slot.omega * speedMul;
+          slot.mesh.position.set(
+            Math.cos(slot.angle) * slot.orbitR,
+            0,
+            Math.sin(slot.angle) * slot.orbitR,
+          );
+          slot.mesh.rotation.y += dt * 0.55;
+          if (slot.cloudMesh.visible) {
+            slot.cloudMesh.rotation.y += dt * 0.16;
+          }
+          const isSelectedPlanet =
+            lockedLocalTarget?.kind === 'planet' && lockedLocalTarget.idx === p;
+          slot.mat.emissive.set(isSelectedPlanet ? '#fffcf5' : '#000000');
+          slot.mat.emissiveIntensity = isSelectedPlanet ? 0.04 : 0;
+        }
+
+        // Update orbiting Moons around their parent planets
+        for (let m = 0; m < MAX_LOCAL_MOONS; m++) {
+          const mSlot = localMoonSlots[m];
+          if (!mSlot.active || !mSlot.config) continue;
+          const pSlot = localPlanetSlots[mSlot.config.parentPlanetIdx];
+          if (!pSlot?.active) {
+            mSlot.mesh.visible = false;
+            mSlot.orbitLine.visible = false;
+            continue;
+          }
+          mSlot.mesh.visible = true;
+          mSlot.orbitLine.visible = showLines;
+          mSlot.orbitLine.position.copy(pSlot.mesh.position);
+          mSlot.angle += dt * mSlot.config.omega * speedMul;
+          const mr = mSlot.config.orbitRadius;
+          const inc = mSlot.config.inclinationRad;
+          mSlot.mesh.position.set(
+            pSlot.mesh.position.x + Math.cos(mSlot.angle) * mr,
+            pSlot.mesh.position.y + Math.sin(mSlot.angle) * mr * Math.sin(inc),
+            pSlot.mesh.position.z + Math.sin(mSlot.angle) * mr * Math.cos(inc),
+          );
+          mSlot.mesh.rotation.y += dt * 0.45;
+          const isSelectedMoon =
+            lockedLocalTarget?.kind === 'moon' && lockedLocalTarget.idx === m;
+          mSlot.mat.emissive.set(isSelectedMoon ? '#fffcf5' : '#000000');
+          mSlot.mat.emissiveIntensity = isSelectedMoon ? 0.04 : 0;
+        }
+
+        // Update orbiting Asteroids
+        for (let a = 0; a < MAX_LOCAL_ASTEROIDS; a++) {
+          const aSlot = localAsteroidSlots[a];
+          if (!aSlot.active || !aSlot.config) continue;
+          aSlot.angle += dt * aSlot.config.omega * speedMul;
+          aSlot.mesh.position.set(
+            Math.cos(aSlot.angle) * aSlot.config.orbitRadius,
+            aSlot.config.yOffset,
+            Math.sin(aSlot.angle) * aSlot.config.orbitRadius,
+          );
+          aSlot.mesh.rotation.x += dt * 0.45;
+          aSlot.mesh.rotation.y += dt * 0.6;
+          const isSelectedAst =
+            lockedLocalTarget?.kind === 'asteroid' && lockedLocalTarget.idx === a;
+          aSlot.mat.emissive.set(isSelectedAst ? '#fffcf5' : '#000000');
+          aSlot.mat.emissiveIntensity = isSelectedAst ? 0.045 : 0;
+        }
+
+        localSystemGroup.updateMatrixWorld(true);
+        localHostStarMesh.getWorldPosition(tmpWorldPos);
+        if (sys.binaryStar) {
+          localCompanionStarMesh.getWorldPosition(tmpDesiredTarget);
+        }
+
+        // Update Fresnel starlight uniform after updating world positions
+        for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
+          const slot = localPlanetSlots[p];
+          if (!slot.active || !slot.atmoMesh.visible) continue;
+          slot.atmoMat.uniforms.uStarWorldPos.value.copy(tmpWorldPos);
+          if (sys.binaryStar) {
+            slot.atmoMat.uniforms.uSecondaryStarWorldPos.value.copy(tmpDesiredTarget);
+          }
+        }
+
+        // Dynamic lens flare glare when camera looks toward host star
+        camera.getWorldDirection(tmpCamDelta);
+        tmpOffset.copy(tmpWorldPos).sub(camera.position).normalize();
+        const starFacing = Math.max(0, tmpCamDelta.dot(tmpOffset));
+        const starScale = sys.starScale ?? 1.0;
+        localHostFlareMat.opacity = 0.24 + Math.pow(starFacing, 2.0) * 0.52;
+        const fScale = (6.4 + Math.pow(starFacing, 2.0) * 3.5) * starScale;
+        localHostFlare.scale.set(fScale, fScale, 1);
+
+        // If user manually zooms directly into Matahari core (without focusing a planet), warp into full Solar System
+        if (
+          displayIdx === SUN_INDEX &&
+          lockedLocalTarget === null &&
+          distToHost < 4.5 &&
+          flightMode === 'none'
+        ) {
+          triggerSolarWarp();
+        }
+      }
+
+      // Camera locking: either follow a specific local Planet/Moon/Asteroid, or follow focused Host Star
+      if (lockedLocalTarget !== null && flightMode === 'none') {
+        if (getLockedLocalTargetWorldPos(tmpLocalBodyWorldPos)) {
+          tmpCamDelta.copy(tmpLocalBodyWorldPos).sub(prevLockedLocalPos);
+          controls.target.add(tmpCamDelta);
+          camera.position.add(tmpCamDelta);
+          prevLockedLocalPos.copy(tmpLocalBodyWorldPos);
+        } else {
+          lockedLocalTarget = null;
+        }
+      } else if (lockedStarIdx !== null && flightMode === 'none') {
         featNodes[lockedStarIdx].getWorldPosition(tmpHostWorldPos);
         tmpCamDelta.copy(tmpHostWorldPos).sub(prevLockedStarPos);
         controls.target.add(tmpCamDelta);
@@ -1607,7 +2729,7 @@ export function MilkyWaySim({
         featNodes[lockedStarIdx].getWorldPosition(prevLockedStarPos);
       }
 
-      // Smooth Camera Transitions (Galaxy -> Lengan Orion -> Matahari -> Tata Surya OR Focus Featured Star)
+      // Smooth Camera Transitions (Galaxy -> Star System OR Star System -> Clicked Planet/Moon/Asteroid)
       if (flightMode === 'reset') {
         const dampAlpha = 1 - Math.exp(-5.0 * Math.max(0.016, dt));
         tmpDesiredTarget.set(0, 0, 0);
@@ -1618,6 +2740,52 @@ export function MilkyWaySim({
           controls.target.copy(tmpDesiredTarget);
           camera.position.copy(tmpDesiredCam);
           flightMode = 'none';
+        }
+      } else if (flightMode === 'focus_sgr_a') {
+        const dampAlpha = 1 - Math.exp(-5.0 * Math.max(0.016, dt));
+        tmpDesiredTarget.set(0, 0, 0);
+        tmpDesiredCam.set(0, 14, 34);
+        controls.target.lerp(tmpDesiredTarget, dampAlpha);
+        camera.position.lerp(tmpDesiredCam, dampAlpha);
+        if (tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.7) {
+          flightMode = 'none';
+        }
+      } else if (flightMode === 'focus_local_body') {
+        if (!getLockedLocalTargetWorldPos(tmpLocalBodyWorldPos)) {
+          flightMode = 'none';
+        } else {
+          prevLockedLocalPos.copy(tmpLocalBodyWorldPos);
+          const worldR = getLockedLocalWorldRadius();
+          const standOff = Math.max(0.55, worldR * 3.8);
+          const dampAlpha = 1 - Math.exp(-6.2 * Math.max(0.016, dt));
+          tmpDesiredTarget.copy(tmpLocalBodyWorldPos);
+
+          // Scenic sunlit/crescent 3/4 view angled outward from host star
+          localHostStarMesh.getWorldPosition(tmpHostWorldPos);
+          tmpDesiredCam
+            .copy(tmpLocalBodyWorldPos)
+            .sub(tmpHostWorldPos);
+          if (tmpDesiredCam.lengthSq() < 0.001) {
+            tmpDesiredCam.set(0.7, 0.3, 1);
+          } else {
+            tmpDesiredCam.normalize();
+          }
+          // Rotate view ~50 deg tangentially so day-night terminator & surface relief pop!
+          const tx = tmpDesiredCam.x * 0.64 - tmpDesiredCam.z * 0.77;
+          const tz = tmpDesiredCam.x * 0.77 + tmpDesiredCam.z * 0.64;
+          tmpDesiredCam.set(tx, 0.38, tz).normalize().multiplyScalar(standOff);
+          tmpDesiredCam.add(tmpLocalBodyWorldPos);
+
+          controls.target.lerp(tmpDesiredTarget, dampAlpha);
+          camera.position.lerp(tmpDesiredCam, dampAlpha);
+          if (
+            tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.08 &&
+            tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.05
+          ) {
+            controls.target.copy(tmpDesiredTarget);
+            camera.position.copy(tmpDesiredCam);
+            flightMode = 'none';
+          }
         }
       } else if (flightMode === 'focus_star') {
         const targetNode = featNodes[flightStarIdx];
@@ -1690,110 +2858,13 @@ export function MilkyWaySim({
         }
       }
 
-      // Dynamic Zoom-In Fog Transparency + User "Kecerahan Kabut / Nebula" Slider (default 25%)
-      const camDist = camera.position.length();
-      const globalFade = THREE.MathUtils.clamp((camDist - 58) / 145, 0.08, 1);
-      const starProximityFade =
-        closestIdx !== null
-          ? THREE.MathUtils.clamp((closestDist - 22) / 26, 0.08, 1)
-          : 1;
-      const hazeFactor = Math.min(globalFade, starProximityFade);
-      const nebScale = Math.max(0, nebulaBrightnessRef.current / 60);
-
-      spiralFogMat.opacity = 0.48 * hazeFactor * nebScale;
-      innerGlowMat.opacity = 0.22 * hazeFactor * nebScale;
-      dustPlaneMat.opacity = 0.36 * hazeFactor * (0.2 + 0.8 * Math.min(1.4, nebScale));
-      dustPointsMat.opacity = 0.19 * hazeFactor * (0.2 + 0.8 * Math.min(1.4, nebScale));
-      nebMat.opacity = 0.13 * (0.14 + 0.86 * hazeFactor) * nebScale;
-      coreWhiteMat.opacity = (0.35 + 0.47 * hazeFactor) * (0.55 + 0.45 * Math.min(1.4, nebScale));
-      coreSpriteMat.opacity = 0.36 * (0.25 + 0.75 * hazeFactor) * Math.min(1.45, nebScale);
-      coreHaloSpriteMat.opacity = 0.16 * (0.2 + 0.8 * hazeFactor) * Math.min(1.45, nebScale);
-      coreVioletAuraMat.opacity = 0.1 * (0.15 + 0.85 * hazeFactor) * Math.min(1.45, nebScale);
-
-      // Display live 3D orbiting planets around focused/hovered Featured Star System (Kepler 60s reference pace)
-      const displayIdx = lockedStarIdx !== null ? lockedStarIdx : closestIdx;
-      configureLocalSystemForStar(displayIdx);
-      if (displayIdx !== null) {
-        const hostNode = featNodes[displayIdx];
-        hostNode.getWorldPosition(tmpHostWorldPos);
-        const distToHost = camera.position.distanceTo(tmpHostWorldPos);
-        localSystemGroup.position.copy(tmpHostWorldPos);
-        const sysScale = THREE.MathUtils.clamp((48 - Math.min(48, distToHost)) / 18, 0.45, 0.85);
-        localSystemGroup.scale.setScalar(sysScale);
-        const showLines = localOrbitLinesRef.current;
-        const speedMul = localTimeScaleRef.current;
-
-        const sys = FEATURED_STAR_SYSTEMS[displayIdx];
-        if (sys.binaryStar) {
-          binaryOrbitAngle += dt * sys.binaryStar.orbitSpeed * speedMul;
-          const sep = sys.binaryStar.separation;
-          const cosB = Math.cos(binaryOrbitAngle);
-          const sinB = Math.sin(binaryOrbitAngle);
-          localHostStarMesh.position.set(cosB * sep * 0.4, 0, sinB * sep * 0.4);
-          localHostCoronaShell.position.copy(localHostStarMesh.position);
-          localCorona.position.copy(localHostStarMesh.position);
-          localHostFlare.position.copy(localHostStarMesh.position);
-          localPointLight.position.copy(localHostStarMesh.position);
-          localCompanionStarMesh.position.set(-cosB * sep * 0.6, 0, -sinB * sep * 0.6);
-          localCompanionCoronaShell.position.copy(localCompanionStarMesh.position);
-          localCompanionCorona.position.copy(localCompanionStarMesh.position);
-          localCompanionPointLight.position.copy(localCompanionStarMesh.position);
-        }
-
-        localSystemGroup.updateMatrixWorld(true);
-        localHostStarMesh.getWorldPosition(tmpWorldPos);
-        if (sys.binaryStar) {
-          localCompanionStarMesh.getWorldPosition(tmpDesiredTarget);
-        }
-
-        const starTimeSec = now * 0.001;
-        localHostStarMat.uniforms.uTime.value = starTimeSec;
-        localHostCoronaShellMat.uniforms.uTime.value = starTimeSec;
-        if (sys.binaryStar) {
-          localCompanionStarMat.uniforms.uTime.value = starTimeSec;
-          localCompanionCoronaShellMat.uniforms.uTime.value = starTimeSec;
-        }
-
-        // Dynamic lens flare glare when camera looks toward host star
-        camera.getWorldDirection(tmpCamDelta);
-        tmpOffset.copy(tmpWorldPos).sub(camera.position).normalize();
-        const starFacing = Math.max(0, tmpCamDelta.dot(tmpOffset));
-        const starScale = sys.starScale ?? 1.0;
-        localHostFlareMat.opacity = 0.24 + Math.pow(starFacing, 2.0) * 0.52;
-        const fScale = (6.4 + Math.pow(starFacing, 2.0) * 3.5) * starScale;
-        localHostFlare.scale.set(fScale, fScale, 1);
-
-        for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
-          const slot = localPlanetSlots[p];
-          if (!slot.active) continue;
-          slot.orbitLine.visible = showLines;
-          slot.angle += dt * slot.omega * speedMul;
-          slot.mesh.position.set(
-            Math.cos(slot.angle) * slot.orbitR,
-            0,
-            Math.sin(slot.angle) * slot.orbitR,
-          );
-          slot.mesh.rotation.y += dt * 0.55;
-          if (slot.cloudMesh.visible) {
-            slot.cloudMesh.rotation.y += dt * 0.16;
-          }
-          if (slot.atmoMesh.visible) {
-            slot.atmoMat.uniforms.uStarWorldPos.value.copy(tmpWorldPos);
-            if (sys.binaryStar) {
-              slot.atmoMat.uniforms.uSecondaryStarWorldPos.value.copy(tmpDesiredTarget);
-            }
-          }
-        }
-        // If user manually zooms all the way into Matahari, smoothly warp into full Solar System!
-        if (displayIdx === SUN_INDEX && distToHost < 9.5 && flightMode === 'none') {
-          triggerSolarWarp();
-        }
-      }
-
       const sunNode = featNodes[SUN_INDEX];
-      const pulse = 1 + 0.18 * Math.sin(now * 0.004);
-      sunReticleRing.scale.set(pulse, pulse, 1);
-      sunReticleRing.lookAt(camera.position);
+      sunReticleRing.visible = displayIdx === null && lockedLocalTarget === null;
+      if (sunReticleRing.visible) {
+        const pulse = 1 + 0.18 * Math.sin(now * 0.004);
+        sunReticleRing.scale.set(pulse, pulse, 1);
+        sunReticleRing.lookAt(camera.position);
+      }
 
       bgMat.uniforms.uTime.value = now * 0.001;
       controls.update();
@@ -2129,15 +3200,632 @@ export function MilkyWaySim({
         </div>
       )}
 
+      {/* Selected Local Planet / Moon / Asteroid / Black Hole Inspector Card */}
+      {hudVisible && selectedLocalBody && (
+        <aside
+          aria-label="Informasi Objek Sistem"
+          className="pointer-events-auto fixed top-16 right-2 z-30 flex max-h-[calc(100dvh-165px)] w-[304px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0f22]/96 text-white shadow-2xl sm:top-16 sm:right-4 sm:w-[356px]"
+        >
+          {selectedLocalBody.kind === 'planet' && (
+            <>
+              {/* Planet Inspector Header */}
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
+                    <div
+                      className="h-9 w-9 rounded-full shadow-inner ring-1 ring-white/25"
+                      style={{
+                        background: `radial-gradient(circle at 32% 30%, #ffffff55, ${selectedLocalBody.spec.color} 52%, #090d1a 96%)`,
+                      }}
+                    />
+                    {selectedLocalBody.spec.hasRings && (
+                      <div className="pointer-events-none absolute h-3 w-12 -rotate-12 rounded-full border-2 border-amber-200/75" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="truncate font-[var(--font-display)] text-sm font-bold text-white">
+                      {selectedLocalBody.spec.name}
+                    </h3>
+                    <p className="truncate text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
+                      {selectedLocalBody.spec.type} · {selectedLocalBody.system.name}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      cameraApiRef.current?.focusLocalPlanet(selectedLocalBody.planetIdx)
+                    }
+                    title="Fokus kamera"
+                    aria-label="Fokus kamera ke planet"
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-sky-200 hover:bg-[#28018a] hover:text-white"
+                  >
+                    <Focus className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.backToStarSystem()}
+                    title="Kembali ke Bintang Induk"
+                    aria-label="Tutup info planet"
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Return & Prev/Next Planet Switcher */}
+              <div className="flex items-center justify-between gap-1.5 border-b border-white/10 bg-white/[0.02] px-3 py-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => cameraApiRef.current?.backToStarSystem()}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-white/10 px-2 py-1 font-semibold text-slate-200 hover:bg-[#28018a] hover:text-white"
+                >
+                  <ArrowLeft className="h-3 w-3" />
+                  <span>Sistem {selectedLocalBody.system.name}</span>
+                </button>
+                {selectedLocalBody.system.planets.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const total = selectedLocalBody.system.planets.length;
+                        const prev =
+                          (selectedLocalBody.planetIdx - 1 + total) % total;
+                        cameraApiRef.current?.focusLocalPlanet(prev);
+                      }}
+                      aria-label="Planet sebelumnya"
+                      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-white/10 text-slate-200 hover:bg-white/20"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="font-mono text-[10px] text-slate-300">
+                      {selectedLocalBody.planetIdx + 1}/
+                      {selectedLocalBody.system.planets.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const total = selectedLocalBody.system.planets.length;
+                        const next = (selectedLocalBody.planetIdx + 1) % total;
+                        cameraApiRef.current?.focusLocalPlanet(next);
+                      }}
+                      aria-label="Planet berikutnya"
+                      className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-white/10 text-slate-200 hover:bg-white/20"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* 3 Tabs matching Solar Inspector */}
+              <div className="grid grid-cols-3 gap-1 border-b border-white/10 bg-white/[0.03] p-1">
+                {(
+                  [
+                    {id: 'overview', label: 'Overview', icon: Globe},
+                    {id: 'orbit', label: 'Fisika & Orbit', icon: Orbit},
+                    {id: 'surface', label: 'Tekstur & Lapisan', icon: Layers},
+                  ] as const
+                ).map((t) => {
+                  const Icon = t.icon;
+                  const active = localInspectorTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setLocalInspectorTab(t.id)}
+                      className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#28018a] text-white ring-1 ring-sky-400/50'
+                          : 'text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <Icon className="h-3 w-3" />
+                      <span className="truncate">{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex-1 space-y-2.5 overflow-y-auto px-3 py-2.5 text-xs">
+                {localInspectorTab === 'overview' && (
+                  <>
+                    <p className="text-[11px] leading-relaxed text-slate-300">
+                      {selectedLocalBody.detail.description}
+                    </p>
+                    <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                      <div>
+                        <dt className="text-[10px] text-slate-400">Ukuran / Diameter</dt>
+                        <dd className="font-mono font-semibold text-white">
+                          {selectedLocalBody.spec.sizeLabel}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-slate-400">Massa Perkiraan</dt>
+                        <dd className="font-mono font-semibold text-amber-200 tabular-nums">
+                          {selectedLocalBody.detail.massEarth >= 10
+                            ? `${selectedLocalBody.detail.massEarth.toFixed(1)} M⊕`
+                            : `${selectedLocalBody.detail.massEarth.toFixed(2)} M⊕`}
+                          <span className="block text-[9px] text-slate-400">
+                            {formatSci(selectedLocalBody.detail.massKg, 2)} kg
+                          </span>
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-slate-400">Suhu Permukaan</dt>
+                        <dd className="font-mono font-semibold text-orange-200 tabular-nums">
+                          {selectedLocalBody.detail.surfaceTempK} K (
+                          {selectedLocalBody.detail.surfaceTempC} °C)
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[10px] text-slate-400">Gravitasi Permukaan</dt>
+                        <dd className="font-mono font-semibold text-sky-200 tabular-nums">
+                          {selectedLocalBody.detail.surfaceGravityMs2.toFixed(2)} m/s² (
+                          {selectedLocalBody.detail.surfaceGravityEarthG.toFixed(2)} g)
+                        </dd>
+                      </div>
+                      <div className="col-span-2">
+                        <dt className="text-[10px] text-slate-400">Jarak dari Bintang</dt>
+                        <dd className="font-mono font-semibold text-white">
+                          {selectedLocalBody.spec.distanceLabel}
+                        </dd>
+                      </div>
+                      <div className="col-span-2 rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-slate-400">Zona Layak Huni</span>
+                          <span
+                            className={`font-bold ${
+                              selectedLocalBody.spec.habitableZone
+                                ? 'text-emerald-300'
+                                : 'text-rose-300'
+                            }`}
+                          >
+                            {selectedLocalBody.spec.habitableZone
+                              ? 'YA (Layak Huni)'
+                              : 'TIDAK'}
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between text-[11px]">
+                          <span className="text-slate-400">Indeks Kemiripan Bumi</span>
+                          <span className="font-mono font-bold text-sky-300">
+                            {selectedLocalBody.detail.esiPct}%
+                          </span>
+                        </div>
+                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-amber-400 via-sky-400 to-emerald-400"
+                            style={{
+                              width: `${selectedLocalBody.detail.esiPct}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </dl>
+                  </>
+                )}
+
+                {localInspectorTab === 'orbit' && (
+                  <div className="space-y-2">
+                    <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                      <p className="text-[10px] font-semibold text-slate-400 uppercase">
+                        Jarak ke {selectedLocalBody.system.name}
+                      </p>
+                      <p className="mt-0.5 font-mono text-sm font-bold text-white">
+                        {selectedLocalBody.spec.distanceLabel}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                          Kecepatan Orbit
+                        </span>
+                        <span className="font-mono text-xs font-bold text-sky-300">
+                          {selectedLocalBody.detail.orbitalVelocityKmS.toFixed(2)} km/s
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-[10px] text-sky-300/90">
+                        {selectedLocalBody.detail.formulas.orbitalVelocity}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                          Periode Orbit (Kepler III)
+                        </span>
+                        <span className="font-mono text-xs font-bold text-violet-200">
+                          {selectedLocalBody.detail.orbitalPeriodDays >= 730
+                            ? `${selectedLocalBody.detail.orbitalPeriodYears.toFixed(2)} tahun`
+                            : `${selectedLocalBody.detail.orbitalPeriodDays.toFixed(1)} hari`}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-[10px] text-violet-300/90">
+                        {selectedLocalBody.detail.formulas.keplerPeriod}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                          Kecepatan Lepas & Gravitasi
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-[10px] text-emerald-300">
+                        {selectedLocalBody.detail.formulas.escapeVelocity}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[10px] text-emerald-200/90">
+                        {selectedLocalBody.detail.formulas.surfaceGravity}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                      <span className="text-[10px] font-semibold text-slate-400 uppercase">
+                        Kesetimbangan Suhu Radiatif
+                      </span>
+                      <p className="mt-1 font-mono text-[10px] text-orange-300">
+                        {selectedLocalBody.detail.formulas.temperature}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {localInspectorTab === 'surface' && (
+                  <div className="space-y-2.5">
+                    <dl className="space-y-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                      <div>
+                        <dt className="text-[10px] text-slate-400">Jenis Permukaan & Tekstur</dt>
+                        <dd className="font-semibold text-white">
+                          {selectedLocalBody.detail.surfaceTypeLabel}
+                        </dd>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <dt className="text-[10px] text-slate-400">Status Air / Es</dt>
+                          <dd className="font-semibold text-sky-300">
+                            {selectedLocalBody.detail.waterStatus}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] text-slate-400">Tekanan Atmosfer</dt>
+                          <dd className="font-mono font-semibold text-slate-200">
+                            {selectedLocalBody.detail.pressureLabel}
+                          </dd>
+                        </div>
+                      </div>
+                    </dl>
+
+                    <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                      <p className="mb-2 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                        Grafik Komposisi Lapisan
+                      </p>
+                      <div className="space-y-1.5 text-[11px]">
+                        {[
+                          {
+                            label: 'Inti Besi / Logam',
+                            pct: selectedLocalBody.detail.composition.corePct,
+                            cls: 'bg-amber-400',
+                          },
+                          {
+                            label: 'Mantel Silikat / Es',
+                            pct: selectedLocalBody.detail.composition.mantlePct,
+                            cls: 'bg-orange-500',
+                          },
+                          {
+                            label: 'Kerak & Permukaan',
+                            pct: selectedLocalBody.detail.composition.crustPct,
+                            cls: 'bg-stone-400',
+                          },
+                          {
+                            label: 'Atmosfer & Gas',
+                            pct: selectedLocalBody.detail.composition.atmoPct,
+                            cls: 'bg-sky-400',
+                          },
+                        ].map((row) => (
+                          <div key={row.label}>
+                            <div className="flex justify-between text-[10px] text-slate-300">
+                              <span>{row.label}</span>
+                              <span className="font-mono font-bold">{row.pct}%</span>
+                            </div>
+                            <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                              <div
+                                className={`h-full rounded-full ${row.cls}`}
+                                style={{width: `${row.pct}%`}}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {selectedLocalBody.detail.hasCutaway && (
+                      <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                        <p className="mb-1.5 text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
+                          Diagram Struktur Interior
+                        </p>
+                        <div className="flex items-center gap-3">
+                          <svg
+                            viewBox="0 0 120 120"
+                            className="h-20 w-20 shrink-0"
+                            aria-label={`Struktur ${selectedLocalBody.spec.name}`}
+                          >
+                            <circle
+                              cx="60"
+                              cy="60"
+                              r="56"
+                              fill="none"
+                              stroke="#38bdf8"
+                              strokeOpacity="0.45"
+                              strokeWidth="2.5"
+                            />
+                            <circle
+                              cx="60"
+                              cy="60"
+                              r="52"
+                              fill={selectedLocalBody.spec.color}
+                            />
+                            <path d="M 60,60 L 60,8 A 52,52 0 0,1 112,60 Z" fill="#64748b" />
+                            <path d="M 60,60 L 60,12 A 48,48 0 0,1 108,60 Z" fill="#c2410c" />
+                            <path d="M 60,60 L 60,30 A 30,30 0 0,1 90,60 Z" fill="#f59e0b" />
+                            <path d="M 60,60 L 60,44 A 16,16 0 0,1 76,60 Z" fill="#fef08a" />
+                          </svg>
+                          <ul className="space-y-1 text-[10px] text-slate-300">
+                            <li className="flex items-center gap-1.5">
+                              <span className="h-2 w-2 rounded-full bg-yellow-200" />
+                              <span>Inti Dalam (Padat)</span>
+                            </li>
+                            <li className="flex items-center gap-1.5">
+                              <span className="h-2 w-2 rounded-full bg-amber-500" />
+                              <span>Inti Luar (Cair)</span>
+                            </li>
+                            <li className="flex items-center gap-1.5">
+                              <span className="h-2 w-2 rounded-full bg-orange-700" />
+                              <span>Mantel Batuan</span>
+                            </li>
+                            <li className="flex items-center gap-1.5">
+                              <span className="h-2 w-2 rounded-full bg-slate-400" />
+                              <span>Kerak & Permukaan</span>
+                            </li>
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2 border-t border-white/10 p-2.5">
+                {selectedLocalBody.system.isSun && (
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.enterSunTransition()}
+                    className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-2.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                  >
+                    <Sun className="h-3.5 w-3.5" />
+                    <span>Masuk Tata Surya Penuh</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => cameraApiRef.current?.backToStarSystem()}
+                  className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#28018a]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Lihat Sistem</span>
+                </button>
+              </div>
+            </>
+          )}
+
+          {selectedLocalBody.kind === 'moon' && (
+            <div className="space-y-3 p-3.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-semibold tracking-wider text-slate-300 uppercase">
+                    Satelit Alami · Mengorbit {selectedLocalBody.moon.parentName}
+                  </p>
+                  <h3 className="mt-0.5 font-[var(--font-display)] text-base font-bold text-white">
+                    {selectedLocalBody.moon.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => cameraApiRef.current?.backToStarSystem()}
+                  aria-label="Kembali ke sistem bintang"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="leading-relaxed text-slate-300">
+                {selectedLocalBody.moon.description}
+              </p>
+              <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                <div>
+                  <dt className="text-[10px] text-slate-400">Diameter</dt>
+                  <dd className="font-mono font-semibold text-white">
+                    {selectedLocalBody.moon.diameterKm.toLocaleString('id-ID')} km
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] text-slate-400">Massa</dt>
+                  <dd className="font-mono font-semibold text-amber-200">
+                    {selectedLocalBody.moon.massEarth} M⊕
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] text-slate-400">Suhu Rata-rata</dt>
+                  <dd className="font-mono font-semibold text-orange-200">
+                    {selectedLocalBody.moon.tempC} °C
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] text-slate-400">Gravitasi</dt>
+                  <dd className="font-mono font-semibold text-sky-200">
+                    {selectedLocalBody.moon.gravityMs2} m/s²
+                  </dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-[10px] text-slate-400">
+                    Jarak ke {selectedLocalBody.moon.parentName}
+                  </dt>
+                  <dd className="font-mono font-semibold text-white">
+                    {selectedLocalBody.moon.distanceKm.toLocaleString('id-ID')} km
+                  </dd>
+                </div>
+              </dl>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    cameraApiRef.current?.focusLocalPlanet(
+                      selectedLocalBody.moon.parentPlanetIdx,
+                    )
+                  }
+                  className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-sky-500/20 px-2.5 py-1.5 font-semibold text-sky-200 hover:bg-sky-500 hover:text-slate-950"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>Lihat {selectedLocalBody.moon.parentName}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => cameraApiRef.current?.backToStarSystem()}
+                  className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 font-semibold text-white hover:bg-[#28018a]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Sistem</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {selectedLocalBody.kind === 'asteroid' && (
+            <div className="space-y-3 p-3.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+                    Asteroid / Planetesimal · {selectedLocalBody.system.name}
+                  </p>
+                  <h3 className="mt-0.5 font-[var(--font-display)] text-base font-bold text-white">
+                    {selectedLocalBody.asteroid.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => cameraApiRef.current?.backToStarSystem()}
+                  aria-label="Kembali ke sistem bintang"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                <div className="col-span-2">
+                  <dt className="text-[10px] text-slate-400">Komposisi Batuan</dt>
+                  <dd className="font-semibold text-slate-100">
+                    {selectedLocalBody.asteroid.compositionType}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] text-slate-400">Diameter</dt>
+                  <dd className="font-mono font-semibold text-white">
+                    ~{selectedLocalBody.asteroid.diameterKm} km
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] text-slate-400">Massa</dt>
+                  <dd className="font-mono font-semibold text-amber-200">
+                    {formatSci(selectedLocalBody.asteroid.massKg, 2)} kg
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] text-slate-400">Suhu</dt>
+                  <dd className="font-mono font-semibold text-sky-200">
+                    {selectedLocalBody.asteroid.tempC} °C
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] text-slate-400">Jarak Orbit</dt>
+                  <dd className="font-mono font-semibold text-white">
+                    {(selectedLocalBody.asteroid.orbitRadius * 0.27).toFixed(2)} AU
+                  </dd>
+                </div>
+              </dl>
+              <button
+                type="button"
+                onClick={() => cameraApiRef.current?.backToStarSystem()}
+                className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 font-semibold text-white hover:bg-[#28018a]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Kembali ke Sistem {selectedLocalBody.system.name}</span>
+              </button>
+            </div>
+          )}
+
+          {selectedLocalBody.kind === 'sgrA' && (
+            <div className="space-y-3 p-3.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+                    Lubang Hitam Supermasif · Pusat Galaksi
+                  </p>
+                  <h3 className="mt-0.5 font-[var(--font-display)] text-base font-bold text-white">
+                    Sagittarius A* (Sgr A*)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => cameraApiRef.current?.resetView()}
+                  aria-label="Kembali ke galaksi"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="leading-relaxed text-slate-300">
+                Pusat gravitasi Galaksi Bima Sakti yang dikelilingi cakram akresi plasma panas dan jutaan bintang tonjolan galaksi.
+              </p>
+              <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                <div>
+                  <dt className="text-[10px] text-slate-400">Massa</dt>
+                  <dd className="font-mono font-semibold text-amber-200">
+                    ~4,3 juta M☉
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-[10px] text-slate-400">Radius Schwarzschild</dt>
+                  <dd className="font-mono font-semibold text-white">
+                    ~12,7 juta km
+                  </dd>
+                </div>
+                <div className="col-span-2">
+                  <dt className="text-[10px] text-slate-400">Jarak dari Bumi</dt>
+                  <dd className="font-mono font-semibold text-sky-200">
+                    26.670 tahun cahaya
+                  </dd>
+                </div>
+              </dl>
+              <button
+                type="button"
+                onClick={() => cameraApiRef.current?.resetView()}
+                className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 font-semibold text-white hover:bg-[#28018a]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Kembali ke Overview Galaksi</span>
+              </button>
+            </div>
+          )}
+        </aside>
+      )}
+
       {/* Selected Star / Exoplanet System Explorer Card */}
-      {hudVisible && selectedStar && (
+      {hudVisible && !selectedLocalBody && selectedStar && (
         <aside
           aria-label="Informasi Bintang"
-          className="pointer-events-auto fixed top-16 right-2 z-30 max-h-[calc(100dvh-185px)] w-[300px] overflow-y-auto rounded-2xl border border-violet-400/35 bg-[#0a0f22]/95 p-3.5 shadow-2xl sm:top-16 sm:right-4 sm:w-[350px]"
+          className="pointer-events-auto fixed top-16 right-2 z-30 max-h-[calc(100dvh-185px)] w-[300px] overflow-y-auto rounded-2xl border border-white/15 bg-[#0a0f22]/95 p-3.5 shadow-2xl sm:top-16 sm:right-4 sm:w-[350px]"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="text-[10px] font-semibold tracking-wider text-violet-300 uppercase">
+              <p className="text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
                 {selectedStar.kind === 'featured'
                   ? selectedStar.system.binaryStar
                     ? 'Sistem Bintang Ganda · Terjelajahi'
@@ -2216,10 +3904,10 @@ export function MilkyWaySim({
 
               <div className="mt-3">
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-violet-300 uppercase">
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-sky-300 uppercase">
                     <Orbit className="h-3.5 w-3.5" />
                     <span>
-                      Planet Mengorbit ({selectedStar.system.planets.length})
+                      Klik Planet untuk Kunjungi ({selectedStar.system.planets.length})
                     </span>
                   </p>
                   <div className="flex items-center gap-1">
@@ -2251,61 +3939,84 @@ export function MilkyWaySim({
                   </div>
                 </div>
                 <ul className="mt-2 space-y-2">
-                  {selectedStar.system.planets.map((pl) => (
-                    <li
-                      key={pl.name}
-                      className="rounded-xl border border-white/10 bg-white/[0.05] p-2.5 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-2 font-bold text-white">
-                          <span
-                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{backgroundColor: pl.color}}
-                          />
-                          <span>{pl.name}</span>
-                        </span>
-                        <span className="text-[10px] font-medium text-slate-300">
-                          {pl.type}
-                        </span>
-                      </div>
+                  {selectedStar.system.planets.map((pl, pIdx) => (
+                    <li key={pl.name}>
+                      <button
+                        type="button"
+                        onClick={() => cameraApiRef.current?.focusLocalPlanet(pIdx)}
+                        className="w-full cursor-pointer rounded-xl border border-white/10 bg-white/[0.05] p-2.5 text-left text-xs transition-colors hover:border-sky-400/60 hover:bg-[#161f42]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-2 font-bold text-white">
+                            <span
+                              className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{backgroundColor: pl.color}}
+                            />
+                            <span>{pl.name}</span>
+                          </span>
+                          <span className="text-[10px] font-semibold text-sky-300">
+                            Kunjungi →
+                          </span>
+                        </div>
 
-                      <dl className="mt-2 grid grid-cols-2 gap-x-2.5 gap-y-1.5 text-[11px]">
-                        <div>
-                          <dt className="text-[10px] text-slate-400">Ukuran</dt>
-                          <dd className="font-mono font-medium text-slate-100">
-                            {pl.sizeLabel}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[10px] text-slate-400">Jarak dari Bintang</dt>
-                          <dd className="font-mono font-medium text-slate-100">
-                            {pl.distanceLabel}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[10px] text-slate-400">Zona Layak Huni</dt>
-                          <dd
-                            className={`font-semibold ${
-                              pl.habitableZone ? 'text-emerald-300' : 'text-slate-300'
-                            }`}
-                          >
-                            {pl.habitableZone ? 'Ya (Layak Huni)' : 'Tidak'}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="text-[10px] text-slate-400">Mirip Bumi</dt>
-                          <dd
-                            className={`font-semibold ${
-                              pl.earthLike ? 'text-sky-300' : 'text-slate-300'
-                            }`}
-                          >
-                            {pl.earthLike ? 'Ya (Mirip Bumi)' : 'Tidak'}
-                          </dd>
-                        </div>
-                      </dl>
+                        <dl className="mt-2 grid grid-cols-2 gap-x-2.5 gap-y-1.5 text-[11px]">
+                          <div>
+                            <dt className="text-[10px] text-slate-400">Ukuran</dt>
+                            <dd className="font-mono font-medium text-slate-100">
+                              {pl.sizeLabel}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[10px] text-slate-400">Jarak dari Bintang</dt>
+                            <dd className="font-mono font-medium text-slate-100">
+                              {pl.distanceLabel}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[10px] text-slate-400">Zona Layak Huni</dt>
+                            <dd
+                              className={`font-semibold ${
+                                pl.habitableZone ? 'text-emerald-300' : 'text-slate-300'
+                              }`}
+                            >
+                              {pl.habitableZone ? 'Ya (Layak Huni)' : 'Tidak'}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[10px] text-slate-400">Tipe</dt>
+                            <dd className="font-medium text-slate-200">{pl.type}</dd>
+                          </div>
+                        </dl>
+                      </button>
                     </li>
                   ))}
                 </ul>
+
+                {/* Quick Moon & Asteroid Shortcuts in Active Star System */}
+                {(() => {
+                  const sysMoons = buildLocalMoonsForSystem(selectedStar.system);
+                  return (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {sysMoons.map((m, mIdx) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => cameraApiRef.current?.focusLocalMoon(mIdx)}
+                          className="cursor-pointer rounded-lg border border-white/15 bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-slate-200 hover:border-sky-400 hover:bg-[#161f42]"
+                        >
+                          Bulan: {m.name} →
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => cameraApiRef.current?.focusLocalAsteroid(0)}
+                        className="cursor-pointer rounded-lg border border-white/15 bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-amber-200 hover:border-amber-400 hover:bg-[#161f42]"
+                      >
+                        Sabuk Asteroid →
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="mt-3 flex flex-wrap gap-2">

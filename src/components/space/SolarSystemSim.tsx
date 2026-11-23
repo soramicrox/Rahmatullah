@@ -661,7 +661,10 @@ export function SolarSystemSim({
         if (nearestPlanet) {
           const relX = wx - nearestPlanet.x;
           const relZ = wz - nearestPlanet.z;
-          const orbitR = Math.max(nearestPlanet.radius + 4.5, Math.hypot(relX, relZ));
+          const minClear = nearestPlanet.hasRings
+            ? nearestPlanet.radius * 2.65 + 4
+            : Math.max(nearestPlanet.radius * 2.4 + 4, nearestPlanet.radius + 11);
+          const orbitR = Math.max(minClear, Math.hypot(relX, relZ));
           const ux = relX / Math.max(0.01, Math.hypot(relX, relZ));
           const uz = relZ / Math.max(0.01, Math.hypot(relX, relZ));
           const localGm = Math.max(45, Math.min(800, 140 * Math.pow(nearestPlanet.mass, 0.32)));
@@ -696,8 +699,8 @@ export function SolarSystemSim({
             baseGravityMs2: 1.55,
             rotationPeriodHours: 320,
             rotationRate: 1.0,
-            color: '#cbd5e1',
-            glowColor: '#e2e8f0',
+            color: '#9e9b95',
+            glowColor: '#b8b4ac',
             textureKind: 'moon',
             axialTiltRad: 0.06,
             trail: [],
@@ -729,8 +732,8 @@ export function SolarSystemSim({
             baseGravityMs2: 1.7,
             rotationPeriodHours: 240,
             rotationRate: 1.0,
-            color: '#cbd5e1',
-            glowColor: '#e2e8f0',
+            color: '#9e9b95',
+            glowColor: '#b8b4ac',
             textureKind: 'moon',
             axialTiltRad: 0.06,
             trail: [],
@@ -939,10 +942,11 @@ export function SolarSystemSim({
     const parent = bodiesRef.current.find((b) => b.id === selectedId);
     if (!parent || (parent.kind !== 'planet' && parent.kind !== 'dwarf')) return;
     const count = spawnCounterRef.current.moon++;
-    const orbitR = parent.radius + 7 + (count % 3) * 3.5;
+    const minRingClear = parent.hasRings ? parent.radius * 2.65 : parent.radius * 2.15;
+    const orbitR = Math.max(parent.radius + 12, minRingClear + 5 + (count % 4) * 4.5);
     const angle = Math.random() * Math.PI * 2;
     const gMult = Math.max(0.05, simStateRef.current.gravityMultiplier);
-    const localGm = Math.max(70, Math.min(600, 140 * Math.pow(parent.mass, 0.3)));
+    const localGm = Math.max(85, Math.min(680, 175 * Math.pow(parent.mass, 0.3)));
     const speed = Math.sqrt((localGm * gMult) / orbitR);
     const relX = Math.cos(angle) * orbitR;
     const relZ = Math.sin(angle) * orbitR;
@@ -979,8 +983,8 @@ export function SolarSystemSim({
       baseGravityMs2: 1.6,
       rotationPeriodHours: 240,
       rotationRate: 1.0,
-      color: '#cbd5e1',
-      glowColor: '#e2e8f0',
+      color: '#9e9b95',
+      glowColor: '#b8b4ac',
       textureKind: 'moon',
       axialTiltRad: 0.05,
       trail: [],
@@ -2078,19 +2082,6 @@ export function SolarSystemSim({
     const tmpCometAntiSun = new THREE.Vector3();
     const tmpUpAxis = new THREE.Vector3(0, 1, 0);
 
-    // Selection reticle ring
-    const reticleGeo = new THREE.RingGeometry(1.3, 1.48, 40);
-    const reticleMat = new THREE.MeshBasicMaterial({
-      color: '#c084fc',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.9,
-    });
-    const selectionReticle = new THREE.Mesh(reticleGeo, reticleMat);
-    selectionReticle.visible = false;
-    worldGroup.add(selectionReticle);
-    disposables.push(reticleGeo, reticleMat);
-
     // Debris particle system
     const particlePositions = new Float32Array(MAX_PARTICLES * 3);
     const particleColors = new Float32Array(MAX_PARTICLES * 3);
@@ -2331,7 +2322,8 @@ export function SolarSystemSim({
           roughnessMap: maps.roughnessMap,
           roughness: maps.roughness,
           metalness: maps.metalness,
-          envMapIntensity: 0.1,
+          envMapIntensity:
+            b.kind === 'moon' || b.kind === 'asteroid' ? 0.015 : 0.08,
         });
         surfaceMesh = new THREE.Mesh(
           b.kind === 'asteroid' ? rockGeo : sphereGeo,
@@ -2553,6 +2545,14 @@ export function SolarSystemSim({
             crackEmissiveTex,
             b.hp ?? 100,
           );
+          if (
+            b.id === state.selectedId &&
+            state.colorMode === 'normal' &&
+            entry.surfaceMat.emissiveIntensity === 0
+          ) {
+            entry.surfaceMat.emissive.set('#fffcf5');
+            entry.surfaceMat.emissiveIntensity = 0.038;
+          }
         } else if (entry.sunShaderMat) {
           const isRed = (b.starTempK ?? 5778) < 3950;
           entry.sunHeatBoost = Math.max(0, entry.sunHeatBoost - realDt * 0.55);
@@ -2718,7 +2718,10 @@ export function SolarSystemSim({
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
         cameraFollowIdRef.current = id;
-        const dist = Math.max(18, target.radius * 5.2);
+        const dist = Math.max(
+          target.kind === 'moon' || target.kind === 'asteroid' ? 8.5 : 16,
+          target.radius * 5.4,
+        );
         controls.target.set(target.x, target.y, target.z);
         camera.position.set(
           target.x + dist * 0.7,
@@ -3606,21 +3609,6 @@ export function SolarSystemSim({
         }
       }
 
-      // Selection reticle
-      if (state.selectedId) {
-        const sel = bodiesRef.current.find((b) => b.id === state.selectedId);
-        if (sel) {
-          selectionReticle.visible = true;
-          selectionReticle.position.set(sel.x, sel.y, sel.z);
-          selectionReticle.scale.setScalar(sel.radius * 1.18 + 1.2);
-          selectionReticle.lookAt(camera.position);
-        } else {
-          selectionReticle.visible = false;
-        }
-      } else {
-        selectionReticle.visible = false;
-      }
-
       // Entry glide
       if (entryGlideActive) {
         const dampAlpha = 1 - Math.exp(-2.6 * realDt);
@@ -3793,7 +3781,7 @@ export function SolarSystemSim({
             el.style.opacity = b.kind === 'moon' && vw < 640 ? '0.65' : '0.92';
             el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
             el.style.borderColor =
-              b.id === state.selectedId ? '#c084fc' : 'rgba(255,255,255,0.16)';
+              b.id === state.selectedId ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.16)';
           }
         }
       }
