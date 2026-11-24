@@ -103,9 +103,351 @@ export interface CelestialBody {
   impactTargetId?: string;
 }
 
-export type MeteorKind = 'stone' | 'iron' | 'ice';
+export type MeteorKind = 'stone' | 'iron' | 'ice' | 'comet';
 export type MeteorSize = 'small' | 'medium' | 'large' | 'giant';
 export type ImpactSpeedPreset = 'slow' | 'medium' | 'fast';
+
+export type RockyPlanetPresetId = 'mars_small' | 'earth_medium' | 'super_earth';
+export type GasPlanetPresetId = 'neptune_small' | 'jupiter_large' | 'super_jupiter';
+export type StarPresetId = 'red_dwarf' | 'sun_gtype' | 'blue_giant';
+export type BlackHolePresetId = 'stellar' | 'intermediate' | 'supermassive';
+export type MoonPresetId = 'small_moon' | 'earth_moon' | 'large_moon';
+export type AsteroidPresetId = 'small_ast' | 'medium_ast' | 'large_ast';
+export type ToolPowerLevel = 'low' | 'medium' | 'high';
+
+export interface SpawnPresetSpec<TId extends string = string> {
+  id: TId;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  massEarth: number;
+  radius: number;
+  diameterKm: number;
+  temperatureC: number;
+  gravityMs2: number;
+  color: string;
+  glowColor: string;
+  textureKind: PlanetTextureKind;
+  hasRings?: boolean;
+  starTempK?: number;
+  starRadiusSolar?: number;
+  rotationPeriodHours?: number;
+  albedo?: number;
+  pressureAtm?: number;
+}
+
+export const ROCKY_PLANET_PRESETS: SpawnPresetSpec<RockyPlanetPresetId>[] = [
+  {
+    id: 'mars_small',
+    label: 'Kecil (seperti Mars)',
+    shortLabel: 'Kecil · Mars',
+    badge: '0,11 M⊕ · Ø 6.780 km',
+    massEarth: 0.107,
+    radius: 3.7,
+    diameterKm: 6779,
+    temperatureC: -55,
+    gravityMs2: 3.72,
+    color: '#f87171',
+    glowColor: '#fb7185',
+    textureKind: 'mars',
+    rotationPeriodHours: 24.6,
+    albedo: 0.25,
+    pressureAtm: 0.01,
+  },
+  {
+    id: 'earth_medium',
+    label: 'Sedang (seukuran Bumi)',
+    shortLabel: 'Sedang · Bumi',
+    badge: '1,0 M⊕ · Ø 12.742 km',
+    massEarth: 1.0,
+    radius: 5.0,
+    diameterKm: 12742,
+    temperatureC: 15,
+    gravityMs2: 9.81,
+    color: '#38bdf8',
+    glowColor: '#60a5fa',
+    textureKind: 'earth',
+    rotationPeriodHours: 23.9,
+    albedo: 0.3,
+    pressureAtm: 1.0,
+  },
+  {
+    id: 'super_earth',
+    label: 'Besar (Super-Earth)',
+    shortLabel: 'Besar · Super-Earth',
+    badge: '5,5 M⊕ · Ø 21.800 km',
+    massEarth: 5.5,
+    radius: 7.4,
+    diameterKm: 21800,
+    temperatureC: 42,
+    gravityMs2: 18.4,
+    color: '#a78bfa',
+    glowColor: '#c4b5fd',
+    textureKind: 'custom',
+    rotationPeriodHours: 18.2,
+    albedo: 0.28,
+    pressureAtm: 2.8,
+  },
+];
+
+export const GAS_PLANET_PRESETS: SpawnPresetSpec<GasPlanetPresetId>[] = [
+  {
+    id: 'neptune_small',
+    label: 'Gas Kecil (Neptunus)',
+    shortLabel: 'Kecil · Neptunus',
+    badge: '17 M⊕ · Ø 49.500 km',
+    massEarth: 17.1,
+    radius: 7.0,
+    diameterKm: 49500,
+    temperatureC: -195,
+    gravityMs2: 11.15,
+    color: '#60a5fa',
+    glowColor: '#93c5fd',
+    textureKind: 'neptune',
+    rotationPeriodHours: 16.1,
+    albedo: 0.44,
+    pressureAtm: 1000,
+  },
+  {
+    id: 'jupiter_large',
+    label: 'Gas Besar (Jupiter)',
+    shortLabel: 'Besar · Jupiter',
+    badge: '318 M⊕ · Ø 140.000 km',
+    massEarth: 317.8,
+    radius: 11.4,
+    diameterKm: 139820,
+    temperatureC: -110,
+    gravityMs2: 24.79,
+    color: '#f59e0b',
+    glowColor: '#fbbf24',
+    textureKind: 'jupiter',
+    rotationPeriodHours: 9.9,
+    albedo: 0.54,
+    pressureAtm: 1000,
+  },
+  {
+    id: 'super_jupiter',
+    label: 'Super-Jupiter Bercincin',
+    shortLabel: 'Super-Jupiter',
+    badge: '1.500 M⊕ · Ø 168.000 km',
+    massEarth: 1500,
+    radius: 14.4,
+    diameterKm: 168000,
+    temperatureC: 185,
+    gravityMs2: 84.5,
+    color: '#e6c28b',
+    glowColor: '#fde68a',
+    textureKind: 'saturn',
+    hasRings: true,
+    rotationPeriodHours: 7.4,
+    albedo: 0.46,
+    pressureAtm: 1000,
+  },
+];
+
+export const STAR_PRESETS: SpawnPresetSpec<StarPresetId>[] = [
+  {
+    id: 'red_dwarf',
+    label: 'Katai Merah (0,25 M☉)',
+    shortLabel: 'Katai Merah',
+    badge: '0,25 M☉ · 3.200 K',
+    massEarth: 0.25 * 332946,
+    radius: 11.5,
+    diameterKm: 348000,
+    temperatureC: 2927,
+    gravityMs2: 680,
+    color: '#ef4444',
+    glowColor: '#fb7185',
+    textureKind: 'sun',
+    starTempK: 3200,
+    starRadiusSolar: 0.25,
+    rotationPeriodHours: 780,
+  },
+  {
+    id: 'sun_gtype',
+    label: 'Bintang G-Type / Matahari (1 M☉)',
+    shortLabel: 'Matahari (1 M☉)',
+    badge: '1,00 M☉ · 5.778 K',
+    massEarth: 332946,
+    radius: 18.0,
+    diameterKm: 1392700,
+    temperatureC: 5505,
+    gravityMs2: 274,
+    color: '#fbbf24',
+    glowColor: '#f59e0b',
+    textureKind: 'sun',
+    starTempK: 5778,
+    starRadiusSolar: 1.0,
+    rotationPeriodHours: 609,
+  },
+  {
+    id: 'blue_giant',
+    label: 'Raksasa Biru (4,5 M☉)',
+    shortLabel: 'Raksasa Biru',
+    badge: '4,50 M☉ · 18.500 K',
+    massEarth: 4.5 * 332946,
+    radius: 25.0,
+    diameterKm: 3900000,
+    temperatureC: 18227,
+    gravityMs2: 158,
+    color: '#60a5fa',
+    glowColor: '#93c5fd',
+    textureKind: 'sun',
+    starTempK: 18500,
+    starRadiusSolar: 2.8,
+    rotationPeriodHours: 140,
+  },
+];
+
+export const BLACK_HOLE_PRESETS: SpawnPresetSpec<BlackHolePresetId>[] = [
+  {
+    id: 'stellar',
+    label: 'Stellar Black Hole',
+    shortLabel: 'Stellar (5 M☉)',
+    badge: '5 M☉ · Horizon ~30 km',
+    massEarth: 5 * 332946,
+    radius: 7.5,
+    diameterKm: 30,
+    temperatureC: -273,
+    gravityMs2: 99999,
+    color: '#050507',
+    glowColor: '#a855f7',
+    textureKind: 'blackhole',
+    rotationPeriodHours: 0.1,
+  },
+  {
+    id: 'intermediate',
+    label: 'Intermediate Black Hole',
+    shortLabel: 'Intermediate (35 M☉)',
+    badge: '35 M☉ · Horizon ~210 km',
+    massEarth: 35 * 332946,
+    radius: 13.0,
+    diameterKm: 210,
+    temperatureC: -273,
+    gravityMs2: 99999,
+    color: '#050507',
+    glowColor: '#c084fc',
+    textureKind: 'blackhole',
+    rotationPeriodHours: 0.1,
+  },
+  {
+    id: 'supermassive',
+    label: 'Supermassive Black Hole',
+    shortLabel: 'Supermassive (200 M☉)',
+    badge: '200 M☉ · Tarikan Ekstrem',
+    massEarth: 200 * 332946,
+    radius: 21.5,
+    diameterKm: 12000000,
+    temperatureC: -273,
+    gravityMs2: 99999,
+    color: '#050507',
+    glowColor: '#f59e0b',
+    textureKind: 'blackhole',
+    rotationPeriodHours: 0.1,
+  },
+];
+
+export const MOON_PRESETS: SpawnPresetSpec<MoonPresetId>[] = [
+  {
+    id: 'small_moon',
+    label: 'Bulan Kecil (Phobos+)',
+    shortLabel: 'Kecil',
+    badge: '0,002 M⊕ · Ø 1.400 km',
+    massEarth: 0.002,
+    radius: 1.0,
+    diameterKm: 1400,
+    temperatureC: -65,
+    gravityMs2: 0.55,
+    color: '#9ca3af',
+    glowColor: '#cbd5e1',
+    textureKind: 'rock',
+    rotationPeriodHours: 140,
+  },
+  {
+    id: 'earth_moon',
+    label: 'Bulan Bumi (Standar)',
+    shortLabel: 'Sedang · Bulan',
+    badge: '0,012 M⊕ · Ø 3.474 km',
+    massEarth: 0.0123,
+    radius: 1.48,
+    diameterKm: 3474,
+    temperatureC: -20,
+    gravityMs2: 1.62,
+    color: '#9e9b95',
+    glowColor: '#b8b4ac',
+    textureKind: 'moon',
+    rotationPeriodHours: 655,
+  },
+  {
+    id: 'large_moon',
+    label: 'Bulan Raksasa (Ganymede)',
+    shortLabel: 'Besar · Ganymede',
+    badge: '0,030 M⊕ · Ø 5.270 km',
+    massEarth: 0.03,
+    radius: 2.15,
+    diameterKm: 5270,
+    temperatureC: -155,
+    gravityMs2: 1.43,
+    color: '#a8a29e',
+    glowColor: '#d6d3d1',
+    textureKind: 'europa',
+    rotationPeriodHours: 171,
+  },
+];
+
+export const ASTEROID_PRESETS: SpawnPresetSpec<AsteroidPresetId>[] = [
+  {
+    id: 'small_ast',
+    label: 'Asteroid Kecil',
+    shortLabel: 'Kecil',
+    badge: '0,005 M⊕ · Ø 120 km',
+    massEarth: 0.005,
+    radius: 1.45,
+    diameterKm: 120,
+    temperatureC: -140,
+    gravityMs2: 0.14,
+    color: '#94a3b8',
+    glowColor: '#cbd5e1',
+    textureKind: 'rock',
+    rotationPeriodHours: 5.5,
+  },
+  {
+    id: 'medium_ast',
+    label: 'Asteroid Sedang',
+    shortLabel: 'Sedang',
+    badge: '0,04 M⊕ · Ø 420 km',
+    massEarth: 0.04,
+    radius: 2.2,
+    diameterKm: 420,
+    temperatureC: -145,
+    gravityMs2: 0.28,
+    color: '#9b8d7e',
+    glowColor: '#cbd5e1',
+    textureKind: 'rock',
+    rotationPeriodHours: 7.4,
+  },
+  {
+    id: 'large_ast',
+    label: 'Asteroid Besar (Ceres)',
+    shortLabel: 'Besar · Ceres',
+    badge: '0,16 M⊕ · Ø 950 km',
+    massEarth: 0.16,
+    radius: 3.1,
+    diameterKm: 950,
+    temperatureC: -110,
+    gravityMs2: 0.48,
+    color: '#78716c',
+    glowColor: '#d6d3d1',
+    textureKind: 'mercury',
+    rotationPeriodHours: 9.1,
+  },
+];
+
+export const TOOL_POWER_LABELS: Record<ToolPowerLevel, {label: string; mult: number}> = {
+  low: {label: 'Kecil', mult: 0.45},
+  medium: {label: 'Sedang', mult: 1.0},
+  high: {label: 'Ekstrem', mult: 2.6},
+};
 
 export interface BeltObject {
   id: string;
@@ -1039,6 +1381,7 @@ export function getImpactSpeedSim(preset: ImpactSpeedPreset): number {
 
 export interface MeteorProfile {
   label: string;
+  sizeTag: string;
   densityGcm3: number;
   massEarth: number;
   radius: number;
@@ -1052,12 +1395,12 @@ export interface MeteorProfile {
 export function computeMeteorProfile(kind: MeteorKind, size: MeteorSize): MeteorProfile {
   const sizeTable: Record<
     MeteorSize,
-    {stoneMass: number; radius: number; diameterKm: number; label: string}
+    {stoneMass: number; radius: number; diameterKm: number; label: string; sizeTag: string}
   > = {
-    small: {stoneMass: 0.00018, radius: 1.35, diameterKm: 28, label: 'Kecil'},
-    medium: {stoneMass: 0.0018, radius: 2.1, diameterKm: 180, label: 'Sedang'},
-    large: {stoneMass: 0.018, radius: 3.15, diameterKm: 920, label: 'Besar'},
-    giant: {stoneMass: 0.115, radius: 4.45, diameterKm: 3100, label: 'Raksasa'},
+    small: {stoneMass: 0.00018, radius: 1.35, diameterKm: 28, label: 'Kecil', sizeTag: '~10m'},
+    medium: {stoneMass: 0.0018, radius: 2.1, diameterKm: 180, label: 'Sedang', sizeTag: '~100m'},
+    large: {stoneMass: 0.018, radius: 3.15, diameterKm: 920, label: 'Besar', sizeTag: '~1km'},
+    giant: {stoneMass: 0.115, radius: 4.45, diameterKm: 3100, label: 'Raksasa', sizeTag: '~10km'},
   };
   const kindTable: Record<
     MeteorKind,
@@ -1090,7 +1433,7 @@ export function computeMeteorProfile(kind: MeteorKind, size: MeteorSize): Meteor
       temperatureC: -70,
     },
     ice: {
-      label: 'Meteor Es / Komet',
+      label: 'Meteor Es',
       densityMul: 0.36,
       densityGcm3: 1.1,
       color: '#bae6fd',
@@ -1098,12 +1441,22 @@ export function computeMeteorProfile(kind: MeteorKind, size: MeteorSize): Meteor
       textureKind: 'ice',
       temperatureC: -195,
     },
+    comet: {
+      label: 'Komet Aktif',
+      densityMul: 0.58,
+      densityGcm3: 1.4,
+      color: '#7dd3fc',
+      glowColor: '#38bdf8',
+      textureKind: 'ice',
+      temperatureC: -205,
+    },
   };
 
   const s = sizeTable[size];
   const k = kindTable[kind];
   return {
     label: `${k.label} (${s.label})`,
+    sizeTag: s.sizeTag,
     densityGcm3: k.densityGcm3,
     massEarth: Number((s.stoneMass * k.densityMul).toPrecision(3)),
     radius: s.radius,
@@ -1113,6 +1466,34 @@ export function computeMeteorProfile(kind: MeteorKind, size: MeteorSize): Meteor
     textureKind: k.textureKind,
     temperatureC: k.temperatureC,
   };
+}
+
+export function estimateMeteorImpactDamagePct(
+  kind: MeteorKind,
+  size: MeteorSize,
+  targetMassEarth: number,
+  targetDiameterKm: number,
+  speedKmS: number,
+): {energyJ: number; damagePct: number; craterPct: number} {
+  const prof = computeMeteorProfile(kind, size);
+  const m1Kg = Math.max(1e12, prof.massEarth * M_EARTH_KG);
+  const m2Kg = Math.max(1e12, targetMassEarth * M_EARTH_KG);
+  const mRed = (m1Kg * m2Kg) / (m1Kg + m2Kg);
+  const vMs = speedKmS * 1000;
+  const energyJ = 0.5 * mRed * vMs * vMs;
+  const rM = Math.max(1e4, targetDiameterKm * 0.5 * 1000);
+  const uSurv = (0.6 * G_SI * m2Kg * m2Kg) / rM;
+  const bindRatio = energyJ / Math.max(1e24, uSurv);
+  const sizeBoost = size === 'giant' ? 1.45 : size === 'large' ? 1.15 : 1.0;
+  const damagePct = Math.round(
+    Math.min(100, Math.max(10, 92 * Math.pow(bindRatio, 0.45) * sizeBoost)),
+  );
+  const craterBase =
+    size === 'small' ? 8.5 : size === 'medium' ? 14 : size === 'large' ? 22 : 34;
+  const craterPct = Math.round(
+    Math.min(45, kind === 'iron' ? craterBase * 1.18 : craterBase),
+  );
+  return {energyJ, damagePct, craterPct};
 }
 
 /**
@@ -2847,7 +3228,11 @@ export function stepPhysicsBatch3D(
         survivor.mass = totalMass;
         survivor.userPerturbed = true;
 
-        const isIceVictim = victim.meteorKind === 'ice' || survivor.meteorKind === 'ice';
+        const isIceVictim =
+          victim.meteorKind === 'ice' ||
+          survivor.meteorKind === 'ice' ||
+          victim.meteorKind === 'comet' ||
+          survivor.meteorKind === 'comet';
         const isIronVictim = victim.meteorKind === 'iron' || survivor.meteorKind === 'iron';
         const uSurv = computeBindingEnergyJ(survivor);
         const bindRatio = energyJ / Math.max(1e24, uSurv);
@@ -2929,11 +3314,11 @@ export function stepPhysicsBatch3D(
               hitY: cy,
               hitZ: cz,
               radiusFrac: isIronVictim ? Math.min(0.45, craterFrac * 1.18) : craterFrac,
-              heatIntensity: isIceVictim ? 0.55 : isIronVictim ? 1.65 : 1.35,
+              heatIntensity: isIceVictim ? 0.65 : isIronVictim ? 1.65 : 1.35,
             });
           }
         } else if (survivor.kind === 'blackhole') {
-          survivor.radius = Math.min(34, survivor.radius + victim.radius * 0.14);
+          survivor.radius = Math.min(40, survivor.radius + victim.radius * 0.12);
         }
 
         const impactFlashColor = isIceVictim

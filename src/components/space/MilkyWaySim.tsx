@@ -770,6 +770,10 @@ export function MilkyWaySim({
 
   const hudVisibleRef = useRef(hudVisible);
   const isMobileUiRef = useRef(isMobileUi);
+  const isMobileLandscapeRef = useRef(isMobileLandscape);
+  const mwInspectorCollapsedRef = useRef(mwInspectorCollapsed);
+  const hasInspectorOpenRef = useRef(false);
+  const warpingToSolarRef = useRef(warpingToSolar);
   const autoRotateRef = useRef(autoRotate);
   const nebulaBrightnessRef = useRef(nebulaBrightness);
   const onEnterSolarRef = useRef(onEnterSolarSystem);
@@ -783,6 +787,18 @@ export function MilkyWaySim({
   useEffect(() => {
     isMobileUiRef.current = isMobileUi;
   }, [isMobileUi]);
+
+  useEffect(() => {
+    isMobileLandscapeRef.current = isMobileLandscape;
+  }, [isMobileLandscape]);
+
+  useEffect(() => {
+    mwInspectorCollapsedRef.current = mwInspectorCollapsed;
+  }, [mwInspectorCollapsed]);
+
+  useEffect(() => {
+    warpingToSolarRef.current = warpingToSolar;
+  }, [warpingToSolar]);
 
   useEffect(() => {
     const syncLayout = () => {
@@ -806,6 +822,8 @@ export function MilkyWaySim({
 
   useEffect(() => {
     setMwInspectorCollapsed(false);
+    mwInspectorCollapsedRef.current = false;
+    hasInspectorOpenRef.current = Boolean(selectedStar || selectedLocalBody);
     if (isMobileUi && (selectedStar || selectedLocalBody)) {
       setMobileMenuOpen(false);
       setExoplanetMenuOpen(false);
@@ -2327,6 +2345,7 @@ export function MilkyWaySim({
     let flightMode:
       | 'none'
       | 'focus_star'
+      | 'focus_ordinary_star'
       | 'focus_local_body'
       | 'focus_sgr_a'
       | 'orion_then_sun'
@@ -2334,15 +2353,50 @@ export function MilkyWaySim({
       | 'reset' = 'none';
     let flightStarIdx = SUN_INDEX;
     let lockedStarIdx: number | null = null;
+    let lockedOrdinaryStarIdx: number | null = null;
     let lockedLocalTarget: {
       kind: 'planet' | 'moon' | 'asteroid';
       idx: number;
     } | null = null;
     let galaxyDriftScale = 1.0;
     let warpTriggered = false;
+    let currentViewShiftPx = 0;
     const prevLockedStarPos = new THREE.Vector3();
+    const prevLockedOrdPos = new THREE.Vector3();
     const prevLockedLocalPos = new THREE.Vector3();
     const tmpLocalBodyWorldPos = new THREE.Vector3();
+
+    const getMwRightPanelWidthPx = (cw: number) => {
+      if (
+        !hudVisibleRef.current ||
+        !hasInspectorOpenRef.current ||
+        mwInspectorCollapsedRef.current ||
+        warpingToSolarRef.current ||
+        flightMode === 'warp_to_solar'
+      ) {
+        return 0;
+      }
+      if (isMobileUiRef.current) {
+        return isMobileLandscapeRef.current ? cw * 0.48 : cw * 0.84;
+      }
+      return cw >= 640 ? 372 : 312;
+    };
+
+    const computeMwStandOff = (worldRadius: number) => {
+      const cw = Math.max(1, container.clientWidth);
+      const ch = Math.max(1, container.clientHeight);
+      const panelPx = getMwRightPanelWidthPx(cw);
+      const openW = Math.max(48, cw - panelPx);
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(52 * 0.5));
+      const desiredHalfPx = Math.max(18, Math.min(openW * 0.36, ch * 0.25));
+      return (Math.max(0.08, worldRadius) * (ch * 0.5)) / (desiredHalfPx * tanHalfFov);
+    };
+
+    const getOrdinaryStarWorldPos = (starIdx: number, out: THREE.Vector3) => {
+      const k = starIdx * 3;
+      out.set(starPos64[k], starPos64[k + 1], starPos64[k + 2]);
+      out.applyMatrix4(galaxyGroup.matrixWorld);
+    };
 
     const getLockedLocalTargetWorldPos = (out: THREE.Vector3): boolean => {
       if (!lockedLocalTarget) return false;
@@ -2386,6 +2440,7 @@ export function MilkyWaySim({
     const triggerSolarWarp = () => {
       if (warpTriggered) return;
       warpTriggered = true;
+      warpingToSolarRef.current = true;
       setWarpingToSolar(true);
       window.setTimeout(() => {
         if (!disposed) {
@@ -2402,6 +2457,16 @@ export function MilkyWaySim({
     ) => {
       const seq = ++panelUpdateSeq;
       selectedStarRef.current = starInfo;
+      if (clearLocalBody) {
+        selectedLocalBodyRef.current = null;
+      }
+      hasInspectorOpenRef.current = Boolean(
+        starInfo !== null ||
+          (!clearLocalBody && selectedLocalBodyRef.current !== null),
+      );
+      if (starInfo !== null) {
+        mwInspectorCollapsedRef.current = false;
+      }
       window.requestAnimationFrame(() => {
         if (disposed || seq !== panelUpdateSeq) return;
         startTransition(() => {
@@ -2423,6 +2488,9 @@ export function MilkyWaySim({
     ) => {
       const seq = ++panelUpdateSeq;
       selectedStarRef.current = starInfo;
+      selectedLocalBodyRef.current = localBody;
+      hasInspectorOpenRef.current = true;
+      mwInspectorCollapsedRef.current = false;
       window.requestAnimationFrame(() => {
         if (disposed || seq !== panelUpdateSeq) return;
         startTransition(() => {
@@ -2454,6 +2522,7 @@ export function MilkyWaySim({
       resetView: () => {
         flightMode = 'reset';
         lockedStarIdx = null;
+        lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 4.5;
         scheduleStarPanelUpdate(null, true);
@@ -2461,6 +2530,7 @@ export function MilkyWaySim({
       focusSun: () => {
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
+        lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 1.6;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
@@ -2473,6 +2543,7 @@ export function MilkyWaySim({
       enterSunTransition: () => {
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
+        lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'warp_to_solar';
@@ -2484,6 +2555,7 @@ export function MilkyWaySim({
       focusFeaturedStar: (starIdx: number) => {
         flightStarIdx = starIdx;
         lockedStarIdx = starIdx;
+        lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 1.6;
         featNodes[starIdx].getWorldPosition(prevLockedStarPos);
@@ -2495,11 +2567,13 @@ export function MilkyWaySim({
       },
       clearStarLock: () => {
         lockedStarIdx = null;
+        lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 4.5;
         scheduleStarPanelUpdate(null, true);
         if (
           flightMode === 'focus_star' ||
+          flightMode === 'focus_ordinary_star' ||
           flightMode === 'orion_then_sun' ||
           flightMode === 'focus_local_body'
         ) {
@@ -2514,6 +2588,7 @@ export function MilkyWaySim({
         const spec = sys.planets[planetIdx];
         if (!spec) return;
         lockedStarIdx = starIdx;
+        lockedOrdinaryStarIdx = null;
         configureLocalSystemForStar(starIdx, planetIdx);
         localSystemGroup.scale.setScalar(0.85);
         localSystemGroup.updateMatrixWorld(true);
@@ -2543,6 +2618,7 @@ export function MilkyWaySim({
         if (!moon) return;
         const sys = FEATURED_STAR_SYSTEMS[starIdx];
         lockedStarIdx = starIdx;
+        lockedOrdinaryStarIdx = null;
         configureLocalSystemForStar(starIdx);
         localSystemGroup.scale.setScalar(0.85);
         localSystemGroup.updateMatrixWorld(true);
@@ -2570,6 +2646,7 @@ export function MilkyWaySim({
         if (!asteroid) return;
         const sys = FEATURED_STAR_SYSTEMS[starIdx];
         lockedStarIdx = starIdx;
+        lockedOrdinaryStarIdx = null;
         configureLocalSystemForStar(starIdx);
         localSystemGroup.scale.setScalar(0.85);
         localSystemGroup.updateMatrixWorld(true);
@@ -2593,6 +2670,10 @@ export function MilkyWaySim({
         const starIdx =
           lockedStarIdx !== null ? lockedStarIdx : activeLocalStarIdx;
         lockedLocalTarget = null;
+        lockedOrdinaryStarIdx = null;
+        selectedLocalBodyRef.current = null;
+        hasInspectorOpenRef.current = Boolean(selectedStarRef.current !== null);
+        mwInspectorCollapsedRef.current = false;
         controls.minDistance = 1.6;
         const seq = ++panelUpdateSeq;
         window.requestAnimationFrame(() => {
@@ -2609,11 +2690,15 @@ export function MilkyWaySim({
       },
       focusSgrA: () => {
         lockedStarIdx = null;
+        lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 8.0;
         flightMode = 'focus_sgr_a';
         const seq = ++panelUpdateSeq;
         selectedStarRef.current = null;
+        selectedLocalBodyRef.current = {kind: 'sgrA'};
+        hasInspectorOpenRef.current = true;
+        mwInspectorCollapsedRef.current = false;
         window.requestAnimationFrame(() => {
           if (disposed || seq !== panelUpdateSeq) return;
           startTransition(() => {
@@ -2721,6 +2806,12 @@ export function MilkyWaySim({
             sIdx,
             distCore,
           );
+          lockedStarIdx = null;
+          lockedLocalTarget = null;
+          lockedOrdinaryStarIdx = sIdx;
+          getOrdinaryStarWorldPos(sIdx, prevLockedOrdPos);
+          controls.minDistance = 2.0;
+          flightMode = 'focus_ordinary_star';
           scheduleStarPanelUpdate(info, true);
         }
       }
@@ -2734,6 +2825,11 @@ export function MilkyWaySim({
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
+      if (Math.abs(currentViewShiftPx) > 0.15) {
+        camera.setViewOffset(w, h, currentViewShiftPx, 0, w, h);
+      } else {
+        camera.clearViewOffset();
+      }
       camera.updateProjectionMatrix();
       activePixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
       renderer.setPixelRatio(activePixelRatio);
@@ -2946,6 +3042,12 @@ export function MilkyWaySim({
       ) {
         lockedStarIdx = null;
       }
+      if (
+        selectedStarRef.current === null &&
+        flightMode !== 'focus_ordinary_star'
+      ) {
+        lockedOrdinaryStarIdx = null;
+      }
 
       // Check proximity to Featured Star Systems using world coordinates
       let closestIdx: number | null = null;
@@ -2960,7 +3062,7 @@ export function MilkyWaySim({
       }
       if (lockedStarIdx !== null && flightMode === 'none') {
         featNodes[lockedStarIdx].getWorldPosition(tmpHostWorldPos);
-        if (camera.position.distanceTo(tmpHostWorldPos) > 95) {
+        if (camera.position.distanceTo(tmpHostWorldPos) > 145) {
           lockedStarIdx = null;
         }
       }
@@ -2971,7 +3073,13 @@ export function MilkyWaySim({
         closestIdx !== null ||
         flightMode === 'focus_star' ||
         flightMode === 'orion_then_sun';
-      const targetGalaxyDrift = isInStarSystem ? 0.03 : 1.0;
+      const isViewingOrdinaryStar =
+        lockedOrdinaryStarIdx !== null || flightMode === 'focus_ordinary_star';
+      const targetGalaxyDrift = isInStarSystem
+        ? 0.03
+        : isViewingOrdinaryStar
+          ? 0.12
+          : 1.0;
       galaxyDriftScale += (targetGalaxyDrift - galaxyDriftScale) * Math.min(1, dt * 4.5);
 
       // Cohesive Galaxy Rotation: stars, nebula, dust, core, and star systems rotate together as ONE unified body
@@ -3225,7 +3333,7 @@ export function MilkyWaySim({
         }
       }
 
-      // Camera locking: either follow a specific local Planet/Moon/Asteroid, or follow focused Host Star
+      // Camera locking: follow a specific local Planet/Moon/Asteroid, focused Host Star, or clicked Ordinary Star
       if (lockedLocalTarget !== null && flightMode === 'none') {
         if (getLockedLocalTargetWorldPos(tmpLocalBodyWorldPos)) {
           tmpCamDelta.copy(tmpLocalBodyWorldPos).sub(prevLockedLocalPos);
@@ -3240,9 +3348,17 @@ export function MilkyWaySim({
         tmpCamDelta.copy(tmpHostWorldPos).sub(prevLockedStarPos);
         controls.target.add(tmpCamDelta);
         camera.position.add(tmpCamDelta);
+      } else if (lockedOrdinaryStarIdx !== null && flightMode === 'none') {
+        getOrdinaryStarWorldPos(lockedOrdinaryStarIdx, tmpHostWorldPos);
+        tmpCamDelta.copy(tmpHostWorldPos).sub(prevLockedOrdPos);
+        controls.target.add(tmpCamDelta);
+        camera.position.add(tmpCamDelta);
       }
       if (lockedStarIdx !== null) {
         featNodes[lockedStarIdx].getWorldPosition(prevLockedStarPos);
+      }
+      if (lockedOrdinaryStarIdx !== null) {
+        getOrdinaryStarWorldPos(lockedOrdinaryStarIdx, prevLockedOrdPos);
       }
 
       // Smooth Camera Transitions (Galaxy -> Star System OR Star System -> Clicked Planet/Moon/Asteroid)
@@ -3259,8 +3375,13 @@ export function MilkyWaySim({
         }
       } else if (flightMode === 'focus_sgr_a') {
         const dampAlpha = 1 - Math.exp(-5.0 * Math.max(0.016, dt));
+        const sgrStandOff = THREE.MathUtils.clamp(
+          computeMwStandOff(6.2),
+          32,
+          56,
+        );
         tmpDesiredTarget.set(0, 0, 0);
-        tmpDesiredCam.set(0, 14, 34);
+        tmpDesiredCam.set(0, sgrStandOff * 0.38, sgrStandOff * 0.92);
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
         if (tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.7) {
@@ -3272,7 +3393,15 @@ export function MilkyWaySim({
         } else {
           prevLockedLocalPos.copy(tmpLocalBodyWorldPos);
           const worldR = getLockedLocalWorldRadius();
-          const standOff = Math.max(0.55, worldR * 3.8);
+          const hasRings =
+            lockedLocalTarget?.kind === 'planet' &&
+            Boolean(localPlanetSlots[lockedLocalTarget.idx]?.ringBundle);
+          const effectiveR = hasRings ? worldR * 2.25 : worldR;
+          const standOff = THREE.MathUtils.clamp(
+            computeMwStandOff(effectiveR),
+            Math.max(0.55, effectiveR * 3.1),
+            Math.max(24, effectiveR * 26),
+          );
           const dampAlpha = 1 - Math.exp(-6.2 * Math.max(0.016, dt));
           tmpDesiredTarget.copy(tmpLocalBodyWorldPos);
 
@@ -3308,7 +3437,11 @@ export function MilkyWaySim({
         targetNode.getWorldPosition(tmpHostWorldPos);
         const sys = FEATURED_STAR_SYSTEMS[flightStarIdx];
         const maxOrbitR = Math.max(8, ...sys.planets.map((p) => p.orbitRadius));
-        const standOff = Math.max(15, maxOrbitR * 1.15);
+        const standOff = THREE.MathUtils.clamp(
+          computeMwStandOff(maxOrbitR * 0.55),
+          Math.max(15, maxOrbitR * 1.15),
+          58,
+        );
         const dampAlpha = 1 - Math.exp(-4.8 * Math.max(0.016, dt));
         tmpDesiredTarget.copy(tmpHostWorldPos);
         tmpDesiredCam
@@ -3327,6 +3460,33 @@ export function MilkyWaySim({
         ) {
           flightMode = 'none';
         }
+      } else if (flightMode === 'focus_ordinary_star') {
+        if (lockedOrdinaryStarIdx === null) {
+          flightMode = 'none';
+        } else {
+          getOrdinaryStarWorldPos(lockedOrdinaryStarIdx, tmpHostWorldPos);
+          prevLockedOrdPos.copy(tmpHostWorldPos);
+          const standOff = THREE.MathUtils.clamp(computeMwStandOff(1.6), 24, 72);
+          const dampAlpha = 1 - Math.exp(-5.0 * Math.max(0.016, dt));
+          tmpDesiredTarget.copy(tmpHostWorldPos);
+          tmpDesiredCam.copy(tmpHostWorldPos);
+          if (tmpDesiredCam.lengthSq() < 1.0) {
+            tmpDesiredCam.set(0.6, 0.45, 0.8);
+          }
+          tmpDesiredCam.normalize().multiplyScalar(standOff);
+          tmpDesiredCam.y += standOff * 0.55;
+          tmpDesiredCam.add(tmpHostWorldPos);
+
+          controls.target.lerp(tmpDesiredTarget, dampAlpha);
+          camera.position.lerp(tmpDesiredCam, dampAlpha);
+
+          if (
+            tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.7 &&
+            tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.45
+          ) {
+            flightMode = 'none';
+          }
+        }
       } else if (flightMode === 'orion_then_sun') {
         const sunNode = featNodes[SUN_INDEX];
         sunNode.getWorldPosition(tmpHostWorldPos);
@@ -3335,8 +3495,13 @@ export function MilkyWaySim({
         tmpDesiredTarget.copy(tmpHostWorldPos);
 
         // Stage 1: glide through Lengan Orion overview, Stage 2: zoom into Sun's spacious planetary system
-        const desiredStandOff = distToSun > 95 ? 55 : 22;
-        const desiredElev = distToSun > 95 ? 36 : 15;
+        const stage2StandOff = THREE.MathUtils.clamp(
+          computeMwStandOff(6.2),
+          22,
+          48,
+        );
+        const desiredStandOff = distToSun > 95 ? 55 : stage2StandOff;
+        const desiredElev = distToSun > 95 ? 36 : stage2StandOff * 0.68;
         tmpDesiredCam
           .copy(tmpHostWorldPos)
           .normalize()
@@ -3347,7 +3512,10 @@ export function MilkyWaySim({
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
 
-        if (distToSun < 28 && tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.8) {
+        if (
+          distToSun <= stage2StandOff + 8 &&
+          tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.8
+        ) {
           flightMode = 'none';
         }
       } else if (flightMode === 'warp_to_solar') {
@@ -3382,6 +3550,22 @@ export function MilkyWaySim({
         sunReticleRing.lookAt(camera.position);
       }
 
+      const cw = Math.max(1, container.clientWidth);
+      const ch = Math.max(1, container.clientHeight);
+      const targetViewShiftPx = getMwRightPanelWidthPx(cw) * 0.5;
+      currentViewShiftPx = THREE.MathUtils.damp(
+        currentViewShiftPx,
+        targetViewShiftPx,
+        8.5,
+        Math.max(0.001, dt),
+      );
+      if (Math.abs(currentViewShiftPx) > 0.15) {
+        camera.setViewOffset(cw, ch, currentViewShiftPx, 0, cw, ch);
+      } else if (targetViewShiftPx === 0 && currentViewShiftPx !== 0) {
+        currentViewShiftPx = 0;
+        camera.clearViewOffset();
+      }
+
       bgMat.uniforms.uTime.value = now * 0.001;
       controls.update();
       if (composer && !isSoftwareGl) {
@@ -3389,9 +3573,6 @@ export function MilkyWaySim({
       } else {
         renderer.render(scene, camera);
       }
-
-      const cw = container.clientWidth;
-      const ch = container.clientHeight;
       const hideAllLabels =
         !hudVisibleRef.current || lockedStarIdx !== null || closestIdx !== null;
 

@@ -37,8 +37,12 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ASTEROID_PRESETS,
   AU_IN_WORLD_UNITS,
+  BLACK_HOLE_PRESETS,
   computeBodyPhysicsMetrics,
+  computeImpactorLaunchState,
+  computeMeteorProfile,
   computeRocketDamage,
   computeSimToRealDaysFactor,
   computeSimVelocityToKmS,
@@ -48,35 +52,46 @@ import {
   createInitialSolarSystem,
   createPresetScenario,
   createSnapshot,
+  estimateMeteorImpactDamagePct,
   formatSci,
-  getImpactSpeedSim,
   G_CONST,
+  GAS_PLANET_PRESETS,
+  getImpactSpeedSim,
+  MOON_PRESETS,
   ORBIT_GUIDE_RADII,
   PLANET_ATTACK_TEMPLATES,
   predictRocketTrajectory3D,
   PRESET_SEARCH_CATALOG,
   restoreSnapshot,
+  ROCKY_PLANET_PRESETS,
   shatterBodyIntoDebris,
   SOFTENING_SQ,
   spawnExplosion3D,
+  STAR_PRESETS,
   stepComets3D,
   stepPhysicsBatch3D,
   SUN_MASS,
+  TOOL_POWER_LABELS,
   triggerStarExplosion3D,
-  computeImpactorLaunchState,
-  computeMeteorProfile,
+  type AsteroidPresetId,
   type BeltObject,
+  type BlackHolePresetId,
   type CelestialBody,
   type CollisionMode,
   type CometObject,
   type DebrisParticle,
+  type GasPlanetPresetId,
   type ImpactSpeedPreset,
   type MeteorKind,
   type MeteorSize,
+  type MoonPresetId,
   type PresetScenarioId,
   type RocketVariant,
+  type RockyPlanetPresetId,
   type Shockwave,
   type SimSnapshot,
+  type StarPresetId,
+  type ToolPowerLevel,
 } from './solarPhysics';
 import {
   applyBodyColorModeAppearance,
@@ -375,9 +390,13 @@ export function SolarSystemSim({
     detectMobileLandscape(),
   );
   const isMobileUiRef = useRef(isMobileUi);
+  const isMobileLandscapeRef = useRef(isMobileLandscape);
   useEffect(() => {
     isMobileUiRef.current = isMobileUi;
   }, [isMobileUi]);
+  useEffect(() => {
+    isMobileLandscapeRef.current = isMobileLandscape;
+  }, [isMobileLandscape]);
   useEffect(() => {
     const syncLayout = () => {
       setIsMobileUi(detectMobileSpaceLayout());
@@ -424,6 +443,13 @@ export function SolarSystemSim({
   const [collisionMode, setCollisionMode] = useState<CollisionMode>('merge');
   const [activeTool, setActiveTool] = useState<SandboxTool>('select');
   const [addSubType, setAddSubType] = useState<AddBodySubType>('rocky_planet');
+  const [rockyPresetId, setRockyPresetId] = useState<RockyPlanetPresetId>('earth_medium');
+  const [gasPresetId, setGasPresetId] = useState<GasPlanetPresetId>('jupiter_large');
+  const [starPresetId, setStarPresetId] = useState<StarPresetId>('sun_gtype');
+  const [blackHolePresetId, setBlackHolePresetId] = useState<BlackHolePresetId>('intermediate');
+  const [moonPresetId, setMoonPresetId] = useState<MoonPresetId>('earth_moon');
+  const [asteroidPresetId, setAsteroidPresetId] = useState<AsteroidPresetId>('medium_ast');
+  const [toolPowerLevel, setToolPowerLevel] = useState<ToolPowerLevel>('medium');
   const [collideFirstId, setCollideFirstId] = useState<string | null>(null);
   const [collideSubMode, setCollideSubMode] = useState<CollideSubMode>('meteor');
   const [meteorKind, setMeteorKind] = useState<MeteorKind>('stone');
@@ -455,6 +481,11 @@ export function SolarSystemSim({
   const [inspectorData, setInspectorData] = useState<PlanetInspectorData | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const inspectorOpenRef = useRef(false);
+  inspectorOpenRef.current = Boolean(inspectorData);
+  const inspectorCollapsedRef = useRef(false);
+  inspectorCollapsedRef.current = mobileInspectorCollapsed;
+
   const simStateRef = useRef({
     isPlaying,
     isRewinding,
@@ -464,6 +495,13 @@ export function SolarSystemSim({
     collisionMode,
     activeTool,
     addSubType,
+    rockyPresetId,
+    gasPresetId,
+    starPresetId,
+    blackHolePresetId,
+    moonPresetId,
+    asteroidPresetId,
+    toolPowerLevel,
     collideFirstId,
     collideSubMode,
     selectedId,
@@ -491,6 +529,13 @@ export function SolarSystemSim({
       collisionMode,
       activeTool,
       addSubType,
+      rockyPresetId,
+      gasPresetId,
+      starPresetId,
+      blackHolePresetId,
+      moonPresetId,
+      asteroidPresetId,
+      toolPowerLevel,
       collideFirstId,
       collideSubMode,
       selectedId: prevSel,
@@ -515,6 +560,13 @@ export function SolarSystemSim({
     collisionMode,
     activeTool,
     addSubType,
+    rockyPresetId,
+    gasPresetId,
+    starPresetId,
+    blackHolePresetId,
+    moonPresetId,
+    asteroidPresetId,
+    toolPowerLevel,
     collideFirstId,
     collideSubMode,
     hudVisible,
@@ -587,10 +639,15 @@ export function SolarSystemSim({
   }, []);
 
   const scheduleInspectorSelect = useCallback(
-    (targetId: string | null, rocketTargetCandidate = false) => {
+    (
+      targetId: string | null,
+      rocketTargetCandidate = false,
+      autoFocus = false,
+    ) => {
       const seq = ++clickSeqRef.current;
       simStateRef.current.selectedId = targetId;
       if (!targetId) {
+        inspectorOpenRef.current = false;
         startTransition(() => {
           if (seq !== clickSeqRef.current) return;
           setSelectedId(null);
@@ -598,7 +655,12 @@ export function SolarSystemSim({
         });
         return;
       }
+      inspectorOpenRef.current = true;
+      inspectorCollapsedRef.current = false;
       threeApiRef.current?.prioritizeBody(targetId);
+      if (autoFocus) {
+        threeApiRef.current?.focusBody(targetId);
+      }
       window.requestAnimationFrame(() => {
         if (seq !== clickSeqRef.current) return;
         startTransition(() => {
@@ -609,6 +671,8 @@ export function SolarSystemSim({
             setRocketPanelOpen(false);
             setShowChart(false);
             setMobileCollidePopoverOpen(false);
+            setMobileInspectorCollapsed(false);
+          } else {
             setMobileInspectorCollapsed(false);
           }
           setSelectedId(targetId);
@@ -760,6 +824,9 @@ export function SolarSystemSim({
       let newBody: CelestialBody;
 
       if (subType === 'moon') {
+        const moonSpec =
+          MOON_PRESETS.find((m) => m.id === simStateRef.current.moonPresetId) ??
+          MOON_PRESETS[1];
         // Bind to nearest planet if clicked nearby, else fall back to dominant attractor
         let nearestPlanet: CelestialBody | null = null;
         let minPDist = Infinity;
@@ -785,7 +852,7 @@ export function SolarSystemSim({
           const relSpd = Math.sqrt((localGm * Math.max(0.05, gMult)) / orbitR);
           newBody = {
             id: `custom-moon-${Date.now()}-${count}`,
-            name: `Bulan Baru #${count}`,
+            name: `${moonSpec.shortLabel} #${count}`,
             kind: 'moon',
             parentId: nearestPlanet.id,
             localGm,
@@ -801,20 +868,20 @@ export function SolarSystemSim({
             vx: nearestPlanet.vx - uz * relSpd,
             vy: nearestPlanet.vy,
             vz: nearestPlanet.vz + ux * relSpd,
-            mass: 0.012,
-            baseMass: 0.012,
-            radius: 1.5,
-            baseRadius: 1.5,
-            diameterKm: 3200,
-            baseDiameterKm: 3200,
+            mass: moonSpec.massEarth,
+            baseMass: moonSpec.massEarth,
+            radius: moonSpec.radius,
+            baseRadius: moonSpec.radius,
+            diameterKm: moonSpec.diameterKm,
+            baseDiameterKm: moonSpec.diameterKm,
             temperatureC: nearestPlanet.temperatureC,
             baseTemperatureC: nearestPlanet.temperatureC,
-            gravityMs2: 1.55,
-            baseGravityMs2: 1.55,
+            gravityMs2: moonSpec.gravityMs2,
+            baseGravityMs2: moonSpec.gravityMs2,
             rotationPeriodHours: 320,
             rotationRate: 1.0,
-            color: '#9e9b95',
-            glowColor: '#b8b4ac',
+            color: moonSpec.color,
+            glowColor: moonSpec.glowColor,
             textureKind: 'moon',
             axialTiltRad: 0.06,
             trail: [],
@@ -822,11 +889,11 @@ export function SolarSystemSim({
             hp: 100,
             maxHp: 100,
           };
-          showToast(`${newBody.name} mengorbit ${nearestPlanet.name}`);
+          showToast(`${newBody.name} (${moonSpec.massEarth} M⊕) mengorbit ${nearestPlanet.name}`);
         } else {
           newBody = {
             id: `custom-moon-free-${Date.now()}-${count}`,
-            name: `Bulan Pengembara #${count}`,
+            name: `${moonSpec.shortLabel} #${count}`,
             kind: 'moon',
             x: wx,
             y: 0,
@@ -834,20 +901,20 @@ export function SolarSystemSim({
             vx: (dominant?.vx ?? 0) + tx * orbitalSpeed,
             vy: 0,
             vz: (dominant?.vz ?? 0) + tz * orbitalSpeed,
-            mass: 0.018,
-            baseMass: 0.018,
-            radius: 1.7,
-            baseRadius: 1.7,
-            diameterKm: 3600,
-            baseDiameterKm: 3600,
+            mass: moonSpec.massEarth,
+            baseMass: moonSpec.massEarth,
+            radius: moonSpec.radius,
+            baseRadius: moonSpec.radius,
+            diameterKm: moonSpec.diameterKm,
+            baseDiameterKm: moonSpec.diameterKm,
             temperatureC: -80,
             baseTemperatureC: -80,
-            gravityMs2: 1.7,
-            baseGravityMs2: 1.7,
+            gravityMs2: moonSpec.gravityMs2,
+            baseGravityMs2: moonSpec.gravityMs2,
             rotationPeriodHours: 240,
             rotationRate: 1.0,
-            color: '#9e9b95',
-            glowColor: '#b8b4ac',
+            color: moonSpec.color,
+            glowColor: moonSpec.glowColor,
             textureKind: 'moon',
             axialTiltRad: 0.06,
             trail: [],
@@ -855,15 +922,16 @@ export function SolarSystemSim({
             hp: 100,
             maxHp: 100,
           };
-          showToast(`${newBody.name} ditambahkan ke orbit bintang`);
+          showToast(`${newBody.name} (${moonSpec.massEarth} M⊕) ditambahkan ke orbit`);
         }
       } else if (subType === 'gas_planet') {
         const count = spawnCounterRef.current.planet++;
-        const radius = 9.5 + (count % 3) * 1.4;
-        const mass = 120 + (count % 3) * 85;
+        const gasSpec =
+          GAS_PLANET_PRESETS.find((g) => g.id === simStateRef.current.gasPresetId) ??
+          GAS_PLANET_PRESETS[1];
         newBody = {
           id: `custom-gas-${Date.now()}-${count}`,
-          name: `Raksasa Gas #${count}`,
+          name: `${gasSpec.shortLabel} #${count}`,
           kind: 'planet',
           x: wx,
           y: (Math.random() - 0.5) * 3,
@@ -871,22 +939,22 @@ export function SolarSystemSim({
           vx: (dominant?.vx ?? 0) + tx * orbitalSpeed,
           vy: 0,
           vz: (dominant?.vz ?? 0) + tz * orbitalSpeed,
-          mass,
-          baseMass: mass,
-          radius,
-          baseRadius: radius,
-          diameterKm: 118000,
-          baseDiameterKm: 118000,
-          temperatureC: -135,
-          baseTemperatureC: -135,
-          gravityMs2: 18.2,
-          baseGravityMs2: 18.2,
+          mass: gasSpec.massEarth,
+          baseMass: gasSpec.massEarth,
+          radius: gasSpec.radius,
+          baseRadius: gasSpec.radius,
+          diameterKm: gasSpec.diameterKm,
+          baseDiameterKm: gasSpec.diameterKm,
+          temperatureC: gasSpec.temperatureC,
+          baseTemperatureC: gasSpec.temperatureC,
+          gravityMs2: gasSpec.gravityMs2,
+          baseGravityMs2: gasSpec.gravityMs2,
           rotationPeriodHours: 10.4,
           rotationRate: 1.6,
-          color: count % 2 === 0 ? '#e6c28b' : '#7dd3fc',
-          glowColor: count % 2 === 0 ? '#fde68a' : '#bae6fd',
-          textureKind: count % 2 === 0 ? 'jupiter' : 'neptune',
-          hasRings: count % 2 === 1,
+          color: gasSpec.color,
+          glowColor: gasSpec.glowColor,
+          textureKind: gasSpec.textureKind,
+          hasRings: Boolean(gasSpec.hasRings),
           axialTiltRad: 0.2,
           trail: [],
           userPerturbed: true,
@@ -895,15 +963,17 @@ export function SolarSystemSim({
           albedo: 0.5,
           pressureAtm: 1000,
         };
-        showToast(`${newBody.name} ditambahkan ke orbit!`);
+        showToast(`${newBody.name} (${gasSpec.massEarth} M⊕) ditambahkan!`);
       } else if (subType === 'rocky_planet') {
         const count = spawnCounterRef.current.planet++;
+        const rockySpec =
+          ROCKY_PLANET_PRESETS.find((r) => r.id === simStateRef.current.rockyPresetId) ??
+          ROCKY_PLANET_PRESETS[1];
         const pal = CUSTOM_PALETTE[count % CUSTOM_PALETTE.length];
-        const radius = 4.6 + (count % 3) * 1.0;
-        const mass = 1.2 + (count % 4) * 1.4;
+        const tempAtDist = Math.round(190 - dist * 0.8);
         newBody = {
           id: `custom-planet-${Date.now()}-${count}`,
-          name: `Planet Batu #${count}`,
+          name: `${rockySpec.shortLabel} #${count}`,
           kind: 'planet',
           x: wx,
           y: (Math.random() - 0.5) * 3,
@@ -911,21 +981,21 @@ export function SolarSystemSim({
           vx: (dominant?.vx ?? 0) + tx * orbitalSpeed,
           vy: 0,
           vz: (dominant?.vz ?? 0) + tz * orbitalSpeed,
-          mass,
-          baseMass: mass,
-          radius,
-          baseRadius: radius,
-          diameterKm: Math.round(radius * 2600),
-          baseDiameterKm: Math.round(radius * 2600),
-          temperatureC: Math.round(190 - dist * 0.8),
-          baseTemperatureC: Math.round(190 - dist * 0.8),
-          gravityMs2: 9.8,
-          baseGravityMs2: 9.8,
+          mass: rockySpec.massEarth,
+          baseMass: rockySpec.massEarth,
+          radius: rockySpec.radius,
+          baseRadius: rockySpec.radius,
+          diameterKm: rockySpec.diameterKm,
+          baseDiameterKm: rockySpec.diameterKm,
+          temperatureC: tempAtDist,
+          baseTemperatureC: tempAtDist,
+          gravityMs2: rockySpec.gravityMs2,
+          baseGravityMs2: rockySpec.gravityMs2,
           rotationPeriodHours: 22.5,
           rotationRate: 1.0,
-          color: pal.color,
-          glowColor: pal.glow,
-          textureKind: 'custom',
+          color: count === 1 ? rockySpec.color : pal.color,
+          glowColor: count === 1 ? rockySpec.glowColor : pal.glow,
+          textureKind: rockySpec.textureKind,
           hasRings: false,
           axialTiltRad: 0.22,
           trail: [],
@@ -936,12 +1006,15 @@ export function SolarSystemSim({
           pressureAtm: 1.0,
           hasCutaway: true,
         };
-        showToast(`${newBody.name} ditambahkan ke orbit 3D`);
+        showToast(`${newBody.name} (${rockySpec.massEarth} M⊕) ditambahkan ke orbit 3D`);
       } else if (subType === 'asteroid') {
         const count = spawnCounterRef.current.asteroid++;
+        const astSpec =
+          ASTEROID_PRESETS.find((a) => a.id === simStateRef.current.asteroidPresetId) ??
+          ASTEROID_PRESETS[1];
         newBody = {
           id: `asteroid-${Date.now()}-${count}`,
-          name: `Asteroid #${count}`,
+          name: `${astSpec.shortLabel} #${count}`,
           kind: 'asteroid',
           x: wx,
           y: (Math.random() - 0.5) * 4,
@@ -949,20 +1022,20 @@ export function SolarSystemSim({
           vx: (dominant?.vx ?? 0) + tx * orbitalSpeed * 0.88,
           vy: 0,
           vz: (dominant?.vz ?? 0) + tz * orbitalSpeed * 0.88,
-          mass: 0.04,
-          baseMass: 0.04,
-          radius: 2.2,
-          baseRadius: 2.2,
-          diameterKm: 420,
-          baseDiameterKm: 420,
-          temperatureC: -145,
-          baseTemperatureC: -145,
-          gravityMs2: 0.28,
-          baseGravityMs2: 0.28,
+          mass: astSpec.massEarth,
+          baseMass: astSpec.massEarth,
+          radius: astSpec.radius,
+          baseRadius: astSpec.radius,
+          diameterKm: astSpec.diameterKm,
+          baseDiameterKm: astSpec.diameterKm,
+          temperatureC: astSpec.temperatureC,
+          baseTemperatureC: astSpec.temperatureC,
+          gravityMs2: astSpec.gravityMs2,
+          baseGravityMs2: astSpec.gravityMs2,
           rotationPeriodHours: 7.4,
           rotationRate: 2.4,
-          color: '#94a3b8',
-          glowColor: '#cbd5e1',
+          color: astSpec.color,
+          glowColor: astSpec.glowColor,
           textureKind: 'rock',
           axialTiltRad: 0.4,
           trail: [],
@@ -970,13 +1043,15 @@ export function SolarSystemSim({
           hp: 100,
           maxHp: 100,
         };
-        showToast(`${newBody.name} diluncurkan`);
+        showToast(`${newBody.name} diluncurkan!`);
       } else if (subType === 'star') {
         const count = spawnCounterRef.current.star++;
-        const starMass = SUN_MASS * (0.45 + (count % 3) * 0.35);
+        const starSpec =
+          STAR_PRESETS.find((s) => s.id === simStateRef.current.starPresetId) ??
+          STAR_PRESETS[1];
         newBody = {
           id: `custom-star-${Date.now()}-${count}`,
-          name: `Bintang Baru #${count}`,
+          name: `${starSpec.shortLabel} #${count}`,
           kind: 'sun',
           x: wx,
           y: 0,
@@ -984,34 +1059,37 @@ export function SolarSystemSim({
           vx: (dominant?.vx ?? 0) + tx * orbitalSpeed * 0.72,
           vy: 0,
           vz: (dominant?.vz ?? 0) + tz * orbitalSpeed * 0.72,
-          mass: starMass,
-          baseMass: starMass,
-          radius: 15.5,
-          baseRadius: 15.5,
-          diameterKm: 980000,
-          baseDiameterKm: 980000,
-          temperatureC: 4600,
-          baseTemperatureC: 4600,
-          gravityMs2: 320,
-          baseGravityMs2: 320,
+          mass: starSpec.massEarth,
+          baseMass: starSpec.massEarth,
+          radius: starSpec.radius,
+          baseRadius: starSpec.radius,
+          diameterKm: starSpec.diameterKm,
+          baseDiameterKm: starSpec.diameterKm,
+          temperatureC: starSpec.temperatureC,
+          baseTemperatureC: starSpec.temperatureC,
+          gravityMs2: starSpec.gravityMs2,
+          baseGravityMs2: starSpec.gravityMs2,
           rotationPeriodHours: 520,
           rotationRate: 1.2,
-          color: '#fb923c',
-          glowColor: '#fde047',
+          color: starSpec.color,
+          glowColor: starSpec.glowColor,
           textureKind: 'sun',
           axialTiltRad: 0.08,
           trail: [],
           userPerturbed: true,
           albedo: 0,
-          starTempK: 4873,
-          starRadiusSolar: 0.72,
+          starTempK: starSpec.starTempK ?? 5778,
+          starRadiusSolar: starSpec.starRadiusSolar ?? 1.0,
         };
-        showToast(`${newBody.name} menyala! Sistem kini berbintang majemuk!`);
+        showToast(`${newBody.name} (${starSpec.badge}) menyala! Sistem kini berbintang majemuk!`);
       } else {
         const count = spawnCounterRef.current.blackhole++;
+        const bhSpec =
+          BLACK_HOLE_PRESETS.find((bh) => bh.id === simStateRef.current.blackHolePresetId) ??
+          BLACK_HOLE_PRESETS[1];
         newBody = {
           id: `blackhole-${Date.now()}-${count}`,
-          name: `Black Hole #${count}`,
+          name: `${bhSpec.shortLabel} #${count}`,
           kind: 'blackhole',
           x: wx,
           y: 0,
@@ -1019,26 +1097,26 @@ export function SolarSystemSim({
           vx: tx * orbitalSpeed * 0.12,
           vy: 0,
           vz: tz * orbitalSpeed * 0.12,
-          mass: 250000,
-          baseMass: 250000,
-          radius: 11.5,
-          baseRadius: 11.5,
-          diameterKm: 60,
-          baseDiameterKm: 60,
-          temperatureC: -273,
-          baseTemperatureC: -273,
-          gravityMs2: 99999,
-          baseGravityMs2: 99999,
+          mass: bhSpec.massEarth,
+          baseMass: bhSpec.massEarth,
+          radius: bhSpec.radius,
+          baseRadius: bhSpec.radius,
+          diameterKm: bhSpec.diameterKm,
+          baseDiameterKm: bhSpec.diameterKm,
+          temperatureC: bhSpec.temperatureC,
+          baseTemperatureC: bhSpec.temperatureC,
+          gravityMs2: bhSpec.gravityMs2,
+          baseGravityMs2: bhSpec.gravityMs2,
           rotationPeriodHours: 0.1,
           rotationRate: 4.0,
-          color: '#050507',
-          glowColor: '#a855f7',
+          color: bhSpec.color,
+          glowColor: bhSpec.glowColor,
           textureKind: 'blackhole',
           axialTiltRad: 0.28,
           trail: [],
           userPerturbed: true,
         };
-        showToast(`${newBody.name} aktif — menarik semua materi di sekitar!`);
+        showToast(`${newBody.name} (${bhSpec.badge}) aktif — menarik materi dengan gravitasi Newton!`);
       }
 
       bodies.push(newBody);
@@ -1049,6 +1127,9 @@ export function SolarSystemSim({
         setRocketPanelOpen(false);
         setShowChart(false);
       }
+      inspectorOpenRef.current = true;
+      inspectorCollapsedRef.current = false;
+      setMobileInspectorCollapsed(false);
       setSelectedId(newBody.id);
       refreshInspector(newBody.id);
       threeApiRef.current?.syncBodiesImmediately();
@@ -2001,8 +2082,7 @@ export function SolarSystemSim({
       if (item.inCurrent) {
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
-        threeApiRef.current?.focusBody(item.id);
-        scheduleInspectorSelect(item.id);
+        scheduleInspectorSelect(item.id, false, true);
       } else {
         loadPresetScenario(item.presetId, item.name);
       }
@@ -2132,8 +2212,50 @@ export function SolarSystemSim({
     controls.target.set(0, 0, 0);
     controls.update();
 
+    let camFlightActive = false;
+    let camFlightBodyId: string | null = null;
+    let camFlightDist = 45;
+    const camFlightUnitDir = new THREE.Vector3(0.55, 0.5, 0.72).normalize();
+    let currentViewShiftPx = 0;
+
+    const getRightPanelWidthPx = (canvasW: number): number => {
+      if (!simStateRef.current.hudVisible) return 0;
+      if (!inspectorOpenRef.current || inspectorCollapsedRef.current) return 0;
+      if (surfaceViewIdRef.current) return 0;
+      if (isMobileUiRef.current) {
+        return isMobileLandscapeRef.current ? canvasW * 0.48 : canvasW * 0.84;
+      }
+      return Math.min(canvasW * 0.45, canvasW >= 640 ? 348 : 300);
+    };
+
+    const computeFramedDistance = (
+      target: CelestialBody,
+      customDistScale?: number,
+    ): number => {
+      const w = Math.max(1, container.clientWidth);
+      const h = Math.max(1, container.clientHeight);
+      const panelPx = getRightPanelWidthPx(w);
+      const openW = Math.max(56, w - panelPx);
+      const rEff = target.hasRings ? target.radius * 2.25 : target.radius;
+      const targetPxRadius = Math.min(openW * 0.41, h * 0.25);
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const optimalDist =
+        (rEff * (h * 0.5)) / (Math.max(12, targetPxRadius) * tanHalfFov);
+      const minFloor =
+        target.kind === 'moon' || target.kind === 'asteroid'
+          ? Math.max(5.5, rEff * 3.3)
+          : target.kind === 'sun' || target.kind === 'blackhole'
+            ? Math.max(22, rEff * 3.1)
+            : Math.max(12, rEff * 2.95);
+      if (customDistScale !== undefined) {
+        return Math.max(minFloor, target.radius * customDistScale);
+      }
+      return Math.min(3600, Math.max(minFloor, optimalDist));
+    };
+
     const cancelEntryGlide = () => {
       entryGlideActive = false;
+      camFlightActive = false;
     };
     controls.addEventListener('start', cancelEntryGlide);
 
@@ -3364,6 +3486,7 @@ export function SolarSystemSim({
     };
 
     const tmpTargetVec = new THREE.Vector3();
+    const tmpDesiredCamPos = new THREE.Vector3();
     const tmpNdc = new THREE.Vector2();
     const raycaster = new THREE.Raycaster();
     const eclipticPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -3392,6 +3515,7 @@ export function SolarSystemSim({
 
     threeApiRef.current = {
       zoomBy: (factor: number) => {
+        camFlightActive = false;
         tmpOffset.copy(camera.position).sub(controls.target);
         const len = Math.max(
           controls.minDistance,
@@ -3402,6 +3526,8 @@ export function SolarSystemSim({
         controls.update();
       },
       resetCamera: (pos?: [number, number, number]) => {
+        camFlightActive = false;
+        camFlightBodyId = null;
         cameraFollowIdRef.current = null;
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
@@ -3413,24 +3539,28 @@ export function SolarSystemSim({
         }
         controls.update();
       },
-      focusBody: (id: string, distScale = 5.4) => {
+      focusBody: (id: string, distScale?: number) => {
         const target = bodiesRef.current.find((b) => b.id === id);
         if (!target) return;
         prioritizeBodyVisual(id);
+        entryGlideActive = false;
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
         cameraFollowIdRef.current = id;
-        const dist = Math.max(
-          target.kind === 'moon' || target.kind === 'asteroid' ? 8.5 : 16,
-          target.radius * distScale,
-        );
-        controls.target.set(target.x, target.y, target.z);
-        camera.position.set(
-          target.x + dist * 0.7,
-          target.y + dist * 0.65,
-          target.z + dist,
-        );
-        controls.update();
+        camFlightBodyId = id;
+        camFlightDist = computeFramedDistance(target, distScale);
+
+        tmpOffset.copy(camera.position).sub(controls.target);
+        if (tmpOffset.lengthSq() < 0.01) {
+          camFlightUnitDir.set(0.55, 0.48, 0.68).normalize();
+        } else {
+          camFlightUnitDir.copy(tmpOffset).normalize();
+          if (camFlightUnitDir.y < 0.22) {
+            camFlightUnitDir.y = 0.34;
+            camFlightUnitDir.normalize();
+          }
+        }
+        camFlightActive = true;
       },
       prioritizeBody: prioritizeBodyVisual,
       syncBodiesImmediately: () => {
@@ -3619,7 +3749,9 @@ export function SolarSystemSim({
             const dz = planeIntersectPt.z - body.z;
             const dragLen = Math.hypot(dx, dz);
             if (dragLen > 4) {
-              const dvScale = 0.045;
+              const pMult =
+                TOOL_POWER_LABELS[simStateRef.current.toolPowerLevel].mult;
+              const dvScale = 0.045 * pMult;
               body.vx += dx * dvScale;
               body.vz += dz * dvScale;
               body.userPerturbed = true;
@@ -3633,8 +3765,8 @@ export function SolarSystemSim({
                 body.vy,
                 body.vz,
                 '#38bdf8',
-                Math.max(2, body.radius * 0.65),
-                26,
+                Math.max(2, body.radius * 0.65 * Math.sqrt(pMult)),
+                Math.round(26 * Math.min(2, Math.sqrt(pMult))),
                 false,
               );
               const dvKmS = computeSimVelocityToKmS(
@@ -3642,7 +3774,7 @@ export function SolarSystemSim({
                 auWorldUnitsRef.current,
               );
               sceneCallbacksRef.current.showToast(
-                `Dorongan Δv +${dvKmS.toFixed(1)} km/s diterapkan ke ${body.name}!`,
+                `Dorongan (${TOOL_POWER_LABELS[simStateRef.current.toolPowerLevel].label}) Δv +${dvKmS.toFixed(1)} km/s diterapkan ke ${body.name}!`,
               );
               sceneCallbacksRef.current.refreshInspector(body.id);
             }
@@ -3808,7 +3940,11 @@ export function SolarSystemSim({
             pickedBody.kind !== 'rocket' &&
             pickedBody.kind !== 'blackhole',
         );
-        sceneCallbacksRef.current.scheduleInspectorSelect(hitId, isRocketCandidate);
+        sceneCallbacksRef.current.scheduleInspectorSelect(
+          hitId,
+          isRocketCandidate,
+          true,
+        );
       }
     };
 
@@ -3821,6 +3957,11 @@ export function SolarSystemSim({
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
+      if (Math.abs(currentViewShiftPx) > 0.15) {
+        camera.setViewOffset(w, h, currentViewShiftPx, 0, w, h);
+      } else {
+        camera.clearViewOffset();
+      }
       camera.updateProjectionMatrix();
       activePixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
       renderer.setPixelRatio(activePixelRatio);
@@ -3891,13 +4032,15 @@ export function SolarSystemSim({
           const beamDist = Math.max(1, tmpLaserFrom.distanceTo(tmpLaserTo));
           tmpLaserDir.subVectors(tmpLaserTo, tmpLaserFrom).normalize();
 
+          const laserPowerMult = TOOL_POWER_LABELS[state.toolPowerLevel].mult;
+          const beamWidthMul = 0.75 + laserPowerMult * 0.45;
           laserBeamMesh.visible = true;
           laserBeamMesh.position.copy(tmpLaserFrom);
           laserBeamMesh.quaternion.setFromUnitVectors(tmpUpAxis, tmpLaserDir);
           laserBeamMesh.scale.set(
-            1 + Math.sin(now * 0.03) * 0.25,
+            beamWidthMul * (1 + Math.sin(now * 0.03) * 0.25),
             beamDist,
-            1 + Math.sin(now * 0.03) * 0.25,
+            beamWidthMul * (1 + Math.sin(now * 0.03) * 0.25),
           );
 
           laserHotspotSprite.visible = true;
@@ -3905,13 +4048,20 @@ export function SolarSystemSim({
             .copy(tmpLaserTo)
             .addScaledVector(tmpSurfaceNormal, Math.max(0.18, target.radius * 0.05));
           const hsScale =
-            Math.max(1.4, target.radius * 0.58) * (1 + Math.sin(now * 0.045) * 0.18);
+            Math.max(1.4, target.radius * (0.48 + laserPowerMult * 0.22)) *
+            (1 + Math.sin(now * 0.045) * 0.18);
           laserHotspotSprite.scale.set(hsScale, hsScale, 1);
 
           if (target.kind === 'sun') {
-            target.temperatureC = Math.min(28000, target.temperatureC + 1400 * realDt);
+            target.temperatureC = Math.min(
+              28000,
+              target.temperatureC + 1400 * laserPowerMult * realDt,
+            );
             if (entry) {
-              entry.sunHeatBoost = Math.min(1.65, entry.sunHeatBoost + 2.4 * realDt);
+              entry.sunHeatBoost = Math.min(
+                1.9,
+                entry.sunHeatBoost + 2.4 * laserPowerMult * realDt,
+              );
             }
             if (now - lastLaserSparkTime >= 110) {
               lastLaserSparkTime = now;
@@ -3925,14 +4075,17 @@ export function SolarSystemSim({
                 target.vy + tmpSurfaceNormal.y * 4.5,
                 target.vz + tmpSurfaceNormal.z * 4.5,
                 '#fef08a',
-                Math.max(2.5, target.radius * 0.22),
+                Math.max(2.5, target.radius * 0.22 * Math.sqrt(laserPowerMult)),
                 18,
                 false,
               );
             }
           } else if (target.kind !== 'blackhole') {
-            target.temperatureC = Math.min(4500, target.temperatureC + 920 * realDt);
-            const hpDrainRate =
+            target.temperatureC = Math.min(
+              4500,
+              target.temperatureC + 920 * laserPowerMult * realDt,
+            );
+            const baseHpDrainRate =
               target.kind === 'rocket'
                 ? 95
                 : target.kind === 'asteroid' || target.kind === 'moon'
@@ -3940,16 +4093,20 @@ export function SolarSystemSim({
                   : target.mass > 40
                     ? 18
                     : 28;
-            target.hp = Math.max(0, (target.hp ?? 100) - hpDrainRate * realDt);
+            target.hp = Math.max(
+              0,
+              (target.hp ?? 100) - baseHpDrainRate * laserPowerMult * realDt,
+            );
 
             if (entry && now - lastLaserStampTime >= 85) {
               lastLaserStampTime = now;
               const overlay = ensureDamageOverlay(entry, target);
               if (overlay) {
+                const baseCrater = target.kind === 'moon' ? 0.13 : 0.09;
                 stampPlanetDamage(
                   overlay,
                   laserLocalDir,
-                  target.kind === 'moon' ? 0.13 : 0.09,
+                  Math.min(0.24, baseCrater * (0.72 + laserPowerMult * 0.35)),
                   1.0,
                   Math.random() < 0.65,
                 );
@@ -3959,8 +4116,9 @@ export function SolarSystemSim({
             if (now - lastLaserSparkTime >= 50) {
               lastLaserSparkTime = now;
               const particles = particlesRef.current;
-              for (let s = 0; s < 5 && particles.length < MAX_PARTICLES; s++) {
-                const spd = 2.5 + Math.random() * 5.2;
+              const sparkBurst = Math.round(5 * Math.min(2.2, laserPowerMult));
+              for (let s = 0; s < sparkBurst && particles.length < MAX_PARTICLES; s++) {
+                const spd = 2.5 + Math.random() * 5.2 * Math.sqrt(laserPowerMult);
                 particles.push({
                   x: tmpLaserTo.x + tmpSurfaceNormal.x * 0.35,
                   y: tmpLaserTo.y + tmpSurfaceNormal.y * 0.35,
@@ -4347,6 +4505,32 @@ export function SolarSystemSim({
         }
       }
 
+      // Smooth left-offset camera frustum framing (shifts target left into open space beside right-side Info Panel)
+      const cw = Math.max(1, container.clientWidth);
+      const ch = Math.max(1, container.clientHeight);
+      const targetViewShiftPx = getRightPanelWidthPx(cw) * 0.5;
+      if (
+        Math.abs(targetViewShiftPx - currentViewShiftPx) > 0.15 ||
+        Math.abs(currentViewShiftPx) > 0.15
+      ) {
+        currentViewShiftPx = THREE.MathUtils.damp(
+          currentViewShiftPx,
+          targetViewShiftPx,
+          8.5,
+          realDt,
+        );
+        if (Math.abs(targetViewShiftPx - currentViewShiftPx) < 0.2) {
+          currentViewShiftPx = targetViewShiftPx;
+        }
+        if (Math.abs(currentViewShiftPx) > 0.15) {
+          camera.setViewOffset(cw, ch, currentViewShiftPx, 0, cw, ch);
+        } else {
+          currentViewShiftPx = 0;
+          camera.clearViewOffset();
+        }
+        camera.updateProjectionMatrix();
+      }
+
       // Entry glide
       if (entryGlideActive) {
         const dampAlpha = 1 - Math.exp(-2.6 * realDt);
@@ -4358,8 +4542,9 @@ export function SolarSystemSim({
         }
       }
 
-      // Surface View OR Orbit Follow Camera
+      // Surface View OR Smooth Focus Flight OR Orbit Follow Camera
       if (surfaceViewIdRef.current) {
+        camFlightActive = false;
         const body = bodiesRef.current.find((b) => b.id === surfaceViewIdRef.current);
         if (body) {
           entryGlideActive = false;
@@ -4379,6 +4564,32 @@ export function SolarSystemSim({
             body.y + body.radius * 0.35,
             body.z + uz * (body.radius * 8 + 45),
           );
+        }
+      } else if (camFlightActive && camFlightBodyId) {
+        const target = bodiesRef.current.find((b) => b.id === camFlightBodyId);
+        if (!target) {
+          camFlightActive = false;
+          camFlightBodyId = null;
+        } else {
+          entryGlideActive = false;
+          const dampAlpha = 1 - Math.exp(-6.8 * realDt);
+          tmpTargetVec.set(target.x, target.y, target.z);
+          controls.target.lerp(tmpTargetVec, dampAlpha);
+
+          tmpDesiredCamPos
+            .copy(camFlightUnitDir)
+            .multiplyScalar(camFlightDist)
+            .add(tmpTargetVec);
+          camera.position.lerp(tmpDesiredCamPos, dampAlpha);
+
+          if (
+            controls.target.distanceTo(tmpTargetVec) < Math.max(0.08, camFlightDist * 0.008) &&
+            camera.position.distanceTo(tmpDesiredCamPos) < Math.max(0.16, camFlightDist * 0.015)
+          ) {
+            controls.target.copy(tmpTargetVec);
+            camera.position.copy(tmpDesiredCamPos);
+            camFlightActive = false;
+          }
         }
       } else if (cameraFollowIdRef.current) {
         const target = bodiesRef.current.find(
@@ -5167,34 +5378,173 @@ export function SolarSystemSim({
                       </button>
                     </div>
 
+                    {(activeTool === 'laser' || activeTool === 'force') && (
+                      <div className="space-y-1 rounded-lg bg-white/5 p-1.5 text-[10px]">
+                        <span className="font-semibold text-slate-300">
+                          {activeTool === 'laser' ? 'Daya Tembak Laser:' : 'Kekuatan Dorongan (Δv):'}
+                        </span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(['low', 'medium', 'high'] as const).map((lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() => setToolPowerLevel(lvl)}
+                              className={`cursor-pointer rounded py-1 font-semibold ${
+                                toolPowerLevel === lvl
+                                  ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              {TOOL_POWER_LABELS[lvl].label} ({TOOL_POWER_LABELS[lvl].mult}×)
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {activeTool === 'add' && (
-                      <div className="flex flex-wrap gap-1 rounded-lg bg-white/5 p-1.5">
-                        {(
-                          [
-                            {id: 'rocky_planet', label: 'Planet Batu'},
-                            {id: 'gas_planet', label: 'Planet Gas'},
-                            {id: 'moon', label: 'Bulan'},
-                            {id: 'asteroid', label: 'Asteroid'},
-                            {id: 'star', label: 'Bintang'},
-                            {id: 'blackhole', label: 'Black Hole'},
-                          ] as const
-                        ).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => {
-                              setAddSubType(item.id);
-                              setMobileMenuOpen(false);
-                            }}
-                            className={`cursor-pointer rounded px-1.5 py-1 text-[10px] font-semibold ${
-                              addSubType === item.id
-                                ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
-                                : 'bg-white/10 text-slate-200'
-                            }`}
-                          >
-                            + {item.label}
-                          </button>
-                        ))}
+                      <div className="space-y-1.5 rounded-lg bg-white/5 p-1.5">
+                        <div className="flex flex-wrap gap-1">
+                          {(
+                            [
+                              {id: 'rocky_planet', label: 'Planet Batu'},
+                              {id: 'gas_planet', label: 'Planet Gas'},
+                              {id: 'moon', label: 'Bulan'},
+                              {id: 'asteroid', label: 'Asteroid'},
+                              {id: 'star', label: 'Bintang'},
+                              {id: 'blackhole', label: 'Black Hole'},
+                            ] as const
+                          ).map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => setAddSubType(item.id)}
+                              className={`cursor-pointer rounded px-1.5 py-1 text-[10px] font-semibold ${
+                                addSubType === item.id
+                                  ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
+                                  : 'bg-white/10 text-slate-200'
+                              }`}
+                            >
+                              + {item.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          {addSubType === 'rocky_planet' &&
+                            ROCKY_PLANET_PRESETS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setRockyPresetId(p.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
+                                  rockyPresetId === p.id
+                                    ? 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                <div className="truncate font-bold">{p.shortLabel}</div>
+                                <div className="truncate opacity-80">{p.badge}</div>
+                              </button>
+                            ))}
+                          {addSubType === 'gas_planet' &&
+                            GAS_PLANET_PRESETS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setGasPresetId(p.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
+                                  gasPresetId === p.id
+                                    ? 'bg-amber-500/30 text-amber-100 ring-1 ring-amber-400'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                <div className="truncate font-bold">{p.shortLabel}</div>
+                                <div className="truncate opacity-80">{p.badge}</div>
+                              </button>
+                            ))}
+                          {addSubType === 'star' &&
+                            STAR_PRESETS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setStarPresetId(p.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
+                                  starPresetId === p.id
+                                    ? 'bg-orange-500/30 text-orange-100 ring-1 ring-orange-400'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                <div className="truncate font-bold">{p.shortLabel}</div>
+                                <div className="truncate opacity-80">{p.badge}</div>
+                              </button>
+                            ))}
+                          {addSubType === 'blackhole' &&
+                            BLACK_HOLE_PRESETS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setBlackHolePresetId(p.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
+                                  blackHolePresetId === p.id
+                                    ? 'bg-purple-500/35 text-purple-100 ring-1 ring-purple-400'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                <div className="truncate font-bold">{p.shortLabel}</div>
+                                <div className="truncate opacity-80">{p.badge}</div>
+                              </button>
+                            ))}
+                          {addSubType === 'moon' &&
+                            MOON_PRESETS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setMoonPresetId(p.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
+                                  moonPresetId === p.id
+                                    ? 'bg-slate-400/30 text-white ring-1 ring-slate-300'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                <div className="truncate font-bold">{p.shortLabel}</div>
+                                <div className="truncate opacity-80">{p.badge}</div>
+                              </button>
+                            ))}
+                          {addSubType === 'asteroid' &&
+                            ASTEROID_PRESETS.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => {
+                                  setAsteroidPresetId(p.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
+                                  asteroidPresetId === p.id
+                                    ? 'bg-slate-400/30 text-white ring-1 ring-slate-300'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                <div className="truncate font-bold">{p.shortLabel}</div>
+                                <div className="truncate opacity-80">{p.badge}</div>
+                              </button>
+                            ))}
+                        </div>
                       </div>
                     )}
 
@@ -5238,12 +5588,13 @@ export function SolarSystemSim({
 
                             {collideSubMode === 'meteor' && (
                               <>
-                                <div className="grid grid-cols-3 gap-1">
+                                <div className="grid grid-cols-4 gap-1">
                                   {(
                                     [
                                       {id: 'stone', label: 'Batu'},
                                       {id: 'iron', label: 'Besi'},
                                       {id: 'ice', label: 'Es'},
+                                      {id: 'comet', label: 'Komet'},
                                     ] as const
                                   ).map((k) => (
                                     <button
@@ -5263,10 +5614,10 @@ export function SolarSystemSim({
                                 <div className="grid grid-cols-4 gap-1">
                                   {(
                                     [
-                                      {id: 'small', label: 'Kecil'},
-                                      {id: 'medium', label: 'Sedang'},
-                                      {id: 'large', label: 'Besar'},
-                                      {id: 'giant', label: 'Raksasa'},
+                                      {id: 'small', label: '~10m'},
+                                      {id: 'medium', label: '~100m'},
+                                      {id: 'large', label: '~1km'},
+                                      {id: 'giant', label: '~10km'},
                                     ] as const
                                   ).map((sz) => (
                                     <button
@@ -6265,35 +6616,164 @@ export function SolarSystemSim({
         </div>
       )}
 
-      {/* C. DESKTOP BOTTOM DOCK: Universe Sandbox Powers / Tools (Unchanged on PC) */}
+      {/* C. DESKTOP BOTTOM DOCK: Universe Sandbox Powers / Tools */}
       {hudVisible && !isMobileUi && (
         <div className="pointer-events-none fixed right-2 bottom-2 z-25 flex flex-col items-end gap-1.5 sm:right-3 sm:bottom-3 sm:items-center sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
-          {/* Sub-options when TAMBAH or TABRAK is active */}
-          {!toolsCollapsed && activeTool === 'add' && (
-            <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded-xl border border-violet-400/40 bg-[#0a0f22]/96 p-1.5 shadow-xl">
-              {(
-                [
-                  {id: 'rocky_planet', label: 'Planet Batu'},
-                  {id: 'gas_planet', label: 'Planet Gas'},
-                  {id: 'moon', label: 'Bulan'},
-                  {id: 'asteroid', label: 'Asteroid'},
-                  {id: 'star', label: 'Bintang'},
-                  {id: 'blackhole', label: 'Black Hole'},
-                ] as const
-              ).map((item) => (
+          {/* Sub-options when DORONG or LASER is active */}
+          {!toolsCollapsed && (activeTool === 'laser' || activeTool === 'force') && (
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#0a0f22]/96 px-2.5 py-1.5 text-[11px] shadow-xl">
+              <span className="text-[10px] font-bold tracking-wider text-slate-300 uppercase">
+                {activeTool === 'laser' ? 'Daya Laser:' : 'Kekuatan Dorong:'}
+              </span>
+              {(['low', 'medium', 'high'] as const).map((lvl) => (
                 <button
-                  key={item.id}
+                  key={lvl}
                   type="button"
-                  onClick={() => setAddSubType(item.id)}
-                  className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold ${
-                    addSubType === item.id
-                      ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
+                  onClick={() => setToolPowerLevel(lvl)}
+                  className={`cursor-pointer rounded-lg px-2 py-1 text-[10px] font-semibold ${
+                    toolPowerLevel === lvl
+                      ? activeTool === 'laser'
+                        ? 'bg-rose-600 text-white ring-1 ring-rose-300'
+                        : 'bg-[#28018a] text-white ring-1 ring-violet-300'
                       : 'bg-white/10 text-slate-200 hover:bg-white/20'
                   }`}
                 >
-                  + {item.label}
+                  {TOOL_POWER_LABELS[lvl].label} ({TOOL_POWER_LABELS[lvl].mult}×)
                 </button>
               ))}
+            </div>
+          )}
+
+          {/* Sub-options when TAMBAH is active: Jenis Objek + Ukuran / Massa Preset */}
+          {!toolsCollapsed && activeTool === 'add' && (
+            <div className="pointer-events-auto flex max-w-[min(94vw,520px)] flex-col gap-1.5 rounded-xl border border-violet-400/40 bg-[#0a0f22]/96 p-2 shadow-xl">
+              <div className="flex flex-wrap items-center justify-center gap-1">
+                {(
+                  [
+                    {id: 'rocky_planet', label: 'Planet Batu'},
+                    {id: 'gas_planet', label: 'Planet Gas'},
+                    {id: 'moon', label: 'Bulan'},
+                    {id: 'asteroid', label: 'Asteroid'},
+                    {id: 'star', label: 'Bintang'},
+                    {id: 'blackhole', label: 'Black Hole'},
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setAddSubType(item.id)}
+                    className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                      addSubType === item.id
+                        ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
+                        : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                    }`}
+                  >
+                    + {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 border-t border-white/10 pt-1.5">
+                {addSubType === 'rocky_planet' &&
+                  ROCKY_PLANET_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setRockyPresetId(p.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1 text-left transition-colors ${
+                        rockyPresetId === p.id
+                          ? 'bg-sky-500/25 text-white ring-1 ring-sky-400'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/15'
+                      }`}
+                    >
+                      <div className="truncate text-[10px] font-bold">{p.shortLabel}</div>
+                      <div className="truncate text-[9px] text-sky-200/80">{p.badge}</div>
+                    </button>
+                  ))}
+                {addSubType === 'gas_planet' &&
+                  GAS_PLANET_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setGasPresetId(p.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1 text-left transition-colors ${
+                        gasPresetId === p.id
+                          ? 'bg-amber-500/25 text-white ring-1 ring-amber-400'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/15'
+                      }`}
+                    >
+                      <div className="truncate text-[10px] font-bold">{p.shortLabel}</div>
+                      <div className="truncate text-[9px] text-amber-200/80">{p.badge}</div>
+                    </button>
+                  ))}
+                {addSubType === 'star' &&
+                  STAR_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setStarPresetId(p.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1 text-left transition-colors ${
+                        starPresetId === p.id
+                          ? 'bg-orange-500/25 text-white ring-1 ring-orange-400'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/15'
+                      }`}
+                    >
+                      <div className="truncate text-[10px] font-bold">{p.shortLabel}</div>
+                      <div className="truncate text-[9px] text-orange-200/80">{p.badge}</div>
+                    </button>
+                  ))}
+                {addSubType === 'blackhole' &&
+                  BLACK_HOLE_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setBlackHolePresetId(p.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1 text-left transition-colors ${
+                        blackHolePresetId === p.id
+                          ? 'bg-purple-500/30 text-white ring-1 ring-purple-400'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/15'
+                      }`}
+                    >
+                      <div className="truncate text-[10px] font-bold">{p.shortLabel}</div>
+                      <div className="truncate text-[9px] text-purple-200/80">{p.badge}</div>
+                    </button>
+                  ))}
+                {addSubType === 'moon' &&
+                  MOON_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setMoonPresetId(p.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1 text-left transition-colors ${
+                        moonPresetId === p.id
+                          ? 'bg-slate-400/25 text-white ring-1 ring-slate-300'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/15'
+                      }`}
+                    >
+                      <div className="truncate text-[10px] font-bold">{p.shortLabel}</div>
+                      <div className="truncate text-[9px] text-slate-300">{p.badge}</div>
+                    </button>
+                  ))}
+                {addSubType === 'asteroid' &&
+                  ASTEROID_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setAsteroidPresetId(p.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1 text-left transition-colors ${
+                        asteroidPresetId === p.id
+                          ? 'bg-slate-400/25 text-white ring-1 ring-slate-300'
+                          : 'bg-white/5 text-slate-300 hover:bg-white/15'
+                      }`}
+                    >
+                      <div className="truncate text-[10px] font-bold">{p.shortLabel}</div>
+                      <div className="truncate text-[9px] text-slate-300">{p.badge}</div>
+                    </button>
+                  ))}
+              </div>
+              <p className="text-center text-[10px] text-violet-200/90">
+                Klik bidang 3D untuk menempatkan objek dengan fisika orbit Newton otomatis
+              </p>
             </div>
           )}
 
@@ -6334,6 +6814,17 @@ export function SolarSystemSim({
                 return 0.5 * mRed * vMs * vMs;
               })();
 
+              const estMeteorDmg =
+                collideSubMode === 'meteor' && activeTarget
+                  ? estimateMeteorImpactDamagePct(
+                      meteorKind,
+                      meteorSize,
+                      activeTarget.mass,
+                      activeTarget.diameterKm,
+                      speedKmS,
+                    )
+                  : null;
+
               return (
                 <div className="pointer-events-auto w-[min(94vw,470px)] rounded-2xl border border-amber-400/40 bg-[#0a0f22]/96 p-2.5 text-[11px] shadow-2xl">
                   {/* Sub-menu Tabs */}
@@ -6366,12 +6857,13 @@ export function SolarSystemSim({
                   {/* A. SUB-MENU TABRAK METEOR / ASTEROID */}
                   {collideSubMode === 'meteor' && (
                     <div className="mt-2 space-y-2">
-                      <div className="grid grid-cols-3 gap-1">
+                      <div className="grid grid-cols-4 gap-1">
                         {(
                           [
                             {id: 'stone', label: 'Meteor Batu'},
                             {id: 'iron', label: 'Meteor Besi'},
-                            {id: 'ice', label: 'Es / Komet'},
+                            {id: 'ice', label: 'Meteor Es'},
+                            {id: 'comet', label: 'Komet Aktif'},
                           ] as const
                         ).map((k) => (
                           <button
@@ -6392,17 +6884,17 @@ export function SolarSystemSim({
                       <div className="grid grid-cols-4 gap-1">
                         {(
                           [
-                            {id: 'small', label: 'Kecil'},
-                            {id: 'medium', label: 'Sedang'},
-                            {id: 'large', label: 'Besar'},
-                            {id: 'giant', label: 'Raksasa'},
+                            {id: 'small', label: 'Kecil (~10m)'},
+                            {id: 'medium', label: 'Sedang (~100m)'},
+                            {id: 'large', label: 'Besar (~1km)'},
+                            {id: 'giant', label: 'Raksasa (~10km)'},
                           ] as const
                         ).map((sz) => (
                           <button
                             key={sz.id}
                             type="button"
                             onClick={() => setMeteorSize(sz.id)}
-                            className={`cursor-pointer rounded-lg px-1.5 py-1 text-[10px] font-semibold ${
+                            className={`cursor-pointer rounded-lg px-1 py-1 text-[9.5px] font-semibold ${
                               meteorSize === sz.id
                                 ? 'bg-amber-500/30 text-amber-200 ring-1 ring-amber-400'
                                 : 'bg-white/10 text-slate-300 hover:bg-white/15'
@@ -6455,16 +6947,23 @@ export function SolarSystemSim({
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2 py-1 text-[10px] text-slate-300">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/5 px-2 py-1 text-[10px] text-slate-300">
                         <span className="font-mono">
                           m ≈ {formatSci(meteorProf.massEarth * 5.9722e24)} kg · v ≈{' '}
                           {speedKmS.toFixed(1)} km/s
                         </span>
-                        {previewE !== null && (
-                          <span className="font-mono text-amber-200">
-                            E ≈ {formatSci(previewE)} J
-                          </span>
-                        )}
+                        <div className="flex items-center gap-2 font-mono">
+                          {estMeteorDmg !== null && (
+                            <span className="text-rose-300">
+                              Kerusakan ≈ {estMeteorDmg.damagePct}% HP
+                            </span>
+                          )}
+                          {previewE !== null && (
+                            <span className="text-amber-200">
+                              E ≈ {formatSci(previewE)} J
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       <button
@@ -6472,7 +6971,7 @@ export function SolarSystemSim({
                         onClick={handleLaunchMeteorImpact}
                         className="w-full cursor-pointer rounded-xl bg-amber-500 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
                       >
-                        Tabrak Meteor ke {activeTarget?.name ?? 'Target'}!
+                        Tabrak {meteorProf.label} ({meteorProf.sizeTag}) ke {activeTarget?.name ?? 'Target'}!
                       </button>
                     </div>
                   )}
@@ -6752,12 +7251,203 @@ export function SolarSystemSim({
         !rocketPanelOpen &&
         !showChart && (
           <div className="pointer-events-none fixed inset-x-2 bottom-2 z-35 flex flex-col items-center gap-1.5">
-            {/* Compact quick-launch popover for Meteor / Tabrak Planet directly above bottom bar */}
+            {/* Compact Sub-Menu Popover directly above mobile bottom bar (Collide / Add / Laser / Force) */}
             {mobileToolsOpen &&
-              activeTool === 'collide' &&
-              (collideSubMode === 'meteor' || collideSubMode === 'planet') &&
               mobileCollidePopoverOpen &&
+              (activeTool === 'add' ||
+                activeTool === 'laser' ||
+                activeTool === 'force' ||
+                (activeTool === 'collide' &&
+                  (collideSubMode === 'meteor' || collideSubMode === 'planet'))) &&
               (() => {
+                if (activeTool === 'laser' || activeTool === 'force') {
+                  return (
+                    <div className="pointer-events-auto w-[min(92vw,340px)] space-y-1.5 rounded-xl border border-violet-400/35 bg-[#0a0f22]/96 p-2 text-[10px] shadow-2xl">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-violet-200">
+                          {activeTool === 'laser' ? 'Daya Laser Panas' : 'Kekuatan Dorongan (Δv)'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMobileCollidePopoverOpen(false)}
+                          aria-label="Tutup panel opsi"
+                          className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-white/10 text-slate-300"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['low', 'medium', 'high'] as const).map((lvl) => (
+                          <button
+                            key={lvl}
+                            type="button"
+                            onClick={() => {
+                              setToolPowerLevel(lvl);
+                              setMobileCollidePopoverOpen(false);
+                            }}
+                            className={`cursor-pointer rounded-lg py-1.5 font-semibold ${
+                              toolPowerLevel === lvl
+                                ? activeTool === 'laser'
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-[#28018a] text-white'
+                                : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {TOOL_POWER_LABELS[lvl].label} ({TOOL_POWER_LABELS[lvl].mult}×)
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (activeTool === 'add') {
+                  const titleMap: Record<AddBodySubType, string> = {
+                    rocky_planet: 'Pilih Planet Batu',
+                    gas_planet: 'Pilih Planet Gas',
+                    moon: 'Pilih Ukuran Bulan',
+                    asteroid: 'Pilih Ukuran Asteroid',
+                    star: 'Pilih Jenis Bintang',
+                    blackhole: 'Pilih Massa Black Hole',
+                  };
+                  return (
+                    <div className="pointer-events-auto w-[min(92vw,356px)] space-y-1.5 rounded-xl border border-violet-400/35 bg-[#0a0f22]/96 p-2 text-[10px] shadow-2xl">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-violet-200">
+                          {titleMap[addSubType]}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setMobileCollidePopoverOpen(false)}
+                          aria-label="Tutup opsi tambah objek"
+                          className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-white/10 text-slate-300"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {addSubType === 'rocky_planet' &&
+                          ROCKY_PLANET_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setRockyPresetId(p.id);
+                                setMobileCollidePopoverOpen(false);
+                              }}
+                              className={`cursor-pointer rounded-lg px-1.5 py-1.5 text-left ${
+                                rockyPresetId === p.id
+                                  ? 'bg-sky-500/30 text-white ring-1 ring-sky-400'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              <div className="truncate font-bold">{p.shortLabel}</div>
+                              <div className="truncate text-[9px] text-sky-200/80">{p.badge}</div>
+                            </button>
+                          ))}
+                        {addSubType === 'gas_planet' &&
+                          GAS_PLANET_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setGasPresetId(p.id);
+                                setMobileCollidePopoverOpen(false);
+                              }}
+                              className={`cursor-pointer rounded-lg px-1.5 py-1.5 text-left ${
+                                gasPresetId === p.id
+                                  ? 'bg-amber-500/30 text-white ring-1 ring-amber-400'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              <div className="truncate font-bold">{p.shortLabel}</div>
+                              <div className="truncate text-[9px] text-amber-200/80">{p.badge}</div>
+                            </button>
+                          ))}
+                        {addSubType === 'star' &&
+                          STAR_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setStarPresetId(p.id);
+                                setMobileCollidePopoverOpen(false);
+                              }}
+                              className={`cursor-pointer rounded-lg px-1.5 py-1.5 text-left ${
+                                starPresetId === p.id
+                                  ? 'bg-orange-500/30 text-white ring-1 ring-orange-400'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              <div className="truncate font-bold">{p.shortLabel}</div>
+                              <div className="truncate text-[9px] text-orange-200/80">{p.badge}</div>
+                            </button>
+                          ))}
+                        {addSubType === 'blackhole' &&
+                          BLACK_HOLE_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setBlackHolePresetId(p.id);
+                                setMobileCollidePopoverOpen(false);
+                              }}
+                              className={`cursor-pointer rounded-lg px-1.5 py-1.5 text-left ${
+                                blackHolePresetId === p.id
+                                  ? 'bg-purple-500/35 text-white ring-1 ring-purple-400'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              <div className="truncate font-bold">{p.shortLabel}</div>
+                              <div className="truncate text-[9px] text-purple-200/80">{p.badge}</div>
+                            </button>
+                          ))}
+                        {addSubType === 'moon' &&
+                          MOON_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setMoonPresetId(p.id);
+                                setMobileCollidePopoverOpen(false);
+                              }}
+                              className={`cursor-pointer rounded-lg px-1.5 py-1.5 text-left ${
+                                moonPresetId === p.id
+                                  ? 'bg-slate-400/30 text-white ring-1 ring-slate-300'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              <div className="truncate font-bold">{p.shortLabel}</div>
+                              <div className="truncate text-[9px] text-slate-300">{p.badge}</div>
+                            </button>
+                          ))}
+                        {addSubType === 'asteroid' &&
+                          ASTEROID_PRESETS.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setAsteroidPresetId(p.id);
+                                setMobileCollidePopoverOpen(false);
+                              }}
+                              className={`cursor-pointer rounded-lg px-1.5 py-1.5 text-left ${
+                                asteroidPresetId === p.id
+                                  ? 'bg-slate-400/30 text-white ring-1 ring-slate-300'
+                                  : 'bg-white/10 text-slate-300'
+                              }`}
+                            >
+                              <div className="truncate font-bold">{p.shortLabel}</div>
+                              <div className="truncate text-[9px] text-slate-300">{p.badge}</div>
+                            </button>
+                          ))}
+                      </div>
+                      <p className="text-center text-[9.5px] text-violet-200/85">
+                        Tap ruang 3D di layar untuk menempatkan objek
+                      </p>
+                    </div>
+                  );
+                }
+
                 const allTargets = bodiesRef.current.filter(
                   (b) => b.kind !== 'rocket' && !b.isIncomingImpactor,
                 );
@@ -6766,12 +7456,26 @@ export function SolarSystemSim({
                   allTargets.find((b) => b.id === 'earth') ??
                   allTargets.find((b) => b.kind === 'planet') ??
                   allTargets[0];
+                const speedKmS = computeSimVelocityToKmS(
+                  getImpactSpeedSim(collideSpeedPreset),
+                  auWorldUnitsRef.current,
+                );
+                const meteorProf = computeMeteorProfile(meteorKind, meteorSize);
+                const estDmg = activeTarget
+                  ? estimateMeteorImpactDamagePct(
+                      meteorKind,
+                      meteorSize,
+                      activeTarget.mass,
+                      activeTarget.diameterKm,
+                      speedKmS,
+                    )
+                  : null;
                 return (
-                  <div className="pointer-events-auto w-[min(92vw,340px)] space-y-1.5 rounded-xl border border-amber-400/35 bg-[#0a0f22]/96 p-2 text-[10px] shadow-2xl">
+                  <div className="pointer-events-auto w-[min(92vw,356px)] space-y-1.5 rounded-xl border border-amber-400/35 bg-[#0a0f22]/96 p-2 text-[10px] shadow-2xl">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-amber-200">
                         {collideSubMode === 'meteor'
-                          ? 'Luncurkan Meteor'
+                          ? 'Luncurkan Meteor / Komet'
                           : 'Tabrak dengan Planet'}
                       </span>
                       <button
@@ -6786,12 +7490,13 @@ export function SolarSystemSim({
 
                     {collideSubMode === 'meteor' ? (
                       <>
-                        <div className="grid grid-cols-3 gap-1">
+                        <div className="grid grid-cols-4 gap-1">
                           {(
                             [
                               {id: 'stone', label: 'Batu'},
                               {id: 'iron', label: 'Besi'},
                               {id: 'ice', label: 'Es'},
+                              {id: 'comet', label: 'Komet'},
                             ] as const
                           ).map((k) => (
                             <button
@@ -6811,10 +7516,10 @@ export function SolarSystemSim({
                         <div className="grid grid-cols-4 gap-1">
                           {(
                             [
-                              {id: 'small', label: 'Kecil'},
-                              {id: 'medium', label: 'Sedang'},
-                              {id: 'large', label: 'Besar'},
-                              {id: 'giant', label: 'Raksasa'},
+                              {id: 'small', label: '~10m'},
+                              {id: 'medium', label: '~100m'},
+                              {id: 'large', label: '~1km'},
+                              {id: 'giant', label: '~10km'},
                             ] as const
                           ).map((sz) => (
                             <button
@@ -6830,6 +7535,12 @@ export function SolarSystemSim({
                               {sz.label}
                             </button>
                           ))}
+                        </div>
+                        <div className="flex items-center justify-between rounded bg-white/5 px-1.5 py-0.5 font-mono text-[9px] text-slate-300">
+                          <span>m ≈ {formatSci(meteorProf.massEarth * 5.9722e24)} kg</span>
+                          {estDmg !== null && (
+                            <span className="text-rose-300">Kerusakan ≈ {estDmg.damagePct}% HP</span>
+                          )}
                         </div>
                       </>
                     ) : (
@@ -6933,7 +7644,9 @@ export function SolarSystemSim({
                     type="button"
                     onClick={() => {
                       setCollideFirstId(null);
-                      setMobileCollidePopoverOpen(false);
+                      setMobileCollidePopoverOpen((v) =>
+                        activeTool === 'laser' ? !v : true,
+                      );
                       setActiveTool('laser');
                     }}
                     className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
@@ -7054,7 +7767,9 @@ export function SolarSystemSim({
                         type="button"
                         onClick={() => {
                           setCollideFirstId(null);
-                          setMobileCollidePopoverOpen(false);
+                          setMobileCollidePopoverOpen((v) =>
+                            active ? !v : true,
+                          );
                           setAddSubType(item.id);
                           setActiveTool('add');
                         }}
@@ -7074,7 +7789,9 @@ export function SolarSystemSim({
                     type="button"
                     onClick={() => {
                       setCollideFirstId(null);
-                      setMobileCollidePopoverOpen(false);
+                      setMobileCollidePopoverOpen((v) =>
+                        activeTool === 'force' ? !v : true,
+                      );
                       setActiveTool('force');
                     }}
                     className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${
