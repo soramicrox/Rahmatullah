@@ -2569,10 +2569,11 @@ export function createRocketMeshGroup(
   return group;
 }
 
-const hotTint = new THREE.Color('#ff4500');
+const hotTint = new THREE.Color('#ff5a1f');
+const scorchedCrustTint = new THREE.Color('#78473a');
 const coldTint = new THREE.Color('#7dd3fc');
 const neutralTint = new THREE.Color('#ffffff');
-const crackedTint = new THREE.Color('#fecaca');
+const crackedTint = new THREE.Color('#d6c2bc');
 
 export function applyTemperatureAppearance(
   mat: THREE.MeshStandardMaterial,
@@ -2584,30 +2585,50 @@ export function applyTemperatureAppearance(
   const isCracked = hpPercent <= 55;
 
   if (currentTempC >= 180) {
-    const t = Math.min(1, (currentTempC - Math.max(120, baseTempC)) / 1200);
-    const clampedT = Math.max(0.15, t);
-    mat.color.copy(neutralTint).lerp(hotTint, clampedT * 0.75);
-    mat.emissiveMap = isCracked && crackEmissiveTex ? crackEmissiveTex : null;
-    mat.emissive.set('#ef4444');
-    mat.emissiveIntensity = Math.max(0.25 + clampedT * 1.15, isCracked ? 1.4 : 0);
+    const t = Math.min(1, (currentTempC - Math.max(120, baseTempC)) / 1400);
+    const clampedT = Math.max(0.18, t);
+    if (crackEmissiveTex) {
+      // Scorched dark volcanic crust + blazing molten magma fissures instead of flat red ball
+      mat.color
+        .copy(neutralTint)
+        .lerp(scorchedCrustTint, Math.min(0.68, 0.25 + clampedT * 0.45));
+      mat.emissiveMap = crackEmissiveTex;
+      mat.emissive.set(clampedT > 0.65 ? '#fb923c' : '#ff5518');
+      mat.emissiveIntensity = Math.max(
+        0.55 + clampedT * 1.9,
+        isCracked ? 1.85 + clampedT * 0.8 : 0,
+      );
+    } else {
+      mat.color.copy(neutralTint).lerp(hotTint, clampedT * 0.65);
+      mat.emissiveMap = null;
+      mat.emissive.set('#ef4444');
+      mat.emissiveIntensity = Math.max(0.25 + clampedT * 1.15, isCracked ? 1.4 : 0);
+    }
   } else if (currentTempC <= -90 && currentTempC < baseTempC - 25) {
     const t = Math.min(1, (baseTempC - currentTempC) / 260);
     mat.color.copy(neutralTint).lerp(coldTint, t * 0.85);
     mat.emissiveMap = isCracked && crackEmissiveTex ? crackEmissiveTex : null;
     mat.emissive.set(isCracked ? '#f97316' : '#38bdf8');
-    mat.emissiveIntensity = isCracked ? 1.2 : 0.12 + t * 0.38;
+    mat.emissiveIntensity = isCracked ? 1.35 : 0.12 + t * 0.38;
   } else if (currentTempC >= baseTempC + 60) {
     const t = Math.min(1, (currentTempC - baseTempC) / 600);
-    mat.color.copy(neutralTint).lerp(hotTint, t * 0.55);
-    mat.emissiveMap = isCracked && crackEmissiveTex ? crackEmissiveTex : null;
-    mat.emissive.set('#f97316');
-    mat.emissiveIntensity = Math.max(t * 0.65, isCracked ? 1.25 : 0);
+    if (crackEmissiveTex) {
+      mat.color.copy(neutralTint).lerp(scorchedCrustTint, t * 0.42);
+      mat.emissiveMap = crackEmissiveTex;
+      mat.emissive.set('#f97316');
+      mat.emissiveIntensity = Math.max(0.35 + t * 1.15, isCracked ? 1.4 : 0);
+    } else {
+      mat.color.copy(neutralTint).lerp(hotTint, t * 0.5);
+      mat.emissiveMap = null;
+      mat.emissive.set('#f97316');
+      mat.emissiveIntensity = Math.max(t * 0.65, isCracked ? 1.25 : 0);
+    }
   } else if (isCracked && crackEmissiveTex) {
     const severity = Math.min(1, (65 - hpPercent) / 55);
-    mat.color.copy(neutralTint).lerp(crackedTint, 0.25 + severity * 0.3);
+    mat.color.copy(neutralTint).lerp(crackedTint, 0.25 + severity * 0.35);
     mat.emissiveMap = crackEmissiveTex;
     mat.emissive.set('#ff5a1f');
-    mat.emissiveIntensity = 1.15 + severity * 1.1;
+    mat.emissiveIntensity = 1.25 + severity * 1.35;
   } else {
     mat.color.copy(neutralTint);
     mat.emissiveMap = null;
@@ -3820,6 +3841,7 @@ export interface RealisticBlackHoleBundle {
   jetGroup: THREE.Group;
   update: (timeSec: number, camera: THREE.Camera) => void;
   setJetScale: (scale: number) => void;
+  triggerFeedSurge?: (strength?: number) => void;
   dispose: () => void;
 }
 
@@ -3843,19 +3865,22 @@ export function createRealisticBlackHoleBundle(options: {
   } = options;
 
   const group = new THREE.Group();
+  let feedSurge = 0;
+  let lastUpdateSec = -1;
 
   const horizonGeo = new THREE.SphereGeometry(horizonRadius, 36, 28);
   const horizonMat = new THREE.MeshBasicMaterial({color: '#000000'});
   const horizonMesh = new THREE.Mesh(horizonGeo, horizonMat);
   group.add(horizonMesh);
 
-  // Swirling relativistic accretion disk (Doppler beaming + Keplerian spiral plasma filaments)
-  const diskGeo = new THREE.RingGeometry(diskInner, diskOuter, 96, 1);
+  // Swirling relativistic accretion disk (Doppler beaming + Keplerian spiral plasma filaments + feed flare)
+  const diskGeo = new THREE.RingGeometry(diskInner, diskOuter, 112, 1);
   const diskMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: {value: 0},
       uInner: {value: diskInner},
       uOuter: {value: diskOuter},
+      uSurge: {value: 0},
       uHotCol: {value: new THREE.Color(tintHotHex)},
       uMidCol: {value: new THREE.Color('#fb923c')},
       uOuterCol: {value: new THREE.Color(tintOuterHex)},
@@ -3871,6 +3896,7 @@ export function createRealisticBlackHoleBundle(options: {
       uniform float uTime;
       uniform float uInner;
       uniform float uOuter;
+      uniform float uSurge;
       uniform vec3 uHotCol;
       uniform vec3 uMidCol;
       uniform vec3 uOuterCol;
@@ -3899,20 +3925,22 @@ export function createRealisticBlackHoleBundle(options: {
         float ang = atan(vLocalPos.y, vLocalPos.x);
 
         // Keplerian differential shear: inner plasma orbits much faster than outer disk
-        float shearAng = ang + uTime * (1.8 / (0.35 + rn)) - rn * 11.5;
-        float ringBands = 0.55 + 0.45 * sin(rn * 28.0 + noise2(vec2(rn * 12.0, shearAng * 2.0)) * 3.0);
-        float turb = noise2(vec2(rn * 9.0, shearAng * 3.0)) * 0.65 + noise2(vec2(rn * 21.0, shearAng * 6.0)) * 0.35;
+        float shearAng = ang + uTime * (2.25 / (0.3 + rn)) - rn * 13.5;
+        float ringBands = 0.55 + 0.45 * sin(rn * 34.0 + noise2(vec2(rn * 12.0, shearAng * 2.0)) * 3.2);
+        float turb = noise2(vec2(rn * 10.0, shearAng * 3.0)) * 0.62 + noise2(vec2(rn * 24.0, shearAng * 6.0)) * 0.38;
 
-        // Relativistic Doppler beaming (approaching side brighter)
-        float doppler = 0.72 + 0.48 * cos(ang + 0.45);
-        float innerEdge = smoothstep(0.0, 0.08, rn);
-        float outerFade = pow(1.0 - smoothstep(0.18, 1.0, rn), 1.65);
+        // Relativistic Doppler beaming (approaching side dramatically brighter)
+        float doppler = 0.68 + 0.56 * cos(ang + 0.45);
+        float innerEdge = smoothstep(0.0, 0.06, rn);
+        float outerFade = pow(1.0 - smoothstep(0.16, 1.0, rn), 1.55);
 
-        vec3 col = mix(uHotCol, uMidCol, smoothstep(0.02, 0.38, rn));
-        col = mix(col, uOuterCol, smoothstep(0.32, 0.92, rn));
-        float intensity = innerEdge * outerFade * (0.45 + 0.85 * ringBands * turb) * doppler;
+        vec3 col = mix(uHotCol, uMidCol, smoothstep(0.02, 0.36, rn));
+        col = mix(col, uOuterCol, smoothstep(0.3, 0.92, rn));
+        col = mix(col, vec3(0.92, 0.72, 1.0), clamp(uSurge * 0.42 * (1.0 - rn), 0.0, 0.6));
+        float surgeBoost = 1.0 + uSurge * 1.15;
+        float intensity = innerEdge * outerFade * (0.5 + 0.95 * ringBands * turb) * doppler * surgeBoost;
 
-        gl_FragColor = vec4(col * (1.35 + (1.0 - rn) * 0.95), clamp(intensity, 0.0, 0.96));
+        gl_FragColor = vec4(col * (1.45 + (1.0 - rn) * 1.1 + uSurge * 0.85), clamp(intensity, 0.0, 0.98));
       }
     `,
     transparent: true,
@@ -3924,12 +3952,13 @@ export function createRealisticBlackHoleBundle(options: {
   diskMesh.rotation.x = Math.PI / 2 - 0.14;
   group.add(diskMesh);
 
-  // Camera-facing Gravitational Lensing Einstein Ring + Razor-Sharp Photon Ring
-  const lensSize = horizonRadius * 4.4;
+  // Camera-facing Gravitational Lensing Einstein Halo + Gargantua Warped Upper/Lower Disk Arcs + Photon Ring
+  const lensSize = horizonRadius * 5.2;
   const lensGeo = new THREE.PlaneGeometry(lensSize, lensSize);
   const lensMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: {value: 0},
+      uSurge: {value: 0},
       uPhotonCol: {value: new THREE.Color('#fffbeb')},
       uArcCol: {value: new THREE.Color('#fb923c')},
     },
@@ -3942,24 +3971,30 @@ export function createRealisticBlackHoleBundle(options: {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform float uSurge;
       uniform vec3 uPhotonCol;
       uniform vec3 uArcCol;
       varying vec2 vUv;
       void main() {
-        vec2 p = (vUv - 0.5) * 4.4;
+        vec2 p = (vUv - 0.5) * 5.2;
         float r = length(p);
-        // Hide inner shadow inside event horizon (r < 0.98)
-        if (r < 0.95 || r > 2.2) discard;
+        if (r < 0.96 || r > 2.6) discard;
 
         float ang = atan(p.y, p.x);
-        // Razor-thin asymmetric photon ring right outside shadow edge (r ~ 1.06)
-        float photonRing = exp(-pow((r - 1.07) / 0.055, 2.0)) * (0.78 + 0.32 * cos(ang + 0.5));
-        // Warped Einstein halo arc above & below horizon
-        float einsteinArc = exp(-pow((r - 1.24) / 0.16, 2.0)) * (0.35 + 0.65 * abs(sin(ang)));
-        float shimmer = 0.9 + 0.1 * sin(uTime * 2.4 + ang * 4.0);
+        // Razor-thin asymmetric photon ring right outside event horizon shadow
+        float photonRing = exp(-pow((r - 1.06) / 0.048, 2.0)) * (0.82 + 0.36 * cos(ang + 0.5));
+        // Classic Gargantua bent upper & lower gravitational lensing arcs of the far-side accretion disk
+        float vertMask = smoothstep(0.18, 0.88, abs(sin(ang)));
+        float upperArc = exp(-pow((r - 1.38) / 0.22, 2.0)) * vertMask;
+        float outerEinstein = exp(-pow((r - 1.68) / 0.32, 2.0)) * (0.2 + 0.48 * vertMask);
+        float arcSwirl = 0.72 + 0.28 * sin(ang * 5.0 + uTime * 3.8 + r * 6.0);
+        float doppler = 0.78 + 0.32 * cos(ang + 0.45);
 
-        vec3 col = uPhotonCol * photonRing * 1.45 + uArcCol * einsteinArc * 0.85;
-        float alpha = clamp((photonRing * 0.92 + einsteinArc * 0.52) * shimmer, 0.0, 0.94);
+        vec3 surgeTint = mix(uArcCol, vec3(0.75, 0.52, 1.0), clamp(uSurge * 0.45, 0.0, 0.55));
+        vec3 col = uPhotonCol * photonRing * (1.65 + uSurge * 0.9)
+                 + mix(uPhotonCol, surgeTint, 0.55) * upperArc * arcSwirl * doppler * (1.15 + uSurge * 0.85)
+                 + surgeTint * outerEinstein * (0.65 + uSurge * 0.75);
+        float alpha = clamp((photonRing * 0.95 + upperArc * 0.62 * arcSwirl + outerEinstein * 0.32) * (1.0 + uSurge * 0.55), 0.0, 0.97);
         if (alpha < 0.005) discard;
         gl_FragColor = vec4(col, alpha);
       }
@@ -3972,6 +4007,55 @@ export function createRealisticBlackHoleBundle(options: {
   const lensingMesh = new THREE.Mesh(lensGeo, lensMat);
   group.add(lensingMesh);
 
+  // Spiraling inward plasma & dust accretion stream (orbital particles sucked into event horizon)
+  const streamCount = 180;
+  const streamPos = new Float32Array(streamCount * 3);
+  const streamCol = new Float32Array(streamCount * 3);
+  const streamRadii = new Float32Array(streamCount);
+  const streamAngles = new Float32Array(streamCount);
+  const streamHeights = new Float32Array(streamCount);
+  const streamSpeeds = new Float32Array(streamCount);
+  const streamHot = new THREE.Color('#fffbeb');
+  const streamWarm = new THREE.Color('#fb923c');
+  const streamPurple = new THREE.Color('#c084fc');
+  const tmpStreamC = new THREE.Color();
+
+  for (let i = 0; i < streamCount; i++) {
+    const rn = Math.random();
+    const r = diskInner * 0.9 + rn * (diskOuter * 1.18 - diskInner * 0.9);
+    const a = Math.random() * Math.PI * 2;
+    const h = (Math.random() - 0.5) * horizonRadius * (0.28 + rn * 0.42);
+    streamRadii[i] = r;
+    streamAngles[i] = a;
+    streamHeights[i] = h;
+    streamSpeeds[i] = 0.75 + Math.random() * 0.85;
+    streamPos[i * 3] = Math.cos(a) * r;
+    streamPos[i * 3 + 1] = h;
+    streamPos[i * 3 + 2] = Math.sin(a) * r;
+    tmpStreamC.copy(rn < 0.25 ? streamHot : rn < 0.75 ? streamWarm : streamPurple);
+    streamCol[i * 3] = tmpStreamC.r;
+    streamCol[i * 3 + 1] = tmpStreamC.g;
+    streamCol[i * 3 + 2] = tmpStreamC.b;
+  }
+
+  const streamGeo = new THREE.BufferGeometry();
+  const streamPosAttr = new THREE.BufferAttribute(streamPos, 3);
+  const streamColAttr = new THREE.BufferAttribute(streamCol, 3);
+  streamGeo.setAttribute('position', streamPosAttr);
+  streamGeo.setAttribute('color', streamColAttr);
+  const streamMat = new THREE.PointsMaterial({
+    size: horizonRadius * 0.16,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.88,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    sizeAttenuation: true,
+  });
+  const streamPoints = new THREE.Points(streamGeo, streamMat);
+  streamPoints.rotation.x = 0.14;
+  group.add(streamPoints);
+
   // Relativistic polar astrophysical jets (top + bottom cones)
   const jetGroup = new THREE.Group();
   jetGroup.visible = showJets;
@@ -3980,6 +4064,7 @@ export function createRealisticBlackHoleBundle(options: {
   const jetMat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: {value: 0},
+      uSurge: {value: 0},
       uColor: {value: new THREE.Color('#93c5fd')},
     },
     vertexShader: /* glsl */ `
@@ -3991,14 +4076,16 @@ export function createRealisticBlackHoleBundle(options: {
     `,
     fragmentShader: /* glsl */ `
       uniform float uTime;
+      uniform float uSurge;
       uniform vec3 uColor;
       varying vec2 vUv;
       void main() {
         float along = vUv.y;
-        float pulse = 0.72 + 0.28 * sin(along * 18.0 - uTime * 5.2);
-        float fade = pow(1.0 - along, 1.8) * smoothstep(0.0, 0.14, along);
-        float alpha = fade * pulse * 0.36;
-        gl_FragColor = vec4(uColor * 1.35, alpha);
+        float pulse = 0.72 + 0.28 * sin(along * 18.0 - uTime * (5.2 + uSurge * 4.0));
+        float fade = pow(1.0 - along, 1.75) * smoothstep(0.0, 0.14, along);
+        float alpha = fade * pulse * (0.38 + uSurge * 0.42);
+        vec3 col = mix(uColor, vec3(0.86, 0.72, 1.0), clamp(uSurge * 0.5, 0.0, 0.7));
+        gl_FragColor = vec4(col * (1.35 + uSurge * 1.15), clamp(alpha, 0.0, 0.95));
       }
     `,
     transparent: true,
@@ -4007,21 +4094,14 @@ export function createRealisticBlackHoleBundle(options: {
     side: THREE.DoubleSide,
   });
   const topJet = new THREE.Mesh(jetGeo, jetMat);
-  topJet.position.y = horizonRadius * 0.85;
-  topJet.rotation.z = Math.PI;
-  // Cone points away from pole: tip near pole, base fanning out!
-  // Since jetGeo base is at y=0 and tip at y=jetLength, flip topJet so tip sits near pole OR keep narrow beam fanning outward:
-  // Re-orient: y=0 at tip? Wait: ConeGeometry has tip at +h/2 and base at -h/2!
-  // Let's keep narrow collimated beam (cylinder-like cone widening outward): rotation.z = Math.PI puts tip at y=horizonRadius*0.85 and base at -jetLength!
-  // Instead, topJet.rotation.x = Math.PI puts base at y=0 and tip away -> NO, we want tip near pole (y=horizonRadius*0.7) and wide faint plume outward:
-  // Wait: ConeGeometry translated +jetLength*0.5 has base (wide) at y=0 and tip (point) at y=jetLength.
-  // Simply rotating X by PI puts wide at y=0 and tip at -jetLength, which focuses tightly inward if placed at y = jetLength + horizonRadius!
   topJet.position.y = jetLength + horizonRadius * 0.75;
   topJet.rotation.set(Math.PI, 0, 0);
   const bottomJet = new THREE.Mesh(jetGeo, jetMat);
   bottomJet.position.y = -(jetLength + horizonRadius * 0.75);
   jetGroup.add(topJet, bottomJet);
   group.add(jetGroup);
+
+  let baseJetScale = 1.0;
 
   return {
     group,
@@ -4030,14 +4110,52 @@ export function createRealisticBlackHoleBundle(options: {
     lensingMesh,
     jetGroup,
     update: (timeSec: number, camera: THREE.Camera) => {
+      const dt =
+        lastUpdateSec >= 0 ? Math.min(0.05, Math.max(0.001, timeSec - lastUpdateSec)) : 0.016;
+      lastUpdateSec = timeSec;
+      feedSurge = Math.max(0, feedSurge - dt * 0.95);
+
       diskMat.uniforms.uTime.value = timeSec;
+      diskMat.uniforms.uSurge.value = feedSurge;
       lensMat.uniforms.uTime.value = timeSec;
+      lensMat.uniforms.uSurge.value = feedSurge;
       jetMat.uniforms.uTime.value = timeSec;
+      jetMat.uniforms.uSurge.value = feedSurge;
       lensingMesh.quaternion.copy(camera.quaternion);
+      if (jetGroup.visible) {
+        const dynScale = baseJetScale * (1 + feedSurge * 0.45);
+        jetGroup.scale.set(1 + feedSurge * 0.25, dynScale, 1 + feedSurge * 0.25);
+      }
+
+      // Advance inward spiraling accretion stream
+      const swirlMult = 1 + feedSurge * 1.45;
+      for (let i = 0; i < streamCount; i++) {
+        let r = streamRadii[i];
+        const rn = Math.max(0, Math.min(1, (r - horizonRadius) / Math.max(0.1, diskOuter)));
+        const omega = (2.6 / (0.28 + rn)) * streamSpeeds[i] * swirlMult;
+        streamAngles[i] += omega * dt;
+        r -= (0.42 + (1 - rn) * 0.95) * streamSpeeds[i] * swirlMult * dt;
+        if (r <= horizonRadius * 1.08) {
+          r = diskOuter * (0.9 + Math.random() * 0.35);
+          streamHeights[i] = (Math.random() - 0.5) * horizonRadius * 0.6;
+        } else {
+          streamHeights[i] *= 1 - Math.min(0.25, dt * 0.55);
+        }
+        streamRadii[i] = r;
+        const a = streamAngles[i];
+        streamPos[i * 3] = Math.cos(a) * r;
+        streamPos[i * 3 + 1] = streamHeights[i];
+        streamPos[i * 3 + 2] = Math.sin(a) * r;
+      }
+      streamPosAttr.needsUpdate = true;
     },
     setJetScale: (scale: number) => {
+      baseJetScale = scale;
       jetGroup.visible = scale > 0.02;
       jetGroup.scale.set(1, scale, 1);
+    },
+    triggerFeedSurge: (strength = 1.0) => {
+      feedSurge = Math.min(2.6, Math.max(feedSurge, strength));
     },
     dispose: () => {
       horizonGeo.dispose();
@@ -4046,6 +4164,8 @@ export function createRealisticBlackHoleBundle(options: {
       diskMat.dispose();
       lensGeo.dispose();
       lensMat.dispose();
+      streamGeo.dispose();
+      streamMat.dispose();
       jetGeo.dispose();
       jetMat.dispose();
     },
@@ -4591,6 +4711,40 @@ export function stampPlanetDamage(
   if (cx > w - rPx * latStretch * 2) paintAt(cx - w);
 
   overlay.needsTextureUpload = true;
+}
+
+export function stampMassiveCollisionScars(
+  overlay: PlanetDamageOverlay,
+  localDir: THREE.Vector3,
+  radiusFrac = 0.22,
+  heatIntensity = 1.4,
+): void {
+  const baseDir = localDir.clone().normalize();
+  stampPlanetDamage(overlay, baseDir, radiusFrac, heatIntensity, true);
+
+  // Stamp surrounding secondary magma splash vents & volcanic fractures across the impact hemisphere
+  const orthoA = new THREE.Vector3(0, 1, 0);
+  if (Math.abs(baseDir.y) > 0.9) orthoA.set(1, 0, 0);
+  const tangentU = new THREE.Vector3().crossVectors(baseDir, orthoA).normalize();
+  const tangentV = new THREE.Vector3().crossVectors(baseDir, tangentU).normalize();
+
+  const splashes = heatIntensity >= 1.2 ? 4 : 2;
+  for (let i = 0; i < splashes; i++) {
+    const ang = (i / splashes) * Math.PI * 2 + (Math.random() - 0.5) * 0.7;
+    const spread = 0.25 + Math.random() * 0.42;
+    const subDir = baseDir
+      .clone()
+      .addScaledVector(tangentU, Math.cos(ang) * spread)
+      .addScaledVector(tangentV, Math.sin(ang) * spread)
+      .normalize();
+    stampPlanetDamage(
+      overlay,
+      subDir,
+      Math.max(0.06, radiusFrac * (0.42 + Math.random() * 0.3)),
+      heatIntensity * (0.7 + Math.random() * 0.35),
+      true,
+    );
+  }
 }
 
 /**

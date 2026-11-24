@@ -101,6 +101,10 @@ export interface CelestialBody {
   meteorSize?: MeteorSize;
   impactorCollisionMode?: CollisionMode;
   impactTargetId?: string;
+  /** Tap-to-target rocket destination (empty space point or tracked body) */
+  rocketTargetPoint?: {x: number; y: number; z: number};
+  rocketTargetBodyId?: string;
+  rocketSpeedSim?: number;
 }
 
 export type MeteorKind = 'stone' | 'iron' | 'ice' | 'comet';
@@ -1902,51 +1906,65 @@ export function spawnExplosion3D(
     x,
     y,
     z,
-    radius: Math.max(4, radius * 0.65),
-    maxRadius: isSupernova ? 620 : Math.max(55, radius * 7.5),
+    radius: Math.max(3.5, radius * 0.65),
+    maxRadius: isSupernova ? 640 : Math.max(48, radius * 8.2),
     color: isSupernova ? '#fde047' : color,
     alpha: 1.0,
     isStarburst: isSupernova,
   });
 
-  if (isSupernova) {
+  if (isSupernova || radius >= 3.6) {
     shockwaves.push({
       x,
       y,
       z,
-      radius: Math.max(6, radius * 0.9),
-      maxRadius: 420,
-      color: '#fb7185',
-      alpha: 0.95,
-      isStarburst: true,
+      radius: Math.max(2.5, radius * 0.4),
+      maxRadius: isSupernova ? 440 : Math.max(34, radius * 5.6),
+      color: isSupernova ? '#fb7185' : '#fff7d6',
+      alpha: 0.92,
+      isStarburst: isSupernova,
     });
   }
 
   const blastColors = isSupernova
     ? ['#ffffff', '#fef08a', '#fb923c', '#ef4444', '#c084fc']
-    : ['#fef08a', '#fb923c', '#ef4444', color];
+    : ['#ffffff', '#fef08a', '#fb923c', '#ef4444', '#57534e', color];
 
   for (let i = 0; i < count; i++) {
     const u = Math.random() * 2 - 1;
     const theta = Math.random() * Math.PI * 2;
     const s = Math.sqrt(1 - u * u);
     const dirX = s * Math.cos(theta);
-    const dirY = u * (isSupernova ? 0.65 : 0.85);
+    const dirY = u * (isSupernova ? 0.65 : 0.88);
     const dirZ = s * Math.sin(theta);
 
+    const isCoreSpark = i % 6 === 0;
+    const isSmokeEmber = !isSupernova && i % 6 === 4;
     const blastSpeed = isSupernova
-      ? 6 + Math.random() * 18
-      : 2.2 + Math.random() * 7.2;
-    const life = isSupernova ? 1.8 + Math.random() * 1.9 : 1.0 + Math.random() * 1.3;
+      ? 6 + Math.random() * 19
+      : isCoreSpark
+        ? 4.2 + Math.random() * 9.5
+        : isSmokeEmber
+          ? 1.1 + Math.random() * 3.6
+          : 2.2 + Math.random() * 7.6;
+    const life = isSupernova
+      ? 1.9 + Math.random() * 1.9
+      : isSmokeEmber
+        ? 1.4 + Math.random() * 1.6
+        : 0.9 + Math.random() * 1.35;
 
     particles.push({
-      x: x + dirX * radius * 0.4,
-      y: y + dirY * radius * 0.4,
-      z: z + dirZ * radius * 0.4,
-      vx: baseVx * 0.45 + dirX * blastSpeed,
-      vy: baseVy * 0.45 + dirY * blastSpeed,
-      vz: baseVz * 0.45 + dirZ * blastSpeed,
-      size: isSupernova ? 2.4 + Math.random() * 4.5 : 1.3 + Math.random() * 2.8,
+      x: x + dirX * radius * 0.35,
+      y: y + dirY * radius * 0.35,
+      z: z + dirZ * radius * 0.35,
+      vx: baseVx * 0.42 + dirX * blastSpeed,
+      vy: baseVy * 0.42 + dirY * blastSpeed,
+      vz: baseVz * 0.42 + dirZ * blastSpeed,
+      size: isSupernova
+        ? 2.5 + Math.random() * 4.5
+        : isSmokeEmber
+          ? 2.2 + Math.random() * 3.4
+          : 1.3 + Math.random() * 2.8,
       color: blastColors[i % blastColors.length],
       life,
       maxLife: life,
@@ -2349,6 +2367,17 @@ export interface SurfaceImpactEvent {
   heatIntensity: number;
 }
 
+export interface BlastEvent {
+  kind: 'collision' | 'shatter' | 'rocket' | 'bh_swallow' | 'bh_mega';
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  color: string;
+  intensity: number;
+  bhId?: string;
+}
+
 export interface StepBatchResult {
   removedIds: Set<string>;
   collisionIntensity: number;
@@ -2356,6 +2385,7 @@ export interface StepBatchResult {
   lastHitBodyId: string | null;
   lastCollisionEnergyJ: number | null;
   impactEvents: SurfaceImpactEvent[];
+  blastEvents: BlastEvent[];
 }
 
 function segmentToPointDistSq(
@@ -2405,6 +2435,7 @@ export function stepPhysicsBatch3D(
 ): StepBatchResult {
   const removedIds = new Set<string>();
   const impactEvents: SurfaceImpactEvent[] = [];
+  const blastEvents: BlastEvent[] = [];
   let collisionIntensity = 0;
   let lastEventMessage: string | null = null;
   let lastHitBodyId: string | null = null;
@@ -2495,10 +2526,20 @@ export function stepPhysicsBatch3D(
         target.vy,
         target.vz,
         '#c084fc',
-        2.5,
-        36,
+        Math.max(3.2, target.radius * 0.75),
+        68,
         false,
       );
+      blastEvents.push({
+        kind: 'bh_swallow',
+        x: hitX,
+        y: hitY,
+        z: hitZ,
+        radius: Math.max(5.5, target.radius * 1.15),
+        color: '#c084fc',
+        intensity: 1.15,
+        bhId: target.id,
+      });
       lastEventMessage = `${rocket.name} tersedot masuk ke ${target.name}!`;
       return;
     }
@@ -2517,8 +2558,8 @@ export function stepPhysicsBatch3D(
         hitX,
         hitY,
         hitZ,
-        radiusFrac: variant === 'nuclear' ? 0.16 : 0.09,
-        heatIntensity: variant === 'nuclear' ? 1.25 : 0.85,
+        radiusFrac: variant === 'nuclear' ? 0.18 : 0.1,
+        heatIntensity: variant === 'nuclear' ? 1.45 : 0.95,
       });
     }
 
@@ -2526,15 +2567,16 @@ export function stepPhysicsBatch3D(
     const isNuclear = variant === 'nuclear';
     const isSmallDestroyer = variant === 'small_destroyer';
     const blastRadius = isNuclear
-      ? Math.max(8, target.radius * 0.9 * speedFactor)
+      ? Math.max(8, target.radius * 0.95 * speedFactor)
       : isSmallDestroyer
-        ? Math.max(4, target.radius * 0.45 * speedFactor)
-        : 2.2 * speedFactor;
+        ? Math.max(4.5, target.radius * 0.52 * speedFactor)
+        : 2.8 * speedFactor;
     const sparkCount = isNuclear
-      ? Math.round(70 * speedFactor)
+      ? Math.round(92 * speedFactor)
       : isSmallDestroyer
-        ? Math.round(42 * speedFactor)
-        : Math.round(24 * speedFactor);
+        ? Math.round(54 * speedFactor)
+        : Math.round(30 * speedFactor);
+    const blastCol = isNuclear ? '#fde047' : isSmallDestroyer ? '#fb923c' : '#7dd3fc';
 
     spawnExplosion3D(
       particles,
@@ -2545,11 +2587,21 @@ export function stepPhysicsBatch3D(
       target.vx,
       target.vy,
       target.vz,
-      isNuclear ? '#fde047' : isSmallDestroyer ? '#fb923c' : '#7dd3fc',
+      blastCol,
       blastRadius,
-      Math.min(180, sparkCount),
+      Math.min(200, sparkCount),
       isNuclear && nextHp <= 0,
     );
+
+    blastEvents.push({
+      kind: nextHp <= 0 ? 'shatter' : 'rocket',
+      x: hitX,
+      y: hitY,
+      z: hitZ,
+      radius: nextHp <= 0 ? Math.max(10, target.radius * 1.9) : blastRadius * 1.15,
+      color: blastCol,
+      intensity: nextHp <= 0 ? 1.85 : isNuclear ? 1.4 : isSmallDestroyer ? 0.9 : 0.45,
+    });
 
     collisionIntensity = Math.max(
       collisionIntensity,
@@ -2571,7 +2623,7 @@ export function stepPhysicsBatch3D(
         beltObjects,
         particles,
         shockwaves,
-        target.kind === 'moon' || target.kind === 'asteroid' ? 10 : 22,
+        target.kind === 'moon' || target.kind === 'asteroid' ? 12 : 24,
         isNuclear ? 1.45 : 1.0,
       );
       lastEventMessage = `HANCUR! ${target.name} meledak menjadi serpihan asteroid!`;
@@ -2658,16 +2710,41 @@ export function stepPhysicsBatch3D(
         bufZ[i] += Y_C4 * dt * bufVz[i];
       }
 
-      // Per-substep continuous swept surface collision check for rockets (ZERO ghosting!)
+      // Gentle guidance for tap-to-target rockets + continuous swept surface & destination checks (ZERO ghosting!)
       for (let i = 0; i < n; i++) {
         if (rocketRetired[i] || freeBodies[i].kind !== 'rocket') continue;
+        const rocket = freeBodies[i];
 
+        if (rocket.rocketTargetBodyId) {
+          const tgtIdx = freeBodies.findIndex((b) => b.id === rocket.rocketTargetBodyId);
+          if (tgtIdx >= 0 && !rocketRetired[tgtIdx]) {
+            const dxT = bufX[tgtIdx] - bufX[i];
+            const dyT = bufY[tgtIdx] - bufY[i];
+            const dzT = bufZ[tgtIdx] - bufZ[i];
+            const distT = Math.hypot(dxT, dyT, dzT);
+            if (distT > 0.5) {
+              const spd = Math.max(
+                rocket.rocketSpeedSim ?? 14,
+                Math.hypot(bufVx[i], bufVy[i], bufVz[i]),
+              );
+              const steerBlend = Math.min(0.45, dt * 0.42);
+              const desVx = (dxT / distT) * spd + bufVx[tgtIdx] * 0.35;
+              const desVy = (dyT / distT) * spd + bufVy[tgtIdx] * 0.35;
+              const desVz = (dzT / distT) * spd + bufVz[tgtIdx] * 0.35;
+              bufVx[i] += (desVx - bufVx[i]) * steerBlend;
+              bufVy[i] += (desVy - bufVy[i]) * steerBlend;
+              bufVz[i] += (desVz - bufVz[i]) * steerBlend;
+            }
+          }
+        }
+
+        let hitAnyBody = false;
         for (let j = 0; j < n; j++) {
           if (i === j || rocketRetired[j]) continue;
           const target = freeBodies[j];
           if (removedIds.has(target.id) || target.kind === 'rocket') continue;
 
-          const hitR = target.radius + freeBodies[i].radius * 0.45;
+          const hitR = target.radius + rocket.radius * 0.45;
           const seg = segmentToPointDistSq(
             rocketPrevX[i],
             rocketPrevY[i],
@@ -2681,7 +2758,62 @@ export function stepPhysicsBatch3D(
           );
           if (seg.distSq <= hitR * hitR) {
             resolveRocketHit(i, target, seg.hitX, seg.hitY, seg.hitZ);
+            hitAnyBody = true;
             break;
+          }
+        }
+
+        // Empty-space tap-to-target arrival detonation
+        if (!hitAnyBody && rocket.rocketTargetPoint) {
+          const tp = rocket.rocketTargetPoint;
+          const arriveR = Math.max(3.2, rocket.radius * 1.45);
+          const segTp = segmentToPointDistSq(
+            rocketPrevX[i],
+            rocketPrevY[i],
+            rocketPrevZ[i],
+            bufX[i],
+            bufY[i],
+            bufZ[i],
+            tp.x,
+            tp.y,
+            tp.z,
+          );
+          if (segTp.distSq <= arriveR * arriveR) {
+            const variant: RocketVariant = rocket.rocketVariant ?? 'explorer';
+            const isNuclear = variant === 'nuclear';
+            const isDestroyer = variant === 'small_destroyer';
+            const bRadius = isNuclear ? 10.5 : isDestroyer ? 5.8 : 3.6;
+            const bColor = isNuclear ? '#fde047' : isDestroyer ? '#fb923c' : '#38bdf8';
+            rocketRetired[i] = 1;
+            removedIds.add(rocket.id);
+            spawnExplosion3D(
+              particles,
+              shockwaves,
+              tp.x,
+              tp.y,
+              tp.z,
+              0,
+              0,
+              0,
+              bColor,
+              bRadius,
+              isNuclear ? 110 : isDestroyer ? 68 : 44,
+              isNuclear,
+            );
+            blastEvents.push({
+              kind: 'rocket',
+              x: tp.x,
+              y: tp.y,
+              z: tp.z,
+              radius: bRadius * 1.25,
+              color: bColor,
+              intensity: isNuclear ? 1.5 : isDestroyer ? 0.95 : 0.55,
+            });
+            collisionIntensity = Math.max(
+              collisionIntensity,
+              isNuclear ? 1.15 : isDestroyer ? 0.55 : 0.25,
+            );
+            lastEventMessage = `${rocket.name} meledak tepat di titik sasaran!`;
           }
         }
       }
@@ -2915,11 +3047,37 @@ export function stepPhysicsBatch3D(
         z += Y_C4 * bDt * vz;
       }
 
-      // Check black hole swallowing belt objects
+      // Check black hole swallowing belt objects (emit accretion flare + feed surge)
       for (let h = 0; h < blackHoles.length; h++) {
         const bh = blackHoles[h];
-        if (Math.hypot(bh.x - x, bh.y - y, bh.z - z) < bh.radius * 1.15) {
+        if (Math.hypot(bh.x - x, bh.y - y, bh.z - z) < bh.radius * 1.18) {
           obj.detached = true;
+          spawnExplosion3D(
+            particles,
+            shockwaves,
+            x,
+            y,
+            z,
+            bh.vx,
+            bh.vy,
+            bh.vz,
+            '#c084fc',
+            Math.max(1.8, obj.scale * 1.3),
+            14,
+            false,
+          );
+          if (!blastEvents.some((ev) => ev.bhId === bh.id && ev.kind === 'bh_swallow')) {
+            blastEvents.push({
+              kind: 'bh_swallow',
+              x: bh.x,
+              y: bh.y,
+              z: bh.z,
+              radius: Math.max(4, bh.radius * 1.25),
+              color: '#c084fc',
+              intensity: 0.75,
+              bhId: bh.id,
+            });
+          }
           break;
         }
       }
@@ -3190,10 +3348,21 @@ export function stepPhysicsBatch3D(
             (a.vy + b.vy) * 0.5,
             (a.vz + b.vz) * 0.5,
             '#fb923c',
-            Math.max(a.radius, b.radius) * 1.15,
-            96,
+            Math.max(a.radius, b.radius) * 1.25,
+            115,
             false,
           );
+          const anyBounceShatter =
+            (a.hp <= 0 && a.kind !== 'sun') || (b.hp <= 0 && b.kind !== 'sun');
+          blastEvents.push({
+            kind: anyBounceShatter ? 'shatter' : 'collision',
+            x: cx,
+            y: cy,
+            z: cz,
+            radius: Math.max(a.radius, b.radius) * (anyBounceShatter ? 2.2 : 1.5),
+            color: anyBounceShatter ? '#fde047' : '#fb923c',
+            intensity: anyBounceShatter ? 2.1 : 1.45,
+          });
           collisionIntensity = Math.max(collisionIntensity, 1.35);
           const shatteredNames = [
             a.hp <= 0 && a.kind !== 'sun' ? a.name : null,
@@ -3390,11 +3559,58 @@ export function stepPhysicsBatch3D(
             survivor.vy,
             survivor.vz,
             '#c084fc',
-            victim.radius,
-            52,
+            Math.max(4.5, victim.radius * 1.45),
+            95,
+            false,
+          );
+          spawnExplosion3D(
+            particles,
+            shockwaves,
+            survivor.x,
+            survivor.y,
+            survivor.z,
+            survivor.vx,
+            survivor.vy,
+            survivor.vz,
+            '#fde047',
+            Math.max(5.5, survivor.radius * 1.65),
+            48,
             false,
           );
         }
+
+        blastEvents.push({
+          kind:
+            survivor.kind === 'blackhole'
+              ? 'bh_swallow'
+              : targetShattered
+                ? 'shatter'
+                : 'collision',
+          x: survivor.kind === 'blackhole' ? survivor.x : cx,
+          y: survivor.kind === 'blackhole' ? survivor.y : cy,
+          z: survivor.kind === 'blackhole' ? survivor.z : cz,
+          radius:
+            survivor.kind === 'blackhole'
+              ? Math.max(8, survivor.radius * 2.2)
+              : targetShattered
+                ? Math.max(10, survivor.radius * 2.1)
+                : Math.max(5.5, Math.max(survivor.radius, victim.radius) * 1.55),
+          color:
+            survivor.kind === 'blackhole'
+              ? '#c084fc'
+              : isIceVictim
+                ? '#7dd3fc'
+                : '#fb923c',
+          intensity:
+            survivor.kind === 'blackhole'
+              ? 1.75
+              : targetShattered
+                ? 2.2
+                : victim.kind === 'planet' || victim.meteorSize === 'giant'
+                  ? 1.65
+                  : 1.1,
+          bhId: survivor.kind === 'blackhole' ? survivor.id : undefined,
+        });
 
         removedIds.add(victim.id);
         lastHitBodyId = targetShattered ? null : survivor.id;
@@ -3402,7 +3618,7 @@ export function stepPhysicsBatch3D(
           collisionIntensity,
           targetShattered
             ? 2.2
-            : victim.kind === 'planet' || victim.meteorSize === 'giant'
+            : survivor.kind === 'blackhole' || victim.kind === 'planet' || victim.meteorSize === 'giant'
               ? 1.65
               : victim.meteorSize === 'large'
                 ? 1.15
@@ -3426,6 +3642,7 @@ export function stepPhysicsBatch3D(
     lastHitBodyId,
     lastCollisionEnergyJ,
     impactEvents,
+    blastEvents,
   };
 }
 
