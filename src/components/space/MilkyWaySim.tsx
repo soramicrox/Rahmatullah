@@ -38,7 +38,7 @@ import {
   createFresnelAtmosphereMaterial,
   createGlowTexture,
   createJaggedRockGeometry,
-  createPlanetaryParticleRing,
+  createPlanetaryRadialRingMesh,
   createRealNebulaLayerBundle,
   createRealisticBlackHoleBundle,
   createSaturnRadialRingMesh,
@@ -60,7 +60,6 @@ import {
   getOrHydratePlanetSurfaceMapsAsync,
   getPlanetMaterialPbrParams,
   getRealSolarSystemBodyConfig,
-  type ParticleRingBundle,
   type PlanetSurfaceMaps,
   type RealNebulaBundle,
   type RealisticBlackHoleBundle,
@@ -1570,7 +1569,6 @@ export function MilkyWaySim({
       isSoftwareGl ? 20 : 38,
       isSoftwareGl ? 16 : 28,
     );
-    const localRingBoulderGeo = createJaggedRockGeometry(777, 0);
     const localOrbitMat = new THREE.LineBasicMaterial({
       color: '#94a3b8',
       transparent: true,
@@ -1649,7 +1647,6 @@ export function MilkyWaySim({
       localCompanionCoronaShellMat,
       localCompanionCoronaMat,
       localPlanetSphereGeo,
-      localRingBoulderGeo,
       localOrbitMat,
     );
 
@@ -1686,7 +1683,7 @@ export function MilkyWaySim({
         uHasSecondaryStar: {value: number};
         uCityLightsEnabled: {value: number};
       };
-      ringBundle: ParticleRingBundle | null;
+      ringRadialMesh: THREE.Mesh | null;
       ringRadialCleanup: (() => void) | null;
       ringKey: string;
       orbitR: number;
@@ -1839,7 +1836,7 @@ export function MilkyWaySim({
         atmoMesh,
         atmoMat,
         earthNightUniforms,
-        ringBundle: null,
+        ringRadialMesh: null,
         ringRadialCleanup: null,
         ringKey: '',
         orbitR: 4 + p * 2.5,
@@ -2216,8 +2213,8 @@ export function MilkyWaySim({
           slot.orbitLine.visible = false;
           slot.mesh.visible = false;
           slot.earthNightUniforms.uCityLightsEnabled.value = 0.0;
-          if (slot.ringBundle) {
-            slot.ringBundle.group.visible = false;
+          if (slot.ringRadialMesh) {
+            slot.ringRadialMesh.visible = false;
           }
           return;
         }
@@ -2382,17 +2379,13 @@ export function MilkyWaySim({
 
         if (spec.hasRings) {
           const desiredKey = `${sys.id}:${spec.name}:${spec.textureKind}`;
-          if (slot.ringBundle && slot.ringKey === desiredKey) {
-            slot.ringBundle.group.visible = true;
+          if (slot.ringRadialMesh && slot.ringKey === desiredKey) {
+            slot.ringRadialMesh.visible = true;
           } else {
             slot.ringRadialCleanup?.();
             slot.ringRadialCleanup = null;
-            if (slot.ringBundle) {
-              slot.mesh.remove(slot.ringBundle.group);
-              slot.ringBundle.dispose();
-              slot.ringBundle = null;
-              slot.ringKey = '';
-            }
+            slot.ringRadialMesh = null;
+            slot.ringKey = '';
             pendingLocalBuilds.push({
               token,
               priority: sIdx === priorityPlanetIdx ? 0 : 2,
@@ -2402,8 +2395,8 @@ export function MilkyWaySim({
               desiredKey,
             });
           }
-        } else if (slot.ringBundle) {
-          slot.ringBundle.group.visible = false;
+        } else if (slot.ringRadialMesh) {
+          slot.ringRadialMesh.visible = false;
         }
       });
 
@@ -3168,35 +3161,39 @@ export function MilkyWaySim({
           const sys = FEATURED_STAR_SYSTEMS[task.starIdx];
           const spec = sys?.planets[task.slotIdx];
           const slot = localPlanetSlots[task.slotIdx];
-          if (sys && spec && slot?.active && !slot.ringBundle) {
+          if (sys && spec && slot?.active) {
+            slot.ringRadialCleanup?.();
+            slot.ringRadialCleanup = null;
+            slot.ringRadialMesh = null;
             const isSaturn = Boolean(sys.isSun && spec.name === 'Saturnus');
             const isUranus = Boolean(sys.isSun && spec.name === 'Uranus');
-            const isIce =
-              isSaturn ||
-              spec.textureKind === 'ice';
+            const isIce = isSaturn || spec.textureKind === 'ice' || spec.textureKind === 'uranus';
             if (isSaturn) {
               const radial = createSaturnRadialRingMesh(maxAnisotropy, 1.36, 2.42);
               radial.mesh.rotation.x += 0.28;
               slot.mesh.add(radial.mesh);
+              slot.ringRadialMesh = radial.mesh;
               slot.ringRadialCleanup = () => {
                 slot.mesh.remove(radial.mesh);
                 radial.geometry.dispose();
                 radial.material.dispose();
               };
+            } else {
+              const radial = createPlanetaryRadialRingMesh({
+                tintHex: isUranus ? '#9ce3ee' : isIce ? '#93c5fd' : '#e6d4a3',
+                innerRadius: isUranus ? 1.34 : 1.38,
+                outerRadius: isUranus ? 2.02 : 2.28,
+                opacity: isUranus ? 0.65 : 0.82,
+                maxAnisotropy,
+              });
+              radial.mesh.rotation.x += 0.28;
+              slot.mesh.add(radial.mesh);
+              slot.ringRadialMesh = radial.mesh;
+              slot.ringRadialCleanup = () => {
+                slot.mesh.remove(radial.mesh);
+                radial.dispose();
+              };
             }
-            const bundle = createPlanetaryParticleRing({
-              seedKey: task.desiredKey,
-              isIceRing: isIce,
-              rockCount: isSoftwareGl ? 200 : isUranus ? 360 : 850,
-              dustCount: isSoftwareGl ? 150 : isUranus ? 240 : 620,
-              sharedRockGeo: localRingBoulderGeo,
-            });
-            bundle.group.rotation.x = 0.28;
-            if (isUranus) {
-              bundle.group.scale.setScalar(0.86);
-            }
-            slot.mesh.add(bundle.group);
-            slot.ringBundle = bundle;
             slot.ringKey = task.desiredKey;
             return true;
           }
@@ -3494,7 +3491,7 @@ export function MilkyWaySim({
           );
           tmpLocalCullSphere.radius = Math.max(
             0.5,
-            slot.mesh.scale.x * sysScale * (slot.ringBundle ? 2.6 : 1.5),
+            slot.mesh.scale.x * sysScale * (slot.ringRadialMesh?.visible ? 2.6 : 1.5),
           );
           const planetVisible =
             isSelectedPlanet || tmpLocalFrustum.intersectsSphere(tmpLocalCullSphere);
@@ -3687,7 +3684,7 @@ export function MilkyWaySim({
           const worldR = getLockedLocalWorldRadius();
           const hasRings =
             lockedLocalTarget?.kind === 'planet' &&
-            Boolean(localPlanetSlots[lockedLocalTarget.idx]?.ringBundle);
+            Boolean(localPlanetSlots[lockedLocalTarget.idx]?.ringRadialMesh?.visible);
           const effectiveR = hasRings ? worldR * 2.25 : worldR;
           const standOff = THREE.MathUtils.clamp(
             computeMwStandOff(effectiveR),
@@ -3971,7 +3968,6 @@ export function MilkyWaySim({
       composer?.dispose();
       for (const slot of localPlanetSlots) {
         slot.ringRadialCleanup?.();
-        slot.ringBundle?.dispose();
       }
       for (const item of disposables) {
         item.dispose();
@@ -4111,6 +4107,12 @@ export function MilkyWaySim({
               type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
+                setMwInspectorCollapsed(false);
+                setExoplanetMenuOpen(false);
+                setAutoRotate(true);
+                setLocalTimeScale(1);
+                setNebulaBrightness(25);
+                setLocalOrbitLines(true);
                 cameraApiRef.current?.resetView();
               }}
               title="Reset Kamera Galaksi"
@@ -4272,6 +4274,12 @@ export function MilkyWaySim({
                     type="button"
                     onClick={() => {
                       setMobileMenuOpen(false);
+                      setMwInspectorCollapsed(false);
+                      setExoplanetMenuOpen(false);
+                      setAutoRotate(true);
+                      setLocalTimeScale(1);
+                      setNebulaBrightness(25);
+                      setLocalOrbitLines(true);
                       cameraApiRef.current?.resetView();
                     }}
                     className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-semibold text-white"
@@ -5259,8 +5267,8 @@ export function MilkyWaySim({
               <button
                 type="button"
                 onClick={() => {
-                  cameraApiRef.current?.clearStarLock();
-                  setSelectedStar(null);
+                  setMwInspectorCollapsed(false);
+                  cameraApiRef.current?.resetView();
                 }}
                 aria-label="Tutup info bintang"
                 className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white sm:h-8 sm:w-8"
@@ -5543,7 +5551,15 @@ export function MilkyWaySim({
 
             <button
               type="button"
-              onClick={() => cameraApiRef.current?.resetView()}
+              onClick={() => {
+                setMwInspectorCollapsed(false);
+                setExoplanetMenuOpen(false);
+                setAutoRotate(true);
+                setLocalTimeScale(1);
+                setNebulaBrightness(25);
+                setLocalOrbitLines(true);
+                cameraApiRef.current?.resetView();
+              }}
               className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#28018a]"
             >
               <RotateCcw className="h-4 w-4" />
@@ -5649,7 +5665,15 @@ export function MilkyWaySim({
 
                   <button
                     type="button"
-                    onClick={() => cameraApiRef.current?.resetView()}
+                    onClick={() => {
+                      setMwInspectorCollapsed(false);
+                      setExoplanetMenuOpen(false);
+                      setAutoRotate(true);
+                      setLocalTimeScale(1);
+                      setNebulaBrightness(25);
+                      setLocalOrbitLines(true);
+                      cameraApiRef.current?.resetView();
+                    }}
                     className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-white/[0.08] px-2.5 text-[11px] font-semibold whitespace-nowrap text-white"
                   >
                     <RotateCcw className="h-3 w-3 text-amber-300" />

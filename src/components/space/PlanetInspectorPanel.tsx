@@ -1,7 +1,10 @@
 import {memo, useEffect, useState} from 'react';
 import {
+  ArrowRight,
+  ArrowUpRight,
   ChevronDown,
   ChevronUp,
+  Crosshair,
   Eye,
   Flame,
   Focus,
@@ -9,9 +12,11 @@ import {
   Layers,
   Orbit,
   Plus,
+  Rocket,
   Thermometer,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   formatSci,
@@ -46,6 +51,12 @@ export interface PlanetInspectorData {
   metrics: BodyPhysicsMetrics;
 }
 
+export interface ActionDeltaSummary {
+  actionLabel: string;
+  changes: Array<{label: string; before: string; after: string}>;
+  note?: string;
+}
+
 interface PlanetInspectorPanelProps {
   data: PlanetInspectorData;
   onClose: () => void;
@@ -60,6 +71,11 @@ interface PlanetInspectorPanelProps {
   onToggleRings: () => void;
   onExplodeThisPlanet: () => void;
   onDeleteBody: () => void;
+  actionSummary?: ActionDeltaSummary | null;
+  onDismissActionSummary?: () => void;
+  onQuickAction?: (
+    action: 'laser' | 'force' | 'rocket' | 'meteor' | 'planet_impact',
+  ) => void;
   isMobileLayout?: boolean;
   isMobileLandscapeLayout?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
@@ -91,6 +107,9 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   onToggleRings,
   onExplodeThisPlanet,
   onDeleteBody,
+  actionSummary,
+  onDismissActionSummary,
+  onQuickAction,
   isMobileLayout,
   isMobileLandscapeLayout,
   onCollapsedChange,
@@ -154,7 +173,7 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
     ? `pointer-events-auto fixed top-12 right-2 z-[85] flex flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
         isMobileLandscape ? 'w-[46vw] max-w-[320px]' : 'w-[min(82vw,300px)]'
       }`
-    : `pointer-events-auto fixed top-0 right-0 bottom-0 z-[85] flex flex-col overflow-hidden border-l border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
+    : `pointer-events-auto fixed top-0 right-0 bottom-14 z-[85] flex flex-col overflow-hidden rounded-bl-2xl border-b border-l border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
         isMobileLandscape ? 'w-[48vw]' : 'w-[84vw]'
       }`;
 
@@ -303,6 +322,50 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
               isMobile ? 'px-2.5 py-2 text-[11px]' : 'px-3 py-2.5 text-xs'
             }`}
           >
+            {actionSummary && (
+              <div className="rounded-xl border border-amber-400/50 bg-amber-500/12 p-2.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-amber-200">
+                    Hasil Aksi: {actionSummary.actionLabel}
+                  </span>
+                  {onDismissActionSummary && (
+                    <button
+                      type="button"
+                      onClick={onDismissActionSummary}
+                      aria-label="Tutup ringkasan hasil aksi"
+                      className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-white/10 text-slate-300 hover:bg-white/20"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+                {actionSummary.changes.length > 0 ? (
+                  <ul className="mt-1.5 space-y-1">
+                    {actionSummary.changes.map((ch) => (
+                      <li
+                        key={ch.label}
+                        className="flex flex-wrap items-center justify-between gap-1 rounded-md bg-black/25 px-2 py-1 text-[10px]"
+                      >
+                        <span className="font-semibold text-slate-300">{ch.label}</span>
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-amber-200">
+                          <span className="text-slate-400">{ch.before}</span>
+                          <ArrowRight className="h-2.5 w-2.5 text-amber-400" />
+                          <span className="text-emerald-300">{ch.after}</span>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-[10px] text-slate-200">
+                    {actionSummary.note ?? 'Aksi selesai diterapkan ke objek ini.'}
+                  </p>
+                )}
+                {actionSummary.note && actionSummary.changes.length > 0 && (
+                  <p className="mt-1 text-[10px] text-slate-300">{actionSummary.note}</p>
+                )}
+              </div>
+            )}
+
             {activeTab === 'overview' && (
               <>
                 <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
@@ -720,6 +783,50 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                 )}
 
                 <div className="grid grid-cols-1 gap-1.5">
+                  {onQuickAction && !isRocket && (
+                    <div className="rounded-xl border border-violet-400/25 bg-violet-950/25 p-2">
+                      <p className="mb-1.5 text-[10px] font-bold tracking-wider text-violet-300 uppercase">
+                        Tembak &amp; Aksi ke {data.name}
+                      </p>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onQuickAction('laser')}
+                          className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-lg bg-rose-600/90 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-500"
+                        >
+                          <Zap className="h-3 w-3" />
+                          <span>Laser</span>
+                        </button>
+                        {!isBlackHole && (
+                          <button
+                            type="button"
+                            onClick={() => onQuickAction('rocket')}
+                            className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-lg bg-amber-500 px-2 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400"
+                          >
+                            <Rocket className="h-3 w-3" />
+                            <span>Roket</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onQuickAction('meteor')}
+                          className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-lg bg-amber-500/25 px-2 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-500/40"
+                        >
+                          <Crosshair className="h-3 w-3" />
+                          <span>Tabrak Meteor</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onQuickAction('force')}
+                          className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-lg bg-sky-500/25 px-2 py-1 text-[11px] font-semibold text-sky-200 ring-1 ring-sky-400/40 hover:bg-sky-500/40"
+                        >
+                          <ArrowUpRight className="h-3 w-3" />
+                          <span>Dorong Δv</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     onClick={onFocusCamera}

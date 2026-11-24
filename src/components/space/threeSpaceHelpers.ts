@@ -3010,6 +3010,78 @@ export function createSaturnRadialRingMesh(
 }
 
 /**
+ * Builds a clean single-layer radially UV-mapped planetary ring mesh for Uranus,
+ * ringed exoplanets, or custom user-added rings ("Tambah Cincin"), with zero stacked rock dots.
+ */
+export function createPlanetaryRadialRingMesh(options: {
+  tintHex?: string;
+  innerRadius?: number;
+  outerRadius?: number;
+  opacity?: number;
+  maxAnisotropy?: number;
+}): {
+  mesh: THREE.Mesh;
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial;
+  dispose: () => void;
+} {
+  const {
+    tintHex = '#e6d4a3',
+    innerRadius = 1.38,
+    outerRadius = 2.28,
+    opacity = 0.82,
+    maxAnisotropy = 4,
+  } = options;
+
+  const geometry = new THREE.RingGeometry(innerRadius, outerRadius, 96, 1);
+  const pos = geometry.attributes.position as THREE.BufferAttribute;
+  const uv = geometry.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const r = Math.hypot(x, y);
+    const u = clamp01((r - innerRadius) / Math.max(0.001, outerRadius - innerRadius));
+    const v = 0.5;
+    uv.setXY(i, u, v);
+  }
+  uv.needsUpdate = true;
+
+  const ringTex = createRingTexture(tintHex);
+  ringTex.anisotropy = maxAnisotropy;
+  ringTex.wrapS = THREE.ClampToEdgeWrapping;
+  ringTex.wrapT = THREE.ClampToEdgeWrapping;
+
+  const material = new THREE.MeshStandardMaterial({
+    map: ringTex,
+    color: '#ffffff',
+    transparent: true,
+    opacity,
+    alphaTest: 0.01,
+    roughness: 0.78,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    envMapIntensity: 0.04,
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.rotation.x = Math.PI / 2;
+  mesh.receiveShadow = true;
+  mesh.castShadow = true;
+
+  return {
+    mesh,
+    geometry,
+    material,
+    dispose: () => {
+      ringTex.dispose();
+      geometry.dispose();
+      material.dispose();
+    },
+  };
+}
+
+/**
  * Feathered Hubble / JWST Real Nebula Multi-Plane Bundle (zero square borders, zero blob look).
  */
 export interface RealNebulaBundle {
