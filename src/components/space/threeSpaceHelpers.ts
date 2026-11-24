@@ -1075,6 +1075,7 @@ export function getPlanetMaterialPbrParams(
 // Persistent module-level + IndexedDB texture caches so switching planets, modes, or reloading the page never recalculates PBR textures
 const GLOBAL_SURFACE_MAPS_CACHE = new Map<string, PlanetSurfaceMaps>();
 const GLOBAL_EARTH_CLOUD_CACHE = new Map<string, THREE.CanvasTexture>();
+const GLOBAL_EARTH_CITY_LIGHTS_CACHE = new Map<string, THREE.CanvasTexture>();
 const GLOBAL_RING_TEX_CACHE = new Map<string, THREE.CanvasTexture>();
 const GLOBAL_GALAXY_NEBULA_CACHE = new Map<number, THREE.CanvasTexture>();
 const GLOBAL_GALAXY_DUST_CACHE = new Map<number, THREE.CanvasTexture>();
@@ -1965,6 +1966,253 @@ export function getCachedCrackEmissiveTexture(): THREE.CanvasTexture {
   return GLOBAL_CRACK_TEX;
 }
 
+/**
+ * Generates high-resolution pinpoint city lights strictly aligned to Earth's procedural continents
+ * (never oceans, never polar ice caps). Exclusively for Solar System Earth.
+ */
+export function createEarthCityLightsTexture(
+  baseColorHex = '#38bdf8',
+  seedKey = 'earth',
+  width = 1536,
+  height = 768,
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    const fallback = new THREE.CanvasTexture(canvas);
+    fallback.colorSpace = THREE.SRGBColorSpace;
+    return fallback;
+  }
+
+  const seed = hashString(`earth:${baseColorHex}:${seedKey}`);
+  const rand = mulberry32(seed + 8819);
+
+  // Evaluate continental elevation mask using the exact same spherical noise field as createPlanetSurfaceMaps
+  const maskW = 768;
+  const maskH = 384;
+  const suitability = new Float32Array(maskW * maskH);
+  const cosPhi = new Float32Array(maskH);
+  const sinPhi = new Float32Array(maskH);
+  const latNorm = new Float32Array(maskH);
+  for (let my = 0; my < maskH; my++) {
+    const v = (my + 0.5) / maskH;
+    const phi = v * Math.PI;
+    cosPhi[my] = Math.cos(phi);
+    sinPhi[my] = Math.sin(phi);
+    latNorm[my] = Math.abs(v - 0.5) * 2;
+  }
+  const cosTheta = new Float32Array(maskW);
+  const sinTheta = new Float32Array(maskW);
+  for (let mx = 0; mx < maskW; mx++) {
+    const theta = ((mx + 0.5) / maskW) * Math.PI * 2;
+    cosTheta[mx] = Math.cos(theta);
+    sinTheta[mx] = Math.sin(theta);
+  }
+
+  const seaLevel = 0.49;
+  const landCoords: number[] = [];
+
+  for (let my = 0; my < maskH; my++) {
+    const sy = sinPhi[my];
+    const ny = cosPhi[my];
+    const latAbs = latNorm[my];
+    const temperatePref = 0.24 + 0.76 * Math.exp(-Math.pow((latAbs - 0.34) / 0.29, 2));
+
+    for (let mx = 0; mx < maskW; mx++) {
+      const nx = sy * cosTheta[mx];
+      const nz = sy * sinTheta[mx];
+      const cont = fbm3D(nx * 2.25, ny * 2.25, nz * 2.25, seed, 5);
+      const ridge =
+        Math.abs(fbm3D(nx * 5.2, ny * 5.2, nz * 5.2, seed + 31, 4) - 0.5) * 2;
+      const detail = fbm3D(nx * 9.4, ny * 9.4, nz * 9.4, seed + 77, 3);
+      const elev = cont * 0.68 + detail * 0.24 + (1 - ridge) * 0.08;
+      const polarEdge = 0.82 + (detail - 0.5) * 0.11;
+
+      const idx = my * maskW + mx;
+      if (latAbs > polarEdge * 0.88 || elev < seaLevel + 0.006) {
+        suitability[idx] = -1;
+      } else {
+        const landAbove = elev - seaLevel;
+        const coastOrLowland = Math.exp(-Math.pow((landAbove - 0.025) / 0.11, 2));
+        const regionPop = fbm3D(
+          nx * 3.1 + 11.4,
+          ny * 3.1 - 4.2,
+          nz * 3.1 + 7.7,
+          seed + 503,
+          3,
+        );
+        const suit = clamp01((regionPop * 0.82 + 0.18) * coastOrLowland * temperatePref * 1.45);
+        suitability[idx] = suit;
+        if (suit > 0.16) {
+          landCoords.push(idx);
+        }
+      }
+    }
+  }
+
+  const img = ctx.createImageData(width, height);
+  const data = img.data;
+  for (let i = 3; i < data.length; i += 4) {
+    data[i] = 255;
+  }
+
+  const getSuitAt = (hx: number, hy: number): number => {
+    if (hy < 0 || hy >= height) return -1;
+    const mx = Math.floor((((hx % width) + width) % width) * (maskW / width));
+    const my = Math.min(maskH - 1, Math.floor(hy * (maskH / height)));
+    return suitability[my * maskW + mx];
+  };
+
+  const addPinpoint = (
+    hx: number,
+    hy: number,
+    r: number,
+    g: number,
+    b: number,
+    weight: number,
+  ) => {
+    const py = Math.round(hy);
+    if (py < 0 || py >= height) return;
+    const px = ((Math.round(hx) % width) + width) % width;
+    if (getSuitAt(px, py) < 0) return;
+
+    const pIdx = (py * width + px) * 4;
+    const nr = Math.min(255, Math.round(r * weight));
+    const ng = Math.min(255, Math.round(g * weight));
+    const nb = Math.min(255, Math.round(b * weight));
+    // Blend additively with soft saturation so city corridors glow warmer at intersections
+    data[pIdx] = Math.min(255, Math.max(data[pIdx], nr) + Math.round(Math.min(data[pIdx], nr) * 0.35));
+    data[pIdx + 1] = Math.min(255, Math.max(data[pIdx + 1], ng) + Math.round(Math.min(data[pIdx + 1], ng) * 0.32));
+    data[pIdx + 2] = Math.min(255, Math.max(data[pIdx + 2], nb) + Math.round(Math.min(data[pIdx + 2], nb) * 0.25));
+  };
+
+  // Paint ~360 realistic metropolitan hubs with compact urban cores, highway filaments & satellite towns
+  const hubTarget = Math.min(380, Math.max(120, Math.floor(landCoords.length * 0.012)));
+  let placed = 0;
+  let attempts = 0;
+  while (placed < hubTarget && attempts < hubTarget * 8 && landCoords.length > 0) {
+    attempts++;
+    const pickIdx = landCoords[Math.floor(rand() * landCoords.length)];
+    const suit = suitability[pickIdx];
+    if (rand() > suit * 1.15) continue;
+
+    const mx = pickIdx % maskW;
+    const my = Math.floor(pickIdx / maskW);
+    const cx = (mx + rand()) * (width / maskW);
+    const cy = (my + rand()) * (height / maskH);
+    const tier = rand(); // 0..1: major metropolis vs regional town
+    const hubStrength = (0.55 + suit * 0.55) * (0.65 + tier * 0.55);
+
+    // Tight bright core (1-2px radius max — looks like crisp city lights from space, never blobs)
+    addPinpoint(cx, cy, 255, 224, 152, Math.min(1.0, hubStrength));
+    if (tier > 0.48) {
+      const coreOffsets = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      for (const [ox, oy] of coreOffsets) {
+        if (rand() < 0.72) {
+          addPinpoint(cx + ox, cy + oy, 255, 198, 96, hubStrength * (0.55 + rand() * 0.35));
+        }
+      }
+    }
+
+    // Radiating transport/highway filaments of tiny 1px warm lights staying strictly on land
+    const roads = 2 + Math.floor(rand() * 4);
+    for (let r = 0; r < roads; r++) {
+      let rx = cx;
+      let ry = cy;
+      let ang = rand() * Math.PI * 2;
+      const steps = 4 + Math.floor(rand() * (tier > 0.6 ? 15 : 9));
+      for (let s = 1; s <= steps; s++) {
+        ang += (rand() - 0.5) * 0.55;
+        rx += Math.cos(ang) * 1.25;
+        ry += Math.sin(ang) * 1.1;
+        if (getSuitAt(rx, ry) < 0) break;
+        const fade = Math.max(0.18, 1 - s / (steps + 2));
+        if (s % 2 === 0 || rand() < 0.65) {
+          addPinpoint(rx, ry, 255, 168, 62, hubStrength * fade * (0.42 + rand() * 0.35));
+        }
+        // Occasional small town node along road
+        if (s > 3 && rand() < 0.22) {
+          addPinpoint(rx + (rand() - 0.5) * 2, ry + (rand() - 0.5) * 2, 255, 212, 128, hubStrength * 0.68);
+        }
+      }
+    }
+
+    // Fine suburban/rural pinpoint cluster around the hub
+    const satCount = 10 + Math.floor(rand() * (tier > 0.65 ? 24 : 14));
+    const spreadX = 4 + tier * 10;
+    const spreadY = 3 + tier * 7;
+    for (let s = 0; s < satCount; s++) {
+      const ang = rand() * Math.PI * 2;
+      const dist = Math.pow(rand(), 1.35);
+      const sx = cx + Math.cos(ang) * spreadX * dist;
+      const sy = cy + Math.sin(ang) * spreadY * dist;
+      const warmShift = rand();
+      const cr = 255;
+      const cg = warmShift > 0.72 ? 222 : warmShift > 0.3 ? 186 : 158;
+      const cb = warmShift > 0.72 ? 148 : warmShift > 0.3 ? 82 : 52;
+      addPinpoint(sx, sy, cr, cg, cb, hubStrength * (0.28 + (1 - dist) * 0.56));
+    }
+
+    placed++;
+  }
+
+  // Sparse coastal & temperate lowland settlement pinpoints across continents
+  for (let py = 12; py < height - 12; py += 2) {
+    for (let px = 0; px < width; px += 2) {
+      const suit = getSuitAt(px, py);
+      if (suit < 0.22) continue;
+      if (rand() < suit * 0.042) {
+        const jx = px + (rand() - 0.5) * 2;
+        const jy = py + (rand() - 0.5) * 2;
+        const tone = rand();
+        addPinpoint(
+          jx,
+          jy,
+          255,
+          tone > 0.6 ? 204 : 168,
+          tone > 0.6 ? 108 : 64,
+          0.26 + rand() * 0.52 * suit,
+        );
+      }
+    }
+  }
+
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.max(1, maxAnisotropy);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function getCachedEarthCityLightsTexture(
+  baseColorHex = '#38bdf8',
+  seedKey = 'earth',
+  width = 1536,
+  height = 768,
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  const key = `${baseColorHex}:${seedKey}:${width}x${height}`;
+  let tex = GLOBAL_EARTH_CITY_LIGHTS_CACHE.get(key);
+  if (!tex) {
+    tex = createEarthCityLightsTexture(baseColorHex, seedKey, width, height, maxAnisotropy);
+    GLOBAL_EARTH_CITY_LIGHTS_CACHE.set(key, tex);
+  }
+  return tex;
+}
+
 export function createFresnelAtmosphereMaterial(
   colorHex: string,
   intensity = 1.15,
@@ -2014,8 +2262,8 @@ export function createFresnelAtmosphereMaterial(
           day = max(day1, day2 * 0.85);
         }
 
-        // Keep slight twilight rim scatter on night limb while shining clearly on lit limb
-        float sunWeight = mix(0.08, 1.0, day);
+        // Keep very subtle twilight rim scatter on night limb while shining clearly on lit limb
+        float sunWeight = mix(0.022, 1.0, day);
         float alpha = clamp(rim * uIntensity * sunWeight, 0.0, 0.92);
         vec3 finalCol = uColor * (0.75 + 0.55 * day);
         gl_FragColor = vec4(finalCol, alpha);

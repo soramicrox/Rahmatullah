@@ -892,7 +892,7 @@ export function MilkyWaySim({
     let activePixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
     renderer.setPixelRatio(activePixelRatio);
     renderer.setSize(width, height);
-    scene.add(new THREE.AmbientLight('#64748b', 0.075));
+    scene.add(new THREE.AmbientLight('#64748b', 0.024));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
@@ -3792,7 +3792,7 @@ export function MilkyWaySim({
         isMobileUi &&
         ((!selectedLocalBody && !selectedStar) || mwInspectorCollapsed) && (
         <>
-          <div className="fixed top-2 left-2 z-35 flex items-center gap-1.5">
+          <div className="fixed top-2 left-2 z-35 flex items-center gap-1">
             <button
               type="button"
               onClick={() => {
@@ -3830,6 +3830,21 @@ export function MilkyWaySim({
 
             <button
               type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setMwInspectorCollapsed(false);
+                cameraApiRef.current?.resetView();
+              }}
+              title="Kembalikan kamera ke pusat galaksi"
+              aria-label="Pusat kamera galaksi"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/92 px-2 text-[11px] font-semibold whitespace-nowrap text-slate-100 shadow-lg active:bg-[#28018a]"
+            >
+              <Crosshair className="h-3.5 w-3.5 text-sky-300" />
+              <span>Pusat</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setAutoRotate((prev) => !prev)}
               aria-label={autoRotate ? 'Jeda rotasi galaksi' : 'Putar rotasi galaksi'}
               className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border px-2 text-[11px] font-bold whitespace-nowrap text-white shadow-lg ${
@@ -3847,7 +3862,7 @@ export function MilkyWaySim({
                 type="button"
                 onClick={toggleHud}
                 aria-label="Sembunyikan semua menu"
-                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/90 px-2.5 text-[11px] font-semibold text-white shadow-lg"
+                className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/90 px-2 text-[11px] font-semibold whitespace-nowrap text-white shadow-lg"
               >
                 <EyeOff className="h-3.5 w-3.5 text-violet-300" />
                 <span>Hide</span>

@@ -113,6 +113,7 @@ import {
   detectMobileSpaceLayout,
   detectSoftwareWebGL,
   getCachedCrackEmissiveTexture,
+  getCachedEarthCityLightsTexture,
   getCachedRingTexture,
   getImmediateCachedPlanetSurfaceMaps,
   getOrHydrateEarthCloudTexture,
@@ -187,6 +188,13 @@ interface BodyVisualEntry {
   sunHeatBoost: number;
   cloudMesh: THREE.Mesh | null;
   atmoMat: THREE.ShaderMaterial | null;
+  earthNightUniforms: {
+    uCityLightsMap: {value: THREE.Texture};
+    uStarWorldPos: {value: THREE.Vector3};
+    uSecondaryStarWorldPos: {value: THREE.Vector3};
+    uHasSecondaryStar: {value: number};
+    uCityLightsEnabled: {value: number};
+  } | null;
   sunFlareSprite: THREE.Sprite | null;
   sunFlareMat: THREE.SpriteMaterial | null;
   ringMesh: THREE.Mesh | null;
@@ -2168,7 +2176,7 @@ export function SolarSystemSim({
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.07;
+    scene.environmentIntensity = 0.02;
     pmrem.dispose();
 
     // Cinematic Post-Processing Pipeline
@@ -2263,8 +2271,8 @@ export function SolarSystemSim({
     scene.add(worldGroup);
 
     // Universe Sandbox Lighting (primary + optional secondary star for binaries / spawned stars)
-    const ambientLight = new THREE.AmbientLight('#475569', 0.075);
-    const hemiLight = new THREE.HemisphereLight('#94a3b8', '#020617', 0.04);
+    const ambientLight = new THREE.AmbientLight('#475569', 0.014);
+    const hemiLight = new THREE.HemisphereLight('#94a3b8', '#020617', 0.008);
     const sunPointLight = new THREE.PointLight('#fff8eb', 2.45, 0, 0.01);
     const secondaryStarLight = new THREE.PointLight('#ffd8b5', 0, 0, 0.01);
     const sunShadowLight = new THREE.SpotLight('#fff8eb', 1.45, 0, 0.08, 0.35, 0);
@@ -2313,6 +2321,13 @@ export function SolarSystemSim({
     );
     const ringTextureGold = getCachedRingTexture('#e8d5a8');
     const earthCloudTex = getOrHydrateEarthCloudTexture('earth', 0.5, 768, 384);
+    let earthCityLightsTex: THREE.CanvasTexture | null = null;
+    const getEarthCityLightsTex = (maxAniso: number) => {
+      if (!earthCityLightsTex) {
+        earthCityLightsTex = getCachedEarthCityLightsTexture('#38bdf8', 'earth', 1536, 768, maxAniso);
+      }
+      return earthCityLightsTex;
+    };
     const crackEmissiveTex = getCachedCrackEmissiveTexture();
     const sharpStarTex = createSharpStarTexture(64);
     const zodiacalGlowTex = createZodiacalGlowTexture(256);
@@ -2943,6 +2958,7 @@ export function SolarSystemSim({
       let sunCoronaMat: THREE.ShaderMaterial | null = null;
       let cloudMesh: THREE.Mesh | null = null;
       let atmoMat: THREE.ShaderMaterial | null = null;
+      let earthNightUniforms: BodyVisualEntry['earthNightUniforms'] = null;
       let sunFlareSprite: THREE.Sprite | null = null;
       let sunFlareMat: THREE.SpriteMaterial | null = null;
       let ringMesh: THREE.Mesh | null = null;
@@ -3038,9 +3054,77 @@ export function SolarSystemSim({
           roughnessMap: immMaps ? immMaps.roughnessMap : null,
           roughness: isIronMeteor ? 0.36 : immMaps ? immMaps.roughness : pbr.roughness,
           metalness: isIronMeteor ? 0.72 : immMaps ? immMaps.metalness : pbr.metalness,
-          envMapIntensity:
-            isIronMeteor ? 0.32 : b.kind === 'moon' || b.kind === 'asteroid' ? 0.015 : 0.08,
+          envMapIntensity: isIronMeteor ? 0.42 : 0.015,
         });
+
+        // STRICTLY Solar System Earth ONLY: pinpoint night-side city lights following Earth rotation & terminator
+        if (b.id === 'earth') {
+          const cityUniforms = {
+            uCityLightsMap: {value: getEarthCityLightsTex(maxAnisotropy)},
+            uStarWorldPos: {value: new THREE.Vector3(0, 0, 0)},
+            uSecondaryStarWorldPos: {value: new THREE.Vector3(0, 0, 0)},
+            uHasSecondaryStar: {value: 0.0},
+            uCityLightsEnabled: {value: 1.0},
+          };
+          earthNightUniforms = cityUniforms;
+          surfaceMat.customProgramCacheKey = () => 'earth-city-lights-v1';
+          surfaceMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uCityLightsMap = cityUniforms.uCityLightsMap;
+            shader.uniforms.uStarWorldPos = cityUniforms.uStarWorldPos;
+            shader.uniforms.uSecondaryStarWorldPos = cityUniforms.uSecondaryStarWorldPos;
+            shader.uniforms.uHasSecondaryStar = cityUniforms.uHasSecondaryStar;
+            shader.uniforms.uCityLightsEnabled = cityUniforms.uCityLightsEnabled;
+
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+                varying vec3 vEarthWorldPos;
+                varying vec3 vEarthWorldNormal;
+                varying vec2 vCityUv;`,
+              )
+              .replace(
+                '#include <project_vertex>',
+                `#include <project_vertex>
+                vEarthWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+                vEarthWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+                vCityUv = uv;`,
+              );
+
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+                uniform sampler2D uCityLightsMap;
+                uniform vec3 uStarWorldPos;
+                uniform vec3 uSecondaryStarWorldPos;
+                uniform float uHasSecondaryStar;
+                uniform float uCityLightsEnabled;
+                varying vec3 vEarthWorldPos;
+                varying vec3 vEarthWorldNormal;
+                varying vec2 vCityUv;`,
+              )
+              .replace(
+                '#include <emissivemap_fragment>',
+                `#include <emissivemap_fragment>
+                if (uCityLightsEnabled > 0.5) {
+                  vec3 earthN = normalize(vEarthWorldNormal);
+                  vec3 earthL1 = normalize(uStarWorldPos - vEarthWorldPos);
+                  float earthNdl = dot(earthN, earthL1);
+                  if (uHasSecondaryStar > 0.5) {
+                    vec3 earthL2 = normalize(uSecondaryStarWorldPos - vEarthWorldPos);
+                    earthNdl = max(earthNdl, dot(earthN, earthL2));
+                  }
+                  float nightMask = smoothstep(0.06, -0.15, earthNdl);
+                  vec3 citySample = texture2D(uCityLightsMap, vCityUv, -0.55).rgb;
+                  float uvSpan = clamp(length(fwidth(vCityUv)) * 420.0, 0.0, 1.0);
+                  vec3 cityGlow = pow(max(citySample, vec3(0.0)), vec3(0.82)) * (1.28 + uvSpan * 1.15);
+                  totalEmissiveRadiance += cityGlow * nightMask * uCityLightsEnabled;
+                }`,
+              );
+          };
+        }
+
         surfaceMesh = new THREE.Mesh(
           b.kind === 'asteroid' ? rockGeo : sphereGeo,
           surfaceMat,
@@ -3072,11 +3156,11 @@ export function SolarSystemSim({
           const cloudMat = new THREE.MeshStandardMaterial({
             map: earthCloudTex,
             transparent: true,
-            opacity: 0.85,
-            roughness: 0.9,
+            opacity: 0.78,
+            roughness: 0.92,
             metalness: 0.0,
             depthWrite: false,
-            envMapIntensity: 0.06,
+            envMapIntensity: 0.01,
           });
           cloudMesh = new THREE.Mesh(sphereGeo, cloudMat);
           cloudMesh.scale.setScalar(1.016);
@@ -3142,6 +3226,7 @@ export function SolarSystemSim({
         sunHeatBoost: 0,
         cloudMesh,
         atmoMat,
+        earthNightUniforms,
         sunFlareSprite,
         sunFlareMat,
         ringMesh,
@@ -3300,6 +3385,21 @@ export function SolarSystemSim({
             }
           }
 
+          if (entry.earthNightUniforms) {
+            entry.earthNightUniforms.uStarWorldPos.value.copy(tmpSunWorldPos);
+            entry.earthNightUniforms.uHasSecondaryStar.value = secondaryStar ? 1.0 : 0.0;
+            if (secondaryStar) {
+              entry.earthNightUniforms.uSecondaryStarWorldPos.value.copy(tmpSecondStarPos);
+            }
+            entry.earthNightUniforms.uCityLightsEnabled.value =
+              b.id === 'earth' &&
+              state.colorMode === 'normal' &&
+              b.temperatureC < 180 &&
+              (b.hp ?? 100) > 55
+                ? 1.0
+                : 0.0;
+          }
+
           const wantsRings =
             Boolean(b.hasRings) &&
             (b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon');
@@ -3336,6 +3436,7 @@ export function SolarSystemSim({
               );
             }
             if (
+              b.id !== 'earth' &&
               b.id === state.selectedId &&
               state.colorMode === 'normal' &&
               entry.surfaceMat.emissiveIntensity === 0
@@ -4933,7 +5034,7 @@ export function SolarSystemSim({
       {/* MOBILE HUD: Clean top quick bar (Hamburger + Reset + Play/Pause), mutual exclusion drawer */}
       {hudVisible && isMobileUi && (!inspectorData || mobileInspectorCollapsed) && (
         <>
-          <div className="pointer-events-auto fixed top-2 left-2 z-35 flex items-center gap-1.5">
+          <div className="pointer-events-auto fixed top-2 left-2 z-35 flex items-center gap-1">
             <button
               type="button"
               onClick={() => {
@@ -4970,6 +5071,25 @@ export function SolarSystemSim({
             >
               <RotateCcw className="h-3.5 w-3.5 text-amber-300" />
               <span>Reset</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setSelectedId(null);
+                setInspectorData(null);
+                setMobileInspectorCollapsed(false);
+                threeApiRef.current?.resetCamera(
+                  createPresetScenario(activePreset).initialCamPos,
+                );
+              }}
+              title="Kembalikan kamera ke pusat"
+              aria-label="Pusat kamera"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0a0f22]/92 px-2 text-[11px] font-semibold whitespace-nowrap text-slate-100 shadow-xl active:bg-[#28018a]"
+            >
+              <Crosshair className="h-3.5 w-3.5 text-sky-300" />
+              <span>Pusat</span>
             </button>
 
             <button
@@ -5071,17 +5191,6 @@ export function SolarSystemSim({
                   className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white"
                 >
                   <Minus className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    threeApiRef.current?.resetCamera(
-                      createPresetScenario(activePreset).initialCamPos,
-                    )
-                  }
-                  className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-white/10 px-2 text-[11px] font-semibold text-slate-200"
-                >
-                  Pusat
                 </button>
               </div>
 
