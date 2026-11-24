@@ -42,6 +42,7 @@ import {
   AU_IN_WORLD_UNITS,
   BLACK_HOLE_PRESETS,
   computeBodyPhysicsMetrics,
+  computeGravitationalInteractionInfo,
   computeImpactorLaunchState,
   computeMeteorProfile,
   computeRocketDamage,
@@ -81,6 +82,7 @@ import {
   type CometObject,
   type DebrisParticle,
   type GasPlanetPresetId,
+  type GravitationalInteractionInfo,
   type ImpactSpeedPreset,
   type MeteorKind,
   type MeteorSize,
@@ -234,6 +236,7 @@ function buildInspectorData(
   auWorldUnits: number,
   gravityMultiplier: number,
   isSurfaceView: boolean,
+  timeScale = 1,
 ): PlanetInspectorData {
   const stars = bodies.filter((b) => b.kind === 'sun');
   const hostStar = stars[0];
@@ -304,6 +307,24 @@ function buildInspectorData(
           ? `${(effectiveHours / 24).toFixed(1)} hari`
           : `${effectiveHours.toFixed(1)} jam`;
 
+  const blackHoleMeta =
+    body.kind === 'blackhole' && body.realMassSolarLabel
+      ? {
+          massSolarLabel: body.realMassSolarLabel,
+          schwarzschildLabel: body.schwarzschildLabel ?? '-',
+          distanceEarthLabel: body.distanceEarthLabel,
+          description: body.astronomicalDesc,
+        }
+      : undefined;
+
+  const gravInteraction = computeGravitationalInteractionInfo(
+    bodies,
+    body.id,
+    auWorldUnits,
+    gravityMultiplier,
+    timeScale,
+  );
+
   return {
     id: body.id,
     name: body.name,
@@ -325,6 +346,8 @@ function buildInspectorData(
     rotationPeriodLabel,
     isSurfaceView,
     metrics,
+    blackHoleMeta,
+    gravInteraction,
   };
 }
 
@@ -614,7 +637,8 @@ export function SolarSystemSim({
   const [rockyPresetId, setRockyPresetId] = useState<RockyPlanetPresetId>('earth_medium');
   const [gasPresetId, setGasPresetId] = useState<GasPlanetPresetId>('jupiter_large');
   const [starPresetId, setStarPresetId] = useState<StarPresetId>('sun_gtype');
-  const [blackHolePresetId, setBlackHolePresetId] = useState<BlackHolePresetId>('intermediate');
+  const [blackHolePresetId, setBlackHolePresetId] = useState<BlackHolePresetId>('sgr_a');
+  const [spawnVelocityMode, setSpawnVelocityMode] = useState<'orbit' | 'zero'>('orbit');
   const [moonPresetId, setMoonPresetId] = useState<MoonPresetId>('earth_moon');
   const [asteroidPresetId, setAsteroidPresetId] = useState<AsteroidPresetId>('medium_ast');
   const [toolPowerLevel, setToolPowerLevel] = useState<ToolPowerLevel>('medium');
@@ -650,6 +674,8 @@ export function SolarSystemSim({
   const [actionSummary, setActionSummary] = useState<ActionDeltaSummary | null>(null);
   const [loadingTextureName, setLoadingTextureName] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [gravInteractionNotice, setGravInteractionNotice] =
+    useState<GravitationalInteractionInfo | null>(null);
 
   const actionHiddenInspectorRef = useRef(false);
   actionHiddenInspectorRef.current = actionHiddenInspector;
@@ -686,6 +712,7 @@ export function SolarSystemSim({
     gasPresetId,
     starPresetId,
     blackHolePresetId,
+    spawnVelocityMode,
     moonPresetId,
     asteroidPresetId,
     toolPowerLevel,
@@ -716,6 +743,7 @@ export function SolarSystemSim({
       gasPresetId,
       starPresetId,
       blackHolePresetId,
+      spawnVelocityMode,
       moonPresetId,
       asteroidPresetId,
       toolPowerLevel,
@@ -743,6 +771,7 @@ export function SolarSystemSim({
     gasPresetId,
     starPresetId,
     blackHolePresetId,
+    spawnVelocityMode,
     moonPresetId,
     asteroidPresetId,
     toolPowerLevel,
@@ -809,6 +838,7 @@ export function SolarSystemSim({
         auWorldUnitsRef.current,
         simStateRef.current.gravityMultiplier,
         surfaceViewIdRef.current === targetId,
+        simStateRef.current.timeScale,
       ),
     );
   }, []);
@@ -1015,11 +1045,24 @@ export function SolarSystemSim({
 
       const bodies = bodiesRef.current;
       const gMult = Math.max(0, simStateRef.current.gravityMultiplier);
+      const isZeroVel = simStateRef.current.spawnVelocityMode === 'zero';
       const dominant =
         bodies.reduce<CelestialBody | null>(
           (best, b) => (!best || b.mass > best.mass ? b : best),
           null,
         ) ?? null;
+
+      // Check closest existing non-rocket body so Diam (v=0) placed near a planet falls straight into it
+      let nearestNeighbor: CelestialBody | null = null;
+      let nearestDist = Infinity;
+      for (const b of bodies) {
+        if (b.kind === 'rocket') continue;
+        const d = Math.hypot(wx - b.x, wz - b.z);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestNeighbor = b;
+        }
+      }
 
       const dx = dominant ? wx - dominant.x : wx;
       const dz = dominant ? wz - dominant.z : wz;
@@ -1033,6 +1076,16 @@ export function SolarSystemSim({
         : 0;
       const tx = -dz / dist;
       const tz = dx / dist;
+
+      // Co-moving zero relative velocity if placed near an orbiting neighbor, else pure (0,0,0)
+      const zeroVx =
+        nearestNeighbor && nearestDist < Math.max(95, nearestNeighbor.radius * 9)
+          ? nearestNeighbor.vx
+          : 0;
+      const zeroVz =
+        nearestNeighbor && nearestDist < Math.max(95, nearestNeighbor.radius * 9)
+          ? nearestNeighbor.vz
+          : 0;
 
       let newBody: CelestialBody;
 
@@ -1052,7 +1105,7 @@ export function SolarSystemSim({
           }
         }
         const count = spawnCounterRef.current.moon++;
-        if (nearestPlanet) {
+        if (nearestPlanet && !isZeroVel) {
           const relX = wx - nearestPlanet.x;
           const relZ = wz - nearestPlanet.z;
           const minClear = nearestPlanet.hasRings
@@ -1111,9 +1164,9 @@ export function SolarSystemSim({
             x: wx,
             y: 0,
             z: wz,
-            vx: (dominant?.vx ?? 0) + tx * orbitalSpeed,
+            vx: isZeroVel ? zeroVx : (dominant?.vx ?? 0) + tx * orbitalSpeed,
             vy: 0,
-            vz: (dominant?.vz ?? 0) + tz * orbitalSpeed,
+            vz: isZeroVel ? zeroVz : (dominant?.vz ?? 0) + tz * orbitalSpeed,
             mass: moonSpec.massEarth,
             baseMass: moonSpec.massEarth,
             radius: moonSpec.radius,
@@ -1135,7 +1188,11 @@ export function SolarSystemSim({
             hp: 100,
             maxHp: 100,
           };
-          showToast(`${newBody.name} (${moonSpec.massEarth} M⊕) ditambahkan ke orbit`);
+          showToast(
+            isZeroVel
+              ? `${newBody.name} diletakkan diam (v = 0) — ditarik gravitasi Newton!`
+              : `${newBody.name} (${moonSpec.massEarth} M⊕) ditambahkan ke orbit`,
+          );
         }
       } else if (subType === 'gas_planet') {
         const count = spawnCounterRef.current.planet++;
@@ -1149,9 +1206,9 @@ export function SolarSystemSim({
           x: wx,
           y: (Math.random() - 0.5) * 3,
           z: wz,
-          vx: (dominant?.vx ?? 0) + tx * orbitalSpeed,
+          vx: isZeroVel ? zeroVx : (dominant?.vx ?? 0) + tx * orbitalSpeed,
           vy: 0,
-          vz: (dominant?.vz ?? 0) + tz * orbitalSpeed,
+          vz: isZeroVel ? zeroVz : (dominant?.vz ?? 0) + tz * orbitalSpeed,
           mass: gasSpec.massEarth,
           baseMass: gasSpec.massEarth,
           radius: gasSpec.radius,
@@ -1176,7 +1233,11 @@ export function SolarSystemSim({
           albedo: 0.5,
           pressureAtm: 1000,
         };
-        showToast(`${newBody.name} (${gasSpec.massEarth} M⊕) ditambahkan!`);
+        showToast(
+          isZeroVel
+            ? `${newBody.name} diletakkan diam (v = 0) — ditarik gravitasi Newton!`
+            : `${newBody.name} (${gasSpec.massEarth} M⊕) ditambahkan!`,
+        );
       } else if (subType === 'rocky_planet') {
         const count = spawnCounterRef.current.planet++;
         const rockySpec =
@@ -1191,9 +1252,9 @@ export function SolarSystemSim({
           x: wx,
           y: (Math.random() - 0.5) * 3,
           z: wz,
-          vx: (dominant?.vx ?? 0) + tx * orbitalSpeed,
+          vx: isZeroVel ? zeroVx : (dominant?.vx ?? 0) + tx * orbitalSpeed,
           vy: 0,
-          vz: (dominant?.vz ?? 0) + tz * orbitalSpeed,
+          vz: isZeroVel ? zeroVz : (dominant?.vz ?? 0) + tz * orbitalSpeed,
           mass: rockySpec.massEarth,
           baseMass: rockySpec.massEarth,
           radius: rockySpec.radius,
@@ -1219,7 +1280,11 @@ export function SolarSystemSim({
           pressureAtm: 1.0,
           hasCutaway: true,
         };
-        showToast(`${newBody.name} (${rockySpec.massEarth} M⊕) ditambahkan ke orbit 3D`);
+        showToast(
+          isZeroVel
+            ? `${newBody.name} diletakkan diam (v = 0) — ditarik gravitasi Newton!`
+            : `${newBody.name} (${rockySpec.massEarth} M⊕) ditambahkan ke orbit 3D`,
+        );
       } else if (subType === 'asteroid') {
         const count = spawnCounterRef.current.asteroid++;
         const astSpec =
@@ -1232,9 +1297,9 @@ export function SolarSystemSim({
           x: wx,
           y: (Math.random() - 0.5) * 4,
           z: wz,
-          vx: (dominant?.vx ?? 0) + tx * orbitalSpeed * 0.88,
+          vx: isZeroVel ? zeroVx : (dominant?.vx ?? 0) + tx * orbitalSpeed * 0.88,
           vy: 0,
-          vz: (dominant?.vz ?? 0) + tz * orbitalSpeed * 0.88,
+          vz: isZeroVel ? zeroVz : (dominant?.vz ?? 0) + tz * orbitalSpeed * 0.88,
           mass: astSpec.massEarth,
           baseMass: astSpec.massEarth,
           radius: astSpec.radius,
@@ -1262,6 +1327,14 @@ export function SolarSystemSim({
         const starSpec =
           STAR_PRESETS.find((s) => s.id === simStateRef.current.starPresetId) ??
           STAR_PRESETS[1];
+        // When placed close (<115 units) to another star, let them spiral/fall together & merge dramatically!
+        const closeToStar =
+          nearestNeighbor?.kind === 'sun' && nearestDist < 115;
+        const starOrbitalFactor = isZeroVel
+          ? 0
+          : closeToStar
+            ? 0.2
+            : 0.72;
         newBody = {
           id: `custom-star-${Date.now()}-${count}`,
           name: `${starSpec.shortLabel} #${count}`,
@@ -1269,9 +1342,13 @@ export function SolarSystemSim({
           x: wx,
           y: 0,
           z: wz,
-          vx: (dominant?.vx ?? 0) + tx * orbitalSpeed * 0.72,
+          vx: isZeroVel
+            ? zeroVx
+            : (dominant?.vx ?? 0) + tx * orbitalSpeed * starOrbitalFactor,
           vy: 0,
-          vz: (dominant?.vz ?? 0) + tz * orbitalSpeed * 0.72,
+          vz: isZeroVel
+            ? zeroVz
+            : (dominant?.vz ?? 0) + tz * orbitalSpeed * starOrbitalFactor,
           mass: starSpec.massEarth,
           baseMass: starSpec.massEarth,
           radius: starSpec.radius,
@@ -1294,12 +1371,19 @@ export function SolarSystemSim({
           starTempK: starSpec.starTempK ?? 5778,
           starRadiusSolar: starSpec.starRadiusSolar ?? 1.0,
         };
-        showToast(`${newBody.name} (${starSpec.badge}) menyala! Sistem kini berbintang majemuk!`);
+        showToast(
+          closeToStar || isZeroVel
+            ? `${newBody.name} ditarik gravitasi bintang terdekat — bersiap merger!`
+            : `${newBody.name} (${starSpec.badge}) menyala! Sistem kini berbintang majemuk!`,
+        );
       } else {
         const count = spawnCounterRef.current.blackhole++;
         const bhSpec =
           BLACK_HOLE_PRESETS.find((bh) => bh.id === simStateRef.current.blackHolePresetId) ??
           BLACK_HOLE_PRESETS[1];
+        const closeToBh =
+          nearestNeighbor?.kind === 'blackhole' && nearestDist < 140;
+        const bhSpeedMult = isZeroVel || closeToBh ? 0 : 0.08;
         newBody = {
           id: `blackhole-${Date.now()}-${count}`,
           name: `${bhSpec.shortLabel} #${count}`,
@@ -1307,9 +1391,9 @@ export function SolarSystemSim({
           x: wx,
           y: 0,
           z: wz,
-          vx: tx * orbitalSpeed * 0.12,
+          vx: tx * orbitalSpeed * bhSpeedMult,
           vy: 0,
-          vz: tz * orbitalSpeed * 0.12,
+          vz: tz * orbitalSpeed * bhSpeedMult,
           mass: bhSpec.massEarth,
           baseMass: bhSpec.massEarth,
           radius: bhSpec.radius,
@@ -1328,6 +1412,14 @@ export function SolarSystemSim({
           axialTiltRad: 0.28,
           trail: [],
           userPerturbed: true,
+          realMassSolar: bhSpec.realMassSolar,
+          realMassSolarLabel: bhSpec.realMassSolarLabel,
+          schwarzschildLabel: bhSpec.schwarzschildLabel,
+          distanceEarthLabel: bhSpec.distanceEarthLabel,
+          astronomicalDesc: bhSpec.astronomicalDesc,
+          tintHotHex: bhSpec.tintHotHex,
+          tintOuterHex: bhSpec.tintOuterHex,
+          accretionIntensity: bhSpec.accretionIntensity,
         };
         showToast(`${newBody.name} (${bhSpec.badge}) aktif — menarik materi dengan gravitasi Newton!`);
       }
@@ -2800,10 +2892,16 @@ export function SolarSystemSim({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.minDistance = 2.2;
+    controls.zoomToCursor = true;
+    controls.screenSpacePanning = true;
+    controls.zoomSpeed = 1.08;
+    controls.minDistance = 1.6;
     controls.maxDistance = 4400;
     controls.target.set(0, 0, 0);
     controls.update();
+
+    let lastFollowBodyId: string | null = null;
+    const lastFollowBodyPos = new THREE.Vector3();
 
     let camFlightActive = false;
     let camFlightBodyId: string | null = null;
@@ -4146,10 +4244,13 @@ export function SolarSystemSim({
           diskOuter: 3.65,
           showJets: true,
           jetLength: 4.8,
+          tintHotHex: b.tintHotHex,
+          tintOuterHex: b.tintOuterHex,
+          diskBrightness: b.accretionIntensity ?? 1.0,
         });
         const jetScale = Math.min(
-          1.6,
-          Math.max(0.25, Math.log10(Math.max(10, b.mass)) * 0.25),
+          2.2,
+          Math.max(0.25, Math.log10(Math.max(10, b.mass)) * 0.27),
         );
         blackHoleBundle.setJetScale(jetScale);
         root.add(blackHoleBundle.group);
@@ -4701,6 +4802,12 @@ export function SolarSystemSim({
           }
 
           if (entry.blackHoleBundle) {
+            const bhJetScale = Math.min(
+              2.2,
+              Math.max(0.25, Math.log10(Math.max(10, b.mass)) * 0.27),
+            );
+            entry.blackHoleBundle.setJetScale(bhJetScale);
+            entry.blackHoleBundle.setDiskBrightness?.(b.accretionIntensity ?? 1.0);
             entry.blackHoleBundle.update(nowSec, camera);
           }
 
@@ -4806,29 +4913,43 @@ export function SolarSystemSim({
               cMat.emissiveIntensity = 0;
             }
           } else if (entry.sunShaderMat) {
-            const isRed = (b.starTempK ?? 5778) < 3950;
+            const starK = b.starTempK ?? 5778;
+            const isRed = starK < 3950;
             entry.sunHeatBoost = Math.max(0, entry.sunHeatBoost - realDt * 0.55);
             entry.sunShaderMat.uniforms.uTime.value = nowSec;
             entry.sunShaderMat.uniforms.uHeatBoost.value =
               entry.sunHeatBoost + (b.temperatureC > 12000 ? 0.75 : 0);
 
-            if (b.temperatureC > 15000) {
+            if (b.temperatureC > 15000 || starK >= 10000) {
               entry.sunShaderMat.uniforms.uCoolColor.value.copy(tmpSuperNovaCool);
               entry.sunShaderMat.uniforms.uMidColor.value.copy(tmpSuperNovaMid);
               entry.sunShaderMat.uniforms.uHotColor.value.copy(tmpSuperNovaHot);
+            } else if (starK >= 6800) {
+              entry.sunShaderMat.uniforms.uCoolColor.value.set('#f59e0b');
+              entry.sunShaderMat.uniforms.uMidColor.value.set('#fef08a');
+              entry.sunShaderMat.uniforms.uHotColor.value.set('#ffffff');
             }
 
             if (entry.sunCoronaMat) {
               entry.sunCoronaMat.uniforms.uTime.value = nowSec;
               entry.sunCoronaMat.uniforms.uHeatBoost.value = entry.sunHeatBoost;
+              entry.sunCoronaMat.uniforms.uColor.value.set(b.glowColor || '#fb923c');
             }
 
             if (b === primaryStar) {
               sunPointLight.color.set(
-                b.temperatureC > 15000 ? '#e0f2fe' : isRed ? '#fed7aa' : '#fff8eb',
+                b.temperatureC > 15000 || starK >= 10000
+                  ? '#e0f2fe'
+                  : isRed
+                    ? '#fed7aa'
+                    : '#fff8eb',
               );
               sunShadowLight.color.set(
-                b.temperatureC > 15000 ? '#e0f2fe' : isRed ? '#fed7aa' : '#fff8eb',
+                b.temperatureC > 15000 || starK >= 10000
+                  ? '#e0f2fe'
+                  : isRed
+                    ? '#fed7aa'
+                    : '#fff8eb',
               );
             }
 
@@ -5004,6 +5125,7 @@ export function SolarSystemSim({
         camFlightBodyId = null;
         entryGlideActive = false;
         cameraFollowIdRef.current = null;
+        lastFollowBodyId = null;
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
         const dst = pos ?? [0, 520, 960];
@@ -5071,6 +5193,7 @@ export function SolarSystemSim({
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
         cameraFollowIdRef.current = id;
+        lastFollowBodyId = null;
         camFlightBodyId = id;
         camFlightDist = computeFramedDistance(target, distScale);
 
@@ -5230,10 +5353,121 @@ export function SolarSystemSim({
     };
 
     const tmpForceDir = new THREE.Vector3();
+    const activeTouchMap = new Map<number, {x: number; y: number}>();
+    let prevPinchDist = 0;
+    let isPanGesture = false;
+
+    const anchorZoomAtClientPoint = (
+      clientX: number,
+      clientY: number,
+      isZoomIn: boolean,
+    ) => {
+      if (laserTargetId || forceDragBodyId || actionCameraLockedRef.current) return;
+      entryGlideActive = false;
+      camFlightActive = false;
+      camCenterFlightActive = false;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      tmpNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      tmpNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(tmpNdc, camera);
+      camera.getWorldDirection(tmpAimCamDir);
+
+      const surfHits = raycaster.intersectObjects(currentSurfacePickTargets, false);
+      const hits =
+        surfHits.length > 0
+          ? surfHits
+          : raycaster.intersectObjects(currentPickTargets, false);
+
+      let hitBody: CelestialBody | undefined;
+      let hitPoint: THREE.Vector3 | null = null;
+      if (hits.length > 0) {
+        const hitId = hits[0].object.userData.bodyId as string | undefined;
+        hitBody = hitId
+          ? bodiesRef.current.find((item) => item.id === hitId && item.kind !== 'rocket')
+          : undefined;
+        if (hitBody) {
+          hitPoint =
+            surfHits.length > 0
+              ? hits[0].point
+              : tmpAimTarget.set(hitBody.x, hitBody.y, hitBody.z);
+        }
+      }
+
+      if (hitBody && hitPoint) {
+        if (cameraFollowIdRef.current && cameraFollowIdRef.current !== hitBody.id) {
+          cameraFollowIdRef.current = null;
+          lastFollowBodyId = null;
+        }
+        const projDepth = tmpOffset.copy(hitPoint).sub(camera.position).dot(tmpAimCamDir);
+        const minSurfaceFloor = Math.max(controls.minDistance, hitBody.radius * 0.25 + 1.6);
+        const desiredDepth = THREE.MathUtils.clamp(
+          projDepth,
+          minSurfaceFloor,
+          controls.maxDistance,
+        );
+        controls.target.copy(camera.position).addScaledVector(tmpAimCamDir, desiredDepth);
+        return;
+      }
+
+      // Zooming over empty space or non-followed region: detach old follow target so view doesn't snap back
+      if (cameraFollowIdRef.current) {
+        cameraFollowIdRef.current = null;
+        lastFollowBodyId = null;
+      }
+
+      const currTargetDist = Math.max(
+        controls.minDistance,
+        camera.position.distanceTo(controls.target),
+      );
+
+      if (isZoomIn) {
+        eclipticPlane.constant = 0;
+        if (raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) {
+          const planeDepth = tmpOffset
+            .copy(planeIntersectPt)
+            .sub(camera.position)
+            .dot(tmpAimCamDir);
+          if (planeDepth > 12 && planeDepth < 3600) {
+            const desiredDepth = THREE.MathUtils.clamp(
+              planeDepth,
+              controls.minDistance,
+              controls.maxDistance,
+            );
+            controls.target.copy(camera.position).addScaledVector(tmpAimCamDir, desiredDepth);
+            return;
+          }
+        }
+        controls.target
+          .copy(camera.position)
+          .addScaledVector(tmpAimCamDir, Math.max(32, currTargetDist));
+      } else {
+        controls.target
+          .copy(camera.position)
+          .addScaledVector(tmpAimCamDir, Math.max(40, currTargetDist));
+      }
+    };
+
+    const onWheelCapture = (e: WheelEvent) => {
+      anchorZoomAtClientPoint(e.clientX, e.clientY, e.deltaY < 0);
+    };
 
     const onPointerDown = (e: globalThis.PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
+      if (e.pointerType === 'touch') {
+        activeTouchMap.set(e.pointerId, {x: e.clientX, y: e.clientY});
+        if (activeTouchMap.size === 2) {
+          const pts = Array.from(activeTouchMap.values());
+          prevPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        }
+      }
+      isPanGesture =
+        e.button === 2 ||
+        (e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey)) ||
+        activeTouchMap.size >= 2;
       const state = simStateRef.current;
 
       if (state.rocketPanelOpen) {
@@ -5291,6 +5525,22 @@ export function SolarSystemSim({
     };
 
     const onPointerMove = (e: globalThis.PointerEvent) => {
+      if (e.pointerType === 'touch' && activeTouchMap.has(e.pointerId)) {
+        activeTouchMap.set(e.pointerId, {x: e.clientX, y: e.clientY});
+        if (activeTouchMap.size === 2) {
+          const pts = Array.from(activeTouchMap.values());
+          const midX = (pts[0].x + pts[1].x) * 0.5;
+          const midY = (pts[0].y + pts[1].y) * 0.5;
+          const pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          const isZoomIn = prevPinchDist > 0 ? pinchDist >= prevPinchDist : true;
+          prevPinchDist = pinchDist;
+          anchorZoomAtClientPoint(midX, midY, isZoomIn);
+        }
+      }
+      if (isPanGesture && Math.hypot(e.clientX - downX, e.clientY - downY) > 10) {
+        cameraFollowIdRef.current = null;
+        lastFollowBodyId = null;
+      }
       const state = simStateRef.current;
       if (state.rocketPanelOpen || state.activeTool === 'collide') {
         if (e.pointerType !== 'touch') {
@@ -5326,7 +5576,16 @@ export function SolarSystemSim({
       }
     };
 
+    const onPointerCancel = (e: globalThis.PointerEvent) => {
+      activeTouchMap.delete(e.pointerId);
+      if (activeTouchMap.size < 2) prevPinchDist = 0;
+      isPanGesture = false;
+    };
+
     const onPointerUp = (e: globalThis.PointerEvent) => {
+      activeTouchMap.delete(e.pointerId);
+      if (activeTouchMap.size < 2) prevPinchDist = 0;
+      isPanGesture = false;
 
       if (laserTargetId) {
         const endedId = laserTargetId;
@@ -5673,9 +5932,14 @@ export function SolarSystemSim({
       }
     };
 
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
-    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('wheel', onWheelCapture, {
+      capture: true,
+      passive: true,
+    });
+    renderer.domElement.addEventListener('pointerdown', onPointerDown, {capture: true});
+    renderer.domElement.addEventListener('pointermove', onPointerMove, {capture: true});
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
 
     const handleResize = () => {
       if (!container) return;
@@ -6077,18 +6341,23 @@ export function SolarSystemSim({
               bev.color,
               bev.intensity,
             );
-            if (bev.kind === 'bh_swallow' && bev.bhId) {
+            if ((bev.kind === 'bh_swallow' || bev.kind === 'bh_mega') && bev.bhId) {
               const bhEntry = bodyMeshes.get(bev.bhId);
               const tracker = bhSwallowTracker.get(bev.bhId);
               const withinWindow = tracker && now - tracker.lastMs < 3200;
               const nextCount = withinWindow ? tracker.count + 1 : 1;
               bhSwallowTracker.set(bev.bhId, {count: nextCount, lastMs: now});
 
-              const isMega = nextCount >= 2;
-              bhEntry?.blackHoleBundle?.triggerFeedSurge?.(isMega ? 2.5 : 1.35);
+              const isMega = bev.kind === 'bh_mega' || nextCount >= 2;
+              bhEntry?.blackHoleBundle?.triggerFeedSurge?.(
+                bev.kind === 'bh_mega' ? 2.7 : isMega ? 2.5 : 1.35,
+              );
               if (isMega) {
                 const bhBody = bodiesRef.current.find((item) => item.id === bev.bhId);
-                const megaR = Math.max(24, (bhBody?.radius ?? 10) * 14);
+                const megaR = Math.max(
+                  24,
+                  (bhBody?.radius ?? 10) * (bev.kind === 'bh_mega' ? 24 : 14),
+                );
                 shockwavesRef.current.push(
                   {
                     x: bev.x,
@@ -6096,9 +6365,11 @@ export function SolarSystemSim({
                     z: bev.z,
                     radius: Math.max(4, (bhBody?.radius ?? 8) * 1.4),
                     maxRadius: megaR,
-                    color: '#c084fc',
+                    color: bev.kind === 'bh_mega' ? '#38bdf8' : '#c084fc',
                     alpha: 1.0,
                     isStarburst: true,
+                    expandSpeed: bev.kind === 'bh_mega' ? 210 : undefined,
+                    alphaDecay: bev.kind === 'bh_mega' ? 0.22 : undefined,
                   },
                   {
                     x: bev.x,
@@ -6109,6 +6380,8 @@ export function SolarSystemSim({
                     color: '#fde047',
                     alpha: 0.96,
                     isStarburst: true,
+                    expandSpeed: bev.kind === 'bh_mega' ? 160 : undefined,
+                    alphaDecay: bev.kind === 'bh_mega' ? 0.24 : undefined,
                   },
                 );
                 triggerVisualBlast(
@@ -6116,7 +6389,7 @@ export function SolarSystemSim({
                   bev.y,
                   bev.z,
                   (bhBody?.radius ?? 10) * 2.8,
-                  '#e879f9',
+                  bev.kind === 'bh_mega' ? '#38bdf8' : '#e879f9',
                   2.45,
                 );
                 shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 2.25);
@@ -6573,14 +6846,25 @@ export function SolarSystemSim({
         );
         if (target) {
           entryGlideActive = false;
-          tmpOffset.set(
-            target.x - controls.target.x,
-            target.y - controls.target.y,
-            target.z - controls.target.z,
-          );
-          controls.target.set(target.x, target.y, target.z);
-          camera.position.add(tmpOffset);
+          if (lastFollowBodyId !== target.id) {
+            lastFollowBodyId = target.id;
+            lastFollowBodyPos.set(target.x, target.y, target.z);
+          } else {
+            tmpOffset.set(
+              target.x - lastFollowBodyPos.x,
+              target.y - lastFollowBodyPos.y,
+              target.z - lastFollowBodyPos.z,
+            );
+            controls.target.add(tmpOffset);
+            camera.position.add(tmpOffset);
+            lastFollowBodyPos.set(target.x, target.y, target.z);
+          }
+        } else {
+          cameraFollowIdRef.current = null;
+          lastFollowBodyId = null;
         }
+      } else {
+        lastFollowBodyId = null;
       }
 
       if (shakeIntensityRef.current > 0.02) {
@@ -6786,8 +7070,8 @@ export function SolarSystemSim({
         }
       }
 
-      // Refresh React HUD counters periodically (only while simulation is actively running)
-      if (frameCount % 24 === 0 && (state.isPlaying || state.isRewinding)) {
+      // Refresh React HUD counters & live gravitational interaction alerts periodically
+      if (frameCount % 20 === 0 && (state.isPlaying || state.isRewinding)) {
         setSimYearsDisplay(simYearsRef.current);
         setHistoryMeta({
           length: historyRef.current.length,
@@ -6796,6 +7080,14 @@ export function SolarSystemSim({
         if (state.selectedId) {
           sceneCallbacksRef.current.refreshInspector(state.selectedId);
         }
+        const liveGrav = computeGravitationalInteractionInfo(
+          bodiesRef.current,
+          null,
+          auWorldUnitsRef.current,
+          state.gravityMultiplier,
+          state.timeScale,
+        );
+        setGravInteractionNotice(liveGrav);
       }
 
       gMat.uniforms.uTime.value = now * 0.001;
@@ -6805,6 +7097,33 @@ export function SolarSystemSim({
         actionCameraLockedRef.current
       );
       controls.update();
+
+      // Surface clearance clamp: never let free zoom clip inside any planet/star/black hole
+      const surfViewId = surfaceViewIdRef.current;
+      const clampBodies = bodiesRef.current;
+      for (let i = 0; i < clampBodies.length; i++) {
+        const cb = clampBodies[i];
+        if (cb.kind === 'rocket' || cb.id === surfViewId) continue;
+        const minSafeR = cb.radius * 1.18 + 0.85;
+        const dx = camera.position.x - cb.x;
+        const dy = camera.position.y - cb.y;
+        const dz = camera.position.z - cb.z;
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < minSafeR * minSafeR) {
+          const d = Math.sqrt(dSq);
+          if (d > 0.0001) {
+            const push = minSafeR / d;
+            camera.position.set(
+              cb.x + dx * push,
+              cb.y + dy * push,
+              cb.z + dz * push,
+            );
+          } else {
+            camera.position.set(cb.x, cb.y + minSafeR, cb.z + minSafeR * 0.4);
+          }
+        }
+      }
+
       if (composer && !isSoftwareGl) {
         composer.render();
       } else {
@@ -6822,9 +7141,17 @@ export function SolarSystemSim({
       if (timerId !== null) window.clearTimeout(timerId);
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
-      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('wheel', onWheelCapture, {
+        capture: true,
+      });
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown, {
+        capture: true,
+      });
+      renderer.domElement.removeEventListener('pointermove', onPointerMove, {
+        capture: true,
+      });
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       controls.removeEventListener('start', cancelEntryGlide);
       controls.dispose();
       for (const g of guideGeos) g.dispose();
@@ -7589,6 +7916,47 @@ export function SolarSystemSim({
                               </button>
                             ))}
                         </div>
+                        {addSubType === 'blackhole' &&
+                          (() => {
+                            const selBh = BLACK_HOLE_PRESETS.find(
+                              (bh) => bh.id === blackHolePresetId,
+                            );
+                            return selBh ? (
+                              <div className="rounded bg-purple-950/50 px-1.5 py-1 text-[9px] text-purple-100">
+                                <div className="font-bold">
+                                  {selBh.label} · {selBh.realMassSolarLabel}
+                                </div>
+                                <div className="text-sky-200/90">
+                                  Rs: {selBh.schwarzschildLabel} · Jarak: {selBh.distanceEarthLabel}
+                                </div>
+                                <p className="mt-0.5 text-slate-300">{selBh.astronomicalDesc}</p>
+                              </div>
+                            ) : null;
+                          })()}
+                        <div className="grid grid-cols-2 gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setSpawnVelocityMode('orbit')}
+                            className={`cursor-pointer rounded py-1 text-[9px] font-semibold ${
+                              spawnVelocityMode === 'orbit'
+                                ? 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400'
+                                : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            Orbit Otomatis
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSpawnVelocityMode('zero')}
+                            className={`cursor-pointer rounded py-1 text-[9px] font-semibold ${
+                              spawnVelocityMode === 'zero'
+                                ? 'bg-amber-500/30 text-amber-100 ring-1 ring-amber-400'
+                                : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            Diam (v = 0 · Tarik)
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -8199,6 +8567,7 @@ export function SolarSystemSim({
             !mobileMenuOpen &&
             !rocketPanelOpen)) &&
         (toast ||
+          gravInteractionNotice ||
           actionCameraLocked ||
           activeTool === 'force' ||
           activeTool === 'laser' ||
@@ -8227,27 +8596,29 @@ export function SolarSystemSim({
                     }`
                   : toast
                     ? toast
-                    : surfaceViewActive
-                      ? 'Mode Permukaan aktif — lihat langit & bintang dari permukaan planet'
-                      : activeTool === 'force'
-                        ? 'Mode Dorong: Klik planet & tarik garis vektor untuk memberi impuls Δv!'
-                        : activeTool === 'laser'
-                          ? 'Mode Laser Panas: Klik & tahan permukaan planet untuk membakar kawah & memanaskan!'
-                          : activeTool === 'collide'
-                            ? collideSubMode === 'manual'
-                              ? collideFirstId
-                                ? 'Tap objek tujuan atau ruang 3D mana saja untuk menabrakkan!'
-                                : `Tabrak Antar-Objek (${collisionMode === 'merge' ? 'Gabung' : 'Mental'}): Tap objek pertama!`
-                              : collideSubMode === 'meteor'
-                                ? 'Tap planet atau titik mana saja di layar 3D untuk menabrakkan Meteor!'
-                                : 'Tap planet atau titik mana saja di layar 3D untuk menabrakkan Planet!'
-                            : activeTool === 'explode'
-                              ? 'Mode Ledakkan: Klik planet/bintang manapun untuk diledakkan!'
-                              : activeTool === 'delete'
-                                ? 'Mode Hapus: Klik objek manapun untuk dihapus!'
-                                : lastCollisionEnergyJ !== null
-                                  ? `Energi Kinetik Tabrakan: E = ${formatSci(lastCollisionEnergyJ)} J`
-                                  : ''}
+                    : gravInteractionNotice
+                      ? gravInteractionNotice.summaryText
+                      : surfaceViewActive
+                        ? 'Mode Permukaan aktif — lihat langit & bintang dari permukaan planet'
+                        : activeTool === 'force'
+                          ? 'Mode Dorong: Klik planet & tarik garis vektor untuk memberi impuls Δv!'
+                          : activeTool === 'laser'
+                            ? 'Mode Laser Panas: Klik & tahan permukaan planet untuk membakar kawah & memanaskan!'
+                            : activeTool === 'collide'
+                              ? collideSubMode === 'manual'
+                                ? collideFirstId
+                                  ? 'Tap objek tujuan atau ruang 3D mana saja untuk menabrakkan!'
+                                  : `Tabrak Antar-Objek (${collisionMode === 'merge' ? 'Gabung' : 'Mental'}): Tap objek pertama!`
+                                : collideSubMode === 'meteor'
+                                  ? 'Tap planet atau titik mana saja di layar 3D untuk menabrakkan Meteor!'
+                                  : 'Tap planet atau titik mana saja di layar 3D untuk menabrakkan Planet!'
+                              : activeTool === 'explode'
+                                ? 'Mode Ledakkan: Klik planet/bintang manapun untuk diledakkan!'
+                                : activeTool === 'delete'
+                                  ? 'Mode Hapus: Klik objek manapun untuk dihapus!'
+                                  : lastCollisionEnergyJ !== null
+                                    ? `Energi Kinetik Tabrakan: E = ${formatSci(lastCollisionEnergyJ)} J`
+                                    : ''}
               </span>
               {actionCameraLocked && (
                 <button
@@ -8825,8 +9196,60 @@ export function SolarSystemSim({
                     </button>
                   ))}
               </div>
+              {addSubType === 'blackhole' &&
+                (() => {
+                  const selBh = BLACK_HOLE_PRESETS.find(
+                    (bh) => bh.id === blackHolePresetId,
+                  );
+                  return selBh ? (
+                    <div className="rounded-lg border border-purple-400/30 bg-purple-950/40 px-2 py-1.5 text-[10px] text-purple-100">
+                      <div className="flex flex-wrap items-center justify-between gap-1 font-bold">
+                        <span>{selBh.label}</span>
+                        <span className="font-mono text-amber-200">
+                          {selBh.realMassSolarLabel}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[9.5px] text-sky-200/90">
+                        Radius Schwarzschild: {selBh.schwarzschildLabel} · Jarak:{' '}
+                        {selBh.distanceEarthLabel}
+                      </div>
+                      <p className="mt-0.5 text-[9.5px] text-slate-300">
+                        {selBh.astronomicalDesc}
+                      </p>
+                    </div>
+                  ) : null;
+                })()}
+              <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-1.5">
+                <span className="text-[10px] text-slate-300">Kecepatan Awal:</span>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSpawnVelocityMode('orbit')}
+                    className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                      spawnVelocityMode === 'orbit'
+                        ? 'bg-sky-500/30 text-white ring-1 ring-sky-400'
+                        : 'bg-white/10 text-slate-300 hover:bg-white/15'
+                    }`}
+                  >
+                    Orbit Otomatis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpawnVelocityMode('zero')}
+                    className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                      spawnVelocityMode === 'zero'
+                        ? 'bg-amber-500/30 text-white ring-1 ring-amber-400'
+                        : 'bg-white/10 text-slate-300 hover:bg-white/15'
+                    }`}
+                  >
+                    Diam (v = 0)
+                  </button>
+                </div>
+              </div>
               <p className="text-center text-[10px] text-violet-200/90">
-                Klik bidang 3D untuk menempatkan objek dengan fisika orbit Newton otomatis
+                {spawnVelocityMode === 'zero'
+                  ? 'Klik bidang 3D untuk menjatuhkan objek diam — gravitasi Newton menarik ke objek terdekat'
+                  : 'Klik bidang 3D untuk menempatkan objek dengan fisika orbit Newton otomatis'}
               </p>
             </div>
           )}
@@ -9476,8 +9899,53 @@ export function SolarSystemSim({
                             </button>
                           ))}
                       </div>
+                      {addSubType === 'blackhole' &&
+                        (() => {
+                          const selBh = BLACK_HOLE_PRESETS.find(
+                            (bh) => bh.id === blackHolePresetId,
+                          );
+                          return selBh ? (
+                            <div className="rounded-lg border border-purple-400/30 bg-purple-950/40 px-2 py-1 text-[9.5px] text-purple-100">
+                              <div className="font-bold">
+                                {selBh.label} · {selBh.realMassSolarLabel}
+                              </div>
+                              <div className="text-sky-200/90">
+                                Rs: {selBh.schwarzschildLabel} · {selBh.distanceEarthLabel}
+                              </div>
+                              <p className="mt-0.5 text-[9px] text-slate-300">
+                                {selBh.astronomicalDesc}
+                              </p>
+                            </div>
+                          ) : null;
+                        })()}
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSpawnVelocityMode('orbit')}
+                          className={`cursor-pointer rounded-lg py-1 text-[9.5px] font-semibold ${
+                            spawnVelocityMode === 'orbit'
+                              ? 'bg-sky-500/30 text-white ring-1 ring-sky-400'
+                              : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          Orbit Otomatis
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSpawnVelocityMode('zero')}
+                          className={`cursor-pointer rounded-lg py-1 text-[9.5px] font-semibold ${
+                            spawnVelocityMode === 'zero'
+                              ? 'bg-amber-500/30 text-white ring-1 ring-amber-400'
+                              : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          Diam (v = 0 · Tarik)
+                        </button>
+                      </div>
                       <p className="text-center text-[9.5px] text-violet-200/85">
-                        Tap ruang 3D di layar untuk menempatkan objek
+                        {spawnVelocityMode === 'zero'
+                          ? 'Tap ruang 3D untuk menempatkan objek diam agar ditarik gravitasi Newton'
+                          : 'Tap ruang 3D di layar untuk menempatkan objek'}
                       </p>
                     </div>
                   );

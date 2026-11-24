@@ -3859,6 +3859,8 @@ export interface RealisticBlackHoleBundle {
   jetGroup: THREE.Group;
   update: (timeSec: number, camera: THREE.Camera) => void;
   setJetScale: (scale: number) => void;
+  setDiskBrightness?: (intensity: number) => void;
+  setTintColors?: (hotHex: string, outerHex: string) => void;
   triggerFeedSurge?: (strength?: number) => void;
   dispose: () => void;
 }
@@ -3871,6 +3873,7 @@ export function createRealisticBlackHoleBundle(options: {
   jetLength?: number;
   tintHotHex?: string;
   tintOuterHex?: string;
+  diskBrightness?: number;
 }): RealisticBlackHoleBundle {
   const {
     horizonRadius = 1.0,
@@ -3880,6 +3883,7 @@ export function createRealisticBlackHoleBundle(options: {
     jetLength = 5.4,
     tintHotHex = '#fff4d6',
     tintOuterHex = '#ea580c',
+    diskBrightness = 1.0,
   } = options;
 
   const group = new THREE.Group();
@@ -3899,6 +3903,7 @@ export function createRealisticBlackHoleBundle(options: {
       uInner: {value: diskInner},
       uOuter: {value: diskOuter},
       uSurge: {value: 0},
+      uIntensity: {value: diskBrightness},
       uHotCol: {value: new THREE.Color(tintHotHex)},
       uMidCol: {value: new THREE.Color('#fb923c')},
       uOuterCol: {value: new THREE.Color(tintOuterHex)},
@@ -3915,6 +3920,7 @@ export function createRealisticBlackHoleBundle(options: {
       uniform float uInner;
       uniform float uOuter;
       uniform float uSurge;
+      uniform float uIntensity;
       uniform vec3 uHotCol;
       uniform vec3 uMidCol;
       uniform vec3 uOuterCol;
@@ -3955,10 +3961,10 @@ export function createRealisticBlackHoleBundle(options: {
         vec3 col = mix(uHotCol, uMidCol, smoothstep(0.02, 0.36, rn));
         col = mix(col, uOuterCol, smoothstep(0.3, 0.92, rn));
         col = mix(col, vec3(0.92, 0.72, 1.0), clamp(uSurge * 0.42 * (1.0 - rn), 0.0, 0.6));
-        float surgeBoost = 1.0 + uSurge * 1.15;
+        float surgeBoost = (1.0 + uSurge * 1.15) * clamp(uIntensity, 0.65, 2.8);
         float intensity = innerEdge * outerFade * (0.5 + 0.95 * ringBands * turb) * doppler * surgeBoost;
 
-        gl_FragColor = vec4(col * (1.45 + (1.0 - rn) * 1.1 + uSurge * 0.85), clamp(intensity, 0.0, 0.98));
+        gl_FragColor = vec4(col * (1.45 + (1.0 - rn) * 1.1 + uSurge * 0.85) * clamp(uIntensity, 0.75, 2.2), clamp(intensity, 0.0, 0.99));
       }
     `,
     transparent: true,
@@ -3977,8 +3983,9 @@ export function createRealisticBlackHoleBundle(options: {
     uniforms: {
       uTime: {value: 0},
       uSurge: {value: 0},
+      uIntensity: {value: diskBrightness},
       uPhotonCol: {value: new THREE.Color('#fffbeb')},
-      uArcCol: {value: new THREE.Color('#fb923c')},
+      uArcCol: {value: new THREE.Color(tintOuterHex)},
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -3990,6 +3997,7 @@ export function createRealisticBlackHoleBundle(options: {
     fragmentShader: /* glsl */ `
       uniform float uTime;
       uniform float uSurge;
+      uniform float uIntensity;
       uniform vec3 uPhotonCol;
       uniform vec3 uArcCol;
       varying vec2 vUv;
@@ -4007,12 +4015,13 @@ export function createRealisticBlackHoleBundle(options: {
         float outerEinstein = exp(-pow((r - 1.68) / 0.32, 2.0)) * (0.2 + 0.48 * vertMask);
         float arcSwirl = 0.72 + 0.28 * sin(ang * 5.0 + uTime * 3.8 + r * 6.0);
         float doppler = 0.78 + 0.32 * cos(ang + 0.45);
+        float lum = clamp(uIntensity, 0.75, 2.4);
 
         vec3 surgeTint = mix(uArcCol, vec3(0.75, 0.52, 1.0), clamp(uSurge * 0.45, 0.0, 0.55));
-        vec3 col = uPhotonCol * photonRing * (1.65 + uSurge * 0.9)
+        vec3 col = (uPhotonCol * photonRing * (1.65 + uSurge * 0.9)
                  + mix(uPhotonCol, surgeTint, 0.55) * upperArc * arcSwirl * doppler * (1.15 + uSurge * 0.85)
-                 + surgeTint * outerEinstein * (0.65 + uSurge * 0.75);
-        float alpha = clamp((photonRing * 0.95 + upperArc * 0.62 * arcSwirl + outerEinstein * 0.32) * (1.0 + uSurge * 0.55), 0.0, 0.97);
+                 + surgeTint * outerEinstein * (0.65 + uSurge * 0.75)) * lum;
+        float alpha = clamp((photonRing * 0.95 + upperArc * 0.62 * arcSwirl + outerEinstein * 0.32) * (1.0 + uSurge * 0.55) * mix(1.0, lum, 0.55), 0.0, 0.98);
         if (alpha < 0.005) discard;
         gl_FragColor = vec4(col, alpha);
       }
@@ -4171,6 +4180,15 @@ export function createRealisticBlackHoleBundle(options: {
       baseJetScale = scale;
       jetGroup.visible = scale > 0.02;
       jetGroup.scale.set(1, scale, 1);
+    },
+    setDiskBrightness: (intensity: number) => {
+      diskMat.uniforms.uIntensity.value = intensity;
+      lensMat.uniforms.uIntensity.value = intensity;
+    },
+    setTintColors: (hotHex: string, outerHex: string) => {
+      diskMat.uniforms.uHotCol.value.set(hotHex);
+      diskMat.uniforms.uOuterCol.value.set(outerHex);
+      lensMat.uniforms.uArcCol.value.set(outerHex);
     },
     triggerFeedSurge: (strength = 1.0) => {
       feedSurge = Math.min(2.6, Math.max(feedSurge, strength));

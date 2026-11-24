@@ -25,6 +25,7 @@ import {
   SUN_MASS,
   type BodyKind,
   type BodyPhysicsMetrics,
+  type GravitationalInteractionInfo,
 } from './solarPhysics';
 import {
   detectMobileLandscape,
@@ -50,6 +51,13 @@ export interface PlanetInspectorData {
   rotationPeriodLabel: string;
   isSurfaceView: boolean;
   metrics: BodyPhysicsMetrics;
+  blackHoleMeta?: {
+    massSolarLabel: string;
+    schwarzschildLabel: string;
+    distanceEarthLabel?: string;
+    description?: string;
+  };
+  gravInteraction?: GravitationalInteractionInfo | null;
 }
 
 export interface ActionDeltaSummary {
@@ -164,9 +172,11 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   const massKg = data.massEarth * M_EARTH_KG;
   const massDisplay = isRocket
     ? '420 ton'
-    : isSun || data.massEarth >= 50000
-      ? `${(data.massEarth / SUN_MASS).toFixed(3)} M☉`
-      : `${data.massEarth >= 10 ? data.massEarth.toFixed(1) : data.massEarth.toFixed(3)} M⊕`;
+    : isBlackHole && data.blackHoleMeta?.massSolarLabel
+      ? data.blackHoleMeta.massSolarLabel
+      : isSun || data.massEarth >= 50000
+        ? `${(data.massEarth / SUN_MASS).toFixed(3)} M☉`
+        : `${data.massEarth >= 10 ? data.massEarth.toFixed(1) : data.massEarth.toFixed(3)} M⊕`;
 
   const showCutawayDiagram =
     data.hasCutaway ||
@@ -440,6 +450,64 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                   </div>
                 </dl>
 
+                {isBlackHole && data.blackHoleMeta && (
+                  <div className="space-y-1.5 rounded-xl border border-purple-400/35 bg-purple-950/30 p-2.5 text-[11px]">
+                    <p className="text-[10px] font-bold tracking-wider text-purple-200 uppercase">
+                      Data Astronomi Lubang Hitam
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                      <div className="rounded-lg bg-black/30 px-2 py-1">
+                        <span className="block text-slate-400">Massa Nyata</span>
+                        <span className="font-mono font-bold text-amber-200">
+                          {data.blackHoleMeta.massSolarLabel}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-black/30 px-2 py-1">
+                        <span className="block text-slate-400">Radius Schwarzschild</span>
+                        <span className="font-mono font-bold text-sky-200">
+                          {data.blackHoleMeta.schwarzschildLabel}
+                        </span>
+                      </div>
+                      {data.blackHoleMeta.distanceEarthLabel && (
+                        <div className="col-span-2 rounded-lg bg-black/30 px-2 py-1">
+                          <span className="text-slate-400">Jarak dari Bumi: </span>
+                          <span className="font-semibold text-purple-200">
+                            {data.blackHoleMeta.distanceEarthLabel}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    {data.blackHoleMeta.description && (
+                      <p className="text-[10px] leading-relaxed text-slate-200/90">
+                        {data.blackHoleMeta.description}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {data.gravInteraction && (
+                  <div
+                    className={`rounded-xl border p-2.5 text-[10px] ${
+                      data.gravInteraction.willCollideSoon
+                        ? 'border-amber-400/60 bg-amber-500/15 text-amber-100'
+                        : 'border-sky-400/35 bg-sky-500/10 text-sky-100'
+                    }`}
+                  >
+                    <p className="font-bold">
+                      {data.gravInteraction.willCollideSoon
+                        ? 'Tarikan Gravitasi Newton Aktif'
+                        : 'Interaksi Gravitasi Terdekat'}
+                    </p>
+                    <p className="mt-0.5 leading-snug">
+                      {data.gravInteraction.summaryText}
+                    </p>
+                    <p className="mt-1 font-mono text-[9px] opacity-85">
+                      F = {formatSci(data.gravInteraction.forceN, 2)} N · v_dekat ={' '}
+                      {data.gravInteraction.closingSpeedKmS.toFixed(1)} km/s
+                    </p>
+                  </div>
+                )}
+
                 {/* Direct Live Physics Editing: Mass & Radius */}
                 {!isRocket && (
                   <div className="space-y-2.5 rounded-xl border border-violet-400/25 bg-violet-950/20 p-2.5">
@@ -591,6 +659,17 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                     {metrics.formulas.gravityForce}
                   </p>
                 </div>
+
+                {data.gravInteraction && (
+                  <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-2.5 text-[10px] text-amber-100">
+                    <span className="text-[9px] font-bold tracking-wider text-amber-300 uppercase">
+                      Tarikan Gravitasi Antar-Objek
+                    </span>
+                    <p className="mt-0.5 font-semibold">
+                      {data.gravInteraction.summaryText}
+                    </p>
+                  </div>
+                )}
 
                 <div className="rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                   <div className="flex items-center justify-between">

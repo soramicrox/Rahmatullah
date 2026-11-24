@@ -110,6 +110,15 @@ export interface CelestialBody {
   rocketPrevTargetPos?: {x: number; y: number; z: number};
   rocketSpeedSim?: number;
   lastRocketHitInfo?: string;
+  /** Real astronomical metadata for Black Holes & merged remnants */
+  realMassSolar?: number;
+  realMassSolarLabel?: string;
+  schwarzschildLabel?: string;
+  distanceEarthLabel?: string;
+  astronomicalDesc?: string;
+  tintHotHex?: string;
+  tintOuterHex?: string;
+  accretionIntensity?: number;
 }
 
 export type MeteorKind = 'stone' | 'iron' | 'ice' | 'comet';
@@ -119,7 +128,12 @@ export type ImpactSpeedPreset = 'slow' | 'medium' | 'fast';
 export type RockyPlanetPresetId = 'mars_small' | 'earth_medium' | 'super_earth';
 export type GasPlanetPresetId = 'neptune_small' | 'jupiter_large' | 'super_jupiter';
 export type StarPresetId = 'red_dwarf' | 'sun_gtype' | 'blue_giant';
-export type BlackHolePresetId = 'stellar' | 'intermediate' | 'supermassive';
+export type BlackHolePresetId =
+  | 'cygnus_x1'
+  | 'sgr_a'
+  | 'm87'
+  | 'ton_618'
+  | 'phoenix_a';
 export type MoonPresetId = 'small_moon' | 'earth_moon' | 'large_moon';
 export type AsteroidPresetId = 'small_ast' | 'medium_ast' | 'large_ast';
 export type ToolPowerLevel = 'low' | 'medium' | 'high';
@@ -143,6 +157,14 @@ export interface SpawnPresetSpec<TId extends string = string> {
   rotationPeriodHours?: number;
   albedo?: number;
   pressureAtm?: number;
+  realMassSolar?: number;
+  realMassSolarLabel?: string;
+  schwarzschildLabel?: string;
+  distanceEarthLabel?: string;
+  astronomicalDesc?: string;
+  tintHotHex?: string;
+  tintOuterHex?: string;
+  accretionIntensity?: number;
 }
 
 export const ROCKY_PLANET_PRESETS: SpawnPresetSpec<RockyPlanetPresetId>[] = [
@@ -308,51 +330,147 @@ export const STAR_PRESETS: SpawnPresetSpec<StarPresetId>[] = [
   },
 ];
 
+export function formatRealSolarMassLabel(massSolar: number): string {
+  if (massSolar >= 1e9) {
+    return `${(massSolar / 1e9).toFixed(1).replace('.', ',')} miliar M☉`;
+  }
+  if (massSolar >= 1e6) {
+    return `${(massSolar / 1e6).toFixed(1).replace('.', ',')} juta M☉`;
+  }
+  if (massSolar >= 1000) {
+    return `${Math.round(massSolar).toLocaleString('id-ID')} M☉`;
+  }
+  return `${massSolar.toFixed(1).replace('.', ',')} M☉`;
+}
+
+export function formatSchwarzschildFromSolarMass(massSolar: number): string {
+  const rsKm = massSolar * 2.95325;
+  if (rsKm >= 1.496e8 * 0.05) {
+    const au = rsKm / 1.496e8;
+    const fmt = au >= 100 ? Math.round(au).toLocaleString('id-ID') : au.toFixed(2).replace('.', ',');
+    return `~${fmt} AU (${formatSci(rsKm, 1)} km)`;
+  }
+  if (rsKm >= 1e6) {
+    return `~${(rsKm / 1e6).toFixed(1).replace('.', ',')} juta km`;
+  }
+  return `~${Math.round(rsKm).toLocaleString('id-ID')} km`;
+}
+
 export const BLACK_HOLE_PRESETS: SpawnPresetSpec<BlackHolePresetId>[] = [
   {
-    id: 'stellar',
-    label: 'Stellar Black Hole',
-    shortLabel: 'Stellar (5 M☉)',
-    badge: '5 M☉ · Horizon ~30 km',
-    massEarth: 5 * 332946,
-    radius: 7.5,
-    diameterKm: 30,
+    id: 'cygnus_x1',
+    label: 'Cygnus X-1 (Stellar BH)',
+    shortLabel: 'Cygnus X-1',
+    badge: '21,2 M☉ · Rs ~63 km',
+    massEarth: 45 * 332946,
+    radius: 4.8,
+    diameterKm: 126,
     temperatureC: -273,
     gravityMs2: 99999,
     color: '#050507',
-    glowColor: '#a855f7',
+    glowColor: '#38bdf8',
     textureKind: 'blackhole',
     rotationPeriodHours: 0.1,
+    realMassSolar: 21.2,
+    realMassSolarLabel: '21,2 M☉',
+    schwarzschildLabel: '~63 km (Ø ~126 km)',
+    distanceEarthLabel: '~7.200 tahun cahaya',
+    astronomicalDesc: 'Lubang hitam bermassa bintang paling terkenal di rasi Cygnus yang menyedot angin bintang pendampingnya.',
+    tintHotHex: '#e0f2fe',
+    tintOuterHex: '#38bdf8',
+    accretionIntensity: 0.95,
   },
   {
-    id: 'intermediate',
-    label: 'Intermediate Black Hole',
-    shortLabel: 'Intermediate (35 M☉)',
-    badge: '35 M☉ · Horizon ~210 km',
-    massEarth: 35 * 332946,
-    radius: 13.0,
-    diameterKm: 210,
+    id: 'sgr_a',
+    label: 'Sagittarius A* (Pusat Bima Sakti)',
+    shortLabel: 'Sagittarius A*',
+    badge: '4,3 juta M☉ · Rs ~0,085 AU',
+    massEarth: 120 * 332946,
+    radius: 9.2,
+    diameterKm: 25400000,
+    temperatureC: -273,
+    gravityMs2: 99999,
+    color: '#050507',
+    glowColor: '#fb923c',
+    textureKind: 'blackhole',
+    rotationPeriodHours: 0.1,
+    realMassSolar: 4.3e6,
+    realMassSolarLabel: '4,3 juta M☉',
+    schwarzschildLabel: '~12,7 juta km (~0,085 AU)',
+    distanceEarthLabel: '~26.670 tahun cahaya',
+    astronomicalDesc: 'Lubang hitam supermasif di pusat Galaksi Bima Sakti yang mengikat orbit ratusan miliar bintang.',
+    tintHotHex: '#fef3c7',
+    tintOuterHex: '#f97316',
+    accretionIntensity: 1.05,
+  },
+  {
+    id: 'm87',
+    label: 'M87* (Galaksi Messier 87)',
+    shortLabel: 'M87*',
+    badge: '6,5 miliar M☉ · Rs ~128 AU',
+    massEarth: 320 * 332946,
+    radius: 15.5,
+    diameterKm: 38400000000,
+    temperatureC: -273,
+    gravityMs2: 99999,
+    color: '#050507',
+    glowColor: '#f97316',
+    textureKind: 'blackhole',
+    rotationPeriodHours: 0.1,
+    realMassSolar: 6.5e9,
+    realMassSolarLabel: '6,5 miliar M☉',
+    schwarzschildLabel: '~19,2 miliar km (~128 AU)',
+    distanceEarthLabel: '~53,5 juta tahun cahaya',
+    astronomicalDesc: 'Lubang hitam pertama yang berhasil difoto EHT, memancarkan jet plasma relativistik sepanjang ribuan tahun cahaya.',
+    tintHotHex: '#ffedd5',
+    tintOuterHex: '#ea580c',
+    accretionIntensity: 1.28,
+  },
+  {
+    id: 'ton_618',
+    label: 'TON 618 (Ultramassive Quasar)',
+    shortLabel: 'TON 618',
+    badge: '66 miliar M☉ · Rs ~1.300 AU',
+    massEarth: 750 * 332946,
+    radius: 22.5,
+    diameterKm: 390000000000,
     temperatureC: -273,
     gravityMs2: 99999,
     color: '#050507',
     glowColor: '#c084fc',
     textureKind: 'blackhole',
     rotationPeriodHours: 0.1,
+    realMassSolar: 6.6e10,
+    realMassSolarLabel: '66 miliar M☉',
+    schwarzschildLabel: '~195 miliar km (~1.300 AU)',
+    distanceEarthLabel: '~10,4 miliar tahun cahaya',
+    astronomicalDesc: 'Quasar hiper-terang dengan salah satu lubang hitam terbesar yang diketahui; cakram akresinya lebih terang dari triliunan matahari.',
+    tintHotHex: '#fae8ff',
+    tintOuterHex: '#a855f7',
+    accretionIntensity: 1.75,
   },
   {
-    id: 'supermassive',
-    label: 'Supermassive Black Hole',
-    shortLabel: 'Supermassive (200 M☉)',
-    badge: '200 M☉ · Tarikan Ekstrem',
-    massEarth: 200 * 332946,
-    radius: 21.5,
-    diameterKm: 12000000,
+    id: 'phoenix_a',
+    label: 'Phoenix A* (Terbesar Diketahui)',
+    shortLabel: 'Phoenix A*',
+    badge: '100 miliar M☉ · Rs ~1.970 AU',
+    massEarth: 1250 * 332946,
+    radius: 28.5,
+    diameterKm: 590000000000,
     temperatureC: -273,
     gravityMs2: 99999,
     color: '#050507',
-    glowColor: '#f59e0b',
+    glowColor: '#e879f9',
     textureKind: 'blackhole',
     rotationPeriodHours: 0.1,
+    realMassSolar: 1.0e11,
+    realMassSolarLabel: '100 miliar M☉',
+    schwarzschildLabel: '~295 miliar km (~1.970 AU)',
+    distanceEarthLabel: '~5,7 miliar tahun cahaya',
+    astronomicalDesc: 'Monster kosmik ultramasif di pusat Gugus Galaksi Phoenix dengan cakram akresi paling ekstrem dan terang.',
+    tintHotHex: '#ffffff',
+    tintOuterHex: '#c084fc',
+    accretionIntensity: 2.15,
   },
 ];
 
@@ -2197,9 +2315,28 @@ const bufVy = new Float64Array(MAX_FLAT_BODIES);
 const bufVz = new Float64Array(MAX_FLAT_BODIES);
 const bufMass = new Float64Array(MAX_FLAT_BODIES);
 const bufPinned = new Uint8Array(MAX_FLAT_BODIES);
+const bufUserPerturbed = new Uint8Array(MAX_FLAT_BODIES);
+const bufRadius = new Float64Array(MAX_FLAT_BODIES);
+const bufIsCompact = new Uint8Array(MAX_FLAT_BODIES);
 const bufAx = new Float64Array(MAX_FLAT_BODIES);
 const bufAy = new Float64Array(MAX_FLAT_BODIES);
 const bufAz = new Float64Array(MAX_FLAT_BODIES);
+
+function computeClosePairScale(i: number, j: number, dist: number): number {
+  if (
+    !bufIsCompact[i] ||
+    !bufIsCompact[j] ||
+    (!bufUserPerturbed[i] && !bufUserPerturbed[j])
+  ) {
+    return 1;
+  }
+  const encR = Math.max(52, (bufRadius[i] + bufRadius[j]) * 5.5);
+  if (dist >= encR) return 1;
+  const u = Math.max(0, Math.min(1, 1 - dist / encR));
+  const smooth = u * u * (3 - 2 * u);
+  // Scales close planetary/asteroid encounters smoothly to match visual 3D radii while preserving F ∝ m1*m2/r^2
+  return 1 + 920 * smooth;
+}
 
 function computeFlatAcc(n: number, gEff = G_CONST): void {
   bufAx.fill(0, 0, n);
@@ -2218,12 +2355,14 @@ function computeFlatAcc(n: number, gEff = G_CONST): void {
       const dx = bufX[j] - xi;
       const dy = bufY[j] - yi;
       const dz = bufZ[j] - zi;
-      const distSq = dx * dx + dy * dy + dz * dz + SOFTENING_SQ;
-      const invDist = 1 / Math.sqrt(distSq);
-      const invDistCube = invDist * invDist * invDist;
+      const rawDistSq = dx * dx + dy * dy + dz * dz;
+      const distSq = rawDistSq + SOFTENING_SQ;
+      const dist = Math.sqrt(distSq);
+      const invDistCube = 1 / (distSq * dist);
+      const pairScale = computeClosePairScale(i, j, Math.sqrt(rawDistSq));
 
-      const fI = gEff * bufMass[j] * invDistCube;
-      const fJ = gEff * mi * invDistCube;
+      const fI = gEff * bufMass[j] * invDistCube * pairScale;
+      const fJ = gEff * mi * invDistCube * pairScale;
 
       if (!bufPinned[i]) {
         bufAx[i] += dx * fI;
@@ -2237,6 +2376,163 @@ function computeFlatAcc(n: number, gEff = G_CONST): void {
       }
     }
   }
+}
+
+export interface GravitationalInteractionInfo {
+  bodyId: string;
+  bodyName: string;
+  attractorId: string;
+  attractorName: string;
+  distanceUnits: number;
+  distanceKm: number;
+  forceN: number;
+  closingSpeedKmS: number;
+  isApproaching: boolean;
+  etaSeconds: number | null;
+  willCollideSoon: boolean;
+  summaryText: string;
+}
+
+function formatEtaIndonesian(sec: number): string {
+  if (sec < 1) return '<1 dtk';
+  if (sec < 60) return `±${Math.round(sec)} dtk`;
+  const mins = Math.round(sec / 60);
+  return `±${mins} mnt`;
+}
+
+/**
+ * Evaluates live Newton gravitational pull and collision ETA for a specific body
+ * or across all bodies when targetBodyId is omitted.
+ */
+export function computeGravitationalInteractionInfo(
+  bodies: CelestialBody[],
+  targetBodyId?: string | null,
+  auWorldUnits = AU_IN_WORLD_UNITS,
+  gravityMultiplier = 1,
+  timeScale = 1,
+): GravitationalInteractionInfo | null {
+  if (bodies.length < 2 || gravityMultiplier <= 0.01) return null;
+
+  const sim1AuPeriod =
+    2 * Math.PI * Math.sqrt(Math.pow(AU_IN_WORLD_UNITS, 3) / (G_CONST * SUN_MASS));
+  const simUnitsPerRealSec = (1 / 60) * Math.max(0.1, timeScale) * sim1AuPeriod;
+  const gEff = G_CONST * gravityMultiplier;
+  const kmPerUnit = (AU_METERS / 1000) / Math.max(1, auWorldUnits);
+
+  const candidates = targetBodyId
+    ? bodies.filter((b) => b.id === targetBodyId && b.kind !== 'rocket')
+    : bodies.filter((b) => b.kind !== 'rocket');
+
+  let best: GravitationalInteractionInfo | null = null;
+  let bestScore = 0;
+
+  for (let c = 0; c < candidates.length; c++) {
+    const a = candidates[c];
+    for (let j = 0; j < bodies.length; j++) {
+      const b = bodies[j];
+      if (a.id === b.id || b.kind === 'rocket') continue;
+      if (a.parentId === b.id && !a.userPerturbed) continue;
+      if (b.parentId === a.id && !b.userPerturbed) continue;
+      if (a.parentId && a.parentId === b.parentId && !a.userPerturbed && !b.userPerturbed) {
+        continue;
+      }
+
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 0.001) continue;
+
+      const touchR = a.radius + b.radius;
+      const gap = Math.max(0, dist - touchR);
+      const nx = dx / dist;
+      const ny = dy / dist;
+      const nz = dz / dist;
+
+      // Positive closingSpeedSim means bodies are moving closer together
+      const relVx = a.vx - b.vx;
+      const relVy = a.vy - b.vy;
+      const relVz = a.vz - b.vz;
+      const closingSpeedSim = relVx * nx + relVy * ny + relVz * nz;
+
+      const compactA =
+        a.kind === 'planet' || a.kind === 'dwarf' || a.kind === 'moon' || a.kind === 'asteroid';
+      const compactB =
+        b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon' || b.kind === 'asteroid';
+      let pairScale = 1;
+      if (compactA && compactB && (a.userPerturbed || b.userPerturbed)) {
+        const encR = Math.max(52, (a.radius + b.radius) * 5.5);
+        if (dist < encR) {
+          const u = Math.max(0, Math.min(1, 1 - dist / encR));
+          pairScale = 1 + 920 * u * u * (3 - 2 * u);
+        }
+      }
+
+      const distSq = dist * dist + SOFTENING_SQ;
+      const accelRelSim = (gEff * (a.mass + b.mass) * pairScale) / distSq;
+      const accelOnASim = (gEff * b.mass * pairScale) / distSq;
+
+      const isClosePerturbed =
+        Boolean(a.userPerturbed || b.userPerturbed) &&
+        dist < Math.max(145, touchR * 10);
+
+      // Only surface if it's either a strong close encounter or specifically queried target
+      if (!targetBodyId && !isClosePerturbed && b.kind !== 'blackhole') continue;
+      if (!targetBodyId && b.kind === 'blackhole' && dist > Math.max(260, b.radius * 18)) {
+        continue;
+      }
+
+      // Compute kinematic collision ETA when gap is closing or mutual acceleration pulls inward
+      let etaSeconds: number | null = null;
+      const isApproaching = closingSpeedSim > 0.08 || (isClosePerturbed && accelRelSim > 0.008);
+      if (isApproaching && accelRelSim > 1e-6) {
+        const v0 = Math.max(0, closingSpeedSim);
+        const disc = v0 * v0 + 2 * accelRelSim * gap;
+        const tSim = (-v0 + Math.sqrt(disc)) / accelRelSim;
+        const realSec = tSim / Math.max(0.01, simUnitsPerRealSec);
+        if (Number.isFinite(realSec) && realSec <= 45) {
+          etaSeconds = Math.max(0.5, realSec);
+        }
+      }
+
+      const willCollideSoon =
+        etaSeconds !== null && (closingSpeedSim > 0.05 || (isClosePerturbed && etaSeconds <= 22));
+      const forceN =
+        (G_SI * (a.mass * M_EARTH_KG) * (b.mass * M_EARTH_KG)) /
+        Math.pow(Math.max(1e6, dist * kmPerUnit * 1000), 2);
+      const closingKmS = computeSimVelocityToKmS(closingSpeedSim, auWorldUnits);
+
+      const score =
+        (willCollideSoon ? 1e6 / Math.max(0.5, etaSeconds ?? 10) : 0) +
+        accelOnASim * 1000 +
+        (isClosePerturbed ? 50 : 0);
+
+      if (score > bestScore && (targetBodyId || willCollideSoon || (isClosePerturbed && closingSpeedSim > 0.15))) {
+        bestScore = score;
+        const summaryText = willCollideSoon && etaSeconds !== null
+          ? `${a.name} tertarik gravitasi ${b.name}, jarak mengecil — tabrakan ${formatEtaIndonesian(etaSeconds)}`
+          : isApproaching
+            ? `${a.name} ditarik gravitasi ${b.name} (${Math.round(dist * kmPerUnit).toLocaleString('id-ID')} km, F = ${formatSci(forceN, 1)} N)`
+            : `${a.name} dipengaruhi gravitasi ${b.name} (F = ${formatSci(forceN, 1)} N)`;
+        best = {
+          bodyId: a.id,
+          bodyName: a.name,
+          attractorId: b.id,
+          attractorName: b.name,
+          distanceUnits: dist,
+          distanceKm: dist * kmPerUnit,
+          forceN,
+          closingSpeedKmS: closingKmS,
+          isApproaching,
+          etaSeconds,
+          willCollideSoon,
+          summaryText,
+        };
+      }
+    }
+  }
+
+  return best;
 }
 
 export function computeRocketDamage(
@@ -2754,6 +3050,15 @@ export function stepPhysicsBatch3D(
       bufMass[i] = b.mass;
       bufPinned[i] =
         (b.kind === 'sun' && !hasSeverePerturbation) || isGuidedRocket ? 1 : 0;
+      bufUserPerturbed[i] = b.userPerturbed ? 1 : 0;
+      bufRadius[i] = b.radius;
+      bufIsCompact[i] =
+        b.kind === 'planet' ||
+        b.kind === 'dwarf' ||
+        b.kind === 'moon' ||
+        b.kind === 'asteroid'
+          ? 1
+          : 0;
     }
 
     const safeSub = Math.max(1, substeps);
@@ -3599,11 +3904,18 @@ export function stepPhysicsBatch3D(
           victim = a;
         }
 
+        const prevSurvMass = survivor.mass;
+        const prevSurvRadius = survivor.radius;
+        const isBhBhMerger =
+          survivor.kind === 'blackhole' && victim.kind === 'blackhole';
+        const isStarStarMerger =
+          survivor.kind === 'sun' && victim.kind === 'sun';
+
         const totalMass = survivor.mass + victim.mass;
-        survivor.vx = (survivor.vx * survivor.mass + victim.vx * victim.mass) / totalMass;
-        survivor.vy = (survivor.vy * survivor.mass + victim.vy * victim.mass) / totalMass;
-        survivor.vz = (survivor.vz * survivor.mass + victim.vz * victim.mass) / totalMass;
-        survivor.mass = totalMass;
+        survivor.vx = (survivor.vx * prevSurvMass + victim.vx * victim.mass) / totalMass;
+        survivor.vy = (survivor.vy * prevSurvMass + victim.vy * victim.mass) / totalMass;
+        survivor.vz = (survivor.vz * prevSurvMass + victim.vz * victim.mass) / totalMass;
+        survivor.mass = isBhBhMerger ? totalMass * 0.96 : totalMass;
         survivor.userPerturbed = true;
 
         const isIceVictim =
@@ -3696,7 +4008,77 @@ export function stepPhysicsBatch3D(
             });
           }
         } else if (survivor.kind === 'blackhole') {
-          survivor.radius = Math.min(40, survivor.radius + victim.radius * 0.12);
+          if (isBhBhMerger) {
+            const massGrow = Math.max(1.06, survivor.mass / Math.max(1, prevSurvMass));
+            const maxBaseR = Math.max(prevSurvRadius, victim.radius);
+            survivor.radius = Math.min(
+              85,
+              Math.max(maxBaseR * 1.16, prevSurvRadius * Math.pow(massGrow, 0.72)),
+            );
+            const mergedRealSolar =
+              ((survivor.realMassSolar ?? prevSurvMass / SUN_MASS) +
+                (victim.realMassSolar ?? victim.mass / SUN_MASS)) *
+              0.96;
+            survivor.realMassSolar = mergedRealSolar;
+            survivor.realMassSolarLabel = formatRealSolarMassLabel(mergedRealSolar);
+            survivor.schwarzschildLabel = formatSchwarzschildFromSolarMass(mergedRealSolar);
+            survivor.diameterKm = Math.round(
+              Math.max(survivor.diameterKm, victim.diameterKm) * massGrow,
+            );
+            survivor.accretionIntensity = Math.min(
+              2.6,
+              Math.max(survivor.accretionIntensity ?? 1.0, victim.accretionIntensity ?? 1.0) +
+                0.45,
+            );
+            const cleanBase = survivor.name.replace(/\s*\(Gabungan\)$/, '');
+            survivor.name = `${cleanBase} (Gabungan)`;
+          } else {
+            const starBoost = victim.kind === 'sun' ? 0.3 : 0.14;
+            survivor.radius = Math.min(
+              85,
+              prevSurvRadius + Math.min(4.8, victim.radius * starBoost),
+            );
+            survivor.accretionIntensity = Math.min(
+              2.6,
+              (survivor.accretionIntensity ?? 1.0) + (victim.kind === 'sun' ? 0.25 : 0.06),
+            );
+          }
+        } else if (survivor.kind === 'sun') {
+          const massGrow = Math.max(1.0, survivor.mass / Math.max(1, prevSurvMass));
+          survivor.radius = Math.min(
+            72,
+            Math.cbrt(
+              Math.pow(prevSurvRadius, 3) +
+                Math.pow(victim.radius, 3) * (isStarStarMerger ? 0.92 : 0.08),
+            ),
+          );
+          const radiusScale = survivor.radius / Math.max(0.5, prevSurvRadius);
+          survivor.diameterKm = Math.round(survivor.diameterKm * radiusScale);
+          survivor.starRadiusSolar = Number(
+            ((survivor.starRadiusSolar ?? 1.0) * radiusScale).toFixed(2),
+          );
+          if (isStarStarMerger) {
+            const baseMaxK = Math.max(
+              survivor.starTempK ?? 5778,
+              victim.starTempK ?? 5778,
+            );
+            const newTempK = Math.round(
+              Math.min(34000, baseMaxK * Math.pow(massGrow, 0.38)),
+            );
+            survivor.starTempK = newTempK;
+            survivor.temperatureC = newTempK - 273;
+            survivor.color =
+              newTempK >= 10000
+                ? '#93c5fd'
+                : newTempK >= 6800
+                  ? '#fef9c3'
+                  : '#fbbf24';
+            survivor.glowColor = newTempK >= 10000 ? '#bfdbfe' : '#fde047';
+            const cleanStar = survivor.name.replace(/\s*\(Gabungan\)$/, '');
+            survivor.name = `${cleanStar} (Gabungan)`;
+          } else {
+            survivor.temperatureC = Math.min(34000, survivor.temperatureC + 140);
+          }
         }
 
         const impactFlashColor = isIceVictim
@@ -3715,7 +4097,91 @@ export function stepPhysicsBatch3D(
             1.45,
           );
           removedIds.add(survivor.id);
-        } else if (survivor.kind !== 'blackhole') {
+        } else if (isBhBhMerger) {
+          // Concentric expanding gravitational-wave spacetime ripples + merger flash
+          const gwMaxR = Math.max(950, survivor.radius * 44);
+          shockwaves.push(
+            {
+              x: survivor.x,
+              y: survivor.y,
+              z: survivor.z,
+              radius: Math.max(4, survivor.radius * 1.25),
+              maxRadius: gwMaxR,
+              color: '#38bdf8',
+              alpha: 0.98,
+              isStarburst: true,
+              expandSpeed: 240,
+              alphaDecay: 0.22,
+            },
+            {
+              x: survivor.x,
+              y: survivor.y,
+              z: survivor.z,
+              radius: Math.max(3, survivor.radius * 0.9),
+              maxRadius: gwMaxR * 0.82,
+              color: '#c084fc',
+              alpha: 0.94,
+              isStarburst: true,
+              expandSpeed: 185,
+              alphaDecay: 0.24,
+            },
+            {
+              x: survivor.x,
+              y: survivor.y,
+              z: survivor.z,
+              radius: Math.max(2, survivor.radius * 0.7),
+              maxRadius: gwMaxR * 0.62,
+              color: '#f8fafc',
+              alpha: 0.88,
+              isStarburst: true,
+              expandSpeed: 135,
+              alphaDecay: 0.26,
+            },
+          );
+          spawnExplosion3D(
+            particles,
+            shockwaves,
+            survivor.x,
+            survivor.y,
+            survivor.z,
+            survivor.vx,
+            survivor.vy,
+            survivor.vz,
+            '#a855f7',
+            Math.max(18, survivor.radius * 2.1),
+            165,
+            true,
+          );
+        } else if (isStarStarMerger) {
+          spawnExplosion3D(
+            particles,
+            shockwaves,
+            cx,
+            cy,
+            cz,
+            survivor.vx,
+            survivor.vy,
+            survivor.vz,
+            '#fde047',
+            Math.max(18, survivor.radius * 2.4),
+            210,
+            true,
+          );
+          spawnExplosion3D(
+            particles,
+            shockwaves,
+            survivor.x,
+            survivor.y,
+            survivor.z,
+            survivor.vx,
+            survivor.vy,
+            survivor.vz,
+            '#38bdf8',
+            Math.max(14, survivor.radius * 1.8),
+            110,
+            false,
+          );
+        } else if (survivor.kind !== 'blackhole' && survivor.kind !== 'sun') {
           const fragCount =
             victim.meteorSize === 'giant'
               ? 24
@@ -3757,6 +4223,21 @@ export function stepPhysicsBatch3D(
               false,
             );
           }
+        } else if (survivor.kind === 'sun') {
+          spawnExplosion3D(
+            particles,
+            shockwaves,
+            cx,
+            cy,
+            cz,
+            survivor.vx,
+            survivor.vy,
+            survivor.vz,
+            '#fb923c',
+            Math.max(8, survivor.radius * 1.15),
+            64,
+            false,
+          );
         } else {
           spawnExplosion3D(
             particles,
@@ -3789,35 +4270,45 @@ export function stepPhysicsBatch3D(
         }
 
         blastEvents.push({
-          kind:
-            survivor.kind === 'blackhole'
+          kind: isBhBhMerger
+            ? 'bh_mega'
+            : survivor.kind === 'blackhole'
               ? 'bh_swallow'
-              : targetShattered
+              : targetShattered || isStarStarMerger
                 ? 'shatter'
                 : 'collision',
           x: survivor.kind === 'blackhole' ? survivor.x : cx,
           y: survivor.kind === 'blackhole' ? survivor.y : cy,
           z: survivor.kind === 'blackhole' ? survivor.z : cz,
-          radius:
-            survivor.kind === 'blackhole'
-              ? Math.max(12, survivor.radius * 2.5)
-              : targetShattered
-                ? Math.max(12, survivor.radius * 2.2)
-                : Math.max(7, Math.max(survivor.radius, victim.radius) * 1.65),
-          color:
-            survivor.kind === 'blackhole'
-              ? '#c084fc'
-              : isIceVictim
-                ? '#7dd3fc'
-                : '#fb923c',
-          intensity:
-            survivor.kind === 'blackhole'
-              ? 2.15
-              : targetShattered
-                ? 2.25
-                : victim.kind === 'planet' || victim.meteorSize === 'giant'
-                  ? 1.75
-                  : 1.25,
+          radius: isBhBhMerger
+            ? Math.max(26, survivor.radius * 3.2)
+            : isStarStarMerger
+              ? Math.max(24, survivor.radius * 3.0)
+              : survivor.kind === 'blackhole'
+                ? Math.max(12, survivor.radius * 2.5)
+                : targetShattered
+                  ? Math.max(12, survivor.radius * 2.2)
+                  : Math.max(7, Math.max(survivor.radius, victim.radius) * 1.65),
+          color: isBhBhMerger
+            ? '#38bdf8'
+            : isStarStarMerger
+              ? '#fde047'
+              : survivor.kind === 'blackhole'
+                ? '#c084fc'
+                : isIceVictim
+                  ? '#7dd3fc'
+                  : '#fb923c',
+          intensity: isBhBhMerger
+            ? 2.75
+            : isStarStarMerger
+              ? 2.6
+              : survivor.kind === 'blackhole'
+                ? 2.15
+                : targetShattered
+                  ? 2.25
+                  : victim.kind === 'planet' || victim.meteorSize === 'giant'
+                    ? 1.75
+                    : 1.25,
           bhId: survivor.kind === 'blackhole' ? survivor.id : undefined,
         });
 
@@ -3825,21 +4316,28 @@ export function stepPhysicsBatch3D(
         lastHitBodyId = targetShattered ? null : survivor.id;
         collisionIntensity = Math.max(
           collisionIntensity,
-          targetShattered
-            ? 2.2
-            : survivor.kind === 'blackhole' || victim.kind === 'planet' || victim.meteorSize === 'giant'
-              ? 1.65
-              : victim.meteorSize === 'large'
-                ? 1.15
-                : 0.75,
+          isBhBhMerger
+            ? 2.8
+            : isStarStarMerger
+              ? 2.5
+              : targetShattered
+                ? 2.2
+                : survivor.kind === 'blackhole' || victim.kind === 'planet' || victim.meteorSize === 'giant'
+                  ? 1.65
+                  : victim.meteorSize === 'large'
+                    ? 1.15
+                    : 0.75,
         );
 
-        lastEventMessage =
-          survivor.kind === 'blackhole'
-            ? `${victim.name} tersedot masuk ke ${survivor.name}!`
-            : targetShattered
-              ? `HANCUR TOTAL! ${victim.name} menghancurkan ${survivor.name} (E = ${formatSci(energyJ)} J)`
-              : `TUMBUKAN! ${victim.name} → ${survivor.name} (E = ${formatSci(energyJ)} J)`;
+        lastEventMessage = isBhBhMerger
+          ? `MERGER BLACK HOLE! ${victim.name} bergabung ke ${survivor.name} — gelombang gravitasi terpancar!`
+          : isStarStarMerger
+            ? `MERGER BINTANG! ${victim.name} + ${survivor.name} membentuk bintang raksasa lebih panas!`
+            : survivor.kind === 'blackhole'
+              ? `${victim.name} tersedot masuk ke ${survivor.name}!`
+              : targetShattered
+                ? `HANCUR TOTAL! ${victim.name} menghancurkan ${survivor.name} (E = ${formatSci(energyJ)} J)`
+                : `TUMBUKAN! ${victim.name} → ${survivor.name} (E = ${formatSci(energyJ)} J)`;
       }
     }
   }
