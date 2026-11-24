@@ -2,7 +2,11 @@ import {useCallback, useEffect, useState} from 'react';
 import {Eye, EyeOff, Orbit, RotateCw, Smartphone, Sparkles, Sun, X} from 'lucide-react';
 import {MilkyWaySim} from './MilkyWaySim';
 import {SolarSystemSim} from './SolarSystemSim';
-import {detectMobileSpaceLayout} from './threeSpaceHelpers';
+import {
+  detectLikelyMobile,
+  detectMobileSpaceLayout,
+  preloadPrioritySpaceTextures,
+} from './threeSpaceHelpers';
 
 interface SpaceEmulatorModalProps {
   onClose: () => void;
@@ -33,6 +37,10 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
   });
   const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [isMobileUi, setIsMobileUi] = useState<boolean>(() => detectMobileSpaceLayout());
+
+  useEffect(() => {
+    preloadPrioritySpaceTextures(detectLikelyMobile() ? 2 : 4);
+  }, []);
 
   useEffect(() => {
     if (!solarEntryBloom) return;

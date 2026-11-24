@@ -2719,43 +2719,383 @@ export function createJaggedRockGeometry(seed = 1337, detail = 1): THREE.BufferG
 
 /**
  * Shared real NASA / ESO / Hubble / JWST / Three.js Texture Cache & Builders
+ * Features priority-queued downloads, 3x automatic retry, off-main-thread img.decode(),
+ * atomic multi-layer bundles (Earth Day/Night/Clouds/Normal/Ocean, Venus, Saturn),
+ * and persistent module-level caching across resets and mode switches.
  */
-const GLOBAL_REAL_TEX_LOADER = new THREE.TextureLoader();
+const GLOBAL_IMAGE_CACHE = new Map<string, HTMLImageElement>();
+const GLOBAL_IMAGE_PROMISES = new Map<string, Promise<HTMLImageElement>>();
 const GLOBAL_REAL_TEX_CACHE = new Map<string, THREE.Texture>();
+const GLOBAL_REAL_TEX_READY = new Set<string>();
+const GLOBAL_REAL_TEX_PROMISES = new Map<string, Promise<THREE.Texture>>();
 let GLOBAL_EARTH_ROUGHNESS_TEX: THREE.CanvasTexture | null = null;
+let GLOBAL_EARTH_ROUGHNESS_READY = false;
+let GLOBAL_EARTH_ROUGHNESS_PROMISE: Promise<THREE.CanvasTexture> | null = null;
 const GLOBAL_DERIVED_BUMP_CACHE = new Map<string, THREE.CanvasTexture>();
+const GLOBAL_DERIVED_BUMP_READY = new Set<string>();
+const GLOBAL_DERIVED_BUMP_PROMISES = new Map<string, Promise<THREE.CanvasTexture>>();
+
+export interface RealSolarSystemMapConfig {
+  mapUrl: string;
+  bumpUrl?: string;
+  normalUrl?: string;
+  roughness: number;
+  metalness: number;
+  bumpScale: number;
+  cloudUrl?: string;
+  cloudOpacity?: number;
+  cloudDriftSpeed?: number;
+}
+
+export interface RealBodyTextureBundle {
+  bodyId: string;
+  map: THREE.Texture;
+  normalMap: THREE.Texture | null;
+  bumpMap: THREE.CanvasTexture | null;
+  roughnessMap: THREE.CanvasTexture | null;
+  cloudMap: THREE.Texture | null;
+  earthNightMap: THREE.Texture | null;
+  ringAlphaMap: THREE.Texture | null;
+  config: RealSolarSystemMapConfig;
+}
+
+const GLOBAL_REAL_BUNDLE_CACHE = new Map<string, RealBodyTextureBundle>();
+const GLOBAL_REAL_BUNDLE_PROMISES = new Map<
+  string,
+  Promise<RealBodyTextureBundle | null>
+>();
+const GLOBAL_REAL_BUNDLE_FAILED = new Set<string>();
+const REAL_TEX_STATUS_LISTENERS = new Set<() => void>();
+
+function notifyRealTextureStatusListeners() {
+  for (const fn of REAL_TEX_STATUS_LISTENERS) {
+    try {
+      fn();
+    } catch {
+      // Ignore listener errors
+    }
+  }
+}
+
+export function subscribeRealTextureStatus(listener: () => void): () => void {
+  REAL_TEX_STATUS_LISTENERS.add(listener);
+  return () => {
+    REAL_TEX_STATUS_LISTENERS.delete(listener);
+  };
+}
+
+interface QueuedImageJob {
+  url: string;
+  priority: number;
+  resolve: (img: HTMLImageElement) => void;
+  reject: (err: unknown) => void;
+}
+
+const IMAGE_LOAD_QUEUE: QueuedImageJob[] = [];
+let activeImageFetches = 0;
+
+function getMaxConcurrentImageFetches(): number {
+  return detectLikelyMobile() ? 2 : 3;
+}
+
+function loadImageAttempt(src: string, timeoutMs = 15000): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    let settled = false;
+
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+      window.clearTimeout(timer);
+    };
+
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Timeout loading texture: ${src}`));
+    }, timeoutMs);
+
+    img.onload = async () => {
+      if (settled) return;
+      try {
+        if (typeof img.decode === 'function') {
+          await img.decode().catch(() => {
+            // Some browsers reject decode() even when naturalWidth > 0; fallback below
+          });
+        }
+      } catch {
+        // Fallback to naturalWidth verification
+      }
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (img.naturalWidth > 0) {
+        resolve(img);
+      } else {
+        reject(new Error(`Empty decoded image: ${src}`));
+      }
+    };
+
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Failed to load texture: ${src}`));
+    };
+
+    img.src = src;
+  });
+}
+
+async function fetchAndDecodeImageWithRetry(url: string): Promise<HTMLImageElement> {
+  const maxAttempts = 3;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const attemptUrl =
+        attempt === 2 && !url.includes('?') ? `${url}?retry=2` : url;
+      const img = await loadImageAttempt(attemptUrl, 15000);
+      GLOBAL_IMAGE_CACHE.set(url, img);
+      return img;
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts - 1) {
+        const delayMs = attempt === 0 ? 250 : 600;
+        await new Promise((r) => window.setTimeout(r, delayMs));
+      }
+    }
+  }
+  throw lastErr ?? new Error(`Texture load exhausted retries: ${url}`);
+}
+
+function pumpImageLoadQueue() {
+  const cap = getMaxConcurrentImageFetches();
+  if (activeImageFetches >= cap || IMAGE_LOAD_QUEUE.length === 0) return;
+  IMAGE_LOAD_QUEUE.sort((a, b) => b.priority - a.priority);
+  while (activeImageFetches < cap && IMAGE_LOAD_QUEUE.length > 0) {
+    const job = IMAGE_LOAD_QUEUE.shift()!;
+    activeImageFetches++;
+    fetchAndDecodeImageWithRetry(job.url)
+      .then((img) => {
+        job.resolve(img);
+      })
+      .catch((err) => {
+        GLOBAL_IMAGE_PROMISES.delete(job.url);
+        job.reject(err);
+      })
+      .finally(() => {
+        activeImageFetches = Math.max(0, activeImageFetches - 1);
+        pumpImageLoadQueue();
+      });
+  }
+}
+
+export function loadDecodedImageWithPriority(
+  url: string,
+  priority = 50,
+): Promise<HTMLImageElement> {
+  const cached = GLOBAL_IMAGE_CACHE.get(url);
+  if (cached) return Promise.resolve(cached);
+
+  const existingPromise = GLOBAL_IMAGE_PROMISES.get(url);
+  if (existingPromise) {
+    const queued = IMAGE_LOAD_QUEUE.find((j) => j.url === url);
+    if (queued && priority > queued.priority) {
+      queued.priority = priority;
+      IMAGE_LOAD_QUEUE.sort((a, b) => b.priority - a.priority);
+    }
+    return existingPromise;
+  }
+
+  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+    IMAGE_LOAD_QUEUE.push({url, priority, resolve, reject});
+    pumpImageLoadQueue();
+  });
+
+  GLOBAL_IMAGE_PROMISES.set(url, promise);
+  return promise;
+}
+
+export function boostRealTexturePriority(urls: string[], priority = 1000) {
+  let changed = false;
+  for (const url of urls) {
+    const queued = IMAGE_LOAD_QUEUE.find((j) => j.url === url);
+    if (queued && priority > queued.priority) {
+      queued.priority = priority;
+      changed = true;
+    }
+  }
+  if (changed) {
+    IMAGE_LOAD_QUEUE.sort((a, b) => b.priority - a.priority);
+  }
+}
+
+function configureRealSpaceTexture(
+  tex: THREE.Texture,
+  colorSpace: THREE.ColorSpace,
+  maxAnisotropy: number,
+  clampEdges = false,
+) {
+  tex.colorSpace = colorSpace;
+  tex.wrapS = clampEdges ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.max(tex.anisotropy || 1, maxAnisotropy);
+}
+
+export function isRealSpaceTextureReady(
+  url: string,
+  colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace,
+): boolean {
+  return GLOBAL_REAL_TEX_READY.has(`${url}:${colorSpace}`);
+}
+
+export function loadRealSpaceTextureAsync(
+  url: string,
+  colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace,
+  maxAnisotropy = 4,
+  priority = 50,
+  clampEdges = false,
+): Promise<THREE.Texture> {
+  const key = `${url}:${colorSpace}`;
+  let tex = GLOBAL_REAL_TEX_CACHE.get(key);
+  if (!tex) {
+    tex = new THREE.Texture();
+    configureRealSpaceTexture(tex, colorSpace, maxAnisotropy, clampEdges);
+    GLOBAL_REAL_TEX_CACHE.set(key, tex);
+  } else {
+    tex.anisotropy = Math.max(tex.anisotropy || 1, maxAnisotropy);
+    if (clampEdges) {
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+    }
+  }
+
+  if (GLOBAL_REAL_TEX_READY.has(key)) {
+    return Promise.resolve(tex);
+  }
+
+  const cachedImg = GLOBAL_IMAGE_CACHE.get(url);
+  if (cachedImg) {
+    tex.image = cachedImg;
+    tex.needsUpdate = true;
+    GLOBAL_REAL_TEX_READY.add(key);
+    notifyRealTextureStatusListeners();
+    return Promise.resolve(tex);
+  }
+
+  const inflight = GLOBAL_REAL_TEX_PROMISES.get(key);
+  if (inflight) {
+    boostRealTexturePriority([url], priority);
+    return inflight;
+  }
+
+  const promise = loadDecodedImageWithPriority(url, priority)
+    .then((img) => {
+      tex!.image = img;
+      tex!.needsUpdate = true;
+      GLOBAL_REAL_TEX_READY.add(key);
+      GLOBAL_REAL_TEX_PROMISES.delete(key);
+      notifyRealTextureStatusListeners();
+      return tex!;
+    })
+    .catch((err) => {
+      GLOBAL_REAL_TEX_PROMISES.delete(key);
+      throw err;
+    });
+
+  GLOBAL_REAL_TEX_PROMISES.set(key, promise);
+  return promise;
+}
 
 export function getCachedRealSpaceTexture(
   url: string,
   colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace,
   maxAnisotropy = 4,
+  priority = 60,
 ): THREE.Texture {
   const key = `${url}:${colorSpace}`;
-  const existing = GLOBAL_REAL_TEX_CACHE.get(key);
-  if (existing) {
-    existing.anisotropy = Math.max(existing.anisotropy, maxAnisotropy);
-    return existing;
+  let tex = GLOBAL_REAL_TEX_CACHE.get(key);
+  if (!tex) {
+    tex = new THREE.Texture();
+    configureRealSpaceTexture(tex, colorSpace, maxAnisotropy, false);
+    GLOBAL_REAL_TEX_CACHE.set(key, tex);
+  } else {
+    tex.anisotropy = Math.max(tex.anisotropy || 1, maxAnisotropy);
   }
-  const tex = GLOBAL_REAL_TEX_LOADER.load(url);
-  tex.colorSpace = colorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = Math.max(1, maxAnisotropy);
-  GLOBAL_REAL_TEX_CACHE.set(key, tex);
+  void loadRealSpaceTextureAsync(url, colorSpace, maxAnisotropy, priority).catch(
+    () => {},
+  );
   return tex;
 }
 
 /**
- * Loads NASA/Three.js earth_specular_2k.jpg and converts it asynchronously into a
- * physically accurate roughnessMap (bright white ocean specular -> smooth shiny water ~0.20,
- * dark land specular -> matte continental soil ~0.88).
+ * Loads NASA/Three.js earth_specular_2k.jpg via the shared priority queue and converts it
+ * asynchronously into a physically accurate roughnessMap (ocean ~0.18 shiny, land ~0.90 matte).
  */
+export function ensureEarthOceanRoughnessAsync(
+  maxAnisotropy = 4,
+  priority = 95,
+): Promise<THREE.CanvasTexture> {
+  const tex = getCachedEarthOceanRoughnessTexture(maxAnisotropy);
+  if (GLOBAL_EARTH_ROUGHNESS_READY) return Promise.resolve(tex);
+  if (GLOBAL_EARTH_ROUGHNESS_PROMISE) {
+    boostRealTexturePriority(['/textures/space/earth_specular_2k.jpg'], priority);
+    return GLOBAL_EARTH_ROUGHNESS_PROMISE;
+  }
+
+  const w = 1024;
+  const h = 512;
+  const canvas = tex.image as HTMLCanvasElement;
+  const ctx = canvas.getContext('2d');
+
+  const p = loadDecodedImageWithPriority(
+    '/textures/space/earth_specular_2k.jpg',
+    priority,
+  )
+    .then((img) => {
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, w, h);
+        const frame = ctx.getImageData(0, 0, w, h);
+        const d = frame.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const spec = d[i] / 255;
+          const roughByte = Math.round(clamp01(0.9 - spec * 0.72) * 255);
+          d[i] = roughByte;
+          d[i + 1] = roughByte;
+          d[i + 2] = roughByte;
+          d[i + 3] = 255;
+        }
+        ctx.putImageData(frame, 0, 0);
+        tex.needsUpdate = true;
+      }
+      GLOBAL_EARTH_ROUGHNESS_READY = true;
+      GLOBAL_EARTH_ROUGHNESS_PROMISE = null;
+      return tex;
+    })
+    .catch((err) => {
+      GLOBAL_EARTH_ROUGHNESS_PROMISE = null;
+      throw err;
+    });
+
+  GLOBAL_EARTH_ROUGHNESS_PROMISE = p;
+  return p;
+}
+
 export function getCachedEarthOceanRoughnessTexture(
   maxAnisotropy = 4,
 ): THREE.CanvasTexture {
-  if (GLOBAL_EARTH_ROUGHNESS_TEX) return GLOBAL_EARTH_ROUGHNESS_TEX;
+  if (GLOBAL_EARTH_ROUGHNESS_TEX) {
+    GLOBAL_EARTH_ROUGHNESS_TEX.anisotropy = Math.max(
+      GLOBAL_EARTH_ROUGHNESS_TEX.anisotropy,
+      maxAnisotropy,
+    );
+    return GLOBAL_EARTH_ROUGHNESS_TEX;
+  }
 
   const w = 1024;
   const h = 512;
@@ -2772,33 +3112,63 @@ export function getCachedEarthOceanRoughnessTexture(
   tex.wrapS = THREE.RepeatWrapping;
   tex.anisotropy = maxAnisotropy;
   GLOBAL_EARTH_ROUGHNESS_TEX = tex;
-
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    if (!ctx) return;
-    ctx.drawImage(img, 0, 0, w, h);
-    const frame = ctx.getImageData(0, 0, w, h);
-    const d = frame.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const spec = d[i] / 255; // ocean=1, land=0
-      const roughByte = Math.round(clamp01(0.9 - spec * 0.72) * 255);
-      d[i] = roughByte;
-      d[i + 1] = roughByte;
-      d[i + 2] = roughByte;
-      d[i + 3] = 255;
-    }
-    ctx.putImageData(frame, 0, 0);
-    tex.needsUpdate = true;
-  };
-  img.src = '/textures/space/earth_specular_2k.jpg';
   return tex;
 }
 
 /**
- * Derives a crisp grayscale relief bumpMap directly from a real NASA equirectangular photo
- * so terminator shadows match real craters, basins, and canyons.
+ * Derives a crisp grayscale relief bumpMap directly from the shared decoded NASA image
+ * (avoiding duplicate downloads of the same equirectangular photo).
  */
+export function ensureDerivedBumpFromUrlAsync(
+  url: string,
+  contrast = 1.35,
+  maxAnisotropy = 4,
+  priority = 50,
+): Promise<THREE.CanvasTexture> {
+  const key = `${url}:${contrast}`;
+  const tex = getCachedDerivedBumpFromUrl(url, contrast, maxAnisotropy);
+  if (GLOBAL_DERIVED_BUMP_READY.has(key)) return Promise.resolve(tex);
+  const inflight = GLOBAL_DERIVED_BUMP_PROMISES.get(key);
+  if (inflight) {
+    boostRealTexturePriority([url], priority);
+    return inflight;
+  }
+
+  const w = 512;
+  const h = 256;
+  const canvas = tex.image as HTMLCanvasElement;
+  const ctx = canvas.getContext('2d');
+
+  const p = loadDecodedImageWithPriority(url, priority)
+    .then((img) => {
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, w, h);
+        const frame = ctx.getImageData(0, 0, w, h);
+        const d = frame.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const lum = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
+          const val = Math.round(clamp01((lum - 0.5) * contrast + 0.5) * 255);
+          d[i] = val;
+          d[i + 1] = val;
+          d[i + 2] = val;
+          d[i + 3] = 255;
+        }
+        ctx.putImageData(frame, 0, 0);
+        tex.needsUpdate = true;
+      }
+      GLOBAL_DERIVED_BUMP_READY.add(key);
+      GLOBAL_DERIVED_BUMP_PROMISES.delete(key);
+      return tex;
+    })
+    .catch((err) => {
+      GLOBAL_DERIVED_BUMP_PROMISES.delete(key);
+      throw err;
+    });
+
+  GLOBAL_DERIVED_BUMP_PROMISES.set(key, p);
+  return p;
+}
+
 export function getCachedDerivedBumpFromUrl(
   url: string,
   contrast = 1.35,
@@ -2806,7 +3176,10 @@ export function getCachedDerivedBumpFromUrl(
 ): THREE.CanvasTexture {
   const key = `${url}:${contrast}`;
   const existing = GLOBAL_DERIVED_BUMP_CACHE.get(key);
-  if (existing) return existing;
+  if (existing) {
+    existing.anisotropy = Math.max(existing.anisotropy, maxAnisotropy);
+    return existing;
+  }
 
   const w = 512;
   const h = 256;
@@ -2823,47 +3196,54 @@ export function getCachedDerivedBumpFromUrl(
   tex.wrapS = THREE.RepeatWrapping;
   tex.anisotropy = maxAnisotropy;
   GLOBAL_DERIVED_BUMP_CACHE.set(key, tex);
-
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    if (!ctx) return;
-    ctx.drawImage(img, 0, 0, w, h);
-    const frame = ctx.getImageData(0, 0, w, h);
-    const d = frame.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const lum = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
-      const val = Math.round(clamp01((lum - 0.5) * contrast + 0.5) * 255);
-      d[i] = val;
-      d[i + 1] = val;
-      d[i + 2] = val;
-      d[i + 3] = 255;
-    }
-    ctx.putImageData(frame, 0, 0);
-    tex.needsUpdate = true;
-  };
-  img.src = url;
   return tex;
 }
 
-export interface RealSolarSystemMapConfig {
-  mapUrl: string;
-  bumpUrl?: string;
-  normalUrl?: string;
-  roughness: number;
-  metalness: number;
-  bumpScale: number;
-  cloudUrl?: string;
-  cloudOpacity?: number;
-  cloudDriftSpeed?: number;
+export function normalizeRealBodyId(idOrName: string): string | null {
+  switch (idOrName) {
+    case 'sun':
+    case 'Matahari':
+      return 'sun';
+    case 'mercury':
+    case 'Merkurius':
+      return 'mercury';
+    case 'venus':
+    case 'Venus':
+      return 'venus';
+    case 'earth':
+    case 'Bumi':
+      return 'earth';
+    case 'moon':
+    case 'Bulan':
+      return 'moon';
+    case 'mars':
+    case 'Mars':
+      return 'mars';
+    case 'jupiter':
+    case 'Jupiter':
+      return 'jupiter';
+    case 'saturn':
+    case 'Saturnus':
+      return 'saturn';
+    case 'uranus':
+    case 'Uranus':
+      return 'uranus';
+    case 'neptune':
+    case 'Neptunus':
+      return 'neptune';
+    case 'pluto':
+    case 'Pluto':
+      return 'pluto';
+    default:
+      return null;
+  }
 }
 
 export function getRealSolarSystemBodyConfig(
   bodyIdOrKey: string,
 ): RealSolarSystemMapConfig | null {
-  switch (bodyIdOrKey) {
+  switch (normalizeRealBodyId(bodyIdOrKey)) {
     case 'mercury':
-    case 'Merkurius':
       return {
         mapUrl: '/textures/space/mercury_2k.jpg',
         bumpUrl: '/textures/space/mercury_2k.jpg',
@@ -2872,7 +3252,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.055,
       };
     case 'venus':
-    case 'Venus':
       return {
         mapUrl: '/textures/space/venus_surface_2k.jpg',
         bumpUrl: '/textures/space/venus_surface_2k.jpg',
@@ -2884,7 +3263,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.025,
       };
     case 'earth':
-    case 'Bumi':
       return {
         mapUrl: '/textures/space/earth_day_2k.jpg',
         normalUrl: '/textures/space/earth_normal_2k.jpg',
@@ -2896,7 +3274,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.04,
       };
     case 'moon':
-    case 'Bulan':
       return {
         mapUrl: '/textures/space/moon_2k.jpg',
         bumpUrl: '/textures/space/moon_2k.jpg',
@@ -2905,7 +3282,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.068,
       };
     case 'mars':
-    case 'Mars':
       return {
         mapUrl: '/textures/space/mars_2k.jpg',
         bumpUrl: '/textures/space/mars_2k.jpg',
@@ -2914,7 +3290,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.058,
       };
     case 'jupiter':
-    case 'Jupiter':
       return {
         mapUrl: '/textures/space/jupiter_2k.jpg',
         roughness: 0.64,
@@ -2922,7 +3297,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.01,
       };
     case 'saturn':
-    case 'Saturnus':
       return {
         mapUrl: '/textures/space/saturn_2k.jpg',
         roughness: 0.62,
@@ -2930,7 +3304,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.008,
       };
     case 'uranus':
-    case 'Uranus':
       return {
         mapUrl: '/textures/space/uranus_2k.jpg',
         roughness: 0.52,
@@ -2938,7 +3311,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.004,
       };
     case 'neptune':
-    case 'Neptunus':
       return {
         mapUrl: '/textures/space/neptune_2k.jpg',
         roughness: 0.5,
@@ -2946,7 +3318,6 @@ export function getRealSolarSystemBodyConfig(
         bumpScale: 0.006,
       };
     case 'pluto':
-    case 'Pluto':
       return {
         mapUrl: '/textures/space/pluto_2k.jpg',
         bumpUrl: '/textures/space/pluto_2k.jpg',
@@ -2957,6 +3328,239 @@ export function getRealSolarSystemBodyConfig(
     default:
       return null;
   }
+}
+
+export function getRealBodyBundleUrls(idOrName: string): string[] {
+  const cid = normalizeRealBodyId(idOrName);
+  if (!cid) return [];
+  if (cid === 'sun') return ['/textures/space/sun_2k.jpg'];
+  const cfg = getRealSolarSystemBodyConfig(cid);
+  if (!cfg) return [];
+  const urls = [cfg.mapUrl];
+  if (cfg.normalUrl) urls.push(cfg.normalUrl);
+  if (cfg.cloudUrl) urls.push(cfg.cloudUrl);
+  if (cid === 'earth') {
+    urls.push('/textures/space/earth_night_2k.jpg');
+    urls.push('/textures/space/earth_specular_2k.jpg');
+  }
+  if (cid === 'saturn') {
+    urls.push('/textures/space/saturn_ring_alpha_2k.png');
+  }
+  return urls;
+}
+
+export function getImmediateReadyRealBodyBundle(
+  idOrName: string,
+): RealBodyTextureBundle | null {
+  const cid = normalizeRealBodyId(idOrName);
+  if (!cid) return null;
+  return GLOBAL_REAL_BUNDLE_CACHE.get(cid) ?? null;
+}
+
+export function getRealBodyBundleStatus(
+  idOrName: string,
+): 'none' | 'ready' | 'loading' | 'idle' | 'error' {
+  const cid = normalizeRealBodyId(idOrName);
+  if (!cid) return 'none';
+  if (GLOBAL_REAL_BUNDLE_CACHE.has(cid)) return 'ready';
+  if (GLOBAL_REAL_BUNDLE_PROMISES.has(cid)) return 'loading';
+  if (GLOBAL_REAL_BUNDLE_FAILED.has(cid)) return 'error';
+  return 'idle';
+}
+
+export function loadRealBodyTextureBundleAsync(
+  idOrName: string,
+  maxAnisotropy = 4,
+  priority = 60,
+): Promise<RealBodyTextureBundle | null> {
+  const cid = normalizeRealBodyId(idOrName);
+  if (!cid) return Promise.resolve(null);
+
+  const cached = GLOBAL_REAL_BUNDLE_CACHE.get(cid);
+  if (cached) return Promise.resolve(cached);
+
+  const existing = GLOBAL_REAL_BUNDLE_PROMISES.get(cid);
+  if (existing) {
+    boostRealTexturePriority(getRealBodyBundleUrls(cid), priority);
+    return existing;
+  }
+
+  GLOBAL_REAL_BUNDLE_FAILED.delete(cid);
+
+  if (cid === 'sun') {
+    const sunCfg: RealSolarSystemMapConfig = {
+      mapUrl: '/textures/space/sun_2k.jpg',
+      roughness: 1.0,
+      metalness: 0.0,
+      bumpScale: 0,
+    };
+    const p = loadRealSpaceTextureAsync(
+      sunCfg.mapUrl,
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
+      priority,
+    )
+      .then((map) => {
+        const bundle: RealBodyTextureBundle = {
+          bodyId: 'sun',
+          map,
+          normalMap: null,
+          bumpMap: null,
+          roughnessMap: null,
+          cloudMap: null,
+          earthNightMap: null,
+          ringAlphaMap: null,
+          config: sunCfg,
+        };
+        GLOBAL_REAL_BUNDLE_CACHE.set('sun', bundle);
+        GLOBAL_REAL_BUNDLE_PROMISES.delete('sun');
+        notifyRealTextureStatusListeners();
+        return bundle;
+      })
+      .catch(() => {
+        GLOBAL_REAL_BUNDLE_PROMISES.delete('sun');
+        GLOBAL_REAL_BUNDLE_FAILED.add('sun');
+        notifyRealTextureStatusListeners();
+        return null;
+      });
+    GLOBAL_REAL_BUNDLE_PROMISES.set('sun', p);
+    notifyRealTextureStatusListeners();
+    return p;
+  }
+
+  const cfg = getRealSolarSystemBodyConfig(cid);
+  if (!cfg) return Promise.resolve(null);
+
+  const p = (async (): Promise<RealBodyTextureBundle | null> => {
+    try {
+      const mapPromise = loadRealSpaceTextureAsync(
+        cfg.mapUrl,
+        THREE.SRGBColorSpace,
+        maxAnisotropy,
+        priority,
+      );
+      const normalPromise = cfg.normalUrl
+        ? loadRealSpaceTextureAsync(
+            cfg.normalUrl,
+            THREE.NoColorSpace,
+            maxAnisotropy,
+            priority,
+          )
+        : Promise.resolve(null);
+      const bumpPromise = cfg.bumpUrl
+        ? ensureDerivedBumpFromUrlAsync(cfg.bumpUrl, 1.35, maxAnisotropy, priority)
+        : Promise.resolve(null);
+      const roughPromise =
+        cid === 'earth'
+          ? ensureEarthOceanRoughnessAsync(maxAnisotropy, priority)
+          : Promise.resolve(null);
+      const cloudPromise = cfg.cloudUrl
+        ? loadRealSpaceTextureAsync(
+            cfg.cloudUrl,
+            THREE.SRGBColorSpace,
+            maxAnisotropy,
+            priority,
+          )
+        : Promise.resolve(null);
+      const nightPromise =
+        cid === 'earth'
+          ? loadRealSpaceTextureAsync(
+              '/textures/space/earth_night_2k.jpg',
+              THREE.SRGBColorSpace,
+              maxAnisotropy,
+              priority,
+            )
+          : Promise.resolve(null);
+      const ringPromise =
+        cid === 'saturn'
+          ? loadRealSpaceTextureAsync(
+              '/textures/space/saturn_ring_alpha_2k.png',
+              THREE.SRGBColorSpace,
+              maxAnisotropy,
+              priority,
+              true,
+            )
+          : Promise.resolve(null);
+
+      const [map, normalMap, bumpMap, roughnessMap, cloudMap, earthNightMap, ringAlphaMap] =
+        await Promise.all([
+          mapPromise,
+          normalPromise,
+          bumpPromise,
+          roughPromise,
+          cloudPromise,
+          nightPromise,
+          ringPromise,
+        ]);
+
+      const bundle: RealBodyTextureBundle = {
+        bodyId: cid,
+        map,
+        normalMap,
+        bumpMap,
+        roughnessMap,
+        cloudMap,
+        earthNightMap,
+        ringAlphaMap,
+        config: cfg,
+      };
+      GLOBAL_REAL_BUNDLE_CACHE.set(cid, bundle);
+      GLOBAL_REAL_BUNDLE_PROMISES.delete(cid);
+      notifyRealTextureStatusListeners();
+      return bundle;
+    } catch {
+      GLOBAL_REAL_BUNDLE_PROMISES.delete(cid);
+      GLOBAL_REAL_BUNDLE_FAILED.add(cid);
+      notifyRealTextureStatusListeners();
+      return null;
+    }
+  })();
+
+  GLOBAL_REAL_BUNDLE_PROMISES.set(cid, p);
+  notifyRealTextureStatusListeners();
+  return p;
+}
+
+let priorityPreloadStarted = false;
+
+/**
+ * Staged background preload of the most important NASA textures right upon entering
+ * the Space Emulator:
+ * - Tier 1 (Immediate): Earth atomic bundle (Day + Night + Clouds + Normal + Ocean) + Milky Way Sky
+ * - Tier 2: Sun + Moon
+ * - Tier 3 (Staggered 180ms): Mars, Jupiter, Saturn (surface + ring)
+ * - Tier 4 (Staggered 420ms): Venus (surface + clouds), Mercury
+ * Rarely-opened outer bodies (Uranus, Neptune, Pluto) remain lazy until clicked or approached.
+ */
+export function preloadPrioritySpaceTextures(maxAnisotropy = 4) {
+  if (priorityPreloadStarted) return;
+  priorityPreloadStarted = true;
+
+  // Tier 1: Earth bundle first + Milky Way dome
+  void loadRealBodyTextureBundleAsync('earth', maxAnisotropy, 95);
+  void loadRealSpaceTextureAsync(
+    '/textures/space/milky_way_2k.jpg',
+    THREE.SRGBColorSpace,
+    maxAnisotropy,
+    88,
+  ).catch(() => {});
+
+  // Tier 2: Sun + Moon
+  void loadRealBodyTextureBundleAsync('sun', maxAnisotropy, 82);
+  void loadRealBodyTextureBundleAsync('moon', maxAnisotropy, 76);
+
+  // Tier 3: Mars, Jupiter, Saturn (staggered gently to avoid frame hitching)
+  window.setTimeout(() => {
+    void loadRealBodyTextureBundleAsync('mars', maxAnisotropy, 68);
+    void loadRealBodyTextureBundleAsync('jupiter', maxAnisotropy, 60);
+    void loadRealBodyTextureBundleAsync('saturn', maxAnisotropy, 52);
+  }, 180);
+
+  // Tier 4: Venus + Mercury
+  window.setTimeout(() => {
+    void loadRealBodyTextureBundleAsync('venus', maxAnisotropy, 38);
+    void loadRealBodyTextureBundleAsync('mercury', maxAnisotropy, 32);
+  }, 420);
 }
 
 /**
@@ -2985,6 +3589,7 @@ export function createSaturnRadialRingMesh(
     '/textures/space/saturn_ring_alpha_2k.png',
     THREE.SRGBColorSpace,
     maxAnisotropy,
+    60,
   );
   ringTex.wrapS = THREE.ClampToEdgeWrapping;
   ringTex.wrapT = THREE.ClampToEdgeWrapping;
@@ -3001,6 +3606,20 @@ export function createSaturnRadialRingMesh(
     depthWrite: false,
     envMapIntensity: 0.04,
   });
+
+  if (!isRealSpaceTextureReady('/textures/space/saturn_ring_alpha_2k.png', THREE.SRGBColorSpace)) {
+    void loadRealSpaceTextureAsync(
+      '/textures/space/saturn_ring_alpha_2k.png',
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
+      80,
+      true,
+    )
+      .then(() => {
+        material.needsUpdate = true;
+      })
+      .catch(() => {});
+  }
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.rotation.x = Math.PI / 2;

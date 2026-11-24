@@ -21,6 +21,7 @@ import {
   Focus,
   Globe,
   Layers,
+  Loader2,
   Menu,
   Minus,
   Orbit,
@@ -50,17 +51,21 @@ import {
   detectMobileLandscape,
   detectMobileSpaceLayout,
   detectSoftwareWebGL,
-  getCachedDerivedBumpFromUrl,
-  getCachedEarthOceanRoughnessTexture,
   getCachedRealSpaceTexture,
   getCachedSpiralDustLaneTexture,
   getCachedSpiralGalaxyNebulaTexture,
   getImmediateCachedPlanetSurfaceMaps,
+  getImmediateReadyRealBodyBundle,
   getOrHydrateEarthCloudTexture,
   getOrHydratePlanetSurfaceMapsAsync,
   getPlanetMaterialPbrParams,
   getRealSolarSystemBodyConfig,
+  isRealSpaceTextureReady,
+  loadRealBodyTextureBundleAsync,
+  loadRealSpaceTextureAsync,
+  preloadPrioritySpaceTextures,
   type PlanetSurfaceMaps,
+  type RealBodyTextureBundle,
   type RealNebulaBundle,
   type RealisticBlackHoleBundle,
 } from './threeSpaceHelpers';
@@ -787,6 +792,7 @@ export function MilkyWaySim({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mwInspectorCollapsed, setMwInspectorCollapsed] = useState(false);
   const [mwBottomToolsOpen, setMwBottomToolsOpen] = useState(true);
+  const [mwLoadingTextureName, setMwLoadingTextureName] = useState<string | null>(null);
 
   const hudVisibleRef = useRef(hudVisible);
   const isMobileUiRef = useRef(isMobileUi);
@@ -972,20 +978,24 @@ export function MilkyWaySim({
     const disposables: Array<{dispose: () => void}> = [];
 
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    preloadPrioritySpaceTextures(maxAnisotropy);
     const solarPhotoTex = getCachedRealSpaceTexture(
       '/textures/space/sun_2k.jpg',
       THREE.SRGBColorSpace,
       maxAnisotropy,
+      85,
     );
     const earthNightTex = getCachedRealSpaceTexture(
       '/textures/space/earth_night_2k.jpg',
       THREE.SRGBColorSpace,
       maxAnisotropy,
+      95,
     );
     const milkyWaySkyTex = getCachedRealSpaceTexture(
       '/textures/space/milky_way_2k.jpg',
       THREE.SRGBColorSpace,
       maxAnisotropy,
+      88,
     );
     const skyDomeGeo = new THREE.SphereGeometry(2400, 48, 32);
     const skyDomeMat = new THREE.MeshBasicMaterial({
@@ -1000,6 +1010,16 @@ export function MilkyWaySim({
     skyDomeMesh.rotation.z = 0.42;
     skyDomeMesh.rotation.x = 0.28;
     scene.add(skyDomeMesh);
+    void loadRealSpaceTextureAsync(
+      '/textures/space/milky_way_2k.jpg',
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
+      88,
+    )
+      .then(() => {
+        if (!disposed) skyDomeMat.needsUpdate = true;
+      })
+      .catch(() => {});
 
     const starTexture = createSharpStarTexture(64);
     const nebulaTexture = createFilamentNebulaTexture(256);
@@ -1504,8 +1524,13 @@ export function MilkyWaySim({
       384,
       192,
     );
+    const sunPhotoReady = isRealSpaceTextureReady(
+      '/textures/space/sun_2k.jpg',
+      THREE.SRGBColorSpace,
+    );
     const localHostStarGeo = new THREE.SphereGeometry(0.62, 32, 26);
     const localHostStarMat = createAnimatedStarMaterial(5778, '#fde047', solarPhotoTex);
+    localHostStarMat.uniforms.uHasPhotoMap.value = sunPhotoReady ? 1.0 : 0.0;
     const localHostStarMesh = new THREE.Mesh(localHostStarGeo, localHostStarMat);
     localSystemGroup.add(localHostStarMesh);
 
@@ -1540,9 +1565,27 @@ export function MilkyWaySim({
 
     // Optional Binary Companion Star (for Alpha Centauri, Kepler-16 "Tatooine", Sirius, etc.)
     const localCompanionStarMat = createAnimatedStarMaterial(3600, '#fb923c', solarPhotoTex);
+    localCompanionStarMat.uniforms.uHasPhotoMap.value = sunPhotoReady ? 1.0 : 0.0;
     const localCompanionStarMesh = new THREE.Mesh(localHostStarGeo, localCompanionStarMat);
     localCompanionStarMesh.visible = false;
     localSystemGroup.add(localCompanionStarMesh);
+
+    if (!sunPhotoReady) {
+      void loadRealSpaceTextureAsync(
+        '/textures/space/sun_2k.jpg',
+        THREE.SRGBColorSpace,
+        maxAnisotropy,
+        85,
+      )
+        .then((tex) => {
+          if (disposed) return;
+          localHostStarMat.uniforms.uPhotoMap.value = tex;
+          localHostStarMat.uniforms.uHasPhotoMap.value = 1.0;
+          localCompanionStarMat.uniforms.uPhotoMap.value = tex;
+          localCompanionStarMat.uniforms.uHasPhotoMap.value = 1.0;
+        })
+        .catch(() => {});
+    }
 
     const localCompanionCoronaShellMat = createStarCoronaShellMaterial('#fb923c');
     const localCompanionCoronaShell = new THREE.Mesh(
@@ -1690,6 +1733,8 @@ export function MilkyWaySim({
       omega: number;
       angle: number;
       isLavaWorld: boolean;
+      isSolarEarth: boolean;
+      mapsLoaded: boolean;
       active: boolean;
     }> = [];
 
@@ -1701,6 +1746,7 @@ export function MilkyWaySim({
       mat: THREE.MeshStandardMaterial;
       config: LocalMoonConfig | null;
       angle: number;
+      mapsLoaded: boolean;
       active: boolean;
     }> = [];
 
@@ -1711,6 +1757,7 @@ export function MilkyWaySim({
       mat: THREE.MeshStandardMaterial;
       config: LocalAsteroidConfig | null;
       angle: number;
+      mapsLoaded: boolean;
       active: boolean;
     }> = [];
 
@@ -1843,6 +1890,8 @@ export function MilkyWaySim({
         omega: LOCAL_OMEGA_AT_1X,
         angle: p * 1.37,
         isLavaWorld: false,
+        isSolarEarth: false,
+        mapsLoaded: false,
         active: false,
       });
     }
@@ -1883,6 +1932,7 @@ export function MilkyWaySim({
         mat: mMat,
         config: null,
         angle: m * 1.7,
+        mapsLoaded: false,
         active: false,
       });
     }
@@ -1910,6 +1960,7 @@ export function MilkyWaySim({
         mat: aMat,
         config: null,
         angle: a * 0.45,
+        mapsLoaded: false,
         active: false,
       });
     }
@@ -1994,6 +2045,41 @@ export function MilkyWaySim({
       );
     };
 
+    const syncMwLoadingIndicator = () => {
+      if (disposed) return;
+      const sel = selectedLocalBodyRef.current;
+      if (!sel || sel.kind === 'sgrA') {
+        setMwLoadingTextureName((prev) => (prev === null ? prev : null));
+        return;
+      }
+      if (sel.kind === 'planet') {
+        const slot = localPlanetSlots[sel.planetIdx];
+        if (slot?.active && !slot.mapsLoaded) {
+          setMwLoadingTextureName((prev) =>
+            prev === sel.spec.name ? prev : sel.spec.name,
+          );
+          return;
+        }
+      } else if (sel.kind === 'moon') {
+        const mSlot = localMoonSlots[sel.moonIdx];
+        if (mSlot?.active && !mSlot.mapsLoaded) {
+          setMwLoadingTextureName((prev) =>
+            prev === sel.moon.name ? prev : sel.moon.name,
+          );
+          return;
+        }
+      } else if (sel.kind === 'asteroid') {
+        const aSlot = localAsteroidSlots[sel.astIdx];
+        if (aSlot?.active && !aSlot.mapsLoaded) {
+          setMwLoadingTextureName((prev) =>
+            prev === sel.asteroid.name ? prev : sel.asteroid.name,
+          );
+          return;
+        }
+      }
+      setMwLoadingTextureName((prev) => (prev === null ? prev : null));
+    };
+
     const applyPlanetMapsToSlot = (
       slot: (typeof localPlanetSlots)[number],
       maps: PlanetSurfaceMaps,
@@ -2016,6 +2102,89 @@ export function MilkyWaySim({
         slot.mat.emissiveIntensity = 0;
       }
       slot.mat.needsUpdate = true;
+      slot.mapsLoaded = true;
+    };
+
+    const applyRealBundleToLocalSlot = (
+      slot: (typeof localPlanetSlots)[number],
+      bundle: RealBodyTextureBundle,
+      isSolarEarth: boolean,
+    ) => {
+      slot.mat.map = bundle.map;
+      slot.mat.normalMap = bundle.normalMap;
+      if (bundle.normalMap) {
+        slot.mat.normalScale.set(0.85, 0.85);
+      }
+      slot.mat.bumpMap = bundle.bumpMap;
+      slot.mat.bumpScale = bundle.config.bumpScale;
+      slot.mat.roughnessMap = bundle.roughnessMap;
+      slot.mat.roughness = bundle.config.roughness;
+      slot.mat.metalness = bundle.config.metalness;
+      slot.mat.color.set('#ffffff');
+      slot.mat.emissive.set('#000000');
+      slot.mat.emissiveMap = null;
+      slot.mat.emissiveIntensity = 0;
+      slot.mat.needsUpdate = true;
+
+      if (bundle.cloudMap) {
+        slot.cloudMat.map = bundle.cloudMap;
+        slot.cloudMat.opacity = bundle.config.cloudOpacity ?? 0.82;
+        slot.cloudMat.alphaTest = bundle.config.cloudUrl?.endsWith('.png') ? 0.005 : 0;
+        slot.cloudMat.needsUpdate = true;
+        slot.cloudMesh.visible = true;
+      } else {
+        slot.cloudMesh.visible = false;
+      }
+
+      if (isSolarEarth && bundle.earthNightMap) {
+        slot.earthNightUniforms.uCityLightsMap.value = bundle.earthNightMap;
+        slot.earthNightUniforms.uCityLightsEnabled.value = 1.0;
+      } else {
+        slot.earthNightUniforms.uCityLightsEnabled.value = 0.0;
+      }
+
+      if (slot.ringRadialMesh && bundle.ringAlphaMap) {
+        const rm = slot.ringRadialMesh.material as THREE.MeshStandardMaterial;
+        rm.map = bundle.ringAlphaMap;
+        rm.needsUpdate = true;
+      }
+      slot.mapsLoaded = true;
+    };
+
+    const triggerRealLocalBundleHydration = (
+      starIdx: number,
+      slotIdx: number,
+      specName: string,
+      isSolarEarth: boolean,
+      token: number,
+      priority: number,
+    ) => {
+      const imm = getImmediateReadyRealBodyBundle(specName);
+      if (imm) {
+        const slot = localPlanetSlots[slotIdx];
+        if (slot?.active && token === localBuildToken && activeLocalStarIdx === starIdx) {
+          applyRealBundleToLocalSlot(slot, imm, isSolarEarth);
+        }
+        syncMwLoadingIndicator();
+        return;
+      }
+      void loadRealBodyTextureBundleAsync(specName, maxAnisotropy, priority)
+        .then((bundle) => {
+          if (
+            disposed ||
+            !bundle ||
+            token !== localBuildToken ||
+            activeLocalStarIdx !== starIdx
+          ) {
+            return;
+          }
+          const slot = localPlanetSlots[slotIdx];
+          if (slot?.active) {
+            applyRealBundleToLocalSlot(slot, bundle, isSolarEarth);
+          }
+          syncMwLoadingIndicator();
+        })
+        .catch(() => {});
     };
 
     const applyAuxMapsToMat = (
@@ -2044,6 +2213,28 @@ export function MilkyWaySim({
       forceImmediatePriority = false,
     ): boolean => {
       if (sys.isSun && getRealSolarSystemBodyConfig(spec.name)) {
+        const isSolarEarth = spec.name === 'Bumi';
+        const prio = forceImmediatePriority
+          ? 1000
+          : isSolarEarth
+            ? 95
+            : spec.name === 'Mars'
+              ? 68
+              : spec.name === 'Jupiter'
+                ? 60
+                : spec.name === 'Saturnus'
+                  ? 52
+                  : spec.name === 'Venus'
+                    ? 38
+                    : 32;
+        triggerRealLocalBundleHydration(
+          starIdx,
+          slotIdx,
+          spec.name,
+          isSolarEarth,
+          token,
+          prio,
+        );
         return true;
       }
       const {key, options} = getLocalPlanetMapSpec(sys.id, spec, sys);
@@ -2053,6 +2244,7 @@ export function MilkyWaySim({
         if (slot?.active && token === localBuildToken && activeLocalStarIdx === starIdx) {
           applyPlanetMapsToSlot(slot, cached);
         }
+        syncMwLoadingIndicator();
         return true;
       }
       if (inflightHydrations.has(key)) {
@@ -2072,6 +2264,7 @@ export function MilkyWaySim({
           if (slot?.active) {
             applyPlanetMapsToSlot(slot, maps);
           }
+          syncMwLoadingIndicator();
         })
         .catch(() => {
           inflightHydrations.delete(key);
@@ -2086,6 +2279,7 @@ export function MilkyWaySim({
       colorHex: string,
       seedKey: string,
       token: number,
+      forceImmediatePriority = false,
     ): boolean => {
       const {key, options} = getLocalGenericMapSpec(kind, colorHex, seedKey);
       const cached = getImmediateCachedPlanetSurfaceMaps(key);
@@ -2094,16 +2288,22 @@ export function MilkyWaySim({
           const mSlot = localMoonSlots[slotIdx];
           if (mSlot?.active && mSlot.config?.id === seedKey && token === localBuildToken) {
             applyAuxMapsToMat(mSlot.mat, cached);
+            mSlot.mapsLoaded = true;
           }
         } else {
           const aSlot = localAsteroidSlots[slotIdx];
           if (aSlot?.active && aSlot.config?.id === seedKey && token === localBuildToken) {
             applyAuxMapsToMat(aSlot.mat, cached);
+            aSlot.mapsLoaded = true;
           }
         }
+        syncMwLoadingIndicator();
         return true;
       }
-      if (inflightHydrations.has(key) || inflightHydrations.size >= MAX_CONCURRENT_HYDRATIONS) {
+      if (
+        inflightHydrations.has(key) ||
+        (!forceImmediatePriority && inflightHydrations.size >= MAX_CONCURRENT_HYDRATIONS)
+      ) {
         return false;
       }
       inflightHydrations.add(key);
@@ -2115,13 +2315,16 @@ export function MilkyWaySim({
             const mSlot = localMoonSlots[slotIdx];
             if (mSlot?.active && mSlot.config?.id === seedKey) {
               applyAuxMapsToMat(mSlot.mat, maps);
+              mSlot.mapsLoaded = true;
             }
           } else {
             const aSlot = localAsteroidSlots[slotIdx];
             if (aSlot?.active && aSlot.config?.id === seedKey) {
               applyAuxMapsToMat(aSlot.mat, maps);
+              aSlot.mapsLoaded = true;
             }
           }
+          syncMwLoadingIndicator();
         })
         .catch(() => {
           inflightHydrations.delete(key);
@@ -2138,7 +2341,7 @@ export function MilkyWaySim({
           const sys = FEATURED_STAR_SYSTEMS[idx];
           const slot = localPlanetSlots[priorityPlanetIdx];
           const spec = sys?.planets[priorityPlanetIdx];
-          if (sys && slot && spec) {
+          if (sys && slot && spec && !slot.mapsLoaded) {
             triggerPlanetHydration(idx, priorityPlanetIdx, sys, spec, localBuildToken, true);
           }
         }
@@ -2231,68 +2434,67 @@ export function MilkyWaySim({
         slot.hitMesh.scale.setScalar(Math.max(2.15, 0.56 / Math.max(0.18, spec.size)));
 
         const isSolarEarth = Boolean(sys.isSun && spec.name === 'Bumi');
-        slot.earthNightUniforms.uCityLightsEnabled.value = isSolarEarth ? 1.0 : 0.0;
+        slot.isSolarEarth = isSolarEarth;
         slot.earthNightUniforms.uHasSecondaryStar.value = sys.binaryStar ? 1.0 : 0.0;
 
         const realCfg = sys.isSun ? getRealSolarSystemBodyConfig(spec.name) : null;
         if (realCfg) {
           slot.isLavaWorld = false;
-          const realMapTex = getCachedRealSpaceTexture(
-            realCfg.mapUrl,
-            THREE.SRGBColorSpace,
-            maxAnisotropy,
-          );
-          const realNormalTex = realCfg.normalUrl
-            ? getCachedRealSpaceTexture(
-                realCfg.normalUrl,
-                THREE.NoColorSpace,
-                maxAnisotropy,
-              )
-            : null;
-          const realBumpTex = realCfg.bumpUrl
-            ? getCachedDerivedBumpFromUrl(realCfg.bumpUrl, 1.35, maxAnisotropy)
-            : null;
-          const realRoughTex = isSolarEarth
-            ? getCachedEarthOceanRoughnessTexture(maxAnisotropy)
-            : null;
-
-          slot.mat.map = realMapTex;
-          slot.mat.normalMap = realNormalTex;
-          if (realNormalTex) {
-            slot.mat.normalScale.set(0.85, 0.85);
-          }
-          slot.mat.bumpMap = realBumpTex;
-          slot.mat.bumpScale = realCfg.bumpScale;
-          slot.mat.roughnessMap = realRoughTex;
-          slot.mat.roughness = realCfg.roughness;
-          slot.mat.metalness = realCfg.metalness;
-          slot.mat.color.set('#ffffff');
-          slot.mat.emissive.set('#000000');
-          slot.mat.emissiveMap = null;
-          slot.mat.emissiveIntensity = 0;
-          slot.mat.needsUpdate = true;
-
-          if (realCfg.cloudUrl) {
-            const cTex = getCachedRealSpaceTexture(
-              realCfg.cloudUrl,
-              THREE.SRGBColorSpace,
-              maxAnisotropy,
-            );
-            slot.cloudMat.map = cTex;
-            slot.cloudMat.opacity = realCfg.cloudOpacity ?? 0.82;
-            slot.cloudMat.alphaTest = realCfg.cloudUrl.endsWith('.png') ? 0.005 : 0;
-            slot.cloudMat.needsUpdate = true;
-            slot.cloudMesh.visible = true;
+          const immBundle = getImmediateReadyRealBodyBundle(spec.name);
+          if (immBundle) {
+            applyRealBundleToLocalSlot(slot, immBundle, isSolarEarth);
           } else {
+            slot.mapsLoaded = false;
+            slot.mat.map = null;
+            slot.mat.normalMap = null;
+            slot.mat.bumpMap = null;
+            slot.mat.roughnessMap = null;
+            slot.mat.roughness = realCfg.roughness;
+            slot.mat.metalness = realCfg.metalness;
+            slot.mat.color.set(spec.color);
+            slot.mat.emissive.set('#000000');
+            slot.mat.emissiveMap = null;
+            slot.mat.emissiveIntensity = 0;
+            slot.mat.needsUpdate = true;
+            slot.earthNightUniforms.uCityLightsEnabled.value = 0.0;
             slot.cloudMesh.visible = false;
+
+            const isOuterLazy =
+              spec.name === 'Uranus' || spec.name === 'Neptunus';
+            if (!isOuterLazy || sIdx === priorityPlanetIdx) {
+              const prio =
+                sIdx === priorityPlanetIdx
+                  ? 1000
+                  : isSolarEarth
+                    ? 95
+                    : spec.name === 'Mars'
+                      ? 68
+                      : spec.name === 'Jupiter'
+                        ? 60
+                        : spec.name === 'Saturnus'
+                          ? 52
+                          : spec.name === 'Venus'
+                            ? 38
+                            : 32;
+              triggerRealLocalBundleHydration(
+                idx,
+                sIdx,
+                spec.name,
+                isSolarEarth,
+                token,
+                prio,
+              );
+            }
           }
         } else {
+          slot.earthNightUniforms.uCityLightsEnabled.value = 0.0;
           const mapSpec = getLocalPlanetMapSpec(sys.id, spec, sys);
           slot.isLavaWorld = mapSpec.exoStyle === 'lava';
           const immediateMaps = getImmediateCachedPlanetSurfaceMaps(mapSpec.key);
           if (immediateMaps) {
             applyPlanetMapsToSlot(slot, immediateMaps);
           } else {
+            slot.mapsLoaded = false;
             const pbr = getPlanetMaterialPbrParams(
               spec.textureKind,
               spec.habitableZone,
@@ -2423,29 +2625,63 @@ export function MilkyWaySim({
 
         const realMoonCfg = sys.isSun ? getRealSolarSystemBodyConfig(cfg.name) : null;
         if (realMoonCfg) {
-          mSlot.mat.map = getCachedRealSpaceTexture(
-            realMoonCfg.mapUrl,
-            THREE.SRGBColorSpace,
-            maxAnisotropy,
-          );
-          mSlot.mat.bumpMap = realMoonCfg.bumpUrl
-            ? getCachedDerivedBumpFromUrl(realMoonCfg.bumpUrl, 1.35, maxAnisotropy)
-            : null;
-          mSlot.mat.bumpScale = realMoonCfg.bumpScale;
-          mSlot.mat.roughnessMap = null;
-          mSlot.mat.roughness = realMoonCfg.roughness;
-          mSlot.mat.metalness = realMoonCfg.metalness;
-          mSlot.mat.color.set('#ffffff');
-          mSlot.mat.emissive.set('#000000');
-          mSlot.mat.emissiveMap = null;
-          mSlot.mat.emissiveIntensity = 0;
-          mSlot.mat.needsUpdate = true;
+          const immMoonBundle = getImmediateReadyRealBodyBundle(cfg.name);
+          if (immMoonBundle) {
+            mSlot.mat.map = immMoonBundle.map;
+            mSlot.mat.bumpMap = immMoonBundle.bumpMap;
+            mSlot.mat.bumpScale = immMoonBundle.config.bumpScale;
+            mSlot.mat.roughnessMap = null;
+            mSlot.mat.roughness = immMoonBundle.config.roughness;
+            mSlot.mat.metalness = immMoonBundle.config.metalness;
+            mSlot.mat.color.set('#ffffff');
+            mSlot.mat.emissive.set('#000000');
+            mSlot.mat.emissiveMap = null;
+            mSlot.mat.emissiveIntensity = 0;
+            mSlot.mat.needsUpdate = true;
+            mSlot.mapsLoaded = true;
+          } else {
+            mSlot.mapsLoaded = false;
+            mSlot.mat.map = null;
+            mSlot.mat.bumpMap = null;
+            mSlot.mat.roughnessMap = null;
+            mSlot.mat.roughness = realMoonCfg.roughness;
+            mSlot.mat.metalness = realMoonCfg.metalness;
+            mSlot.mat.color.set(cfg.color);
+            mSlot.mat.emissive.set('#000000');
+            mSlot.mat.emissiveMap = null;
+            mSlot.mat.emissiveIntensity = 0;
+            mSlot.mat.needsUpdate = true;
+            void loadRealBodyTextureBundleAsync(cfg.name, maxAnisotropy, 76)
+              .then((bundle) => {
+                if (
+                  disposed ||
+                  !bundle ||
+                  token !== localBuildToken ||
+                  mSlot.config?.id !== cfg.id
+                ) {
+                  return;
+                }
+                mSlot.mat.map = bundle.map;
+                mSlot.mat.bumpMap = bundle.bumpMap;
+                mSlot.mat.bumpScale = bundle.config.bumpScale;
+                mSlot.mat.roughnessMap = null;
+                mSlot.mat.roughness = bundle.config.roughness;
+                mSlot.mat.metalness = bundle.config.metalness;
+                mSlot.mat.color.set('#ffffff');
+                mSlot.mat.needsUpdate = true;
+                mSlot.mapsLoaded = true;
+                syncMwLoadingIndicator();
+              })
+              .catch(() => {});
+          }
         } else {
           const mSpec = getLocalGenericMapSpec(cfg.textureKind, cfg.color, cfg.id);
           const immediateMoon = getImmediateCachedPlanetSurfaceMaps(mSpec.key);
           if (immediateMoon) {
             applyAuxMapsToMat(mSlot.mat, immediateMoon);
+            mSlot.mapsLoaded = true;
           } else {
+            mSlot.mapsLoaded = false;
             mSlot.mat.map = null;
             mSlot.mat.bumpMap = null;
             mSlot.mat.roughnessMap = null;
@@ -2488,7 +2724,9 @@ export function MilkyWaySim({
         const immediateAst = getImmediateCachedPlanetSurfaceMaps(aSpec.key);
         if (immediateAst) {
           applyAuxMapsToMat(aSlot.mat, immediateAst);
+          aSlot.mapsLoaded = true;
         } else {
+          aSlot.mapsLoaded = false;
           aSlot.mat.map = null;
           aSlot.mat.bumpMap = null;
           aSlot.mat.roughnessMap = null;
@@ -2780,6 +3018,7 @@ export function MilkyWaySim({
         lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 4.5;
+        setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(null, true);
       },
       focusSun: () => {
@@ -2790,6 +3029,7 @@ export function MilkyWaySim({
         controls.minDistance = 1.6;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'orion_then_sun';
+        setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(
           {kind: 'featured', system: FEATURED_STAR_SYSTEMS[SUN_INDEX]},
           true,
@@ -2802,6 +3042,7 @@ export function MilkyWaySim({
         lockedLocalTarget = null;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'warp_to_solar';
+        setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(
           {kind: 'featured', system: FEATURED_STAR_SYSTEMS[SUN_INDEX]},
           true,
@@ -2815,6 +3056,7 @@ export function MilkyWaySim({
         controls.minDistance = 1.6;
         featNodes[starIdx].getWorldPosition(prevLockedStarPos);
         flightMode = 'focus_star';
+        setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(
           {kind: 'featured', system: FEATURED_STAR_SYSTEMS[starIdx]},
           true,
@@ -2825,6 +3067,7 @@ export function MilkyWaySim({
         lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         controls.minDistance = 4.5;
+        setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(null, true);
         if (
           flightMode === 'focus_star' ||
@@ -2852,6 +3095,8 @@ export function MilkyWaySim({
         const worldR = getLockedLocalWorldRadius();
         controls.minDistance = Math.max(0.24, worldR * 2.05);
         flightMode = 'focus_local_body';
+        const pSlot = localPlanetSlots[planetIdx];
+        setMwLoadingTextureName(pSlot?.active && !pSlot.mapsLoaded ? spec.name : null);
         scheduleLocalBodyPanelUpdate(
           {kind: 'featured', system: sys},
           {
@@ -2882,6 +3127,42 @@ export function MilkyWaySim({
         const worldR = getLockedLocalWorldRadius();
         controls.minDistance = Math.max(0.18, worldR * 2.2);
         flightMode = 'focus_local_body';
+        const mSlot = localMoonSlots[moonIdx];
+        if (mSlot?.active && !mSlot.mapsLoaded) {
+          if (sys.isSun && getRealSolarSystemBodyConfig(moon.name)) {
+            const tok = localBuildToken;
+            void loadRealBodyTextureBundleAsync(moon.name, maxAnisotropy, 1000)
+              .then((bundle) => {
+                if (disposed || !bundle || tok !== localBuildToken || mSlot.config?.id !== moon.id) {
+                  return;
+                }
+                mSlot.mat.map = bundle.map;
+                mSlot.mat.bumpMap = bundle.bumpMap;
+                mSlot.mat.bumpScale = bundle.config.bumpScale;
+                mSlot.mat.roughnessMap = null;
+                mSlot.mat.roughness = bundle.config.roughness;
+                mSlot.mat.metalness = bundle.config.metalness;
+                mSlot.mat.color.set('#ffffff');
+                mSlot.mat.needsUpdate = true;
+                mSlot.mapsLoaded = true;
+                syncMwLoadingIndicator();
+              })
+              .catch(() => {});
+          } else {
+            triggerAuxHydration(
+              'moon',
+              moonIdx,
+              moon.textureKind,
+              moon.color,
+              moon.id,
+              localBuildToken,
+              true,
+            );
+          }
+          setMwLoadingTextureName(moon.name);
+        } else {
+          setMwLoadingTextureName(null);
+        }
         scheduleLocalBodyPanelUpdate(
           {kind: 'featured', system: sys},
           {
@@ -2910,6 +3191,21 @@ export function MilkyWaySim({
         const worldR = getLockedLocalWorldRadius();
         controls.minDistance = Math.max(0.16, worldR * 2.2);
         flightMode = 'focus_local_body';
+        const aSlot = localAsteroidSlots[astIdx];
+        if (aSlot?.active && !aSlot.mapsLoaded) {
+          triggerAuxHydration(
+            'asteroid',
+            astIdx,
+            asteroid.textureKind,
+            asteroid.color,
+            asteroid.id,
+            localBuildToken,
+            true,
+          );
+          setMwLoadingTextureName(asteroid.name);
+        } else {
+          setMwLoadingTextureName(null);
+        }
         scheduleLocalBodyPanelUpdate(
           {kind: 'featured', system: sys},
           {
@@ -2930,6 +3226,7 @@ export function MilkyWaySim({
         hasInspectorOpenRef.current = Boolean(selectedStarRef.current !== null);
         mwInspectorCollapsedRef.current = false;
         controls.minDistance = 1.6;
+        setMwLoadingTextureName(null);
         const seq = ++panelUpdateSeq;
         window.requestAnimationFrame(() => {
           if (disposed || seq !== panelUpdateSeq) return;
@@ -4060,6 +4357,20 @@ export function MilkyWaySim({
         <span>Matahari (Tata Surya)</span>
       </button>
 
+      {/* Visible Texture Loading Indicator */}
+      {hudVisible && mwLoadingTextureName && (
+        <div
+          className={`pointer-events-none fixed left-1/2 z-40 -translate-x-1/2 ${
+            isMobileUi ? 'top-11' : 'top-16'
+          }`}
+        >
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/45 bg-[#0b1022]/94 px-3 py-1 text-[11px] font-semibold text-sky-200 shadow-xl">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-300" />
+            <span>Memuat tekstur {mwLoadingTextureName}...</span>
+          </div>
+        </div>
+      )}
+
       {/* Standalone corner Restore UI button if rendered outside modal */}
       {!onToggleHud && !hudVisible && (
         <button
@@ -4543,6 +4854,12 @@ export function MilkyWaySim({
                     <p className="truncate text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
                       {selectedLocalBody.spec.type} · {selectedLocalBody.system.name}
                     </p>
+                    {mwLoadingTextureName === selectedLocalBody.spec.name && (
+                      <p className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                        <span>Memuat tekstur...</span>
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">

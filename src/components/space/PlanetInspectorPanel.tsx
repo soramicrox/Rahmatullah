@@ -10,6 +10,7 @@ import {
   Focus,
   Globe,
   Layers,
+  Loader2,
   Orbit,
   Plus,
   Rocket,
@@ -79,6 +80,7 @@ interface PlanetInspectorPanelProps {
   isMobileLayout?: boolean;
   isMobileLandscapeLayout?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
+  isTextureLoading?: boolean;
 }
 
 type InspectorTab = 'overview' | 'orbit' | 'surface' | 'actions';
@@ -113,6 +115,7 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   isMobileLayout,
   isMobileLandscapeLayout,
   onCollapsedChange,
+  isTextureLoading = false,
 }: PlanetInspectorPanelProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>('overview');
   const [collapsed, setCollapsed] = useState(false);
@@ -244,6 +247,12 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
               <p className="text-[10px] font-semibold tracking-wider text-violet-300 uppercase">
                 {metrics.typeLabel}
               </p>
+              {isTextureLoading && (
+                <p className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-sky-300">
+                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                  <span>Memuat tekstur...</span>
+                </p>
+              )}
             </div>
           </div>
 
