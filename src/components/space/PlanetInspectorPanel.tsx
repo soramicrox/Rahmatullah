@@ -1,4 +1,4 @@
-import {memo, useEffect, useRef, useState, type TouchEvent} from 'react';
+import {memo, useEffect, useState} from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -20,7 +20,10 @@ import {
   type BodyKind,
   type BodyPhysicsMetrics,
 } from './solarPhysics';
-import {detectMobileSpaceLayout} from './threeSpaceHelpers';
+import {
+  detectMobileLandscape,
+  detectMobileSpaceLayout,
+} from './threeSpaceHelpers';
 
 export interface PlanetInspectorData {
   id: string;
@@ -58,6 +61,8 @@ interface PlanetInspectorPanelProps {
   onExplodeThisPlanet: () => void;
   onDeleteBody: () => void;
   isMobileLayout?: boolean;
+  isMobileLandscapeLayout?: boolean;
+  onCollapsedChange?: (collapsed: boolean) => void;
 }
 
 type InspectorTab = 'overview' | 'orbit' | 'surface' | 'actions';
@@ -87,54 +92,46 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   onExplodeThisPlanet,
   onDeleteBody,
   isMobileLayout,
+  isMobileLandscapeLayout,
+  onCollapsedChange,
 }: PlanetInspectorPanelProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>('overview');
   const [collapsed, setCollapsed] = useState(false);
   const [autoMobile, setAutoMobile] = useState<boolean>(() => detectMobileSpaceLayout());
-  const [dragOffsetY, setDragOffsetY] = useState(0);
-  const touchStartYRef = useRef<number | null>(null);
+  const [autoMobileLandscape, setAutoMobileLandscape] = useState<boolean>(() =>
+    detectMobileLandscape(),
+  );
 
   useEffect(() => {
-    if (isMobileLayout !== undefined) return;
-    const onResize = () => setAutoMobile(detectMobileSpaceLayout());
+    if (isMobileLayout !== undefined && isMobileLandscapeLayout !== undefined) return;
+    const onResize = () => {
+      if (isMobileLayout === undefined) setAutoMobile(detectMobileSpaceLayout());
+      if (isMobileLandscapeLayout === undefined) {
+        setAutoMobileLandscape(detectMobileLandscape());
+      }
+    };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
     return () => {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
     };
-  }, [isMobileLayout]);
+  }, [isMobileLayout, isMobileLandscapeLayout]);
 
   useEffect(() => {
-    setDragOffsetY(0);
     setCollapsed(false);
-  }, [data.id]);
+    onCollapsedChange?.(false);
+  }, [data.id, onCollapsedChange]);
 
   const isMobile = isMobileLayout ?? autoMobile;
+  const isMobileLandscape = isMobileLandscapeLayout ?? autoMobileLandscape;
 
-  const handleSheetTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (!isMobile || e.touches.length !== 1) return;
-    touchStartYRef.current = e.touches[0].clientY;
-    setDragOffsetY(0);
-  };
-
-  const handleSheetTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    if (!isMobile || touchStartYRef.current === null || e.touches.length !== 1) return;
-    const delta = e.touches[0].clientY - touchStartYRef.current;
-    if (delta > 0) {
-      setDragOffsetY(Math.min(180, delta));
-    }
-  };
-
-  const handleSheetTouchEnd = () => {
-    if (!isMobile || touchStartYRef.current === null) return;
-    touchStartYRef.current = null;
-    if (dragOffsetY >= 52) {
-      setDragOffsetY(0);
-      onClose();
-    } else {
-      setDragOffsetY(0);
-    }
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      onCollapsedChange?.(next);
+      return next;
+    });
   };
 
   const isSun = data.kind === 'sun';
@@ -153,39 +150,33 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
     data.hasCutaway ||
     (!isSun && !isBlackHole && !isRocket && data.massEarth <= 12);
 
+  const mobilePanelClass = collapsed
+    ? `pointer-events-auto fixed top-12 right-2 z-[85] flex flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
+        isMobileLandscape ? 'w-[46vw] max-w-[320px]' : 'w-[min(82vw,300px)]'
+      }`
+    : `pointer-events-auto fixed top-0 right-0 bottom-0 z-[85] flex flex-col overflow-hidden border-l border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
+        isMobileLandscape ? 'w-[48vw]' : 'w-[84vw]'
+      }`;
+
   return (
     <aside
       aria-label={`Properties ${data.name}`}
       className={
         isMobile
-          ? 'pointer-events-auto fixed inset-x-0 bottom-0 z-40 mx-auto flex w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border-x border-t border-white/20 bg-[#0a0f22]/98 text-white shadow-2xl'
+          ? mobilePanelClass
           : 'pointer-events-auto fixed top-16 right-2 z-30 flex w-[292px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0f22]/96 text-white shadow-2xl sm:top-16 sm:right-3 sm:w-[336px]'
       }
       style={
         isMobile
-          ? {
-              maxHeight: collapsed ? 'auto' : '46dvh',
-              transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
-              transition: dragOffsetY === 0 ? 'transform 160ms ease-out' : undefined,
-            }
+          ? undefined
           : {maxHeight: collapsed ? 'auto' : 'calc(100dvh - 154px)'}
       }
     >
-      {/* Mobile swipe-down handle + Header */}
-      <div
-        onTouchStart={handleSheetTouchStart}
-        onTouchMove={handleSheetTouchMove}
-        onTouchEnd={handleSheetTouchEnd}
-        className="border-b border-white/10 select-none"
-      >
-        {isMobile && (
-          <div className="flex justify-center pt-1.5 pb-0.5">
-            <div className="h-1 w-10 rounded-full bg-white/30" />
-          </div>
-        )}
+      {/* Header */}
+      <div className="shrink-0 border-b border-white/10 select-none">
         <div
           className={`flex items-center justify-between gap-2 ${
-            isMobile ? 'px-3 py-1.5' : 'px-3 py-2.5'
+            isMobile ? 'px-2.5 py-2' : 'px-3 py-2.5'
           }`}
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -249,7 +240,7 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
             </button>
             <button
               type="button"
-              onClick={() => setCollapsed((c) => !c)}
+              onClick={toggleCollapsed}
               title={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
               aria-label={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
               className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
@@ -275,7 +266,7 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
       {!collapsed && (
         <>
           {/* 4 Tabs */}
-          <div className="grid grid-cols-4 gap-1 border-b border-white/10 bg-white/[0.03] p-1">
+          <div className="grid shrink-0 grid-cols-4 gap-1 border-b border-white/10 bg-white/[0.03] p-1">
             {(
               [
                 {id: 'overview', label: 'Overview', icon: Globe},
@@ -308,8 +299,8 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
 
           {/* Scrollable Tab Content */}
           <div
-            className={`flex-1 space-y-2.5 overflow-y-auto overscroll-contain ${
-              isMobile ? 'px-3 py-2 text-[11px]' : 'px-3 py-2.5 text-xs'
+            className={`min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain ${
+              isMobile ? 'px-2.5 py-2 text-[11px]' : 'px-3 py-2.5 text-xs'
             }`}
           >
             {activeTab === 'overview' && (

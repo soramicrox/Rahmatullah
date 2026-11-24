@@ -31,6 +31,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
     if (typeof window === 'undefined') return false;
     return isLikelyMobileDevice() && window.innerHeight > window.innerWidth;
   });
+  const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [isMobileUi, setIsMobileUi] = useState<boolean>(() => detectMobileSpaceLayout());
 
   useEffect(() => {
@@ -195,9 +196,9 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
         </button>
       )}
 
-      {/* Mobile Portrait Blocker Overlay */}
-      {isPortraitMobile && (
-        <div className="fixed inset-0 z-[75] flex flex-col items-center justify-center bg-black p-6 text-center">
+      {/* Mobile Portrait Guidance Overlay (dismissible so portrait mode also works) */}
+      {isPortraitMobile && !portraitDismissed && (
+        <div className="fixed inset-0 z-[75] flex flex-col items-center justify-center bg-black/95 p-6 text-center">
           <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-violet-500/40 bg-violet-950/30">
             <Smartphone
               className="h-12 w-12 animate-[spin_2.8s_ease-in-out_infinite] text-violet-300"
@@ -212,8 +213,15 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
             PUTAR HP KAMU
           </h2>
           <p className="mt-3 max-w-xs text-sm leading-relaxed text-slate-300">
-            Putar HP ke Landscape untuk pengalaman terbaik seperti main game
+            Putar HP ke Landscape untuk pengalaman terbaik seperti main game, atau lanjutkan dalam mode portrait.
           </p>
+          <button
+            type="button"
+            onClick={() => setPortraitDismissed(true)}
+            className="mt-6 inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl border border-violet-400/50 bg-[#28018a] px-4 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-[#3a05bd]"
+          >
+            Lanjut di Mode Portrait
+          </button>
         </div>
       )}
 

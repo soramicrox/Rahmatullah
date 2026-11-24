@@ -31,6 +31,11 @@ export function detectMobileSpaceLayout(): boolean {
   return w < 768 || (coarse && Math.min(w, h) < 768) || (w <= 960 && h < 500);
 }
 
+export function detectMobileLandscape(): boolean {
+  if (typeof window === 'undefined') return false;
+  return detectMobileSpaceLayout() && window.innerWidth > window.innerHeight;
+}
+
 export function createGlowTexture(
   innerColor = 'rgba(255,255,255,1)',
   midColor = 'rgba(196,181,253,0.45)',

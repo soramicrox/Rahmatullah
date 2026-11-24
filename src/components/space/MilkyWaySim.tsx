@@ -1,4 +1,4 @@
-import {startTransition, useEffect, useRef, useState, type TouchEvent} from 'react';
+import {startTransition, useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {OrbitControls} from 'three/examples/jsm/controls/OrbitControls.js';
 import {EffectComposer} from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -10,8 +10,10 @@ import {FXAAShader} from 'three/examples/jsm/shaders/FXAAShader.js';
 import {VignetteShader} from 'three/examples/jsm/shaders/VignetteShader.js';
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Compass,
   Crosshair,
   Eye,
@@ -41,6 +43,7 @@ import {
   createStarFlareTexture,
   createTwinklingStarfieldMaterial,
   detectLikelyMobile,
+  detectMobileLandscape,
   detectMobileSpaceLayout,
   detectSoftwareWebGL,
   getCachedSpiralDustLaneTexture,
@@ -758,9 +761,12 @@ export function MilkyWaySim({
   const [localOrbitLines, setLocalOrbitLines] = useState(true);
   const [localTimeScale, setLocalTimeScale] = useState<1 | 10 | 100>(1);
   const [isMobileUi, setIsMobileUi] = useState(() => detectMobileSpaceLayout());
+  const [isMobileLandscape, setIsMobileLandscape] = useState(() =>
+    detectMobileLandscape(),
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [mwSheetDragY, setMwSheetDragY] = useState(0);
-  const mwTouchStartYRef = useRef<number | null>(null);
+  const [mwInspectorCollapsed, setMwInspectorCollapsed] = useState(false);
+  const [mwBottomToolsOpen, setMwBottomToolsOpen] = useState(true);
 
   const hudVisibleRef = useRef(hudVisible);
   const isMobileUiRef = useRef(isMobileUi);
@@ -779,7 +785,10 @@ export function MilkyWaySim({
   }, [isMobileUi]);
 
   useEffect(() => {
-    const syncLayout = () => setIsMobileUi(detectMobileSpaceLayout());
+    const syncLayout = () => {
+      setIsMobileUi(detectMobileSpaceLayout());
+      setIsMobileLandscape(detectMobileLandscape());
+    };
     window.addEventListener('resize', syncLayout);
     window.addEventListener('orientationchange', syncLayout);
     return () => {
@@ -794,6 +803,14 @@ export function MilkyWaySim({
       setExoplanetMenuOpen(false);
     }
   }, [hudVisible]);
+
+  useEffect(() => {
+    setMwInspectorCollapsed(false);
+    if (isMobileUi && (selectedStar || selectedLocalBody)) {
+      setMobileMenuOpen(false);
+      setExoplanetMenuOpen(false);
+    }
+  }, [selectedStar, selectedLocalBody, isMobileUi]);
 
   useEffect(() => {
     selectedLocalBodyRef.current = selectedLocalBody;
@@ -826,33 +843,6 @@ export function MilkyWaySim({
   useEffect(() => {
     localTimeScaleRef.current = localTimeScale;
   }, [localTimeScale]);
-
-  const handleMwSheetTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (!isMobileUi || e.touches.length !== 1) return;
-    mwTouchStartYRef.current = e.touches[0].clientY;
-  };
-
-  const handleMwSheetTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    if (!isMobileUi || mwTouchStartYRef.current === null || e.touches.length !== 1) {
-      return;
-    }
-    const delta = e.touches[0].clientY - mwTouchStartYRef.current;
-    if (delta > 0) {
-      setMwSheetDragY(Math.min(180, delta));
-    }
-  };
-
-  const handleMwSheetTouchEnd = (onClose: () => void) => {
-    if (!isMobileUi) return;
-    if (mwSheetDragY >= 52) {
-      setMwSheetDragY(0);
-      mwTouchStartYRef.current = null;
-      onClose();
-    } else {
-      setMwSheetDragY(0);
-      mwTouchStartYRef.current = null;
-    }
-  };
 
   useEffect(() => {
     const container = mountRef.current;
@@ -2419,7 +2409,6 @@ export function MilkyWaySim({
           if (isMobileUiRef.current && starInfo !== null) {
             setMobileMenuOpen(false);
             setExoplanetMenuOpen(false);
-            setMwSheetDragY(0);
           }
           if (clearLocalBody) setSelectedLocalBody(null);
           setSelectedStar(starInfo);
@@ -2441,7 +2430,6 @@ export function MilkyWaySim({
           if (isMobileUiRef.current) {
             setMobileMenuOpen(false);
             setExoplanetMenuOpen(false);
-            setMwSheetDragY(0);
           }
           if (resetTab) setLocalInspectorTab('overview');
           setSelectedStar(starInfo);
@@ -2633,7 +2621,6 @@ export function MilkyWaySim({
             if (isMobileUiRef.current) {
               setMobileMenuOpen(false);
               setExoplanetMenuOpen(false);
-              setMwSheetDragY(0);
             }
             setSelectedStar(null);
             setSelectedLocalBody({kind: 'sgrA'});
@@ -3619,8 +3606,10 @@ export function MilkyWaySim({
         </button>
       )}
 
-      {/* MOBILE COMPACT HUD: Clean Screen + Single Corner Hamburger Menu */}
-      {hudVisible && isMobileUi && (
+      {/* MOBILE COMPACT HUD: Clean Screen + Top Quick Bar (Hamburger + Reset + Rotate) */}
+      {hudVisible &&
+        isMobileUi &&
+        ((!selectedLocalBody && !selectedStar) || mwInspectorCollapsed) && (
         <>
           <div className="fixed top-2 left-2 z-35 flex items-center gap-1.5">
             <button
@@ -3635,13 +3624,41 @@ export function MilkyWaySim({
                 }
               }}
               aria-label={mobileMenuOpen ? 'Tutup menu galaksi' : 'Buka menu galaksi'}
-              className={`inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border shadow-lg transition-colors ${
+              className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border shadow-lg transition-colors ${
                 mobileMenuOpen
                   ? 'border-violet-400 bg-[#28018a] text-white'
-                  : 'border-white/20 bg-[#0b1022]/90 text-white hover:border-violet-400'
+                  : 'border-white/20 bg-[#0b1022]/92 text-white hover:border-violet-400'
               }`}
             >
               {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                cameraApiRef.current?.resetView();
+              }}
+              title="Reset Kamera Galaksi"
+              aria-label="Reset Kamera Galaksi"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/92 px-2 text-[11px] font-semibold whitespace-nowrap text-white shadow-lg active:bg-[#28018a]"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-amber-300" />
+              <span>Reset</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAutoRotate((prev) => !prev)}
+              aria-label={autoRotate ? 'Jeda rotasi galaksi' : 'Putar rotasi galaksi'}
+              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border px-2 text-[11px] font-bold whitespace-nowrap text-white shadow-lg ${
+                autoRotate
+                  ? 'border-violet-400/50 bg-[#28018a]/95'
+                  : 'border-white/20 bg-[#0b1022]/92'
+              }`}
+            >
+              {autoRotate ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              <span>{autoRotate ? 'Jeda' : 'Putar'}</span>
             </button>
 
             {!onToggleHud && (
@@ -3649,10 +3666,10 @@ export function MilkyWaySim({
                 type="button"
                 onClick={toggleHud}
                 aria-label="Sembunyikan semua menu"
-                className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/90 px-2.5 text-[11px] font-semibold text-white shadow-lg"
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/90 px-2.5 text-[11px] font-semibold text-white shadow-lg"
               >
                 <EyeOff className="h-3.5 w-3.5 text-violet-300" />
-                <span>Sembunyikan</span>
+                <span>Hide</span>
               </button>
             )}
           </div>
@@ -3994,55 +4011,36 @@ export function MilkyWaySim({
       {hudVisible && selectedLocalBody && (
         <aside
           aria-label="Informasi Objek Sistem"
-          style={
-            isMobileUi
-              ? {
-                  transform:
-                    mwSheetDragY > 0 ? `translateY(${mwSheetDragY}px)` : undefined,
-                  transition: mwSheetDragY > 0 ? 'none' : 'transform 160ms ease-out',
-                }
-              : undefined
-          }
           className={
             isMobileUi
-              ? 'pointer-events-auto fixed inset-x-0 bottom-0 z-40 mx-auto flex max-h-[46dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border-x border-t border-white/20 bg-[#0a0f22]/98 text-white shadow-2xl'
+              ? mwInspectorCollapsed
+                ? `pointer-events-auto fixed top-12 right-2 z-[85] flex flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
+                    isMobileLandscape ? 'w-[46vw] max-w-[320px]' : 'w-[min(82vw,300px)]'
+                  }`
+                : `pointer-events-auto fixed top-0 right-0 bottom-0 z-[85] flex flex-col overflow-hidden border-l border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
+                    isMobileLandscape ? 'w-[48vw]' : 'w-[84vw]'
+                  }`
               : 'pointer-events-auto fixed top-16 right-2 z-30 flex max-h-[calc(100dvh-165px)] w-[304px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0f22]/96 text-white shadow-2xl sm:top-16 sm:right-4 sm:w-[356px]'
           }
         >
-          {isMobileUi && (
-            <div
-              onTouchStart={handleMwSheetTouchStart}
-              onTouchMove={handleMwSheetTouchMove}
-              onTouchEnd={() =>
-                handleMwSheetTouchEnd(() =>
-                  selectedLocalBody.kind === 'sgrA'
-                    ? cameraApiRef.current?.resetView()
-                    : cameraApiRef.current?.backToStarSystem(),
-                )
-              }
-              className="flex shrink-0 touch-none items-center justify-center border-b border-white/10 py-1.5"
-            >
-              <span className="h-1 w-10 rounded-full bg-white/30" />
-            </div>
-          )}
           {selectedLocalBody.kind === 'planet' && (
             <>
               {/* Planet Inspector Header */}
-              <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2.5">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <div className="relative flex h-9 w-9 shrink-0 items-center justify-center">
                     <div
-                      className="h-9 w-9 rounded-full shadow-inner ring-1 ring-white/25"
+                      className="h-8 w-8 rounded-full shadow-inner ring-1 ring-white/25"
                       style={{
                         background: `radial-gradient(circle at 32% 30%, #ffffff55, ${selectedLocalBody.spec.color} 52%, #090d1a 96%)`,
                       }}
                     />
                     {selectedLocalBody.spec.hasRings && (
-                      <div className="pointer-events-none absolute h-3 w-12 -rotate-12 rounded-full border-2 border-amber-200/75" />
+                      <div className="pointer-events-none absolute h-2.5 w-10 -rotate-12 rounded-full border-2 border-amber-200/75" />
                     )}
                   </div>
                   <div className="min-w-0">
-                    <h3 className="truncate font-[var(--font-display)] text-sm font-bold text-white">
+                    <h3 className="truncate font-[var(--font-display)] text-xs font-bold text-white sm:text-sm">
                       {selectedLocalBody.spec.name}
                     </h3>
                     <p className="truncate text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
@@ -4050,7 +4048,7 @@ export function MilkyWaySim({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     onClick={() =>
@@ -4062,6 +4060,21 @@ export function MilkyWaySim({
                   >
                     <Focus className="h-3.5 w-3.5" />
                   </button>
+                  {isMobileUi && (
+                    <button
+                      type="button"
+                      onClick={() => setMwInspectorCollapsed((c) => !c)}
+                      title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                      aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                    >
+                      {mwInspectorCollapsed ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => cameraApiRef.current?.backToStarSystem()}
@@ -4074,8 +4087,10 @@ export function MilkyWaySim({
                 </div>
               </div>
 
+              {(!isMobileUi || !mwInspectorCollapsed) && (
+                <>
               {/* Quick Return & Prev/Next Planet Switcher */}
-              <div className="flex items-center justify-between gap-1.5 border-b border-white/10 bg-white/[0.02] px-3 py-1.5 text-[11px]">
+              <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-white/10 bg-white/[0.02] px-3 py-1.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => cameraApiRef.current?.backToStarSystem()}
@@ -4120,7 +4135,7 @@ export function MilkyWaySim({
               </div>
 
               {/* 3 Tabs matching Solar Inspector */}
-              <div className="grid grid-cols-3 gap-1 border-b border-white/10 bg-white/[0.03] p-1">
+              <div className="grid shrink-0 grid-cols-3 gap-1 border-b border-white/10 bg-white/[0.03] p-1">
                 {(
                   [
                     {id: 'overview', label: 'Overview', icon: Globe},
@@ -4148,7 +4163,7 @@ export function MilkyWaySim({
                 })}
               </div>
 
-              <div className="flex-1 space-y-2.5 overflow-y-auto px-3 py-2.5 text-xs">
+              <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-2.5 py-2 text-[11px] sm:px-3 sm:py-2.5 sm:text-xs">
                 {localInspectorTab === 'overview' && (
                   <>
                     <p className="text-[11px] leading-relaxed text-slate-300">
@@ -4412,7 +4427,7 @@ export function MilkyWaySim({
                 )}
               </div>
 
-              <div className="flex flex-wrap gap-2 border-t border-white/10 p-2.5">
+              <div className="flex shrink-0 flex-wrap gap-2 border-t border-white/10 p-2.5">
                 {selectedLocalBody.system.isSun && (
                   <button
                     type="button"
@@ -4432,206 +4447,271 @@ export function MilkyWaySim({
                   <span>Lihat Sistem</span>
                 </button>
               </div>
+                </>
+              )}
             </>
           )}
 
           {selectedLocalBody.kind === 'moon' && (
-            <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-[10px] font-semibold tracking-wider text-slate-300 uppercase">
+            <>
+              <div className="flex shrink-0 items-start justify-between gap-2 border-b border-white/10 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[10px] font-semibold tracking-wider text-slate-300 uppercase">
                     Satelit Alami · Mengorbit {selectedLocalBody.moon.parentName}
                   </p>
-                  <h3 className="mt-0.5 font-[var(--font-display)] text-base font-bold text-white">
+                  <h3 className="mt-0.5 truncate font-[var(--font-display)] text-sm font-bold text-white sm:text-base">
                     {selectedLocalBody.moon.name}
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => cameraApiRef.current?.backToStarSystem()}
-                  aria-label="Kembali ke sistem bintang"
-                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {isMobileUi && (
+                    <button
+                      type="button"
+                      onClick={() => setMwInspectorCollapsed((c) => !c)}
+                      title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                      aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                    >
+                      {mwInspectorCollapsed ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.backToStarSystem()}
+                    aria-label="Kembali ke sistem bintang"
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <p className="leading-relaxed text-slate-300">
-                {selectedLocalBody.moon.description}
-              </p>
-              <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
-                <div>
-                  <dt className="text-[10px] text-slate-400">Diameter</dt>
-                  <dd className="font-mono font-semibold text-white">
-                    {selectedLocalBody.moon.diameterKm.toLocaleString('id-ID')} km
-                  </dd>
+              {(!isMobileUi || !mwInspectorCollapsed) && (
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 text-[11px] sm:p-3.5 sm:text-xs">
+                  <p className="leading-relaxed text-slate-300">
+                    {selectedLocalBody.moon.description}
+                  </p>
+                  <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Diameter</dt>
+                      <dd className="font-mono font-semibold text-white">
+                        {selectedLocalBody.moon.diameterKm.toLocaleString('id-ID')} km
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Massa</dt>
+                      <dd className="font-mono font-semibold text-amber-200">
+                        {selectedLocalBody.moon.massEarth} M⊕
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Suhu Rata-rata</dt>
+                      <dd className="font-mono font-semibold text-orange-200">
+                        {selectedLocalBody.moon.tempC} °C
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Gravitasi</dt>
+                      <dd className="font-mono font-semibold text-sky-200">
+                        {selectedLocalBody.moon.gravityMs2} m/s²
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-[10px] text-slate-400">
+                        Jarak ke {selectedLocalBody.moon.parentName}
+                      </dt>
+                      <dd className="font-mono font-semibold text-white">
+                        {selectedLocalBody.moon.distanceKm.toLocaleString('id-ID')} km
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        cameraApiRef.current?.focusLocalPlanet(
+                          selectedLocalBody.moon.parentPlanetIdx,
+                        )
+                      }
+                      className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-sky-500/20 px-2.5 py-1.5 font-semibold text-sky-200 hover:bg-sky-500 hover:text-slate-950"
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      <span>Lihat {selectedLocalBody.moon.parentName}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => cameraApiRef.current?.backToStarSystem()}
+                      className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 font-semibold text-white hover:bg-[#28018a]"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Sistem</span>
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <dt className="text-[10px] text-slate-400">Massa</dt>
-                  <dd className="font-mono font-semibold text-amber-200">
-                    {selectedLocalBody.moon.massEarth} M⊕
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] text-slate-400">Suhu Rata-rata</dt>
-                  <dd className="font-mono font-semibold text-orange-200">
-                    {selectedLocalBody.moon.tempC} °C
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] text-slate-400">Gravitasi</dt>
-                  <dd className="font-mono font-semibold text-sky-200">
-                    {selectedLocalBody.moon.gravityMs2} m/s²
-                  </dd>
-                </div>
-                <div className="col-span-2">
-                  <dt className="text-[10px] text-slate-400">
-                    Jarak ke {selectedLocalBody.moon.parentName}
-                  </dt>
-                  <dd className="font-mono font-semibold text-white">
-                    {selectedLocalBody.moon.distanceKm.toLocaleString('id-ID')} km
-                  </dd>
-                </div>
-              </dl>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    cameraApiRef.current?.focusLocalPlanet(
-                      selectedLocalBody.moon.parentPlanetIdx,
-                    )
-                  }
-                  className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-sky-500/20 px-2.5 py-1.5 font-semibold text-sky-200 hover:bg-sky-500 hover:text-slate-950"
-                >
-                  <Globe className="h-3.5 w-3.5" />
-                  <span>Lihat {selectedLocalBody.moon.parentName}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => cameraApiRef.current?.backToStarSystem()}
-                  className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1.5 font-semibold text-white hover:bg-[#28018a]"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Sistem</span>
-                </button>
-              </div>
-            </div>
+              )}
+            </>
           )}
 
           {selectedLocalBody.kind === 'asteroid' && (
-            <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+            <>
+              <div className="flex shrink-0 items-start justify-between gap-2 border-b border-white/10 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
                     Asteroid / Planetesimal · {selectedLocalBody.system.name}
                   </p>
-                  <h3 className="mt-0.5 font-[var(--font-display)] text-base font-bold text-white">
+                  <h3 className="mt-0.5 truncate font-[var(--font-display)] text-sm font-bold text-white sm:text-base">
                     {selectedLocalBody.asteroid.name}
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => cameraApiRef.current?.backToStarSystem()}
-                  aria-label="Kembali ke sistem bintang"
-                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {isMobileUi && (
+                    <button
+                      type="button"
+                      onClick={() => setMwInspectorCollapsed((c) => !c)}
+                      title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                      aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                    >
+                      {mwInspectorCollapsed ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.backToStarSystem()}
+                    aria-label="Kembali ke sistem bintang"
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
-                <div className="col-span-2">
-                  <dt className="text-[10px] text-slate-400">Komposisi Batuan</dt>
-                  <dd className="font-semibold text-slate-100">
-                    {selectedLocalBody.asteroid.compositionType}
-                  </dd>
+              {(!isMobileUi || !mwInspectorCollapsed) && (
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 text-[11px] sm:p-3.5 sm:text-xs">
+                  <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                    <div className="col-span-2">
+                      <dt className="text-[10px] text-slate-400">Komposisi Batuan</dt>
+                      <dd className="font-semibold text-slate-100">
+                        {selectedLocalBody.asteroid.compositionType}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Diameter</dt>
+                      <dd className="font-mono font-semibold text-white">
+                        ~{selectedLocalBody.asteroid.diameterKm} km
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Massa</dt>
+                      <dd className="font-mono font-semibold text-amber-200">
+                        {formatSci(selectedLocalBody.asteroid.massKg, 2)} kg
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Suhu</dt>
+                      <dd className="font-mono font-semibold text-sky-200">
+                        {selectedLocalBody.asteroid.tempC} °C
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Jarak Orbit</dt>
+                      <dd className="font-mono font-semibold text-white">
+                        {(selectedLocalBody.asteroid.orbitRadius * 0.27).toFixed(2)} AU
+                      </dd>
+                    </div>
+                  </dl>
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.backToStarSystem()}
+                    className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 font-semibold text-white hover:bg-[#28018a]"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Kembali ke Sistem {selectedLocalBody.system.name}</span>
+                  </button>
                 </div>
-                <div>
-                  <dt className="text-[10px] text-slate-400">Diameter</dt>
-                  <dd className="font-mono font-semibold text-white">
-                    ~{selectedLocalBody.asteroid.diameterKm} km
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] text-slate-400">Massa</dt>
-                  <dd className="font-mono font-semibold text-amber-200">
-                    {formatSci(selectedLocalBody.asteroid.massKg, 2)} kg
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] text-slate-400">Suhu</dt>
-                  <dd className="font-mono font-semibold text-sky-200">
-                    {selectedLocalBody.asteroid.tempC} °C
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[10px] text-slate-400">Jarak Orbit</dt>
-                  <dd className="font-mono font-semibold text-white">
-                    {(selectedLocalBody.asteroid.orbitRadius * 0.27).toFixed(2)} AU
-                  </dd>
-                </div>
-              </dl>
-              <button
-                type="button"
-                onClick={() => cameraApiRef.current?.backToStarSystem()}
-                className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 font-semibold text-white hover:bg-[#28018a]"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Kembali ke Sistem {selectedLocalBody.system.name}</span>
-              </button>
-            </div>
+              )}
+            </>
           )}
 
           {selectedLocalBody.kind === 'sgrA' && (
-            <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+            <>
+              <div className="flex shrink-0 items-start justify-between gap-2 border-b border-white/10 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="truncate text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
                     Lubang Hitam Supermasif · Pusat Galaksi
                   </p>
-                  <h3 className="mt-0.5 font-[var(--font-display)] text-base font-bold text-white">
+                  <h3 className="mt-0.5 truncate font-[var(--font-display)] text-sm font-bold text-white sm:text-base">
                     Sagittarius A* (Sgr A*)
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => cameraApiRef.current?.resetView()}
-                  aria-label="Kembali ke galaksi"
-                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {isMobileUi && (
+                    <button
+                      type="button"
+                      onClick={() => setMwInspectorCollapsed((c) => !c)}
+                      title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                      aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                    >
+                      {mwInspectorCollapsed ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.resetView()}
+                    aria-label="Kembali ke galaksi"
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-              <p className="leading-relaxed text-slate-300">
-                Pusat gravitasi Galaksi Bima Sakti yang dikelilingi cakram akresi plasma panas dan jutaan bintang tonjolan galaksi.
-              </p>
-              <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
-                <div>
-                  <dt className="text-[10px] text-slate-400">Massa</dt>
-                  <dd className="font-mono font-semibold text-amber-200">
-                    ~4,3 juta M☉
-                  </dd>
+              {(!isMobileUi || !mwInspectorCollapsed) && (
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3 text-[11px] sm:p-3.5 sm:text-xs">
+                  <p className="leading-relaxed text-slate-300">
+                    Pusat gravitasi Galaksi Bima Sakti yang dikelilingi cakram akresi plasma panas dan jutaan bintang tonjolan galaksi.
+                  </p>
+                  <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Massa</dt>
+                      <dd className="font-mono font-semibold text-amber-200">
+                        ~4,3 juta M☉
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[10px] text-slate-400">Radius Schwarzschild</dt>
+                      <dd className="font-mono font-semibold text-white">
+                        ~12,7 juta km
+                      </dd>
+                    </div>
+                    <div className="col-span-2">
+                      <dt className="text-[10px] text-slate-400">Jarak dari Bumi</dt>
+                      <dd className="font-mono font-semibold text-sky-200">
+                        26.670 tahun cahaya
+                      </dd>
+                    </div>
+                  </dl>
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.resetView()}
+                    className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 font-semibold text-white hover:bg-[#28018a]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Kembali ke Overview Galaksi</span>
+                  </button>
                 </div>
-                <div>
-                  <dt className="text-[10px] text-slate-400">Radius Schwarzschild</dt>
-                  <dd className="font-mono font-semibold text-white">
-                    ~12,7 juta km
-                  </dd>
-                </div>
-                <div className="col-span-2">
-                  <dt className="text-[10px] text-slate-400">Jarak dari Bumi</dt>
-                  <dd className="font-mono font-semibold text-sky-200">
-                    26.670 tahun cahaya
-                  </dd>
-                </div>
-              </dl>
-              <button
-                type="button"
-                onClick={() => cameraApiRef.current?.resetView()}
-                className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 font-semibold text-white hover:bg-[#28018a]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Kembali ke Overview Galaksi</span>
-              </button>
-            </div>
+              )}
+            </>
           )}
         </aside>
       )}
@@ -4640,68 +4720,75 @@ export function MilkyWaySim({
       {hudVisible && !selectedLocalBody && selectedStar && (
         <aside
           aria-label="Informasi Bintang"
-          style={
-            isMobileUi
-              ? {
-                  transform:
-                    mwSheetDragY > 0 ? `translateY(${mwSheetDragY}px)` : undefined,
-                  transition: mwSheetDragY > 0 ? 'none' : 'transform 160ms ease-out',
-                }
-              : undefined
-          }
           className={
             isMobileUi
-              ? 'pointer-events-auto fixed inset-x-0 bottom-0 z-40 mx-auto flex max-h-[46dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border-x border-t border-white/20 bg-[#0a0f22]/98 text-white shadow-2xl'
+              ? mwInspectorCollapsed
+                ? `pointer-events-auto fixed top-12 right-2 z-[85] flex flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
+                    isMobileLandscape ? 'w-[46vw] max-w-[320px]' : 'w-[min(82vw,300px)]'
+                  }`
+                : `pointer-events-auto fixed top-0 right-0 bottom-0 z-[85] flex flex-col overflow-hidden border-l border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
+                    isMobileLandscape ? 'w-[48vw]' : 'w-[84vw]'
+                  }`
               : 'pointer-events-auto fixed top-16 right-2 z-30 max-h-[calc(100dvh-185px)] w-[300px] overflow-y-auto rounded-2xl border border-white/15 bg-[#0a0f22]/95 p-3.5 shadow-2xl sm:top-16 sm:right-4 sm:w-[350px]'
           }
         >
-          {isMobileUi && (
-            <div
-              onTouchStart={handleMwSheetTouchStart}
-              onTouchMove={handleMwSheetTouchMove}
-              onTouchEnd={() =>
-                handleMwSheetTouchEnd(() => {
-                  cameraApiRef.current?.clearStarLock();
-                  setSelectedStar(null);
-                })
-              }
-              className="flex shrink-0 touch-none items-center justify-center border-b border-white/10 py-1.5"
-            >
-              <span className="h-1 w-10 rounded-full bg-white/30" />
-            </div>
-          )}
           <div
-            className={
-              isMobileUi ? 'flex-1 overflow-y-auto overscroll-contain p-3' : undefined
-            }
+            className={`flex shrink-0 items-start justify-between gap-2 ${
+              isMobileUi ? 'border-b border-white/10 px-3 py-2' : ''
+            }`}
           >
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
+            <div className="min-w-0">
+              <p className="truncate text-[10px] font-semibold tracking-wider text-sky-300 uppercase">
                 {selectedStar.kind === 'featured'
                   ? selectedStar.system.binaryStar
                     ? 'Sistem Bintang Ganda · Terjelajahi'
                     : 'Sistem Bintang Terjelajahi'
                   : 'Informasi Bintang'}
               </p>
-              <h3 className="mt-0.5 font-[var(--font-display)] text-base font-bold text-white">
+              <h3 className="mt-0.5 truncate font-[var(--font-display)] text-sm font-bold text-white sm:text-base">
                 {selectedStar.kind === 'featured'
                   ? selectedStar.system.name
                   : selectedStar.name}
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                cameraApiRef.current?.clearStarLock();
-                setSelectedStar(null);
-              }}
-              aria-label="Tutup info bintang"
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {isMobileUi && (
+                <button
+                  type="button"
+                  onClick={() => setMwInspectorCollapsed((c) => !c)}
+                  title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                  aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                >
+                  {mwInspectorCollapsed ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  cameraApiRef.current?.clearStarLock();
+                  setSelectedStar(null);
+                }}
+                aria-label="Tutup info bintang"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white sm:h-8 sm:w-8"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
+
+          {(!isMobileUi || !mwInspectorCollapsed) && (
+          <div
+            className={
+              isMobileUi
+                ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 text-[11px]'
+                : undefined
+            }
+          >
 
           <dl className="mt-2.5 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5 text-xs">
             <div>
@@ -4894,6 +4981,7 @@ export function MilkyWaySim({
             </>
           )}
           </div>
+          )}
         </aside>
       )}
 
@@ -4975,6 +5063,150 @@ export function MilkyWaySim({
           </div>
         </div>
       )}
+
+      {/* MOBILE BOTTOM HORIZONTAL SLIDING ACTION BAR */}
+      {hudVisible &&
+        isMobileUi &&
+        !selectedStar &&
+        !selectedLocalBody &&
+        !mobileMenuOpen && (
+          <div className="pointer-events-none fixed inset-x-2 bottom-2 z-35 flex flex-col items-center">
+            {mwBottomToolsOpen ? (
+              <div className="pointer-events-auto flex w-full max-w-2xl items-center gap-1 rounded-2xl border border-white/15 bg-[#0b1022]/94 p-1 shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => setMwBottomToolsOpen(false)}
+                  title="Tutup bar aksi"
+                  aria-label="Tutup bar aksi bawah"
+                  className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-white/10 text-slate-300"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </button>
+
+                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain py-0.5 pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.focusSun()}
+                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-sky-500/20 px-2.5 text-[11px] font-semibold whitespace-nowrap text-sky-200"
+                  >
+                    <Crosshair className="h-3 w-3" />
+                    <span>Cari Matahari</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.enterSunTransition()}
+                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-amber-500/20 px-2.5 text-[11px] font-bold whitespace-nowrap text-amber-200"
+                  >
+                    <Sun className="h-3 w-3" />
+                    <span>Tata Surya</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(true);
+                      setExoplanetMenuOpen(true);
+                    }}
+                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-emerald-500/20 px-2.5 text-[11px] font-semibold whitespace-nowrap text-emerald-200"
+                  >
+                    <Orbit className="h-3 w-3" />
+                    <span>Exoplanet</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.focusSgrA()}
+                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-white/[0.08] px-2.5 text-[11px] font-semibold whitespace-nowrap text-amber-200"
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    <span>Sgr A*</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAutoRotate((prev) => !prev)}
+                    className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold whitespace-nowrap ${
+                      autoRotate
+                        ? 'bg-[#28018a] text-white'
+                        : 'bg-white/[0.08] text-slate-200'
+                    }`}
+                  >
+                    {autoRotate ? (
+                      <Pause className="h-3 w-3" />
+                    ) : (
+                      <Play className="h-3 w-3" />
+                    )}
+                    <span>{autoRotate ? 'Jeda' : 'Putar'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.zoomBy(0.76)}
+                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-white/[0.08] px-2.5 text-[11px] font-semibold whitespace-nowrap text-white"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Zoom +</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.zoomBy(1.3)}
+                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-white/[0.08] px-2.5 text-[11px] font-semibold whitespace-nowrap text-white"
+                  >
+                    <Minus className="h-3 w-3" />
+                    <span>Zoom -</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => cameraApiRef.current?.resetView()}
+                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-white/[0.08] px-2.5 text-[11px] font-semibold whitespace-nowrap text-white"
+                  >
+                    <RotateCcw className="h-3 w-3 text-amber-300" />
+                    <span>Reset</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setLocalOrbitLines((v) => !v)}
+                    className={`inline-flex h-8 shrink-0 cursor-pointer items-center rounded-xl px-2.5 text-[11px] font-semibold whitespace-nowrap ${
+                      localOrbitLines
+                        ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
+                        : 'bg-white/[0.08] text-slate-300'
+                    }`}
+                  >
+                    Orbit: {localOrbitLines ? 'ON' : 'OFF'}
+                  </button>
+
+                  {([1, 10, 100] as const).map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => setLocalTimeScale(spd)}
+                      className={`inline-flex h-8 shrink-0 cursor-pointer items-center rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap ${
+                        localTimeScale === spd
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-white/[0.08] text-slate-200'
+                      }`}
+                    >
+                      {spd}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setMwBottomToolsOpen(true)}
+                className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-[#0b1022]/92 px-3 text-[11px] font-semibold text-white shadow-xl"
+              >
+                <ChevronUp className="h-3.5 w-3.5 text-violet-300" />
+                <span>Alat Galaksi</span>
+              </button>
+            )}
+          </div>
+        )}
     </div>
   );
 }
