@@ -34,10 +34,14 @@ import {
 } from 'lucide-react';
 import {
   createAnimatedStarMaterial,
+  createFilamentNebulaTexture,
   createFresnelAtmosphereMaterial,
   createGlowTexture,
   createJaggedRockGeometry,
   createPlanetaryParticleRing,
+  createRealNebulaLayerBundle,
+  createRealisticBlackHoleBundle,
+  createSaturnRadialRingMesh,
   createSharpStarTexture,
   createStarCoronaShellMaterial,
   createStarFlareTexture,
@@ -46,14 +50,20 @@ import {
   detectMobileLandscape,
   detectMobileSpaceLayout,
   detectSoftwareWebGL,
+  getCachedDerivedBumpFromUrl,
+  getCachedEarthOceanRoughnessTexture,
+  getCachedRealSpaceTexture,
   getCachedSpiralDustLaneTexture,
   getCachedSpiralGalaxyNebulaTexture,
   getImmediateCachedPlanetSurfaceMaps,
   getOrHydrateEarthCloudTexture,
   getOrHydratePlanetSurfaceMapsAsync,
   getPlanetMaterialPbrParams,
+  getRealSolarSystemBodyConfig,
   type ParticleRingBundle,
   type PlanetSurfaceMaps,
+  type RealNebulaBundle,
+  type RealisticBlackHoleBundle,
 } from './threeSpaceHelpers';
 import {
   FEATURED_STAR_SYSTEMS,
@@ -594,6 +604,9 @@ const CARINA_NEBULA_ANGLE = Math.PI * 1.5 + CARINA_NEBULA_R * 0.021 + 0.14;
 const LAGOON_NEBULA_R = 115;
 const LAGOON_NEBULA_ANGLE = Math.PI * 0.5 + LAGOON_NEBULA_R * 0.021 - 0.15;
 
+const EAGLE_NEBULA_R = 126;
+const EAGLE_NEBULA_ANGLE = Math.PI * 1.5 + EAGLE_NEBULA_R * 0.021 - 0.14;
+
 const GALACTIC_LANDMARKS: GalacticLandmark[] = [
   {
     id: 'sgr-a',
@@ -652,6 +665,14 @@ const GALACTIC_LANDMARKS: GalacticLandmark[] = [
     x: Math.cos(LAGOON_NEBULA_ANGLE) * LAGOON_NEBULA_R,
     y: 6,
     z: Math.sin(LAGOON_NEBULA_ANGLE) * LAGOON_NEBULA_R,
+  },
+  {
+    id: 'nebula-eagle',
+    label: 'Nebula Elang (M16)',
+    tone: 'nebula',
+    x: Math.cos(EAGLE_NEBULA_ANGLE) * EAGLE_NEBULA_R,
+    y: 6,
+    z: Math.sin(EAGLE_NEBULA_ANGLE) * EAGLE_NEBULA_R,
   },
   {
     id: 'cluster-omega',
@@ -951,13 +972,38 @@ export function MilkyWaySim({
 
     const disposables: Array<{dispose: () => void}> = [];
 
-    const starTexture = createSharpStarTexture(64);
-    const nebulaTexture = createGlowTexture(
-      'rgba(255,248,235,0.58)',
-      'rgba(167,139,250,0.34)',
-      'rgba(0,0,0,0)',
-      128,
+    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const solarPhotoTex = getCachedRealSpaceTexture(
+      '/textures/space/sun_2k.jpg',
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
     );
+    const earthNightTex = getCachedRealSpaceTexture(
+      '/textures/space/earth_night_2k.jpg',
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
+    );
+    const milkyWaySkyTex = getCachedRealSpaceTexture(
+      '/textures/space/milky_way_2k.jpg',
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
+    );
+    const skyDomeGeo = new THREE.SphereGeometry(2400, 48, 32);
+    const skyDomeMat = new THREE.MeshBasicMaterial({
+      map: milkyWaySkyTex,
+      color: '#7686a2',
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const skyDomeMesh = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+    skyDomeMesh.rotation.z = 0.42;
+    skyDomeMesh.rotation.x = 0.28;
+    scene.add(skyDomeMesh);
+
+    const starTexture = createSharpStarTexture(64);
+    const nebulaTexture = createFilamentNebulaTexture(256);
     const dustCloudTexture = createGlowTexture(
       'rgba(48,24,10,0.72)',
       'rgba(66,34,14,0.32)',
@@ -970,33 +1016,21 @@ export function MilkyWaySim({
       'rgba(0,0,0,0)',
       128,
     );
-    const magentaNebulaTex = createGlowTexture(
-      'rgba(244,114,182,0.82)',
-      'rgba(139,92,246,0.38)',
-      'rgba(0,0,0,0)',
-      128,
-    );
-    const cyanNebulaTex = createGlowTexture(
-      'rgba(56,189,248,0.75)',
-      'rgba(99,102,241,0.32)',
-      'rgba(0,0,0,0)',
-      128,
-    );
     const spiralNebulaTex = getCachedSpiralGalaxyNebulaTexture(1024);
     const spiralDustTex = getCachedSpiralDustLaneTexture(1024);
     disposables.push(
+      skyDomeGeo,
+      skyDomeMat,
       starTexture,
       nebulaTexture,
       dustCloudTexture,
       coreTexture,
-      magentaNebulaTex,
-      cyanNebulaTex,
     );
 
     // Cohesive Galactic Rotation Speed (shared identically by stars, nebula, dust, and featured systems)
     const GALAXY_ROTATION_SPEED = 0.022;
 
-    // 1. Dense 26,000-Star Milky Way (ultra-dense luminous core, full continuous spiral arms, 10 packed star clusters)
+    // 1. Dense 26,000-Star Milky Way (ultra-dense luminous bar core, sharp continuous spiral arms, 10 packed star clusters)
     const starCount = 26000;
     const positions = new Float32Array(starCount * 3);
     const starPos64 = new Float64Array(starCount * 3);
@@ -1005,10 +1039,11 @@ export function MilkyWaySim({
     const arms = 4;
     const coreHotColor = new THREE.Color('#fffbeb');
     const coreAmberColor = new THREE.Color('#fde68a');
-    const innerArmColor = new THREE.Color('#c4b5fd');
-    const outerArmColor = new THREE.Color('#60a5fa');
-    const warmAccent = new THREE.Color('#fcd34d');
-    const redDwarfAccent = new THREE.Color('#fca5a5');
+    const innerArmColor = new THREE.Color('#ddd6fe');
+    const outerArmColor = new THREE.Color('#93c5fd');
+    const hotBlueStar = new THREE.Color('#bfdbfe');
+    const warmAccent = new THREE.Color('#fdba74');
+    const redDwarfAccent = new THREE.Color('#fb7185');
     const orionSpurColor = new THREE.Color('#93c5fd');
     const tempColor = new THREE.Color();
 
@@ -1032,12 +1067,12 @@ export function MilkyWaySim({
           .copy(coreHotColor)
           .lerp(coreAmberColor, Math.random() * 0.65);
       } else if (randRole < 0.82) {
-        // 4 dense continuous logarithmic spiral arms with Gaussian bell scatter
+        // 4 dense continuous logarithmic spiral arms with tighter Gaussian bell scatter
         const armIndex = i % arms;
         const radius = 32 + Math.pow(Math.random(), 0.82) * 278;
         const spin = radius * 0.021;
         const branchAngle = (armIndex / arms) * Math.PI * 2;
-        const bell = (Math.random() + Math.random() - 1) * (0.36 + radius * 0.0009);
+        const bell = (Math.random() + Math.random() - 1) * (0.28 + radius * 0.0007);
         const angle = branchAngle + spin + bell;
 
         const thickness = 13 * Math.exp(-radius / 170) + 2.8;
@@ -1048,10 +1083,12 @@ export function MilkyWaySim({
         const t = Math.min(1, radius / 285);
         tempColor.copy(innerArmColor).lerp(outerArmColor, t);
         const tintRoll = Math.random();
-        if (tintRoll < 0.22) {
-          tempColor.lerp(warmAccent, 0.75);
-        } else if (tintRoll < 0.3) {
-          tempColor.lerp(redDwarfAccent, 0.6);
+        if (tintRoll < 0.16) {
+          tempColor.lerp(hotBlueStar, 0.75);
+        } else if (tintRoll < 0.34) {
+          tempColor.lerp(warmAccent, 0.72);
+        } else if (tintRoll < 0.42) {
+          tempColor.lerp(redDwarfAccent, 0.55);
         }
       } else if (randRole < 0.88) {
         // Dense Lengan Orion spur passing through Matahari (142, 3, -108)
@@ -1261,14 +1298,20 @@ export function MilkyWaySim({
     galaxyGroup.add(dustPoints);
     disposables.push(dustGeo, dustPointsMat);
 
-    // 3. Sagittarius A* Supermassive Black Hole & Pinpoint-to-Soft Galactic Core (Fixed at 0,0,0)
+    // 3. Sagittarius A* Supermassive Black Hole (Event Horizon, Doppler-beamed Accretion Disk, Einstein Lensing & Relativistic Jets)
     const sgrGroup = new THREE.Group();
-    galaxyGroup.add(sgrGroup);
+    scene.add(sgrGroup);
 
-    const sgrHorizonGeo = new THREE.SphereGeometry(3.8, 24, 24);
-    const sgrHorizonMat = new THREE.MeshBasicMaterial({color: '#020205'});
-    const sgrHorizonMesh = new THREE.Mesh(sgrHorizonGeo, sgrHorizonMat);
-    sgrGroup.add(sgrHorizonMesh);
+    const sgrBundle: RealisticBlackHoleBundle = createRealisticBlackHoleBundle({
+      horizonRadius: 3.8,
+      diskInner: 5.4,
+      diskOuter: 18.5,
+      showJets: true,
+      jetLength: 28,
+      tintHotHex: '#fff4d6',
+      tintOuterHex: '#ea580c',
+    });
+    sgrGroup.add(sgrBundle.group);
 
     const sgrHitGeo = new THREE.SphereGeometry(7.2, 12, 12);
     const sgrHitMat = new THREE.MeshBasicMaterial({visible: false});
@@ -1276,34 +1319,11 @@ export function MilkyWaySim({
     sgrHitMesh.userData.isSgrA = true;
     sgrGroup.add(sgrHitMesh);
 
-    const sgrPhotonGeo = new THREE.TorusGeometry(5.6, 0.45, 12, 48);
-    const sgrPhotonMat = new THREE.MeshBasicMaterial({
-      color: '#ffffff',
-      transparent: true,
-      opacity: 0.92,
-    });
-    const sgrPhotonMesh = new THREE.Mesh(sgrPhotonGeo, sgrPhotonMat);
-    sgrPhotonMesh.rotation.x = Math.PI / 2 - 0.18;
-    sgrGroup.add(sgrPhotonMesh);
-
-    const sgrDiskGeo = new THREE.RingGeometry(6.4, 18, 56);
-    const sgrDiskMat = new THREE.MeshBasicMaterial({
-      color: '#fef08a',
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.45,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const sgrDiskMesh = new THREE.Mesh(sgrDiskGeo, sgrDiskMat);
-    sgrDiskMesh.rotation.x = Math.PI / 2;
-    sgrGroup.add(sgrDiskMesh);
-
     const coreWhiteMat = new THREE.SpriteMaterial({
       map: coreTexture,
       color: '#ffffff',
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.72,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -1315,7 +1335,7 @@ export function MilkyWaySim({
       map: coreTexture,
       color: '#fffbeb',
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.34,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -1337,25 +1357,20 @@ export function MilkyWaySim({
 
     const coreVioletAuraMat = new THREE.SpriteMaterial({
       map: nebulaTexture,
-      color: '#a855f7',
+      color: '#d97706',
       transparent: true,
-      opacity: 0.1,
+      opacity: 0.045,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const coreVioletAura = new THREE.Sprite(coreVioletAuraMat);
-    coreVioletAura.scale.set(240, 148, 1);
+    coreVioletAura.scale.set(220, 136, 1);
     sgrGroup.add(coreVioletAura);
 
     disposables.push(
-      sgrHorizonGeo,
-      sgrHorizonMat,
+      sgrBundle,
       sgrHitGeo,
       sgrHitMat,
-      sgrPhotonGeo,
-      sgrPhotonMat,
-      sgrDiskGeo,
-      sgrDiskMat,
       coreWhiteMat,
       coreSpriteMat,
       coreHaloSpriteMat,
@@ -1427,6 +1442,8 @@ export function MilkyWaySim({
     sunReticleRing.rotation.x = Math.PI / 2;
     disposables.push(reticleRingGeo, reticleRingMat);
 
+    const realNebulaBundles: RealNebulaBundle[] = [];
+
     FEATURED_STAR_SYSTEMS.forEach((sys, idx) => {
       const node = new THREE.Group();
       node.position.set(sys.x, sys.y, sys.z);
@@ -1447,6 +1464,19 @@ export function MilkyWaySim({
       const glowSprite = new THREE.Sprite(glowMat);
       glowSprite.scale.set(sys.spriteScale, sys.spriteScale, 1);
       node.add(glowSprite);
+
+      if (sys.id === 'eta-carinae') {
+        const homunculus = createRealNebulaLayerBundle({
+          imageUrl: '/textures/space/nebula_homunculus.jpg',
+          scale: 28,
+          tintHex: '#ffd8b0',
+          baseOpacity: 0.92,
+          maxAnisotropy,
+        });
+        node.add(homunculus.group);
+        realNebulaBundles.push(homunculus);
+        disposables.push(homunculus);
+      }
 
       const hit = new THREE.Mesh(hitGeo, hitMat);
       hit.userData.featuredIdx = idx;
@@ -1476,7 +1506,7 @@ export function MilkyWaySim({
       192,
     );
     const localHostStarGeo = new THREE.SphereGeometry(0.62, 32, 26);
-    const localHostStarMat = createAnimatedStarMaterial(5778, '#fde047');
+    const localHostStarMat = createAnimatedStarMaterial(5778, '#fde047', solarPhotoTex);
     const localHostStarMesh = new THREE.Mesh(localHostStarGeo, localHostStarMat);
     localSystemGroup.add(localHostStarMesh);
 
@@ -1510,7 +1540,7 @@ export function MilkyWaySim({
     localSystemGroup.add(localHostFlare);
 
     // Optional Binary Companion Star (for Alpha Centauri, Kepler-16 "Tatooine", Sirius, etc.)
-    const localCompanionStarMat = createAnimatedStarMaterial(3600, '#fb923c');
+    const localCompanionStarMat = createAnimatedStarMaterial(3600, '#fb923c', solarPhotoTex);
     const localCompanionStarMesh = new THREE.Mesh(localHostStarGeo, localCompanionStarMat);
     localCompanionStarMesh.visible = false;
     localSystemGroup.add(localCompanionStarMesh);
@@ -1547,22 +1577,60 @@ export function MilkyWaySim({
       opacity: 0.22,
     });
 
-    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const getLocalExoStyle = (
+      sys: FeaturedStarSystem,
+      spec: FeaturedStarSystem['planets'][number],
+    ): {
+      exoStyle?: 'lava' | 'hot_jupiter' | 'habitable' | 'rocky' | 'ice';
+      exoTempK: number;
+    } => {
+      const detail = computeExoplanetDetail(sys, spec);
+      const isGiant =
+        spec.textureKind === 'jupiter' ||
+        spec.textureKind === 'saturn' ||
+        spec.textureKind === 'uranus' ||
+        spec.textureKind === 'neptune' ||
+        detail.radiusEarth >= 3.2;
+      if (sys.isSun) {
+        return {exoStyle: undefined, exoTempK: detail.surfaceTempK};
+      }
+      const exoStyle: 'lava' | 'hot_jupiter' | 'habitable' | 'rocky' | 'ice' =
+        !isGiant && !spec.earthLike && detail.surfaceTempK >= 780
+          ? 'lava'
+          : spec.earthLike && spec.habitableZone
+            ? 'habitable'
+            : spec.textureKind === 'ice' || spec.textureKind === 'europa'
+              ? 'ice'
+              : isGiant && detail.surfaceTempK >= 850
+                ? 'hot_jupiter'
+                : 'rocky';
+      return {exoStyle, exoTempK: detail.surfaceTempK};
+    };
+
     const getLocalPlanetMapSpec = (
       systemId: string,
       spec: FeaturedStarSystem['planets'][number],
+      sysObj?: FeaturedStarSystem,
     ) => {
       const w = 512;
       const h = 256;
-      const key = `mw-p:${w}x${h}:${systemId}:${spec.name}:${spec.textureKind}:${spec.color}`;
+      const sys = sysObj ?? FEATURED_STAR_SYSTEMS.find((s) => s.id === systemId);
+      const {exoStyle, exoTempK} = sys
+        ? getLocalExoStyle(sys, spec)
+        : {exoStyle: undefined, exoTempK: 288};
+      const key = `mw-p:${w}x${h}:${systemId}:${spec.name}:${spec.textureKind}:${spec.color}:${exoStyle ?? ''}`;
       return {
         key,
+        exoStyle,
         options: {
           kind: spec.textureKind,
           baseColorHex: spec.color,
           seedKey: `${systemId}-${spec.name}`,
           habitableZone: spec.habitableZone,
           earthLike: spec.earthLike,
+          exoStyle,
+          hostStarTempK: sys?.tempK ?? 5778,
+          exoTempK,
           width: w,
           height: h,
           maxAnisotropy,
@@ -1608,13 +1676,23 @@ export function MilkyWaySim({
       hitMesh: THREE.Mesh;
       mat: THREE.MeshStandardMaterial;
       cloudMesh: THREE.Mesh;
+      cloudMat: THREE.MeshStandardMaterial;
       atmoMesh: THREE.Mesh;
       atmoMat: THREE.ShaderMaterial;
+      earthNightUniforms: {
+        uCityLightsMap: {value: THREE.Texture};
+        uStarWorldPos: {value: THREE.Vector3};
+        uSecondaryStarWorldPos: {value: THREE.Vector3};
+        uHasSecondaryStar: {value: number};
+        uCityLightsEnabled: {value: number};
+      };
       ringBundle: ParticleRingBundle | null;
+      ringRadialCleanup: (() => void) | null;
       ringKey: string;
       orbitR: number;
       omega: number;
       angle: number;
+      isLavaWorld: boolean;
       active: boolean;
     }> = [];
 
@@ -1658,8 +1736,70 @@ export function MilkyWaySim({
         color: '#ffffff',
         roughness: 0.85,
         metalness: 0.03,
-        envMapIntensity: 0.03,
+        envMapIntensity: 0.02,
       });
+      const earthNightUniforms = {
+        uCityLightsMap: {value: earthNightTex},
+        uStarWorldPos: {value: new THREE.Vector3(0, 0, 0)},
+        uSecondaryStarWorldPos: {value: new THREE.Vector3(0, 0, 0)},
+        uHasSecondaryStar: {value: 0.0},
+        uCityLightsEnabled: {value: 0.0},
+      };
+      pMat.customProgramCacheKey = () => 'mw-earth-city-lights-v1';
+      pMat.onBeforeCompile = (shader) => {
+        shader.uniforms.uCityLightsMap = earthNightUniforms.uCityLightsMap;
+        shader.uniforms.uStarWorldPos = earthNightUniforms.uStarWorldPos;
+        shader.uniforms.uSecondaryStarWorldPos = earthNightUniforms.uSecondaryStarWorldPos;
+        shader.uniforms.uHasSecondaryStar = earthNightUniforms.uHasSecondaryStar;
+        shader.uniforms.uCityLightsEnabled = earthNightUniforms.uCityLightsEnabled;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec3 vMwWorldPos;
+            varying vec3 vMwWorldNormal;
+            varying vec2 vMwCityUv;`,
+          )
+          .replace(
+            '#include <project_vertex>',
+            `#include <project_vertex>
+            vMwWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+            vMwWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+            vMwCityUv = uv;`,
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            uniform sampler2D uCityLightsMap;
+            uniform vec3 uStarWorldPos;
+            uniform vec3 uSecondaryStarWorldPos;
+            uniform float uHasSecondaryStar;
+            uniform float uCityLightsEnabled;
+            varying vec3 vMwWorldPos;
+            varying vec3 vMwWorldNormal;
+            varying vec2 vMwCityUv;`,
+          )
+          .replace(
+            '#include <emissivemap_fragment>',
+            `#include <emissivemap_fragment>
+            if (uCityLightsEnabled > 0.5) {
+              vec3 earthN = normalize(vMwWorldNormal);
+              vec3 earthL1 = normalize(uStarWorldPos - vMwWorldPos);
+              float earthNdl = dot(earthN, earthL1);
+              if (uHasSecondaryStar > 0.5) {
+                vec3 earthL2 = normalize(uSecondaryStarWorldPos - vMwWorldPos);
+                earthNdl = max(earthNdl, dot(earthN, earthL2));
+              }
+              float nightMask = smoothstep(0.05, -0.15, earthNdl);
+              vec3 citySample = texture2D(uCityLightsMap, vMwCityUv, -0.45).rgb;
+              vec3 cleanCity = max(citySample - vec3(0.004), vec3(0.0));
+              vec3 cityGlow = pow(cleanCity, vec3(0.88)) * 1.45;
+              totalEmissiveRadiance += cityGlow * nightMask * uCityLightsEnabled;
+            }`,
+          );
+      };
+
       const mesh = new THREE.Mesh(localPlanetSphereGeo, pMat);
       mesh.castShadow = !isSoftwareGl;
       mesh.receiveShadow = !isSoftwareGl;
@@ -1695,13 +1835,17 @@ export function MilkyWaySim({
         hitMesh: pHitMesh,
         mat: pMat,
         cloudMesh,
+        cloudMat,
         atmoMesh,
         atmoMat,
+        earthNightUniforms,
         ringBundle: null,
+        ringRadialCleanup: null,
         ringKey: '',
         orbitR: 4 + p * 2.5,
         omega: LOCAL_OMEGA_AT_1X,
         angle: p * 1.37,
+        isLavaWorld: false,
         active: false,
       });
     }
@@ -1858,14 +2002,22 @@ export function MilkyWaySim({
       maps: PlanetSurfaceMaps,
     ) => {
       slot.mat.map = maps.map;
+      slot.mat.normalMap = null;
       slot.mat.bumpMap = maps.bumpMap;
       slot.mat.bumpScale = maps.bumpScale;
       slot.mat.roughnessMap = maps.roughnessMap;
       slot.mat.roughness = maps.roughness;
       slot.mat.metalness = maps.metalness;
       slot.mat.color.set('#ffffff');
-      slot.mat.emissive.set('#000000');
-      slot.mat.emissiveIntensity = 0;
+      if (slot.isLavaWorld) {
+        slot.mat.emissive.set('#ff6a1a');
+        slot.mat.emissiveMap = maps.map;
+        slot.mat.emissiveIntensity = 0.36;
+      } else {
+        slot.mat.emissive.set('#000000');
+        slot.mat.emissiveMap = null;
+        slot.mat.emissiveIntensity = 0;
+      }
       slot.mat.needsUpdate = true;
     };
 
@@ -1881,6 +2033,7 @@ export function MilkyWaySim({
       mat.metalness = maps.metalness;
       mat.color.set('#ffffff');
       mat.emissive.set('#000000');
+      mat.emissiveMap = null;
       mat.emissiveIntensity = 0;
       mat.needsUpdate = true;
     };
@@ -1893,7 +2046,10 @@ export function MilkyWaySim({
       token: number,
       forceImmediatePriority = false,
     ): boolean => {
-      const {key, options} = getLocalPlanetMapSpec(sys.id, spec);
+      if (sys.isSun && getRealSolarSystemBodyConfig(spec.name)) {
+        return true;
+      }
+      const {key, options} = getLocalPlanetMapSpec(sys.id, spec, sys);
       const cached = getImmediateCachedPlanetSurfaceMaps(key);
       if (cached) {
         const slot = localPlanetSlots[slotIdx];
@@ -2010,7 +2166,17 @@ export function MilkyWaySim({
       localHostCoronaShellMat.uniforms.uColor.value.set(sys.color);
       localCoronaMat.color.set(sys.color);
       localHostFlareMat.color.set(sys.color).lerp(hdrStarColor.set('#ffffff'), 0.45);
-      localPointLight.color.set(sys.color).lerp(hdrStarColor.set('#fffaf0'), 0.38);
+      const spectralLightColor =
+        sys.tempK < 3600
+          ? '#ff6e48'
+          : sys.tempK < 4200
+            ? '#ff935c'
+            : sys.tempK < 5300
+              ? '#ffc382'
+              : sys.tempK < 6600
+                ? '#fff7e8'
+                : '#c4deff';
+      localPointLight.color.set(spectralLightColor);
 
       const hostScale = sys.starScale ?? 1.0;
       localHostStarMesh.scale.setScalar(hostScale);
@@ -2049,6 +2215,7 @@ export function MilkyWaySim({
           slot.active = false;
           slot.orbitLine.visible = false;
           slot.mesh.visible = false;
+          slot.earthNightUniforms.uCityLightsEnabled.value = 0.0;
           if (slot.ringBundle) {
             slot.ringBundle.group.visible = false;
           }
@@ -2066,41 +2233,108 @@ export function MilkyWaySim({
         slot.mesh.scale.setScalar(spec.size);
         slot.hitMesh.scale.setScalar(Math.max(2.15, 0.56 / Math.max(0.18, spec.size)));
 
-        const mapSpec = getLocalPlanetMapSpec(sys.id, spec);
-        const immediateMaps = getImmediateCachedPlanetSurfaceMaps(mapSpec.key);
-        if (immediateMaps) {
-          applyPlanetMapsToSlot(slot, immediateMaps);
-        } else {
-          const pbr = getPlanetMaterialPbrParams(
-            spec.textureKind,
-            spec.habitableZone,
-            spec.earthLike,
+        const isSolarEarth = Boolean(sys.isSun && spec.name === 'Bumi');
+        slot.earthNightUniforms.uCityLightsEnabled.value = isSolarEarth ? 1.0 : 0.0;
+        slot.earthNightUniforms.uHasSecondaryStar.value = sys.binaryStar ? 1.0 : 0.0;
+
+        const realCfg = sys.isSun ? getRealSolarSystemBodyConfig(spec.name) : null;
+        if (realCfg) {
+          slot.isLavaWorld = false;
+          const realMapTex = getCachedRealSpaceTexture(
+            realCfg.mapUrl,
+            THREE.SRGBColorSpace,
+            maxAnisotropy,
           );
-          slot.mat.map = null;
-          slot.mat.bumpMap = null;
-          slot.mat.roughnessMap = null;
-          slot.mat.roughness = pbr.roughness;
-          slot.mat.metalness = pbr.metalness;
-          slot.mat.color.set(spec.color);
+          const realNormalTex = realCfg.normalUrl
+            ? getCachedRealSpaceTexture(
+                realCfg.normalUrl,
+                THREE.NoColorSpace,
+                maxAnisotropy,
+              )
+            : null;
+          const realBumpTex = realCfg.bumpUrl
+            ? getCachedDerivedBumpFromUrl(realCfg.bumpUrl, 1.35, maxAnisotropy)
+            : null;
+          const realRoughTex = isSolarEarth
+            ? getCachedEarthOceanRoughnessTexture(maxAnisotropy)
+            : null;
+
+          slot.mat.map = realMapTex;
+          slot.mat.normalMap = realNormalTex;
+          if (realNormalTex) {
+            slot.mat.normalScale.set(0.85, 0.85);
+          }
+          slot.mat.bumpMap = realBumpTex;
+          slot.mat.bumpScale = realCfg.bumpScale;
+          slot.mat.roughnessMap = realRoughTex;
+          slot.mat.roughness = realCfg.roughness;
+          slot.mat.metalness = realCfg.metalness;
+          slot.mat.color.set('#ffffff');
           slot.mat.emissive.set('#000000');
+          slot.mat.emissiveMap = null;
           slot.mat.emissiveIntensity = 0;
           slot.mat.needsUpdate = true;
-          if (sIdx === priorityPlanetIdx) {
-            triggerPlanetHydration(idx, sIdx, sys, spec, token, true);
+
+          if (realCfg.cloudUrl) {
+            const cTex = getCachedRealSpaceTexture(
+              realCfg.cloudUrl,
+              THREE.SRGBColorSpace,
+              maxAnisotropy,
+            );
+            slot.cloudMat.map = cTex;
+            slot.cloudMat.opacity = realCfg.cloudOpacity ?? 0.82;
+            slot.cloudMat.alphaTest = realCfg.cloudUrl.endsWith('.png') ? 0.005 : 0;
+            slot.cloudMat.needsUpdate = true;
+            slot.cloudMesh.visible = true;
           } else {
-            pendingLocalBuilds.push({
-              token,
-              priority: 1,
-              kind: 'planet',
-              starIdx: idx,
-              slotIdx: sIdx,
-            });
+            slot.cloudMesh.visible = false;
+          }
+        } else {
+          const mapSpec = getLocalPlanetMapSpec(sys.id, spec, sys);
+          slot.isLavaWorld = mapSpec.exoStyle === 'lava';
+          const immediateMaps = getImmediateCachedPlanetSurfaceMaps(mapSpec.key);
+          if (immediateMaps) {
+            applyPlanetMapsToSlot(slot, immediateMaps);
+          } else {
+            const pbr = getPlanetMaterialPbrParams(
+              spec.textureKind,
+              spec.habitableZone,
+              spec.earthLike,
+            );
+            slot.mat.map = null;
+            slot.mat.normalMap = null;
+            slot.mat.bumpMap = null;
+            slot.mat.roughnessMap = null;
+            slot.mat.roughness = pbr.roughness;
+            slot.mat.metalness = pbr.metalness;
+            slot.mat.color.set(spec.color);
+            slot.mat.emissive.set('#000000');
+            slot.mat.emissiveMap = null;
+            slot.mat.emissiveIntensity = 0;
+            slot.mat.needsUpdate = true;
+            if (sIdx === priorityPlanetIdx) {
+              triggerPlanetHydration(idx, sIdx, sys, spec, token, true);
+            } else {
+              pendingLocalBuilds.push({
+                token,
+                priority: 1,
+                kind: 'planet',
+                starIdx: idx,
+                slotIdx: sIdx,
+              });
+            }
+          }
+
+          if (spec.earthLike && spec.habitableZone) {
+            slot.cloudMat.map = localEarthCloudTex;
+            slot.cloudMat.opacity = 0.84;
+            slot.cloudMat.alphaTest = 0;
+            slot.cloudMat.needsUpdate = true;
+            slot.cloudMesh.visible = true;
+          } else {
+            slot.cloudMesh.visible = false;
           }
         }
-
-        // Rotating cloud sphere for Earth and habitable-zone Earth-like worlds
-        slot.cloudMesh.visible =
-          spec.textureKind === 'earth' || (spec.earthLike && spec.habitableZone);
 
         // Fresnel Atmosphere Glow per planet type / habitable zone
         let atmoColor: string | null = null;
@@ -2151,6 +2385,8 @@ export function MilkyWaySim({
           if (slot.ringBundle && slot.ringKey === desiredKey) {
             slot.ringBundle.group.visible = true;
           } else {
+            slot.ringRadialCleanup?.();
+            slot.ringRadialCleanup = null;
             if (slot.ringBundle) {
               slot.mesh.remove(slot.ringBundle.group);
               slot.ringBundle.dispose();
@@ -2171,7 +2407,7 @@ export function MilkyWaySim({
         }
       });
 
-      // Configure orbiting Moons with progressive texture queue
+      // Configure orbiting Moons with progressive texture queue (real LRO photo for Moon/Bulan)
       activeLocalMoons = buildLocalMoonsForSystem(sys);
       localMoonSlots.forEach((mSlot, mIdx) => {
         const cfg = activeLocalMoons[mIdx];
@@ -2192,27 +2428,49 @@ export function MilkyWaySim({
         mSlot.orbitLine.scale.setScalar(cfg.orbitRadius);
         mSlot.orbitLine.rotation.x = cfg.inclinationRad;
 
-        const mSpec = getLocalGenericMapSpec(cfg.textureKind, cfg.color, cfg.id);
-        const immediateMoon = getImmediateCachedPlanetSurfaceMaps(mSpec.key);
-        if (immediateMoon) {
-          applyAuxMapsToMat(mSlot.mat, immediateMoon);
-        } else {
-          mSlot.mat.map = null;
-          mSlot.mat.bumpMap = null;
+        const realMoonCfg = sys.isSun ? getRealSolarSystemBodyConfig(cfg.name) : null;
+        if (realMoonCfg) {
+          mSlot.mat.map = getCachedRealSpaceTexture(
+            realMoonCfg.mapUrl,
+            THREE.SRGBColorSpace,
+            maxAnisotropy,
+          );
+          mSlot.mat.bumpMap = realMoonCfg.bumpUrl
+            ? getCachedDerivedBumpFromUrl(realMoonCfg.bumpUrl, 1.35, maxAnisotropy)
+            : null;
+          mSlot.mat.bumpScale = realMoonCfg.bumpScale;
           mSlot.mat.roughnessMap = null;
-          mSlot.mat.roughness = 0.96;
-          mSlot.mat.metalness = 0.0;
-          mSlot.mat.color.set(cfg.color);
+          mSlot.mat.roughness = realMoonCfg.roughness;
+          mSlot.mat.metalness = realMoonCfg.metalness;
+          mSlot.mat.color.set('#ffffff');
           mSlot.mat.emissive.set('#000000');
+          mSlot.mat.emissiveMap = null;
           mSlot.mat.emissiveIntensity = 0;
           mSlot.mat.needsUpdate = true;
-          pendingLocalBuilds.push({
-            token,
-            priority: 3,
-            kind: 'moon',
-            slotIdx: mIdx,
-            config: cfg,
-          });
+        } else {
+          const mSpec = getLocalGenericMapSpec(cfg.textureKind, cfg.color, cfg.id);
+          const immediateMoon = getImmediateCachedPlanetSurfaceMaps(mSpec.key);
+          if (immediateMoon) {
+            applyAuxMapsToMat(mSlot.mat, immediateMoon);
+          } else {
+            mSlot.mat.map = null;
+            mSlot.mat.bumpMap = null;
+            mSlot.mat.roughnessMap = null;
+            mSlot.mat.roughness = 0.96;
+            mSlot.mat.metalness = 0.0;
+            mSlot.mat.color.set(cfg.color);
+            mSlot.mat.emissive.set('#000000');
+            mSlot.mat.emissiveMap = null;
+            mSlot.mat.emissiveIntensity = 0;
+            mSlot.mat.needsUpdate = true;
+            pendingLocalBuilds.push({
+              token,
+              priority: 3,
+              kind: 'moon',
+              slotIdx: mIdx,
+              config: cfg,
+            });
+          }
         }
       });
 
@@ -2260,43 +2518,9 @@ export function MilkyWaySim({
       pendingLocalBuilds.sort((a, b) => a.priority - b.priority);
     };
 
-    // 7. Prominent Volumetric Nebulae & Star Cluster Landmarks
+    // 7. Real Hubble / JWST Nebulae & Star Cluster Landmarks
     const dynamicLandmarks = GALACTIC_LANDMARKS.filter((lm) => !lm.isStatic);
     const lmNodes: THREE.Group[] = [];
-
-    const addVolumetricNebulaSprites = (
-      parent: THREE.Group,
-      primaryColor: string,
-      secondaryColor: string,
-      sizeScale = 1,
-    ) => {
-      const m1 = new THREE.SpriteMaterial({
-        map: magentaNebulaTex,
-        color: primaryColor,
-        transparent: true,
-        opacity: 0.9,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const m2 = new THREE.SpriteMaterial({
-        map: cyanNebulaTex,
-        color: secondaryColor,
-        transparent: true,
-        opacity: 0.78,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const s1 = new THREE.Sprite(m1);
-      s1.scale.set(52 * sizeScale, 42 * sizeScale, 1);
-      const s2 = new THREE.Sprite(m2);
-      s2.scale.set(38 * sizeScale, 34 * sizeScale, 1);
-      s2.position.set(8, 2.5, -6);
-      const s3 = new THREE.Sprite(m1);
-      s3.scale.set(32 * sizeScale, 28 * sizeScale, 1);
-      s3.position.set(-7, -2, 6.5);
-      parent.add(s1, s2, s3);
-      disposables.push(m1, m2);
-    };
 
     const addClusterHalo = (parent: THREE.Group) => {
       const cm = new THREE.SpriteMaterial({
@@ -2318,11 +2542,49 @@ export function MilkyWaySim({
       node.position.set(lm.x, lm.y, lm.z);
 
       if (lm.id === 'nebula-orion') {
-        addVolumetricNebulaSprites(node, '#f472b6', '#38bdf8', 1.15);
+        const b = createRealNebulaLayerBundle({
+          imageUrl: '/textures/space/nebula_orion.jpg',
+          scale: 52,
+          tintHex: '#ffffff',
+          baseOpacity: 0.92,
+          maxAnisotropy,
+        });
+        node.add(b.group);
+        realNebulaBundles.push(b);
+        disposables.push(b);
       } else if (lm.id === 'nebula-carina') {
-        addVolumetricNebulaSprites(node, '#fb7185', '#f59e0b', 1.2);
+        const b = createRealNebulaLayerBundle({
+          imageUrl: '/textures/space/nebula_carina.jpg',
+          scale: 60,
+          tintHex: '#ffffff',
+          baseOpacity: 0.9,
+          maxAnisotropy,
+        });
+        node.add(b.group);
+        realNebulaBundles.push(b);
+        disposables.push(b);
       } else if (lm.id === 'nebula-lagoon') {
-        addVolumetricNebulaSprites(node, '#a855f7', '#2dd4bf', 1.0);
+        const b = createRealNebulaLayerBundle({
+          imageUrl: '/textures/space/nebula_lagoon.jpg',
+          scale: 48,
+          tintHex: '#ffffff',
+          baseOpacity: 0.88,
+          maxAnisotropy,
+        });
+        node.add(b.group);
+        realNebulaBundles.push(b);
+        disposables.push(b);
+      } else if (lm.id === 'nebula-eagle') {
+        const b = createRealNebulaLayerBundle({
+          imageUrl: '/textures/space/nebula_eagle.jpg',
+          scale: 50,
+          tintHex: '#ffffff',
+          baseOpacity: 0.9,
+          maxAnisotropy,
+        });
+        node.add(b.group);
+        realNebulaBundles.push(b);
+        disposables.push(b);
       } else if (lm.tone === 'cluster') {
         addClusterHalo(node);
       }
@@ -2907,18 +3169,32 @@ export function MilkyWaySim({
           const spec = sys?.planets[task.slotIdx];
           const slot = localPlanetSlots[task.slotIdx];
           if (sys && spec && slot?.active && !slot.ringBundle) {
+            const isSaturn = Boolean(sys.isSun && spec.name === 'Saturnus');
+            const isUranus = Boolean(sys.isSun && spec.name === 'Uranus');
             const isIce =
-              spec.textureKind === 'ice' ||
-              spec.textureKind === 'saturn' ||
-              spec.textureKind === 'uranus';
+              isSaturn ||
+              spec.textureKind === 'ice';
+            if (isSaturn) {
+              const radial = createSaturnRadialRingMesh(maxAnisotropy, 1.36, 2.42);
+              radial.mesh.rotation.x += 0.28;
+              slot.mesh.add(radial.mesh);
+              slot.ringRadialCleanup = () => {
+                slot.mesh.remove(radial.mesh);
+                radial.geometry.dispose();
+                radial.material.dispose();
+              };
+            }
             const bundle = createPlanetaryParticleRing({
               seedKey: task.desiredKey,
               isIceRing: isIce,
-              rockCount: isSoftwareGl ? 220 : 750,
-              dustCount: isSoftwareGl ? 160 : 560,
+              rockCount: isSoftwareGl ? 200 : isUranus ? 360 : 850,
+              dustCount: isSoftwareGl ? 150 : isUranus ? 240 : 620,
               sharedRockGeo: localRingBoulderGeo,
             });
             bundle.group.rotation.x = 0.28;
+            if (isUranus) {
+              bundle.group.scale.setScalar(0.86);
+            }
             slot.mesh.add(bundle.group);
             slot.ringBundle = bundle;
             slot.ringKey = task.desiredKey;
@@ -2934,7 +3210,7 @@ export function MilkyWaySim({
             pendingLocalBuilds.splice(i, 1);
             continue;
           }
-          const {key} = getLocalPlanetMapSpec(sys.id, spec);
+          const {key} = getLocalPlanetMapSpec(sys.id, spec, sys);
           if (
             getImmediateCachedPlanetSurfaceMaps(key) ||
             task.priority === 0 ||
@@ -3082,13 +3358,13 @@ export function MilkyWaySim({
           : 1.0;
       galaxyDriftScale += (targetGalaxyDrift - galaxyDriftScale) * Math.min(1, dt * 4.5);
 
-      // Cohesive Galaxy Rotation: stars, nebula, dust, core, and star systems rotate together as ONE unified body
+      // Cohesive Galaxy Rotation: stars, nebula, dust, and star systems rotate together as ONE unified body
       if (autoRotateRef.current) {
         const galDt = dt * galaxyDriftScale;
         galaxyGroup.rotation.y -= galDt * GALAXY_ROTATION_SPEED;
         galaxyGroup.updateMatrixWorld(true);
-        sgrDiskMesh.rotation.z -= dt * 0.65 * galaxyDriftScale;
       }
+      sgrBundle.update(now * 0.001, camera);
 
       // Dynamic Zoom-In Fog Transparency + User "Kecerahan Kabut / Nebula" Slider (default 25%)
       const camDist = camera.position.length();
@@ -3105,10 +3381,16 @@ export function MilkyWaySim({
       dustPlaneMat.opacity = 0.36 * hazeFactor * (0.2 + 0.8 * Math.min(1.4, nebScale));
       dustPointsMat.opacity = 0.19 * hazeFactor * (0.2 + 0.8 * Math.min(1.4, nebScale));
       nebMat.opacity = 0.13 * (0.14 + 0.86 * hazeFactor) * nebScale;
-      coreWhiteMat.opacity = (0.35 + 0.47 * hazeFactor) * (0.55 + 0.45 * Math.min(1.4, nebScale));
-      coreSpriteMat.opacity = 0.36 * (0.25 + 0.75 * hazeFactor) * Math.min(1.45, nebScale);
+      coreWhiteMat.opacity = (0.32 + 0.4 * hazeFactor) * (0.55 + 0.45 * Math.min(1.4, nebScale));
+      coreSpriteMat.opacity = 0.34 * (0.25 + 0.75 * hazeFactor) * Math.min(1.45, nebScale);
       coreHaloSpriteMat.opacity = 0.16 * (0.2 + 0.8 * hazeFactor) * Math.min(1.45, nebScale);
-      coreVioletAuraMat.opacity = 0.1 * (0.15 + 0.85 * hazeFactor) * Math.min(1.45, nebScale);
+      coreVioletAuraMat.opacity = 0.045 * (0.15 + 0.85 * hazeFactor) * Math.min(1.45, nebScale);
+
+      const realNebOp = THREE.MathUtils.clamp(hazeFactor * (0.35 + nebScale * 0.95), 0.04, 1.15);
+      for (let i = 0; i < realNebulaBundles.length; i++) {
+        realNebulaBundles[i].setOpacity(realNebOp);
+        realNebulaBundles[i].group.visible = realNebOp > 0.02;
+      }
 
       // Skip invisible nebula/dust overdraw when fully zoomed inside a star system
       spiralFogMesh.visible = spiralFogMat.opacity > 0.008;
@@ -3135,8 +3417,8 @@ export function MilkyWaySim({
           const item = prewarmQueue[prewarmCursor++];
           const sys = FEATURED_STAR_SYSTEMS[item.starIdx];
           const spec = sys?.planets[item.planetIdx];
-          if (sys && spec) {
-            const {key, options} = getLocalPlanetMapSpec(sys.id, spec);
+          if (sys && spec && !(sys.isSun && getRealSolarSystemBodyConfig(spec.name))) {
+            const {key, options} = getLocalPlanetMapSpec(sys.id, spec, sys);
             if (!getImmediateCachedPlanetSurfaceMaps(key) && !inflightHydrations.has(key)) {
               inflightHydrations.add(key);
               void getOrHydratePlanetSurfaceMapsAsync(options, key)
@@ -3223,8 +3505,10 @@ export function MilkyWaySim({
             if (slot.cloudMesh.visible) {
               slot.cloudMesh.rotation.y += dt * 0.16;
             }
-            slot.mat.emissive.set(isSelectedPlanet ? '#fffcf5' : '#000000');
-            slot.mat.emissiveIntensity = isSelectedPlanet ? 0.04 : 0;
+            if (!slot.isLavaWorld) {
+              slot.mat.emissive.set('#000000');
+              slot.mat.emissiveIntensity = 0;
+            }
           }
         }
 
@@ -3262,8 +3546,8 @@ export function MilkyWaySim({
 
           if (moonVisible) {
             mSlot.mesh.rotation.y += dt * 0.45;
-            mSlot.mat.emissive.set(isSelectedMoon ? '#fffcf5' : '#000000');
-            mSlot.mat.emissiveIntensity = isSelectedMoon ? 0.04 : 0;
+            mSlot.mat.emissive.set('#000000');
+            mSlot.mat.emissiveIntensity = 0;
           }
         }
 
@@ -3292,8 +3576,8 @@ export function MilkyWaySim({
           if (astVisible) {
             aSlot.mesh.rotation.x += dt * 0.45;
             aSlot.mesh.rotation.y += dt * 0.6;
-            aSlot.mat.emissive.set(isSelectedAst ? '#fffcf5' : '#000000');
-            aSlot.mat.emissiveIntensity = isSelectedAst ? 0.045 : 0;
+            aSlot.mat.emissive.set('#000000');
+            aSlot.mat.emissiveIntensity = 0;
           }
         }
 
@@ -3303,13 +3587,21 @@ export function MilkyWaySim({
           localCompanionStarMesh.getWorldPosition(tmpDesiredTarget);
         }
 
-        // Update Fresnel starlight uniform after updating world positions
+        // Update Fresnel starlight & Earth-only city-lights terminator uniforms after updating world positions
         for (let p = 0; p < MAX_LOCAL_PLANETS; p++) {
           const slot = localPlanetSlots[p];
-          if (!slot.active || !slot.mesh.visible || !slot.atmoMesh.visible) continue;
-          slot.atmoMat.uniforms.uStarWorldPos.value.copy(tmpWorldPos);
-          if (sys.binaryStar) {
-            slot.atmoMat.uniforms.uSecondaryStarWorldPos.value.copy(tmpDesiredTarget);
+          if (!slot.active || !slot.mesh.visible) continue;
+          if (slot.atmoMesh.visible) {
+            slot.atmoMat.uniforms.uStarWorldPos.value.copy(tmpWorldPos);
+            if (sys.binaryStar) {
+              slot.atmoMat.uniforms.uSecondaryStarWorldPos.value.copy(tmpDesiredTarget);
+            }
+          }
+          if (slot.earthNightUniforms.uCityLightsEnabled.value > 0.5) {
+            slot.earthNightUniforms.uStarWorldPos.value.copy(tmpWorldPos);
+            if (sys.binaryStar) {
+              slot.earthNightUniforms.uSecondaryStarWorldPos.value.copy(tmpDesiredTarget);
+            }
           }
         }
 
@@ -3678,6 +3970,7 @@ export function MilkyWaySim({
       fxaaPass?.dispose();
       composer?.dispose();
       for (const slot of localPlanetSlots) {
+        slot.ringRadialCleanup?.();
         slot.ringBundle?.dispose();
       }
       for (const item of disposables) {

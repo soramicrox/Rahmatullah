@@ -62,6 +62,49 @@ export function createGlowTexture(
   return tex;
 }
 
+export function createFilamentNebulaTexture(size = 256): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const rand = mulberry32(55109);
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+    // Layer wispy overlapping irregular cloud lobes instead of a single round circle
+    for (let i = 0; i < 18; i++) {
+      const ang = rand() * Math.PI * 2;
+      const dist = Math.pow(rand(), 0.75) * size * 0.24;
+      const lx = cx + Math.cos(ang) * dist;
+      const ly = cy + Math.sin(ang) * dist * 0.72;
+      const r = size * (0.14 + rand() * 0.2);
+      const a = 0.08 + rand() * 0.14;
+      const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, r);
+      g.addColorStop(0, `rgba(255,255,255,${a.toFixed(3)})`);
+      g.addColorStop(0.45, `rgba(235,230,255,${(a * 0.45).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(lx, ly, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Soft radial fade mask so edges never clip
+    ctx.globalCompositeOperation = 'destination-in';
+    const mask = ctx.createRadialGradient(cx, cy, size * 0.08, cx, cy, size * 0.48);
+    mask.addColorStop(0, 'rgba(255,255,255,1)');
+    mask.addColorStop(0.55, 'rgba(255,255,255,0.62)');
+    mask.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = mask;
+    ctx.fillRect(0, 0, size, size);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createSharpStarTexture(size = 64): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -413,6 +456,9 @@ export interface PlanetSurfaceOptions {
   seedKey?: string;
   habitableZone?: boolean;
   earthLike?: boolean;
+  exoStyle?: 'lava' | 'hot_jupiter' | 'habitable' | 'rocky' | 'ice';
+  hostStarTempK?: number;
+  exoTempK?: number;
   width?: number;
   height?: number;
   maxAnisotropy?: number;
@@ -424,11 +470,14 @@ export function createPlanetSurfaceMaps({
   seedKey,
   habitableZone = false,
   earthLike = false,
+  exoStyle,
+  hostStarTempK = 5778,
+  exoTempK = 288,
   width = 384,
   height = 192,
   maxAnisotropy = 4,
 }: PlanetSurfaceOptions): PlanetSurfaceMaps {
-  const seed = hashString(`${kind}:${baseColorHex}:${seedKey ?? kind}`);
+  const seed = hashString(`${kind}:${baseColorHex}:${seedKey ?? kind}:${exoStyle ?? ''}`);
   const rand = mulberry32(seed);
 
   const albedoCanvas = document.createElement('canvas');
@@ -468,35 +517,41 @@ export function createPlanetSurfaceMaps({
   const bData = bumpImg.data;
   const rData = roughImg.data;
 
-  // Natural NASA-grade reference tones
+  // Natural reference tones for scientifically plausible exoplanets & minor moons
   const baseRgb = hexToRgb(baseColorHex);
+  const isLavaWorld = exoStyle === 'lava' || (!earthLike && exoTempK >= 780 && kind !== 'jupiter' && kind !== 'saturn' && kind !== 'neptune' && kind !== 'uranus');
   const isHabitableOceanWorld =
-    kind === 'earth' || (earthLike && habitableZone);
+    !isLavaWorld && (exoStyle === 'habitable' || kind === 'earth' || (earthLike && habitableZone));
   const isGenericRocky =
     kind === 'mercury' || kind === 'moon' || kind === 'rock' || kind === 'custom';
+  const isCoolRedStar = hostStarTempK < 3950;
 
-  // Seeded mineral palette for unique exoplanets & rocky worlds
+  // Seeded mineral palette for unique exoplanets (star-spectrum aware vegetation & mineral crusts)
   const variantRoll = rand();
   const exoOceanDeep: [number, number, number] =
     kind === 'earth'
       ? [11, 46, 86]
       : variantRoll < 0.33
-        ? [13, 52, 92]
+        ? [10, 48, 84]
         : variantRoll < 0.66
-          ? [16, 62, 88]
-          : [22, 48, 82];
+          ? [14, 58, 82]
+          : [18, 44, 76];
   const exoOceanShallow: [number, number, number] =
-    kind === 'earth' ? [26, 98, 138] : [28, 108, 136];
+    kind === 'earth' ? [26, 98, 138] : [24, 96, 124];
   const exoLandLow: [number, number, number] =
-    kind === 'earth'
-      ? [47, 94, 52]
-      : variantRoll < 0.35
-        ? [62, 98, 60]
-        : variantRoll < 0.7
-          ? [96, 84, 52]
-          : [78, 66, 56];
+    isCoolRedStar
+      ? variantRoll < 0.5
+        ? [104, 56, 54] // Red-dwarf dark crimson/amber photosynthetic flora
+        : [92, 68, 48]
+      : kind === 'earth'
+        ? [47, 94, 52]
+        : variantRoll < 0.35
+          ? [58, 92, 58]
+          : variantRoll < 0.7
+            ? [96, 84, 52]
+            : [78, 66, 56];
   const exoLandHigh: [number, number, number] =
-    kind === 'earth' ? [126, 108, 76] : [132, 114, 90];
+    isCoolRedStar ? [136, 96, 74] : kind === 'earth' ? [126, 108, 76] : [132, 114, 90];
   const exoMountain: [number, number, number] = [122, 115, 108];
 
   // For unique rocky exoplanets: desaturate & shift toward natural silicate/basalt/ochre tones
@@ -596,7 +651,19 @@ export function createPlanetSurfaceMaps({
       let bumpVal = 0.5;
       let roughVal = 0.85;
 
-      if (kind === 'sun') {
+      if (isLavaWorld) {
+        const crust = fbm3D(nx * 3.1, ny * 3.1, nz * 3.1, seed, 5);
+        const crackA = Math.abs(fbm3D(nx * 7.8, ny * 7.8, nz * 7.8, seed + 17, 4) - 0.5);
+        const crackB = Math.abs(fbm3D(nx * 14.2 + 2.4, ny * 14.2, nz * 14.2, seed + 63, 3) - 0.5);
+        const fissure = clamp01(1 - Math.min(crackA, crackB) * 19);
+        const pool = clamp01((0.36 - crust) * 3.2);
+        const magmaHeat = clamp01(Math.max(fissure * 0.95, pool * 0.85));
+        const basaltCol = lerpRgb([24, 21, 22], [68, 52, 46], crust);
+        const lavaCol = lerpRgb([180, 36, 14], [255, 216, 92], Math.pow(magmaHeat, 1.35));
+        rgb = lerpRgb(basaltCol, lavaCol, magmaHeat);
+        bumpVal = clamp01(crust * 0.85 - magmaHeat * 0.4);
+        roughVal = lerpNum(0.94, 0.25, magmaHeat);
+      } else if (kind === 'sun') {
         const gran = fbm3D(nx * 9.5, ny * 9.5, nz * 9.5, seed, 4);
         const flare = fbm3D(nx * 3.8 + 2.1, ny * 3.8, nz * 3.8, seed + 51, 3);
         const heat = clamp01(gran * 0.65 + flare * 0.45);
@@ -1270,21 +1337,23 @@ function lerpRgb(a, b, t) {
 }
 
 function generateSurfacePixels(p) {
-  const { kind, baseColorHex, baseRgb, seedKey, habitableZone, earthLike, width, height } = p;
-  const seed = hashString(kind + ':' + baseColorHex + ':' + (seedKey || kind));
+  const { kind, baseColorHex, baseRgb, seedKey, habitableZone, earthLike, exoStyle, hostStarTempK = 5778, exoTempK = 288, width, height } = p;
+  const seed = hashString(kind + ':' + baseColorHex + ':' + (seedKey || kind) + ':' + (exoStyle || ''));
   const rand = mulberry32(seed);
   const len = width * height * 4;
   const aData = new Uint8ClampedArray(len);
   const bData = new Uint8ClampedArray(len);
   const rData = new Uint8ClampedArray(len);
 
-  const isHabitableOceanWorld = kind === 'earth' || (earthLike && habitableZone);
+  const isLavaWorld = exoStyle === 'lava' || (!earthLike && exoTempK >= 780 && kind !== 'jupiter' && kind !== 'saturn' && kind !== 'neptune' && kind !== 'uranus');
+  const isHabitableOceanWorld = !isLavaWorld && (exoStyle === 'habitable' || kind === 'earth' || (earthLike && habitableZone));
   const isGenericRocky = kind === 'mercury' || kind === 'moon' || kind === 'rock' || kind === 'custom';
+  const isCoolRedStar = hostStarTempK < 3950;
   const variantRoll = rand();
-  const exoOceanDeep = kind === 'earth' ? [11, 46, 86] : variantRoll < 0.33 ? [13, 52, 92] : variantRoll < 0.66 ? [16, 62, 88] : [22, 48, 82];
-  const exoOceanShallow = kind === 'earth' ? [26, 98, 138] : [28, 108, 136];
-  const exoLandLow = kind === 'earth' ? [47, 94, 52] : variantRoll < 0.35 ? [62, 98, 60] : variantRoll < 0.7 ? [96, 84, 52] : [78, 66, 56];
-  const exoLandHigh = kind === 'earth' ? [126, 108, 76] : [132, 114, 90];
+  const exoOceanDeep = kind === 'earth' ? [11, 46, 86] : variantRoll < 0.33 ? [10, 48, 84] : variantRoll < 0.66 ? [14, 58, 82] : [18, 44, 76];
+  const exoOceanShallow = kind === 'earth' ? [26, 98, 138] : [24, 96, 124];
+  const exoLandLow = isCoolRedStar ? (variantRoll < 0.5 ? [104, 56, 54] : [92, 68, 48]) : (kind === 'earth' ? [47, 94, 52] : variantRoll < 0.35 ? [58, 92, 58] : variantRoll < 0.7 ? [96, 84, 52] : [78, 66, 56]);
+  const exoLandHigh = isCoolRedStar ? [136, 96, 74] : (kind === 'earth' ? [126, 108, 76] : [132, 114, 90]);
   const exoMountain = [122, 115, 108];
   const neutralStone = kind === 'rock' ? [96, 89, 82] : [114, 111, 106];
   const rockyTone = lerpRgb(baseRgb, neutralStone, kind === 'mercury' ? 0.55 : kind === 'rock' ? 0.72 : 0.42);
@@ -1292,7 +1361,7 @@ function generateSurfacePixels(p) {
   const rockyLight = lerpRgb(rockyTone, [164, 158, 149], 0.38);
 
   const craters = [];
-  if (kind === 'mercury' || kind === 'moon' || kind === 'mars' || kind === 'rock' || kind === 'pluto' || kind === 'custom') {
+  if (!isLavaWorld && (kind === 'mercury' || kind === 'moon' || kind === 'mars' || kind === 'rock' || kind === 'pluto' || kind === 'custom')) {
     const craterCount = (kind === 'moon' || kind === 'rock') ? 105 : kind === 'mercury' ? 76 : kind === 'mars' ? 38 : 44;
     for (let c = 0; c < craterCount; c++) {
       const th = rand() * Math.PI * 2;
@@ -1340,7 +1409,19 @@ function generateSurfacePixels(p) {
       const pIdx = (y * width + x) * 4;
       let rgb = [140, 140, 140], bumpVal = 0.5, roughVal = 0.85;
 
-      if (kind === 'sun') {
+      if (isLavaWorld) {
+        const crust = fbm3D(nx * 3.1, ny * 3.1, nz * 3.1, seed, 5);
+        const crackA = Math.abs(fbm3D(nx * 7.8, ny * 7.8, nz * 7.8, seed + 17, 4) - 0.5);
+        const crackB = Math.abs(fbm3D(nx * 14.2 + 2.4, ny * 14.2, nz * 14.2, seed + 63, 3) - 0.5);
+        const fissure = clamp01(1 - Math.min(crackA, crackB) * 19);
+        const pool = clamp01((0.36 - crust) * 3.2);
+        const magmaHeat = clamp01(Math.max(fissure * 0.95, pool * 0.85));
+        const basaltCol = lerpRgb([24, 21, 22], [68, 52, 46], crust);
+        const lavaCol = lerpRgb([180, 36, 14], [255, 216, 92], Math.pow(magmaHeat, 1.35));
+        rgb = lerpRgb(basaltCol, lavaCol, magmaHeat);
+        bumpVal = clamp01(crust * 0.85 - magmaHeat * 0.4);
+        roughVal = lerpNum(0.94, 0.25, magmaHeat);
+      } else if (kind === 'sun') {
         const gran = fbm3D(nx * 9.5, ny * 9.5, nz * 9.5, seed, 4);
         const flare = fbm3D(nx * 3.8 + 2.1, ny * 3.8, nz * 3.8, seed + 51, 3);
         const heat = clamp01(gran * 0.65 + flare * 0.45);
@@ -1662,13 +1743,16 @@ export function getCachedPlanetSurfaceMaps(
     seedKey = kind,
     habitableZone = false,
     earthLike = false,
-    width = 512,
-    height = 256,
+    exoStyle,
+    hostStarTempK = 5778,
+    exoTempK = 288,
+    width = 384,
+    height = 192,
     maxAnisotropy = 4,
   } = options;
   const key =
     cacheKey ??
-    `${kind}:${baseColorHex}:${seedKey}:${habitableZone ? 1 : 0}:${earthLike ? 1 : 0}:${width}x${height}`;
+    `${kind}:${baseColorHex}:${seedKey}:${habitableZone ? 1 : 0}:${earthLike ? 1 : 0}:${exoStyle ?? ''}:${width}x${height}`;
   let cached = GLOBAL_SURFACE_MAPS_CACHE.get(key);
   if (!cached) {
     cached = createPlanetSurfaceMaps({
@@ -1677,6 +1761,9 @@ export function getCachedPlanetSurfaceMaps(
       seedKey,
       habitableZone,
       earthLike,
+      exoStyle,
+      hostStarTempK,
+      exoTempK,
       width,
       height,
       maxAnisotropy,
@@ -1696,13 +1783,16 @@ export function getOrHydratePlanetSurfaceMapsAsync(
     seedKey = kind,
     habitableZone = false,
     earthLike = false,
-    width = 512,
-    height = 256,
+    exoStyle,
+    hostStarTempK = 5778,
+    exoTempK = 288,
+    width = 384,
+    height = 192,
     maxAnisotropy = 4,
   } = options;
   const key =
     cacheKey ??
-    `${kind}:${baseColorHex}:${seedKey}:${habitableZone ? 1 : 0}:${earthLike ? 1 : 0}:${width}x${height}`;
+    `${kind}:${baseColorHex}:${seedKey}:${habitableZone ? 1 : 0}:${earthLike ? 1 : 0}:${exoStyle ?? ''}:${width}x${height}`;
 
   const mem = GLOBAL_SURFACE_MAPS_CACHE.get(key);
   if (mem) return Promise.resolve(mem);
@@ -1747,6 +1837,9 @@ export function getOrHydratePlanetSurfaceMapsAsync(
         seedKey,
         habitableZone,
         earthLike,
+        exoStyle,
+        hostStarTempK,
+        exoTempK,
         width,
         height,
       });
@@ -2625,12 +2718,657 @@ export function createJaggedRockGeometry(seed = 1337, detail = 1): THREE.BufferG
 }
 
 /**
- * Animated GLSL Solar/Stellar Plasma Shader with boiling convection granules,
- * dark magnetic sunspots, limb darkening, and chromospheric rim glow.
+ * Shared real NASA / ESO / Hubble / JWST / Three.js Texture Cache & Builders
+ */
+const GLOBAL_REAL_TEX_LOADER = new THREE.TextureLoader();
+const GLOBAL_REAL_TEX_CACHE = new Map<string, THREE.Texture>();
+let GLOBAL_EARTH_ROUGHNESS_TEX: THREE.CanvasTexture | null = null;
+const GLOBAL_DERIVED_BUMP_CACHE = new Map<string, THREE.CanvasTexture>();
+
+export function getCachedRealSpaceTexture(
+  url: string,
+  colorSpace: THREE.ColorSpace = THREE.SRGBColorSpace,
+  maxAnisotropy = 4,
+): THREE.Texture {
+  const key = `${url}:${colorSpace}`;
+  const existing = GLOBAL_REAL_TEX_CACHE.get(key);
+  if (existing) {
+    existing.anisotropy = Math.max(existing.anisotropy, maxAnisotropy);
+    return existing;
+  }
+  const tex = GLOBAL_REAL_TEX_LOADER.load(url);
+  tex.colorSpace = colorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = Math.max(1, maxAnisotropy);
+  GLOBAL_REAL_TEX_CACHE.set(key, tex);
+  return tex;
+}
+
+/**
+ * Loads NASA/Three.js earth_specular_2k.jpg and converts it asynchronously into a
+ * physically accurate roughnessMap (bright white ocean specular -> smooth shiny water ~0.20,
+ * dark land specular -> matte continental soil ~0.88).
+ */
+export function getCachedEarthOceanRoughnessTexture(
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  if (GLOBAL_EARTH_ROUGHNESS_TEX) return GLOBAL_EARTH_ROUGHNESS_TEX;
+
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#d8d8d8';
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = maxAnisotropy;
+  GLOBAL_EARTH_ROUGHNESS_TEX = tex;
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    if (!ctx) return;
+    ctx.drawImage(img, 0, 0, w, h);
+    const frame = ctx.getImageData(0, 0, w, h);
+    const d = frame.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const spec = d[i] / 255; // ocean=1, land=0
+      const roughByte = Math.round(clamp01(0.9 - spec * 0.72) * 255);
+      d[i] = roughByte;
+      d[i + 1] = roughByte;
+      d[i + 2] = roughByte;
+      d[i + 3] = 255;
+    }
+    ctx.putImageData(frame, 0, 0);
+    tex.needsUpdate = true;
+  };
+  img.src = '/textures/space/earth_specular_2k.jpg';
+  return tex;
+}
+
+/**
+ * Derives a crisp grayscale relief bumpMap directly from a real NASA equirectangular photo
+ * so terminator shadows match real craters, basins, and canyons.
+ */
+export function getCachedDerivedBumpFromUrl(
+  url: string,
+  contrast = 1.35,
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  const key = `${url}:${contrast}`;
+  const existing = GLOBAL_DERIVED_BUMP_CACHE.get(key);
+  if (existing) return existing;
+
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = maxAnisotropy;
+  GLOBAL_DERIVED_BUMP_CACHE.set(key, tex);
+
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    if (!ctx) return;
+    ctx.drawImage(img, 0, 0, w, h);
+    const frame = ctx.getImageData(0, 0, w, h);
+    const d = frame.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
+      const val = Math.round(clamp01((lum - 0.5) * contrast + 0.5) * 255);
+      d[i] = val;
+      d[i + 1] = val;
+      d[i + 2] = val;
+      d[i + 3] = 255;
+    }
+    ctx.putImageData(frame, 0, 0);
+    tex.needsUpdate = true;
+  };
+  img.src = url;
+  return tex;
+}
+
+export interface RealSolarSystemMapConfig {
+  mapUrl: string;
+  bumpUrl?: string;
+  normalUrl?: string;
+  roughness: number;
+  metalness: number;
+  bumpScale: number;
+  cloudUrl?: string;
+  cloudOpacity?: number;
+  cloudDriftSpeed?: number;
+}
+
+export function getRealSolarSystemBodyConfig(
+  bodyIdOrKey: string,
+): RealSolarSystemMapConfig | null {
+  switch (bodyIdOrKey) {
+    case 'mercury':
+    case 'Merkurius':
+      return {
+        mapUrl: '/textures/space/mercury_2k.jpg',
+        bumpUrl: '/textures/space/mercury_2k.jpg',
+        roughness: 0.94,
+        metalness: 0.04,
+        bumpScale: 0.055,
+      };
+    case 'venus':
+    case 'Venus':
+      return {
+        mapUrl: '/textures/space/venus_surface_2k.jpg',
+        bumpUrl: '/textures/space/venus_surface_2k.jpg',
+        cloudUrl: '/textures/space/venus_atmosphere_2k.jpg',
+        cloudOpacity: 0.9,
+        cloudDriftSpeed: 0.08,
+        roughness: 0.82,
+        metalness: 0.02,
+        bumpScale: 0.025,
+      };
+    case 'earth':
+    case 'Bumi':
+      return {
+        mapUrl: '/textures/space/earth_day_2k.jpg',
+        normalUrl: '/textures/space/earth_normal_2k.jpg',
+        cloudUrl: '/textures/space/earth_clouds_1k.png',
+        cloudOpacity: 0.82,
+        cloudDriftSpeed: 0.12,
+        roughness: 1.0,
+        metalness: 0.03,
+        bumpScale: 0.04,
+      };
+    case 'moon':
+    case 'Bulan':
+      return {
+        mapUrl: '/textures/space/moon_2k.jpg',
+        bumpUrl: '/textures/space/moon_2k.jpg',
+        roughness: 0.96,
+        metalness: 0.0,
+        bumpScale: 0.068,
+      };
+    case 'mars':
+    case 'Mars':
+      return {
+        mapUrl: '/textures/space/mars_2k.jpg',
+        bumpUrl: '/textures/space/mars_2k.jpg',
+        roughness: 0.92,
+        metalness: 0.01,
+        bumpScale: 0.058,
+      };
+    case 'jupiter':
+    case 'Jupiter':
+      return {
+        mapUrl: '/textures/space/jupiter_2k.jpg',
+        roughness: 0.64,
+        metalness: 0.0,
+        bumpScale: 0.01,
+      };
+    case 'saturn':
+    case 'Saturnus':
+      return {
+        mapUrl: '/textures/space/saturn_2k.jpg',
+        roughness: 0.62,
+        metalness: 0.0,
+        bumpScale: 0.008,
+      };
+    case 'uranus':
+    case 'Uranus':
+      return {
+        mapUrl: '/textures/space/uranus_2k.jpg',
+        roughness: 0.52,
+        metalness: 0.0,
+        bumpScale: 0.004,
+      };
+    case 'neptune':
+    case 'Neptunus':
+      return {
+        mapUrl: '/textures/space/neptune_2k.jpg',
+        roughness: 0.5,
+        metalness: 0.0,
+        bumpScale: 0.006,
+      };
+    case 'pluto':
+    case 'Pluto':
+      return {
+        mapUrl: '/textures/space/pluto_2k.jpg',
+        bumpUrl: '/textures/space/pluto_2k.jpg',
+        roughness: 0.82,
+        metalness: 0.01,
+        bumpScale: 0.048,
+      };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Builds a radially UV-mapped RingGeometry for NASA Cassini Saturn Ring Alpha texture
+ * (u = 0 inner C-ring .. 1 outer A/F-ring).
+ */
+export function createSaturnRadialRingMesh(
+  maxAnisotropy = 4,
+  innerRadius = 1.36,
+  outerRadius = 2.42,
+): {mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial} {
+  const geometry = new THREE.RingGeometry(innerRadius, outerRadius, 96, 1);
+  const pos = geometry.attributes.position as THREE.BufferAttribute;
+  const uv = geometry.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const r = Math.hypot(x, y);
+    const u = clamp01((r - innerRadius) / (outerRadius - innerRadius));
+    const v = 0.5 + (Math.atan2(y, x) / (Math.PI * 2)) * 0.1;
+    uv.setXY(i, u, v);
+  }
+  uv.needsUpdate = true;
+
+  const ringTex = getCachedRealSpaceTexture(
+    '/textures/space/saturn_ring_alpha_2k.png',
+    THREE.SRGBColorSpace,
+    maxAnisotropy,
+  );
+  ringTex.wrapS = THREE.ClampToEdgeWrapping;
+  ringTex.wrapT = THREE.ClampToEdgeWrapping;
+
+  const material = new THREE.MeshStandardMaterial({
+    map: ringTex,
+    color: '#f5ead6',
+    transparent: true,
+    opacity: 0.9,
+    alphaTest: 0.01,
+    roughness: 0.74,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    envMapIntensity: 0.04,
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.rotation.x = Math.PI / 2;
+  mesh.receiveShadow = true;
+  mesh.castShadow = true;
+  return {mesh, geometry, material};
+}
+
+/**
+ * Feathered Hubble / JWST Real Nebula Multi-Plane Bundle (zero square borders, zero blob look).
+ */
+export interface RealNebulaBundle {
+  group: THREE.Group;
+  materials: THREE.ShaderMaterial[];
+  setOpacity: (opacity: number) => void;
+  dispose: () => void;
+}
+
+export function createRealNebulaLayerBundle(options: {
+  imageUrl: string;
+  scale: number;
+  tintHex?: string;
+  baseOpacity?: number;
+  maxAnisotropy?: number;
+}): RealNebulaBundle {
+  const {
+    imageUrl,
+    scale,
+    tintHex = '#ffffff',
+    baseOpacity = 0.86,
+    maxAnisotropy = 4,
+  } = options;
+
+  const tex = getCachedRealSpaceTexture(imageUrl, THREE.SRGBColorSpace, maxAnisotropy);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+
+  const group = new THREE.Group();
+  const planeGeo = new THREE.PlaneGeometry(1, 1);
+  const materials: THREE.ShaderMaterial[] = [];
+
+  const createLayerMat = (layerOpacity: number) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uMap: {value: tex},
+        uTint: {value: new THREE.Color(tintHex)},
+        uOpacity: {value: baseOpacity * layerOpacity},
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        uniform vec3 uTint;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          vec2 d = (vUv - 0.5) * 2.0;
+          float r = length(d);
+          if (r > 0.98) discard;
+          vec3 col = texture2D(uMap, vUv).rgb * uTint;
+          float luma = dot(col, vec3(0.299, 0.587, 0.114));
+          // Remove dark rectangular sky pedestal cleanly while preserving delicate dust & ionized filaments
+          float skyMask = smoothstep(0.035, 0.22, luma);
+          float radialFade = pow(smoothstep(0.98, 0.28, r), 1.45);
+          float alpha = clamp(skyMask * radialFade * uOpacity * (0.45 + luma * 0.95), 0.0, 0.95);
+          if (alpha < 0.004) discard;
+          gl_FragColor = vec4(col * 1.15, alpha);
+        }
+      `,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+  // 3 crossed oblique planes give volumetric 3D Hubble nebula presence from top, side & horizon views
+  const tilts: Array<[number, number, number, number, number]> = [
+    [-Math.PI / 2 + 0.25, 0.15, 0.1, 1.0, 0.92],
+    [0.32, Math.PI * 0.28, -0.22, 0.88, 0.68],
+    [-0.45, -Math.PI * 0.34, 0.35, 0.82, 0.62],
+  ];
+
+  tilts.forEach(([rx, ry, rz, sMul, opMul]) => {
+    const mat = createLayerMat(opMul);
+    const mesh = new THREE.Mesh(planeGeo, mat);
+    mesh.rotation.set(rx, ry, rz);
+    mesh.scale.setScalar(scale * sMul);
+    group.add(mesh);
+    materials.push(mat);
+  });
+
+  return {
+    group,
+    materials,
+    setOpacity: (opacity: number) => {
+      tilts.forEach((t, idx) => {
+        if (materials[idx]) {
+          materials[idx].uniforms.uOpacity.value = baseOpacity * t[4] * opacity;
+        }
+      });
+    },
+    dispose: () => {
+      planeGeo.dispose();
+      materials.forEach((m) => m.dispose());
+    },
+  };
+}
+
+/**
+ * Realistic Black Hole Bundle:
+ * - Pure black event horizon
+ * - Doppler-beamed swirling Keplerian accretion disk shader
+ * - Screen/camera-facing gravitational lensing Einstein ring + photon ring shader
+ * - Optional relativistic bipolar astrophysical jets
+ */
+export interface RealisticBlackHoleBundle {
+  group: THREE.Group;
+  horizonMesh: THREE.Mesh;
+  diskMesh: THREE.Mesh;
+  lensingMesh: THREE.Mesh;
+  jetGroup: THREE.Group;
+  update: (timeSec: number, camera: THREE.Camera) => void;
+  setJetScale: (scale: number) => void;
+  dispose: () => void;
+}
+
+export function createRealisticBlackHoleBundle(options: {
+  horizonRadius?: number;
+  diskInner?: number;
+  diskOuter?: number;
+  showJets?: boolean;
+  jetLength?: number;
+  tintHotHex?: string;
+  tintOuterHex?: string;
+}): RealisticBlackHoleBundle {
+  const {
+    horizonRadius = 1.0,
+    diskInner = 1.45,
+    diskOuter = 3.8,
+    showJets = true,
+    jetLength = 5.4,
+    tintHotHex = '#fff4d6',
+    tintOuterHex = '#ea580c',
+  } = options;
+
+  const group = new THREE.Group();
+
+  const horizonGeo = new THREE.SphereGeometry(horizonRadius, 36, 28);
+  const horizonMat = new THREE.MeshBasicMaterial({color: '#000000'});
+  const horizonMesh = new THREE.Mesh(horizonGeo, horizonMat);
+  group.add(horizonMesh);
+
+  // Swirling relativistic accretion disk (Doppler beaming + Keplerian spiral plasma filaments)
+  const diskGeo = new THREE.RingGeometry(diskInner, diskOuter, 96, 1);
+  const diskMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: {value: 0},
+      uInner: {value: diskInner},
+      uOuter: {value: diskOuter},
+      uHotCol: {value: new THREE.Color(tintHotHex)},
+      uMidCol: {value: new THREE.Color('#fb923c')},
+      uOuterCol: {value: new THREE.Color(tintOuterHex)},
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vLocalPos;
+      void main() {
+        vLocalPos = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uInner;
+      uniform float uOuter;
+      uniform vec3 uHotCol;
+      uniform vec3 uMidCol;
+      uniform vec3 uOuterCol;
+      varying vec3 vLocalPos;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      void main() {
+        float r = length(vLocalPos.xy);
+        float rn = clamp((r - uInner) / max(0.001, uOuter - uInner), 0.0, 1.0);
+        float ang = atan(vLocalPos.y, vLocalPos.x);
+
+        // Keplerian differential shear: inner plasma orbits much faster than outer disk
+        float shearAng = ang + uTime * (1.8 / (0.35 + rn)) - rn * 11.5;
+        float ringBands = 0.55 + 0.45 * sin(rn * 28.0 + noise2(vec2(rn * 12.0, shearAng * 2.0)) * 3.0);
+        float turb = noise2(vec2(rn * 9.0, shearAng * 3.0)) * 0.65 + noise2(vec2(rn * 21.0, shearAng * 6.0)) * 0.35;
+
+        // Relativistic Doppler beaming (approaching side brighter)
+        float doppler = 0.72 + 0.48 * cos(ang + 0.45);
+        float innerEdge = smoothstep(0.0, 0.08, rn);
+        float outerFade = pow(1.0 - smoothstep(0.18, 1.0, rn), 1.65);
+
+        vec3 col = mix(uHotCol, uMidCol, smoothstep(0.02, 0.38, rn));
+        col = mix(col, uOuterCol, smoothstep(0.32, 0.92, rn));
+        float intensity = innerEdge * outerFade * (0.45 + 0.85 * ringBands * turb) * doppler;
+
+        gl_FragColor = vec4(col * (1.35 + (1.0 - rn) * 0.95), clamp(intensity, 0.0, 0.96));
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const diskMesh = new THREE.Mesh(diskGeo, diskMat);
+  diskMesh.rotation.x = Math.PI / 2 - 0.14;
+  group.add(diskMesh);
+
+  // Camera-facing Gravitational Lensing Einstein Ring + Razor-Sharp Photon Ring
+  const lensSize = horizonRadius * 4.4;
+  const lensGeo = new THREE.PlaneGeometry(lensSize, lensSize);
+  const lensMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: {value: 0},
+      uPhotonCol: {value: new THREE.Color('#fffbeb')},
+      uArcCol: {value: new THREE.Color('#fb923c')},
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uPhotonCol;
+      uniform vec3 uArcCol;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 4.4;
+        float r = length(p);
+        // Hide inner shadow inside event horizon (r < 0.98)
+        if (r < 0.95 || r > 2.2) discard;
+
+        float ang = atan(p.y, p.x);
+        // Razor-thin asymmetric photon ring right outside shadow edge (r ~ 1.06)
+        float photonRing = exp(-pow((r - 1.07) / 0.055, 2.0)) * (0.78 + 0.32 * cos(ang + 0.5));
+        // Warped Einstein halo arc above & below horizon
+        float einsteinArc = exp(-pow((r - 1.24) / 0.16, 2.0)) * (0.35 + 0.65 * abs(sin(ang)));
+        float shimmer = 0.9 + 0.1 * sin(uTime * 2.4 + ang * 4.0);
+
+        vec3 col = uPhotonCol * photonRing * 1.45 + uArcCol * einsteinArc * 0.85;
+        float alpha = clamp((photonRing * 0.92 + einsteinArc * 0.52) * shimmer, 0.0, 0.94);
+        if (alpha < 0.005) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const lensingMesh = new THREE.Mesh(lensGeo, lensMat);
+  group.add(lensingMesh);
+
+  // Relativistic polar astrophysical jets (top + bottom cones)
+  const jetGroup = new THREE.Group();
+  jetGroup.visible = showJets;
+  const jetGeo = new THREE.ConeGeometry(horizonRadius * 0.42, jetLength, 20, 1, true);
+  jetGeo.translate(0, jetLength * 0.5, 0);
+  const jetMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: {value: 0},
+      uColor: {value: new THREE.Color('#93c5fd')},
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      void main() {
+        float along = vUv.y;
+        float pulse = 0.72 + 0.28 * sin(along * 18.0 - uTime * 5.2);
+        float fade = pow(1.0 - along, 1.8) * smoothstep(0.0, 0.14, along);
+        float alpha = fade * pulse * 0.36;
+        gl_FragColor = vec4(uColor * 1.35, alpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const topJet = new THREE.Mesh(jetGeo, jetMat);
+  topJet.position.y = horizonRadius * 0.85;
+  topJet.rotation.z = Math.PI;
+  // Cone points away from pole: tip near pole, base fanning out!
+  // Since jetGeo base is at y=0 and tip at y=jetLength, flip topJet so tip sits near pole OR keep narrow beam fanning outward:
+  // Re-orient: y=0 at tip? Wait: ConeGeometry has tip at +h/2 and base at -h/2!
+  // Let's keep narrow collimated beam (cylinder-like cone widening outward): rotation.z = Math.PI puts tip at y=horizonRadius*0.85 and base at -jetLength!
+  // Instead, topJet.rotation.x = Math.PI puts base at y=0 and tip away -> NO, we want tip near pole (y=horizonRadius*0.7) and wide faint plume outward:
+  // Wait: ConeGeometry translated +jetLength*0.5 has base (wide) at y=0 and tip (point) at y=jetLength.
+  // Simply rotating X by PI puts wide at y=0 and tip at -jetLength, which focuses tightly inward if placed at y = jetLength + horizonRadius!
+  topJet.position.y = jetLength + horizonRadius * 0.75;
+  topJet.rotation.set(Math.PI, 0, 0);
+  const bottomJet = new THREE.Mesh(jetGeo, jetMat);
+  bottomJet.position.y = -(jetLength + horizonRadius * 0.75);
+  jetGroup.add(topJet, bottomJet);
+  group.add(jetGroup);
+
+  return {
+    group,
+    horizonMesh,
+    diskMesh,
+    lensingMesh,
+    jetGroup,
+    update: (timeSec: number, camera: THREE.Camera) => {
+      diskMat.uniforms.uTime.value = timeSec;
+      lensMat.uniforms.uTime.value = timeSec;
+      jetMat.uniforms.uTime.value = timeSec;
+      lensingMesh.quaternion.copy(camera.quaternion);
+    },
+    setJetScale: (scale: number) => {
+      jetGroup.visible = scale > 0.02;
+      jetGroup.scale.set(1, scale, 1);
+    },
+    dispose: () => {
+      horizonGeo.dispose();
+      horizonMat.dispose();
+      diskGeo.dispose();
+      diskMat.dispose();
+      lensGeo.dispose();
+      lensMat.dispose();
+      jetGeo.dispose();
+      jetMat.dispose();
+    },
+  };
+}
+
+/**
+ * Animated GLSL Solar/Stellar Plasma Shader optionally grounded with real NASA SDO photosphere imagery,
+ * boiling convection granules, dark magnetic sunspots, limb darkening, and chromospheric rim glow.
  */
 export function createAnimatedStarMaterial(
   tempK = 5778,
   baseHex = '#fbbf24',
+  solarPhotoTex: THREE.Texture | null = null,
 ): THREE.ShaderMaterial {
   const isRedDwarf = tempK < 3950;
   const isHotBlue = tempK > 9500;
@@ -2651,12 +3389,16 @@ export function createAnimatedStarMaterial(
       uMidColor: {value: midCol},
       uHotColor: {value: hotCol},
       uHeatBoost: {value: 0},
+      uPhotoMap: {value: solarPhotoTex},
+      uHasPhotoMap: {value: solarPhotoTex ? 1.0 : 0.0},
     },
     vertexShader: /* glsl */ `
       varying vec3 vLocalPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
+      varying vec2 vUv;
       void main() {
+        vUv = uv;
         vLocalPos = normalize(position);
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
@@ -2670,9 +3412,12 @@ export function createAnimatedStarMaterial(
       uniform vec3 uMidColor;
       uniform vec3 uHotColor;
       uniform float uHeatBoost;
+      uniform sampler2D uPhotoMap;
+      uniform float uHasPhotoMap;
       varying vec3 vLocalPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldPos;
+      varying vec2 vUv;
 
       float hash31(vec3 p) {
         p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -2718,6 +3463,13 @@ export function createAnimatedStarMaterial(
         // Magnetic sunspots / cooler dark convective lanes
         float spotMask = smoothstep(0.28, 0.16, swirl);
         float plasma = clamp(gran * 0.62 + fineCells * 0.28 + swirl * 0.22 - spotMask * 0.45, 0.0, 1.0);
+
+        if (uHasPhotoMap > 0.5) {
+          vec2 flowUv = vUv + vec2(uTime * 0.006, sin(vUv.x * 12.0 + uTime * 0.3) * 0.004);
+          vec3 sdoCol = texture2D(uPhotoMap, flowUv).rgb;
+          float sdoLum = dot(sdoCol, vec3(0.299, 0.587, 0.114));
+          plasma = clamp(mix(plasma, sdoLum, 0.68), 0.0, 1.0);
+        }
 
         vec3 col = mix(uCoolColor, uMidColor, smoothstep(0.15, 0.58, plasma));
         col = mix(col, uHotColor, smoothstep(0.55, 0.95, plasma));

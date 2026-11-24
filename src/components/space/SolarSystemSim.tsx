@@ -102,7 +102,9 @@ import {
   createJaggedRockGeometry,
   createPlanetaryParticleRing,
   createPlanetDamageOverlay,
+  createRealisticBlackHoleBundle,
   createRocketMeshGroup,
+  createSaturnRadialRingMesh,
   createSharpStarTexture,
   createStarCoronaShellMaterial,
   createStarFlareTexture,
@@ -113,16 +115,19 @@ import {
   detectMobileSpaceLayout,
   detectSoftwareWebGL,
   getCachedCrackEmissiveTexture,
-  getCachedEarthCityLightsTexture,
-  getCachedRingTexture,
+  getCachedDerivedBumpFromUrl,
+  getCachedEarthOceanRoughnessTexture,
+  getCachedRealSpaceTexture,
   getImmediateCachedPlanetSurfaceMaps,
   getOrHydrateEarthCloudTexture,
   getOrHydratePlanetSurfaceMapsAsync,
   getPlanetMaterialPbrParams,
+  getRealSolarSystemBodyConfig,
   stampPlanetDamage,
   type BodyColorMode,
   type ParticleRingBundle,
   type PlanetDamageOverlay,
+  type RealisticBlackHoleBundle,
 } from './threeSpaceHelpers';
 import {
   PlanetInspectorPanel,
@@ -199,6 +204,10 @@ interface BodyVisualEntry {
   sunFlareMat: THREE.SpriteMaterial | null;
   ringMesh: THREE.Mesh | null;
   ringBundle: ParticleRingBundle | null;
+  ringRadialMesh: THREE.Mesh | null;
+  ringRadialCleanup: (() => void) | null;
+  blackHoleBundle: RealisticBlackHoleBundle | null;
+  cloudDriftSpeed: number;
   damageOverlay: PlanetDamageOverlay | null;
   hitMesh: THREE.Mesh;
   trailLine: THREE.Line;
@@ -2299,7 +2308,6 @@ export function SolarSystemSim({
     const ringBoulderGeo = createJaggedRockGeometry(9001, 0);
     const hitGeo = new THREE.SphereGeometry(1, 10, 10);
     const hitMat = new THREE.MeshBasicMaterial({visible: false});
-    const ringGeo = new THREE.RingGeometry(1.38, 2.38, 72);
     const sunGlowTex = createGlowTexture(
       'rgba(255,251,235,1)',
       'rgba(251,191,36,0.52)',
@@ -2307,27 +2315,43 @@ export function SolarSystemSim({
       128,
     );
     const sunFlareTex = createStarFlareTexture(256);
-    const bhGlowTex = createGlowTexture(
-      'rgba(192,132,252,0.95)',
-      'rgba(249,115,22,0.4)',
-      'rgba(0,0,0,0)',
-      128,
-    );
     const particleTex = createGlowTexture(
       'rgba(255,255,255,1)',
       'rgba(251,146,60,0.65)',
       'rgba(0,0,0,0)',
       64,
     );
-    const ringTextureGold = getCachedRingTexture('#e8d5a8');
+    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const solarPhotoTex = getCachedRealSpaceTexture(
+      '/textures/space/sun_2k.jpg',
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
+    );
+    const earthNightTex = getCachedRealSpaceTexture(
+      '/textures/space/earth_night_2k.jpg',
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
+    );
+    const milkyWaySkyTex = getCachedRealSpaceTexture(
+      '/textures/space/milky_way_2k.jpg',
+      THREE.SRGBColorSpace,
+      maxAnisotropy,
+    );
+    const skyDomeGeo = new THREE.SphereGeometry(9200, 48, 32);
+    const skyDomeMat = new THREE.MeshBasicMaterial({
+      map: milkyWaySkyTex,
+      color: '#7686a2',
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+    });
+    const skyDomeMesh = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+    skyDomeMesh.rotation.z = 0.48;
+    skyDomeMesh.rotation.x = 0.32;
+    scene.add(skyDomeMesh);
+
     const earthCloudTex = getOrHydrateEarthCloudTexture('earth', 0.5, 768, 384);
-    let earthCityLightsTex: THREE.CanvasTexture | null = null;
-    const getEarthCityLightsTex = (maxAniso: number) => {
-      if (!earthCityLightsTex) {
-        earthCityLightsTex = getCachedEarthCityLightsTexture('#38bdf8', 'earth', 1536, 768, maxAniso);
-      }
-      return earthCityLightsTex;
-    };
     const crackEmissiveTex = getCachedCrackEmissiveTexture();
     const sharpStarTex = createSharpStarTexture(64);
     const zodiacalGlowTex = createZodiacalGlowTexture(256);
@@ -2337,11 +2361,11 @@ export function SolarSystemSim({
       ringBoulderGeo,
       hitGeo,
       hitMat,
-      ringGeo,
       sunGlowTex,
       sunFlareTex,
-      bhGlowTex,
       particleTex,
+      skyDomeGeo,
+      skyDomeMat,
       sharpStarTex,
       zodiacalGlowTex,
     );
@@ -2748,7 +2772,6 @@ export function SolarSystemSim({
     const shockwaveMeshes: THREE.Mesh[] = [];
 
     // Body PBR texture spec & non-blocking async Worker/IndexedDB hydration (full resolution everywhere)
-    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const getBodyMapSpec = (b: CelestialBody) => {
       const seedName =
         b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon'
@@ -2756,7 +2779,37 @@ export function SolarSystemSim({
           : b.textureKind;
       const texW = b.kind === 'planet' ? 768 : 512;
       const texH = b.kind === 'planet' ? 384 : 256;
-      const key = `${b.textureKind}:${b.color}:${b.meteorKind ?? ''}:${seedName}:${texW}x${texH}`;
+      const exoTempK = Math.max(40, Math.round(b.temperatureC + 273));
+      const hostStarTempK =
+        bodiesRef.current.find((s) => s.kind === 'sun')?.starTempK ?? 5778;
+      const isGasGiant =
+        b.textureKind === 'jupiter' ||
+        b.textureKind === 'saturn' ||
+        b.textureKind === 'uranus' ||
+        b.textureKind === 'neptune';
+      const isHabitable =
+        b.id === 'earth' ||
+        b.id === 'trappist-1e' ||
+        b.id === 'trappist-1f' ||
+        b.id === 'trappist-1g' ||
+        b.textureKind === 'earth';
+      const exoStyle: 'lava' | 'hot_jupiter' | 'habitable' | 'rocky' | 'ice' | undefined =
+        b.id.startsWith('trappist-1') ||
+        b.id.startsWith('kepler-') ||
+        b.id.startsWith('custom-')
+          ? !isGasGiant && !isHabitable && exoTempK >= 780
+            ? 'lava'
+            : isHabitable
+              ? 'habitable'
+              : isGasGiant && exoTempK >= 850
+                ? 'hot_jupiter'
+                : b.textureKind === 'ice' ||
+                    b.textureKind === 'europa' ||
+                    b.textureKind === 'pluto'
+                  ? 'ice'
+                  : 'rocky'
+          : undefined;
+      const key = `${b.textureKind}:${b.color}:${b.meteorKind ?? ''}:${seedName}:${exoStyle ?? ''}:${texW}x${texH}`;
       return {
         key,
         options: {
@@ -2769,6 +2822,9 @@ export function SolarSystemSim({
             b.id === 'trappist-1f' ||
             b.id === 'trappist-1g',
           earthLike: b.id === 'earth' || b.id === 'trappist-1e',
+          exoStyle,
+          hostStarTempK,
+          exoTempK,
           width: texW,
           height: texH,
           maxAnisotropy,
@@ -2822,6 +2878,7 @@ export function SolarSystemSim({
 
     const enqueueBodyTextureHydration = (b: CelestialBody, priorityBoost = 0) => {
       if (b.kind === 'sun' || b.kind === 'blackhole' || b.kind === 'rocket') return;
+      if (getRealSolarSystemBodyConfig(b.id)) return;
       const spec = getBodyMapSpec(b);
       const imm = getImmediateCachedPlanetSurfaceMaps(spec.key);
       if (imm) {
@@ -2912,18 +2969,31 @@ export function SolarSystemSim({
     const labelDomMap = new Map<string, HTMLDivElement>();
 
     const attachRingToEntry = (entry: BodyVisualEntry, b: CelestialBody) => {
+      const isSaturn = b.id === 'saturn';
+      const isUranus = b.id === 'uranus';
       const isIceRing =
-        b.id === 'uranus' ||
-        b.id === 'saturn' ||
-        b.textureKind === 'ice' ||
-        b.textureKind === 'uranus';
+        isSaturn ||
+        b.textureKind === 'ice';
+      if (isSaturn) {
+        const radial = createSaturnRadialRingMesh(maxAnisotropy, 1.36, 2.42);
+        entry.spinGroup.add(radial.mesh);
+        entry.ringRadialMesh = radial.mesh;
+        entry.ringRadialCleanup = () => {
+          entry.spinGroup.remove(radial.mesh);
+          radial.geometry.dispose();
+          radial.material.dispose();
+        };
+      }
       const ringBundle = createPlanetaryParticleRing({
         seedKey: b.id,
         isIceRing,
-        rockCount: isSoftwareGl ? 320 : 1750,
-        dustCount: isSoftwareGl ? 240 : 1350,
+        rockCount: isSoftwareGl ? 240 : isUranus ? 520 : 1750,
+        dustCount: isSoftwareGl ? 180 : isUranus ? 360 : 1350,
         sharedRockGeo: ringBoulderGeo,
       });
+      if (isUranus) {
+        ringBundle.group.scale.setScalar(0.86);
+      }
       entry.spinGroup.add(ringBundle.group);
       entry.ringBundle = ringBundle;
       entry.pendingRing = false;
@@ -2962,13 +3032,19 @@ export function SolarSystemSim({
       let sunFlareSprite: THREE.Sprite | null = null;
       let sunFlareMat: THREE.SpriteMaterial | null = null;
       let ringMesh: THREE.Mesh | null = null;
+      let blackHoleBundle: RealisticBlackHoleBundle | null = null;
+      let cloudDriftSpeed = 0.14;
 
       let mapsLoaded = true;
       let mapCacheKey: string | null = null;
       if (b.kind === 'sun') {
         const starTemp = b.starTempK ?? 5778;
         const isRedDwarf = starTemp < 3950;
-        sunShaderMat = createAnimatedStarMaterial(starTemp, b.color || '#fbbf24');
+        sunShaderMat = createAnimatedStarMaterial(
+          starTemp,
+          b.color || '#fbbf24',
+          solarPhotoTex,
+        );
         surfaceMesh = new THREE.Mesh(sphereGeo, sunShaderMat);
         spinGroup.add(surfaceMesh);
 
@@ -3002,72 +3078,97 @@ export function SolarSystemSim({
         root.add(sunFlareSprite);
         disposables.push(sunShaderMat, sunCoronaMat, coronaMat, sunFlareMat);
       } else if (b.kind === 'blackhole') {
-        const coreMat = new THREE.MeshBasicMaterial({color: '#000000'});
-        surfaceMesh = new THREE.Mesh(sphereGeo, coreMat);
-        spinGroup.add(surfaceMesh);
-
-        const accretionMat = new THREE.MeshBasicMaterial({
-          map: ringTextureGold,
-          color: new THREE.Color().setRGB(1.85, 0.92, 0.25),
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.92,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
+        blackHoleBundle = createRealisticBlackHoleBundle({
+          horizonRadius: 1.0,
+          diskInner: 1.38,
+          diskOuter: 3.65,
+          showJets: true,
+          jetLength: 4.8,
         });
-        ringMesh = new THREE.Mesh(ringGeo, accretionMat);
-        ringMesh.rotation.x = Math.PI / 2;
-        spinGroup.add(ringMesh);
-
-        const haloMat = new THREE.SpriteMaterial({
-          map: bhGlowTex,
-          color: '#a855f7',
-          transparent: true,
-          opacity: 0.9,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        const halo = new THREE.Sprite(haloMat);
-        halo.scale.set(5.2, 5.2, 1);
-        root.add(halo);
-        disposables.push(coreMat, accretionMat, haloMat);
+        const jetScale = Math.min(
+          1.6,
+          Math.max(0.25, Math.log10(Math.max(10, b.mass)) * 0.25),
+        );
+        blackHoleBundle.setJetScale(jetScale);
+        root.add(blackHoleBundle.group);
+        surfaceMesh = blackHoleBundle.horizonMesh;
+        ringMesh = blackHoleBundle.diskMesh;
       } else if (b.kind === 'rocket') {
         const rocketGroup = createRocketMeshGroup(b.rocketVariant ?? 'explorer');
         rocketGroup.scale.setScalar(0.55);
         spinGroup.add(rocketGroup);
       } else {
-        const spec = getBodyMapSpec(b);
-        mapCacheKey = spec.key;
-        const immMaps = getImmediateCachedPlanetSurfaceMaps(spec.key);
-        const pbr = getPlanetMaterialPbrParams(
-          spec.options.kind,
-          spec.options.habitableZone,
-          spec.options.earthLike,
-        );
+        const realCfg = getRealSolarSystemBodyConfig(b.id);
         const isIronMeteor = b.meteorKind === 'iron';
-        mapsLoaded = Boolean(immMaps);
-        surfaceMat = new THREE.MeshStandardMaterial({
-          color: immMaps ? '#ffffff' : isIronMeteor ? '#94a3b8' : b.color,
-          map: immMaps ? immMaps.map : null,
-          bumpMap: immMaps ? immMaps.bumpMap : null,
-          bumpScale: immMaps ? immMaps.bumpScale : pbr.bumpScale,
-          roughnessMap: immMaps ? immMaps.roughnessMap : null,
-          roughness: isIronMeteor ? 0.36 : immMaps ? immMaps.roughness : pbr.roughness,
-          metalness: isIronMeteor ? 0.72 : immMaps ? immMaps.metalness : pbr.metalness,
-          envMapIntensity: isIronMeteor ? 0.42 : 0.015,
-        });
 
-        // STRICTLY Solar System Earth ONLY: pinpoint night-side city lights following Earth rotation & terminator
+        if (realCfg) {
+          mapsLoaded = true;
+          mapCacheKey = `real:${b.id}`;
+          const realMapTex = getCachedRealSpaceTexture(
+            realCfg.mapUrl,
+            THREE.SRGBColorSpace,
+            maxAnisotropy,
+          );
+          const realNormalTex = realCfg.normalUrl
+            ? getCachedRealSpaceTexture(
+                realCfg.normalUrl,
+                THREE.NoColorSpace,
+                maxAnisotropy,
+              )
+            : null;
+          const realBumpTex = realCfg.bumpUrl
+            ? getCachedDerivedBumpFromUrl(realCfg.bumpUrl, 1.35, maxAnisotropy)
+            : null;
+          const realRoughTex =
+            b.id === 'earth'
+              ? getCachedEarthOceanRoughnessTexture(maxAnisotropy)
+              : null;
+
+          surfaceMat = new THREE.MeshStandardMaterial({
+            color: '#ffffff',
+            map: realMapTex,
+            normalMap: realNormalTex,
+            normalScale: realNormalTex ? new THREE.Vector2(0.85, 0.85) : undefined,
+            bumpMap: realBumpTex,
+            bumpScale: realCfg.bumpScale,
+            roughnessMap: realRoughTex,
+            roughness: realCfg.roughness,
+            metalness: realCfg.metalness,
+            envMapIntensity: 0.015,
+          });
+        } else {
+          const spec = getBodyMapSpec(b);
+          mapCacheKey = spec.key;
+          const immMaps = getImmediateCachedPlanetSurfaceMaps(spec.key);
+          const pbr = getPlanetMaterialPbrParams(
+            spec.options.kind,
+            spec.options.habitableZone,
+            spec.options.earthLike,
+          );
+          mapsLoaded = Boolean(immMaps);
+          surfaceMat = new THREE.MeshStandardMaterial({
+            color: immMaps ? '#ffffff' : isIronMeteor ? '#94a3b8' : b.color,
+            map: immMaps ? immMaps.map : null,
+            bumpMap: immMaps ? immMaps.bumpMap : null,
+            bumpScale: immMaps ? immMaps.bumpScale : pbr.bumpScale,
+            roughnessMap: immMaps ? immMaps.roughnessMap : null,
+            roughness: isIronMeteor ? 0.36 : immMaps ? immMaps.roughness : pbr.roughness,
+            metalness: isIronMeteor ? 0.72 : immMaps ? immMaps.metalness : pbr.metalness,
+            envMapIntensity: isIronMeteor ? 0.42 : 0.015,
+          });
+        }
+
+        // STRICTLY Solar System Earth ONLY: real NASA Black Marble night-side city lights following rotation & terminator
         if (b.id === 'earth') {
           const cityUniforms = {
-            uCityLightsMap: {value: getEarthCityLightsTex(maxAnisotropy)},
+            uCityLightsMap: {value: earthNightTex},
             uStarWorldPos: {value: new THREE.Vector3(0, 0, 0)},
             uSecondaryStarWorldPos: {value: new THREE.Vector3(0, 0, 0)},
             uHasSecondaryStar: {value: 0.0},
             uCityLightsEnabled: {value: 1.0},
           };
           earthNightUniforms = cityUniforms;
-          surfaceMat.customProgramCacheKey = () => 'earth-city-lights-v1';
+          surfaceMat.customProgramCacheKey = () => 'earth-city-lights-v2';
           surfaceMat.onBeforeCompile = (shader) => {
             shader.uniforms.uCityLightsMap = cityUniforms.uCityLightsMap;
             shader.uniforms.uStarWorldPos = cityUniforms.uStarWorldPos;
@@ -3115,10 +3216,11 @@ export function SolarSystemSim({
                     vec3 earthL2 = normalize(uSecondaryStarWorldPos - vEarthWorldPos);
                     earthNdl = max(earthNdl, dot(earthN, earthL2));
                   }
-                  float nightMask = smoothstep(0.06, -0.15, earthNdl);
-                  vec3 citySample = texture2D(uCityLightsMap, vCityUv, -0.55).rgb;
+                  float nightMask = smoothstep(0.05, -0.15, earthNdl);
+                  vec3 citySample = texture2D(uCityLightsMap, vCityUv, -0.45).rgb;
+                  vec3 cleanCity = max(citySample - vec3(0.004), vec3(0.0));
                   float uvSpan = clamp(length(fwidth(vCityUv)) * 420.0, 0.0, 1.0);
-                  vec3 cityGlow = pow(max(citySample, vec3(0.0)), vec3(0.82)) * (1.28 + uvSpan * 1.15);
+                  vec3 cityGlow = pow(cleanCity, vec3(0.88)) * (1.35 + uvSpan * 1.1);
                   totalEmissiveRadiance += cityGlow * nightMask * uCityLightsEnabled;
                 }`,
               );
@@ -3133,7 +3235,7 @@ export function SolarSystemSim({
         surfaceMesh.receiveShadow = !isSoftwareGl;
         spinGroup.add(surfaceMesh);
         disposables.push(surfaceMat);
-        if (!immMaps) {
+        if (!realCfg && !mapsLoaded) {
           enqueueBodyTextureHydration(b);
         }
 
@@ -3152,7 +3254,29 @@ export function SolarSystemSim({
           disposables.push(comaMat);
         }
 
-        if (b.textureKind === 'earth' || b.id === 'trappist-1e') {
+        if (realCfg?.cloudUrl) {
+          const cloudTex = getCachedRealSpaceTexture(
+            realCfg.cloudUrl,
+            THREE.SRGBColorSpace,
+            maxAnisotropy,
+          );
+          cloudDriftSpeed = realCfg.cloudDriftSpeed ?? 0.14;
+          const cloudMat = new THREE.MeshStandardMaterial({
+            map: cloudTex,
+            transparent: true,
+            opacity: realCfg.cloudOpacity ?? 0.82,
+            alphaTest: realCfg.cloudUrl.endsWith('.png') ? 0.005 : 0,
+            roughness: 0.86,
+            metalness: 0.0,
+            depthWrite: false,
+            envMapIntensity: 0.01,
+          });
+          cloudMesh = new THREE.Mesh(sphereGeo, cloudMat);
+          cloudMesh.scale.setScalar(1.016);
+          spinGroup.add(cloudMesh);
+          disposables.push(cloudMat);
+        } else if (b.id === 'trappist-1e' || (!realCfg && b.textureKind === 'earth')) {
+          cloudDriftSpeed = 0.14;
           const cloudMat = new THREE.MeshStandardMaterial({
             map: earthCloudTex,
             transparent: true,
@@ -3231,6 +3355,10 @@ export function SolarSystemSim({
         sunFlareMat,
         ringMesh,
         ringBundle: null,
+        ringRadialMesh: null,
+        ringRadialCleanup: null,
+        blackHoleBundle,
+        cloudDriftSpeed,
         damageOverlay: null,
         hitMesh,
         trailLine,
@@ -3271,12 +3399,14 @@ export function SolarSystemSim({
       const aliveIds = new Set(bodies.map((b) => b.id));
       const state = simStateRef.current;
 
-      // Cleanup dead body meshes + DOM labels + per-body ring/damage resources
+      // Cleanup dead body meshes + DOM labels + per-body ring/damage/blackhole resources
       for (const [id, entry] of bodyMeshes.entries()) {
         if (!aliveIds.has(id)) {
           worldGroup.remove(entry.root);
           worldGroup.remove(entry.trailLine);
+          entry.ringRadialCleanup?.();
           entry.ringBundle?.dispose();
+          entry.blackHoleBundle?.dispose();
           entry.damageOverlay?.dispose();
           bodyMeshes.delete(id);
         }
@@ -3370,11 +3500,15 @@ export function SolarSystemSim({
             const baseSpinSpeed = b.kind === 'blackhole' ? 1.8 : 0.45;
             entry.spinGroup.rotation.y += rotDt * baseSpinSpeed * b.rotationRate * spinSign;
             if (entry.cloudMesh) {
-              entry.cloudMesh.rotation.y += rotDt * 0.14;
+              entry.cloudMesh.rotation.y += rotDt * entry.cloudDriftSpeed;
             }
             if (entry.ringBundle) {
               entry.ringBundle.group.rotation.y += rotDt * 0.22;
             }
+          }
+
+          if (entry.blackHoleBundle) {
+            entry.blackHoleBundle.update(nowSec, camera);
           }
 
           if (entry.atmoMat) {
@@ -3406,10 +3540,15 @@ export function SolarSystemSim({
           if (wantsRings !== entry.lastHasRings) {
             if (wantsRings && !entry.ringBundle) {
               attachRingToEntry(entry, b);
-            } else if (!wantsRings && entry.ringBundle) {
-              entry.spinGroup.remove(entry.ringBundle.group);
-              entry.ringBundle.dispose();
-              entry.ringBundle = null;
+            } else if (!wantsRings && (entry.ringBundle || entry.ringRadialCleanup)) {
+              entry.ringRadialCleanup?.();
+              entry.ringRadialCleanup = null;
+              entry.ringRadialMesh = null;
+              if (entry.ringBundle) {
+                entry.spinGroup.remove(entry.ringBundle.group);
+                entry.ringBundle.dispose();
+                entry.ringBundle = null;
+              }
               entry.pendingRing = false;
             }
             entry.lastHasRings = wantsRings;
@@ -3434,15 +3573,6 @@ export function SolarSystemSim({
               entry.surfaceMat.color.multiply(
                 tmpColor.set(b.meteorKind === 'iron' ? '#94a3b8' : b.color),
               );
-            }
-            if (
-              b.id !== 'earth' &&
-              b.id === state.selectedId &&
-              state.colorMode === 'normal' &&
-              entry.surfaceMat.emissiveIntensity === 0
-            ) {
-              entry.surfaceMat.emissive.set('#fffcf5');
-              entry.surfaceMat.emissiveIntensity = 0.038;
             }
           } else if (entry.sunShaderMat) {
             const isRed = (b.starTempK ?? 5778) < 3950;
@@ -4914,7 +5044,9 @@ export function SolarSystemSim({
       fxaaPass?.dispose();
       composer?.dispose();
       for (const entry of bodyMeshes.values()) {
+        entry.ringRadialCleanup?.();
         entry.ringBundle?.dispose();
+        entry.blackHoleBundle?.dispose();
         entry.damageOverlay?.dispose();
       }
       for (const d of disposables) {
