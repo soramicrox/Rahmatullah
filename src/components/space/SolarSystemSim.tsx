@@ -127,6 +127,7 @@ import {
   loadRealSpaceTextureAsync,
   normalizeRealBodyId,
   preloadPrioritySpaceTextures,
+  stampLandingMark,
   stampMassiveCollisionScars,
   stampPlanetDamage,
   type BodyColorMode,
@@ -424,6 +425,32 @@ function buildActionDeltaSummary(
   };
 }
 
+function describeSurfaceImpactRegion(bodyId: string, localDir: THREE.Vector3): string {
+  const dir = localDir.clone().normalize();
+  if (dir.y > 0.78) return 'Kutub Utara';
+  if (dir.y < -0.78) return 'Antartika / Kutub Selatan';
+  if (bodyId !== 'earth') {
+    if (dir.y > 0.35) return 'Belahan Utara';
+    if (dir.y < -0.35) return 'Belahan Selatan';
+    return 'Zona Khatulistiwa';
+  }
+  let u = 0.5 - Math.atan2(dir.z, dir.x) / (Math.PI * 2);
+  if (u < 0) u += 1;
+  if (u >= 1) u -= 1;
+  const lon = (u - 0.5) * 360;
+  const lat = Math.asin(Math.max(-1, Math.min(1, dir.y))) * (180 / Math.PI);
+  if (lon >= -165 && lon < -30) {
+    return lat >= 12 ? 'Amerika Utara' : 'Amerika Selatan';
+  }
+  if (lon >= -30 && lon < 60) {
+    return lat >= 34 ? 'Eropa' : 'Afrika';
+  }
+  if (lon >= 60 && lon < 155) {
+    return lat <= -10 ? 'Australia' : 'Asia';
+  }
+  return 'Samudra Pasifik';
+}
+
 export function SolarSystemSim({
   onBackToModes,
   onSwitchToGalaxy,
@@ -496,11 +523,15 @@ export function SolarSystemSim({
     syncBodiesImmediately: () => void;
     rebuildOrbitGuides: () => void;
     rebuildCometVisuals: () => void;
-    getScreenEdgeLaunchOrigin: (targetWorld: {x: number; y: number; z: number}) => {
+    getScreenEdgeLaunchOrigin: (
+      targetWorld: {x: number; y: number; z: number},
+      targetRadius?: number,
+    ) => {
       x: number;
       y: number;
       z: number;
     };
+    clearAimHover: () => void;
     triggerBlastAt: (
       x: number,
       y: number,
@@ -608,6 +639,8 @@ export function SolarSystemSim({
   const [rocketVariant, setRocketVariant] = useState<RocketVariant>('explorer');
   const [rocketTargetId, setRocketTargetId] = useState('mars');
   const [predictedImpactName, setPredictedImpactName] = useState<string | null>(null);
+  const [lastRocketHitReport, setLastRocketHitReport] = useState<string | null>(null);
+  const aimMarkerDismissedRef = useRef(false);
   const [, setHudTick] = useState(0);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -872,6 +905,8 @@ export function SolarSystemSim({
       setViewMenuOpen(false);
       setRocketPanelOpen(false);
       setPredictedImpactName(null);
+      setLastRocketHitReport(null);
+      aimMarkerDismissedRef.current = false;
       setRocketVariant('explorer');
       setShowChart(false);
       setMobileCollidePopoverOpen(false);
@@ -1311,6 +1346,16 @@ export function SolarSystemSim({
       setSelectedId(newBody.id);
       refreshInspector(newBody.id);
       threeApiRef.current?.syncBodiesImmediately();
+      if (newBody.kind === 'blackhole') {
+        threeApiRef.current?.triggerBlastAt(
+          newBody.x,
+          newBody.y,
+          newBody.z,
+          Math.max(12, newBody.radius * 3.0),
+          '#a855f7',
+          1.85,
+        );
+      }
     },
     [refreshInspector, showToast],
   );
@@ -1476,26 +1521,73 @@ export function SolarSystemSim({
             )
           : undefined;
 
-      const destPt = tapTarget?.point ?? (resolvedBody
+      const rawDestPt = tapTarget?.point ?? (resolvedBody
         ? {x: resolvedBody.x, y: resolvedBody.y, z: resolvedBody.z}
         : {x: 0, y: 0, z: 0});
 
       const edgeOrigin =
-        threeApiRef.current?.getScreenEdgeLaunchOrigin(destPt) ?? {
-          x: destPt.x - 45,
-          y: destPt.y + 18,
-          z: destPt.z + 55,
+        threeApiRef.current?.getScreenEdgeLaunchOrigin(
+          rawDestPt,
+          resolvedBody?.radius ?? 2,
+        ) ?? {
+          x: rawDestPt.x - 30,
+          y: rawDestPt.y + 12,
+          z: rawDestPt.z + 36,
         };
+
+      // If launched via panel button (rawDestPt == body center), target the front surface facing launch origin
+      let destPt = rawDestPt;
+      let localOffset: {x: number; y: number; z: number} | undefined;
+      if (resolvedBody) {
+        const offX = rawDestPt.x - resolvedBody.x;
+        const offY = rawDestPt.y - resolvedBody.y;
+        const offZ = rawDestPt.z - resolvedBody.z;
+        const offLen = Math.hypot(offX, offY, offZ);
+        if (offLen < resolvedBody.radius * 0.25) {
+          const toOriX = edgeOrigin.x - resolvedBody.x;
+          const toOriY = edgeOrigin.y - resolvedBody.y;
+          const toOriZ = edgeOrigin.z - resolvedBody.z;
+          const toOriLen = Math.max(0.001, Math.hypot(toOriX, toOriY, toOriZ));
+          localOffset = {
+            x: (toOriX / toOriLen) * resolvedBody.radius,
+            y: (toOriY / toOriLen) * resolvedBody.radius,
+            z: (toOriZ / toOriLen) * resolvedBody.radius,
+          };
+        } else {
+          localOffset = {
+            x: (offX / offLen) * resolvedBody.radius,
+            y: (offY / offLen) * resolvedBody.radius,
+            z: (offZ / offLen) * resolvedBody.radius,
+          };
+        }
+        destPt = {
+          x: resolvedBody.x + localOffset.x,
+          y: resolvedBody.y + localOffset.y,
+          z: resolvedBody.z + localOffset.z,
+        };
+      }
 
       const dx = destPt.x - edgeOrigin.x;
       const dy = destPt.y - edgeOrigin.y;
       const dz = destPt.z - edgeOrigin.z;
       const dist = Math.max(1, Math.hypot(dx, dy, dz));
-      const launchSpeedSim = Math.max(24, Math.min(96, dist * 0.92));
+      // Real-time flight duration scaled by distance (1.65s..3.8s) so rocket always visibly flies
+      const flightDurationSec = Math.min(
+        3.8,
+        Math.max(1.65, 1.55 + Math.log10(Math.max(10, dist) / 12) * 1.15),
+      );
+      const visualSpeed = dist / flightDurationSec;
 
-      const vx = (dx / dist) * launchSpeedSim + (resolvedBody ? resolvedBody.vx * 0.25 : 0);
-      const vy = (dy / dist) * launchSpeedSim + (resolvedBody ? resolvedBody.vy * 0.25 : 0);
-      const vz = (dz / dist) * launchSpeedSim + (resolvedBody ? resolvedBody.vz * 0.25 : 0);
+      const vx = (dx / dist) * visualSpeed + (resolvedBody ? resolvedBody.vx * 0.2 : 0);
+      const vy = (dy / dist) * visualSpeed + (resolvedBody ? resolvedBody.vy * 0.2 : 0);
+      const vz = (dz / dist) * visualSpeed + (resolvedBody ? resolvedBody.vz * 0.2 : 0);
+
+      const rocketRadius =
+        rocketVariant === 'nuclear'
+          ? 0.34
+          : rocketVariant === 'small_destroyer'
+            ? 0.28
+            : 0.22;
 
       const rocket: CelestialBody = {
         id: `rocket-${Date.now()}-${count}`,
@@ -1510,8 +1602,8 @@ export function SolarSystemSim({
         vz,
         mass: 0.0002,
         baseMass: 0.0002,
-        radius: rocketVariant === 'nuclear' ? 2.6 : 2.2,
-        baseRadius: rocketVariant === 'nuclear' ? 2.6 : 2.2,
+        radius: rocketRadius,
+        baseRadius: rocketRadius,
         diameterKm: 0.12,
         baseDiameterKm: 0.12,
         temperatureC: 22,
@@ -1538,10 +1630,44 @@ export function SolarSystemSim({
         userPerturbed: true,
         rocketTargetBodyId: resolvedBody?.id,
         rocketTargetPoint: resolvedBody ? undefined : destPt,
-        rocketSpeedSim: launchSpeedSim,
+        rocketTargetLocalOffset: localOffset,
+        rocketFlightDurationSec: flightDurationSec,
+        rocketFlightElapsedSec: 0,
+        rocketPrevTargetPos: resolvedBody
+          ? {x: resolvedBody.x, y: resolvedBody.y, z: resolvedBody.z}
+          : undefined,
+        rocketSpeedSim: visualSpeed,
       };
 
       bodies.push(rocket);
+
+      // Muzzle ignition sparks & smoke at launch point
+      const sparkCol =
+        rocketVariant === 'nuclear'
+          ? '#fde047'
+          : rocketVariant === 'small_destroyer'
+            ? '#fb923c'
+            : '#7dd3fc';
+      for (let s = 0; s < 14 && particlesRef.current.length < MAX_PARTICLES; s++) {
+        particlesRef.current.push({
+          x: edgeOrigin.x,
+          y: edgeOrigin.y,
+          z: edgeOrigin.z,
+          vx: (dx / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
+          vy: (dy / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
+          vz: (dz / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
+          size: 0.9 + Math.random() * 1.1,
+          life: 0.55 + Math.random() * 0.45,
+          maxLife: 1.0,
+          decayRate: 1.15,
+          color: s % 3 === 0 ? '#ffffff' : sparkCol,
+        });
+      }
+
+      // Immediately hide crosshair & aiming line once rocket fires
+      aimMarkerDismissedRef.current = true;
+      threeApiRef.current?.clearAimHover();
+
       setIsRewinding(false);
       setIsPlaying(true);
       setMobileMenuOpen(false);
@@ -1567,6 +1693,7 @@ export function SolarSystemSim({
         threeApiRef.current?.syncBodiesImmediately();
         showToast(`${rocket.name} meluncur ke ${resolvedBody.name}!`);
       } else {
+        cameraFollowIdRef.current = rocket.id;
         threeApiRef.current?.syncBodiesImmediately();
         showToast(`${rocket.name} meluncur ke titik sasaran!`);
       }
@@ -2036,7 +2163,7 @@ export function SolarSystemSim({
     );
 
     shakeIntensityRef.current = 2.6;
-    threeApiRef.current?.triggerBlastAt(0, 0, 0, 34, '#fde047', 2.6);
+    threeApiRef.current?.triggerBlastAt(0, 0, 0, 38, '#fde047', 3.4);
     setIsRewinding(false);
     setIsPlaying(true);
     threeApiRef.current?.syncBodiesImmediately();
@@ -2241,9 +2368,9 @@ export function SolarSystemSim({
         target.x,
         target.y,
         target.z,
-        Math.max(8, target.radius * 2.1),
+        Math.max(10, target.radius * 2.5),
         '#fb923c',
-        1.95,
+        2.35,
       );
       shakeIntensityRef.current = 1.65;
       bodies.splice(idx, 1);
@@ -2438,14 +2565,19 @@ export function SolarSystemSim({
       setRocketTargetId(curBody.id);
       setActionHiddenInspector(true);
       setActionSummary(null);
-      setActionCameraLocked(true);
+      setActionCameraLocked(false);
       cameraFollowIdRef.current = curBody.id;
+      const distCam = threeApiRef.current ? undefined : null;
+      void distCam;
       threeApiRef.current?.focusBody(curBody.id);
     } else {
       setSelectedId(null);
       setInspectorData(null);
-      setActionCameraLocked(true);
+      setActionHiddenInspector(true);
+      setActionSummary(null);
+      setActionCameraLocked(false);
     }
+    aimMarkerDismissedRef.current = false;
     setRocketPanelOpen(true);
   }, [refreshInspector]);
 
@@ -2475,6 +2607,7 @@ export function SolarSystemSim({
         setActionCameraLocked(true);
         cameraFollowIdRef.current = curId;
         threeApiRef.current?.focusBody(curId);
+        aimMarkerDismissedRef.current = false;
         setRocketPanelOpen(true);
       }
     },
@@ -2834,6 +2967,30 @@ export function SolarSystemSim({
     const crackEmissiveTex = getCachedCrackEmissiveTexture();
     const sharpStarTex = createSharpStarTexture(64);
     const zodiacalGlowTex = createZodiacalGlowTexture(256);
+    const cosmicSmokeCanvas = document.createElement('canvas');
+    cosmicSmokeCanvas.width = 128;
+    cosmicSmokeCanvas.height = 128;
+    const smokeCtx = cosmicSmokeCanvas.getContext('2d');
+    if (smokeCtx) {
+      smokeCtx.clearRect(0, 0, 128, 128);
+      for (let lobe = 0; lobe < 5; lobe++) {
+        const lx = 64 + Math.cos(lobe * 1.25) * (lobe === 0 ? 0 : 16);
+        const ly = 64 + Math.sin(lobe * 1.45) * (lobe === 0 ? 0 : 16);
+        const lr = lobe === 0 ? 58 : 38;
+        const g = smokeCtx.createRadialGradient(lx, ly, 2, lx, ly, lr);
+        g.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
+        g.addColorStop(0.45, 'rgba(220, 232, 255, 0.22)');
+        g.addColorStop(0.8, 'rgba(180, 200, 240, 0.06)');
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        smokeCtx.fillStyle = g;
+        smokeCtx.beginPath();
+        smokeCtx.arc(lx, ly, lr, 0, Math.PI * 2);
+        smokeCtx.fill();
+      }
+    }
+    const cosmicSmokeTex = new THREE.CanvasTexture(cosmicSmokeCanvas);
+    cosmicSmokeTex.colorSpace = THREE.SRGBColorSpace;
+
     disposables.push(
       sphereGeo,
       rockGeo,
@@ -2846,6 +3003,7 @@ export function SolarSystemSim({
       skyDomeMat,
       sharpStarTex,
       zodiacalGlowTex,
+      cosmicSmokeTex,
     );
 
     // 3D Force Drag Arrow Indicator & 3D Laser Heating Beam + Impact Hotspot
@@ -3003,7 +3161,7 @@ export function SolarSystemSim({
     };
     syncBeltInstancedMeshes();
 
-    // Rocket dashed prediction trajectory line + predicted impact marker
+    // Rocket thin aiming line + neat small crosshair reticle
     const MAX_PRED_PTS = 160;
     const predPositions = new Float32Array(MAX_PRED_PTS * 3);
     const predGeo = new THREE.BufferGeometry();
@@ -3011,27 +3169,75 @@ export function SolarSystemSim({
     predGeo.setDrawRange(0, 0);
     const predMat = new THREE.LineDashedMaterial({
       color: '#38bdf8',
-      dashSize: 8,
-      gapSize: 5,
+      dashSize: 3.2,
+      gapSize: 2.4,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.48,
+      depthWrite: false,
     });
     const predictionLine = new THREE.Line(predGeo, predMat);
     predictionLine.frustumCulled = false;
     predictionLine.visible = false;
     worldGroup.add(predictionLine);
 
-    const predRingGeo = new THREE.RingGeometry(2.4, 3.6, 28);
-    const predRingMat = new THREE.MeshBasicMaterial({
-      color: '#fbbf24',
+    const aimReticleGroup = new THREE.Group();
+    aimReticleGroup.visible = false;
+    aimReticleGroup.renderOrder = 14;
+
+    const aimDotGeo = new THREE.CircleGeometry(0.14, 16);
+    const aimDotMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.96,
+      depthTest: false,
+      depthWrite: false,
     });
-    const predImpactRing = new THREE.Mesh(predRingGeo, predRingMat);
-    predImpactRing.visible = false;
-    worldGroup.add(predImpactRing);
-    disposables.push(predGeo, predMat, predRingGeo, predRingMat);
+    const aimDotMesh = new THREE.Mesh(aimDotGeo, aimDotMat);
+    aimDotMesh.renderOrder = 14;
+
+    const aimRingGeo = new THREE.RingGeometry(0.42, 0.50, 28);
+    const aimRingMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const aimRingMesh = new THREE.Mesh(aimRingGeo, aimRingMat);
+    aimRingMesh.renderOrder = 14;
+
+    const aimTickPositions = new Float32Array([
+      -0.96, 0, 0, -0.58, 0, 0,
+      0.58, 0, 0, 0.96, 0, 0,
+      0, -0.96, 0, 0, -0.58, 0,
+      0, 0.58, 0, 0, 0.96, 0,
+    ]);
+    const aimTickGeo = new THREE.BufferGeometry();
+    aimTickGeo.setAttribute('position', new THREE.BufferAttribute(aimTickPositions, 3));
+    const aimTickMat = new THREE.LineBasicMaterial({
+      color: '#e0f2fe',
+      transparent: true,
+      opacity: 0.9,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const aimTickLines = new THREE.LineSegments(aimTickGeo, aimTickMat);
+    aimTickLines.renderOrder = 14;
+
+    aimReticleGroup.add(aimDotMesh, aimRingMesh, aimTickLines);
+    worldGroup.add(aimReticleGroup);
+    disposables.push(
+      predGeo,
+      predMat,
+      aimDotGeo,
+      aimDotMat,
+      aimRingGeo,
+      aimRingMat,
+      aimTickGeo,
+      aimTickMat,
+    );
 
     // 1. Background Starfield
     const bgStarCount = 5200;
@@ -3249,11 +3455,18 @@ export function SolarSystemSim({
     disposables.push(shockwaveGeo);
     const shockwaveMeshes: THREE.Mesh[] = [];
 
-    // Pooled Dynamic Blast PointLights (illuminate nearby planets on impact/explosion)
-    const blastLights = Array.from({length: 3}, () => {
-      const light = new THREE.PointLight('#fb923c', 0, 820, 0.08);
+    // Pooled Dynamic Blast PointLights (physically travel & illuminate planets across the system)
+    const blastLights = Array.from({length: 4}, () => {
+      const light = new THREE.PointLight('#fb923c', 0, 1200, 0.25);
       worldGroup.add(light);
-      return {light, life: 0, maxLife: 0.75, peakIntensity: 0};
+      return {
+        light,
+        life: 0,
+        maxLife: 1.5,
+        peakIntensity: 0,
+        startDist: 40,
+        maxDist: 1600,
+      };
     });
 
     // Pooled 3D Expanding Fireball Spheres (blinding white-hot core + glowing magma plasma shell)
@@ -3291,8 +3504,142 @@ export function SolarSystemSim({
       };
     });
 
+    // Pooled Long-Range Volumetric Space Waves + Diffusing Cosmic Smoke/Dust (Perbaikan 4)
+    const spaceWaveRingGeo = new THREE.RingGeometry(0.74, 1.0, 64);
+    disposables.push(spaceWaveRingGeo);
+
+    interface SpaceBlastWaveSlot {
+      grp: THREE.Group;
+      shellMesh: THREE.Mesh;
+      shellMat: THREE.ShaderMaterial;
+      haloMesh: THREE.Mesh;
+      haloMat: THREE.MeshBasicMaterial;
+      mistSprites: Array<{
+        sprite: THREE.Sprite;
+        mat: THREE.SpriteMaterial;
+        dirX: number;
+        dirY: number;
+        dirZ: number;
+        speedMul: number;
+        baseScale: number;
+      }>;
+      x: number;
+      y: number;
+      z: number;
+      color: THREE.Color;
+      age: number;
+      duration: number;
+      startRadius: number;
+      currentRadius: number;
+      maxRadius: number;
+      peakGlow: number;
+      active: boolean;
+    }
+
+    const spaceBlastWaves: SpaceBlastWaveSlot[] = Array.from({length: 6}, () => {
+      const grp = new THREE.Group();
+      grp.visible = false;
+
+      const shellMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: {value: new THREE.Color('#c084fc')},
+          uOpacity: {value: 0.0},
+          uTime: {value: 0.0},
+        },
+        vertexShader: `
+          varying vec3 vNormalDir;
+          varying vec3 vViewDir;
+          void main() {
+            vec4 worldPos = modelMatrix * vec4(position, 1.0);
+            vNormalDir = normalize(mat3(modelMatrix) * normal);
+            vViewDir = normalize(cameraPosition - worldPos.xyz);
+            gl_Position = projectionMatrix * viewMatrix * worldPos;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColor;
+          uniform float uOpacity;
+          uniform float uTime;
+          varying vec3 vNormalDir;
+          varying vec3 vViewDir;
+          void main() {
+            float ndotv = abs(dot(normalize(vNormalDir), normalize(vViewDir)));
+            float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.35);
+            float shimmer = 0.85 + 0.15 * sin(uTime * 7.0 + vNormalDir.y * 9.0);
+            float alpha = (rim * 0.85 + 0.08) * uOpacity * shimmer;
+            gl_FragColor = vec4(uColor * (1.1 + rim * 0.9), alpha);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const shellMesh = new THREE.Mesh(sphereGeo, shellMat);
+
+      const haloMat = new THREE.MeshBasicMaterial({
+        color: '#e879f9',
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const haloMesh = new THREE.Mesh(spaceWaveRingGeo, haloMat);
+      grp.add(shellMesh, haloMesh);
+      disposables.push(shellMat, haloMat);
+
+      const mistSprites = Array.from({length: 18}, (_, mIdx) => {
+        const theta = (mIdx / 18) * Math.PI * 2 + (mIdx % 3) * 0.25;
+        const elev = ((mIdx % 5) - 2) * 0.28;
+        const cosE = Math.cos(elev);
+        const sMat = new THREE.SpriteMaterial({
+          map: cosmicSmokeTex,
+          color: '#c4b5fd',
+          transparent: true,
+          opacity: 0.0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const sprite = new THREE.Sprite(sMat);
+        grp.add(sprite);
+        disposables.push(sMat);
+        return {
+          sprite,
+          mat: sMat,
+          dirX: Math.cos(theta) * cosE,
+          dirY: Math.sin(elev),
+          dirZ: Math.sin(theta) * cosE,
+          speedMul: 0.55 + ((mIdx * 37) % 100) / 145,
+          baseScale: 8 + ((mIdx * 19) % 14),
+        };
+      });
+
+      worldGroup.add(grp);
+      return {
+        grp,
+        shellMesh,
+        shellMat,
+        haloMesh,
+        haloMat,
+        mistSprites,
+        x: 0,
+        y: 0,
+        z: 0,
+        color: new THREE.Color('#c084fc'),
+        age: 0,
+        duration: 4.5,
+        startRadius: 6,
+        currentRadius: 6,
+        maxRadius: 900,
+        peakGlow: 1.0,
+        active: false,
+      };
+    });
+
     let blastLightCursor = 0;
     let fireballCursor = 0;
+    let spaceWaveCursor = 0;
     const bhSwallowTracker = new Map<string, {count: number; lastMs: number}>();
 
     const triggerVisualBlast = (
@@ -3307,24 +3654,61 @@ export function SolarSystemSim({
       blastLightCursor++;
       slot.light.position.set(x, y, z);
       slot.light.color.set(colorHex);
-      slot.peakIntensity = Math.min(28, Math.max(4, intensity * 12));
+      slot.peakIntensity = Math.min(32, Math.max(4, intensity * 12));
       slot.light.intensity = slot.peakIntensity;
-      slot.maxLife = Math.min(1.25, 0.45 + intensity * 0.28);
+      slot.startDist = Math.max(35, radius * 2.5);
+      slot.maxDist = intensity >= 1.15 ? Math.min(2600, 420 + intensity * 620) : Math.max(90, radius * 12);
+      slot.light.distance = slot.startDist;
+      slot.maxLife = intensity >= 1.15 ? Math.min(8.2, 2.8 + intensity * 1.45) : Math.min(1.4, 0.55 + intensity * 0.35);
       slot.life = slot.maxLife;
 
       const fb = fireballPool[fireballCursor % fireballPool.length];
       fireballCursor++;
       fb.active = true;
       fb.age = 0;
-      fb.duration = Math.min(1.15, 0.45 + intensity * 0.22);
-      fb.maxRadius = Math.max(3.5, radius * (1.25 + intensity * 0.35));
+      fb.duration = Math.min(1.5, 0.5 + intensity * 0.28);
+      fb.maxRadius = Math.max(2.2, radius * (1.2 + intensity * 0.35));
       fb.grp.visible = true;
       fb.grp.position.set(x, y, z);
-      fb.grp.scale.setScalar(Math.max(0.8, radius * 0.3));
+      fb.grp.scale.setScalar(Math.max(0.6, radius * 0.28));
       fb.coreMat.color.set('#fffbeb');
       fb.coreMat.opacity = 1.0;
       fb.shellMat.color.set(colorHex);
       fb.shellMat.opacity = 0.88;
+
+      if (intensity >= 1.15) {
+        const wave = spaceBlastWaves[spaceWaveCursor % spaceBlastWaves.length];
+        spaceWaveCursor++;
+        wave.active = true;
+        wave.age = 0;
+        wave.duration = Math.min(8.8, 3.8 + intensity * 1.35);
+        wave.startRadius = Math.max(4, radius * 0.85);
+        wave.currentRadius = wave.startRadius;
+        wave.maxRadius = Math.min(2100, 380 + intensity * 480);
+        wave.peakGlow = Math.min(1.85, 0.65 + intensity * 0.38);
+        wave.x = x;
+        wave.y = y;
+        wave.z = z;
+        wave.color.set(colorHex);
+        wave.grp.visible = true;
+        wave.grp.position.set(x, y, z);
+        wave.shellMat.uniforms.uColor.value.copy(wave.color);
+        wave.shellMat.uniforms.uOpacity.value = 0.55;
+        wave.haloMat.color.copy(wave.color);
+        wave.haloMat.opacity = 0.62;
+        wave.haloMesh.rotation.set(
+          Math.PI * 0.5 + (Math.random() - 0.5) * 0.45,
+          (Math.random() - 0.5) * 0.35,
+          (Math.random() - 0.5) * 0.45,
+        );
+        for (let m = 0; m < wave.mistSprites.length; m++) {
+          const ms = wave.mistSprites[m];
+          ms.mat.color.copy(wave.color);
+          ms.mat.opacity = 0.48;
+          ms.sprite.position.set(ms.dirX * wave.startRadius, ms.dirY * wave.startRadius, ms.dirZ * wave.startRadius);
+          ms.sprite.scale.setScalar(ms.baseScale);
+        }
+      }
     };
 
     // Body PBR texture spec & non-blocking async Worker/IndexedDB hydration (full resolution everywhere)
@@ -3673,8 +4057,8 @@ export function SolarSystemSim({
       if (b.kind === 'sun' || b.kind === 'blackhole' || b.kind === 'rocket') return null;
       const overlay = createPlanetDamageOverlay(
         b.kind === 'asteroid' ? rockGeo : sphereGeo,
-        384,
-        192,
+        512,
+        256,
       );
       if (overlay) {
         entry.spinGroup.add(overlay.mesh);
@@ -3773,7 +4157,13 @@ export function SolarSystemSim({
         ringMesh = blackHoleBundle.diskMesh;
       } else if (b.kind === 'rocket') {
         const rocketGroup = createRocketMeshGroup(b.rocketVariant ?? 'explorer');
-        rocketGroup.scale.setScalar(0.55);
+        const rocketVisualScale =
+          b.rocketVariant === 'nuclear'
+            ? 0.072
+            : b.rocketVariant === 'small_destroyer'
+              ? 0.06
+              : 0.052;
+        rocketGroup.scale.setScalar(rocketVisualScale);
         spinGroup.add(rocketGroup);
       } else {
         const realCfg = getRealSolarSystemBodyConfig(b.id);
@@ -4002,7 +4392,7 @@ export function SolarSystemSim({
       const hitMesh = new THREE.Mesh(hitGeo, hitMat);
       hitMesh.userData.bodyId = b.id;
       hitMesh.scale.setScalar(
-        b.kind === 'rocket' ? 4.2 : b.kind === 'moon' || b.kind === 'dwarf' ? 1.45 : 1.55,
+        b.kind === 'rocket' ? 1.15 : b.kind === 'moon' || b.kind === 'dwarf' ? 1.45 : 1.55,
       );
       root.add(hitMesh);
 
@@ -4081,6 +4471,9 @@ export function SolarSystemSim({
     const tmpSuperNovaHot = new THREE.Color('#ffffff');
     const tmpZAxis = new THREE.Vector3(0, 0, 1);
     const tmpTidalDir = new THREE.Vector3();
+    const tmpWaveTint = new THREE.Color();
+    const tmpWaveAccum = new THREE.Color();
+    const tmpQuatInv = new THREE.Quaternion();
 
     const syncVisualsWithBodies = (
       rotDt: number,
@@ -4162,6 +4555,47 @@ export function SolarSystemSim({
           if (velMag > 0.001) {
             tmpTargetVec.set(b.x + b.vx, b.y + b.vy, b.z + b.vz);
             entry.spinGroup.lookAt(tmpTargetVec);
+          }
+          const plume = entry.spinGroup.getObjectByName('thrusterPlume');
+          if (plume) {
+            const flicker = 0.85 + Math.sin(nowSec * 36 + b.x) * 0.25 + Math.random() * 0.18;
+            plume.scale.set(0.95 + Math.random() * 0.16, flicker, 0.95 + Math.random() * 0.16);
+          }
+          const tCore = entry.spinGroup.getObjectByName('thrusterCore');
+          if (tCore) {
+            const cFlicker = 0.88 + Math.random() * 0.3;
+            tCore.scale.setScalar(cFlicker);
+          }
+          if (
+            state.isPlaying &&
+            !state.isRewinding &&
+            !b.parentId &&
+            velMag > 0.01 &&
+            particlesRef.current.length < MAX_PARTICLES - 6
+          ) {
+            const dirX = b.vx / velMag;
+            const dirY = b.vy / velMag;
+            const dirZ = b.vz / velMag;
+            const nozzleDist = b.rocketVariant === 'nuclear' ? 0.34 : 0.26;
+            const flameCol =
+              b.rocketVariant === 'nuclear'
+                ? '#fef08a'
+                : b.rocketVariant === 'small_destroyer'
+                  ? '#fb923c'
+                  : '#7dd3fc';
+            particlesRef.current.push({
+              x: b.x - dirX * nozzleDist + (Math.random() - 0.5) * 0.06,
+              y: b.y - dirY * nozzleDist + (Math.random() - 0.5) * 0.06,
+              z: b.z - dirZ * nozzleDist + (Math.random() - 0.5) * 0.06,
+              vx: -dirX * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.55,
+              vy: -dirY * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.55,
+              vz: -dirZ * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.55,
+              size: b.rocketVariant === 'nuclear' ? 0.85 : 0.65,
+              life: 0.42 + Math.random() * 0.28,
+              maxLife: 0.7,
+              decayRate: 1.35,
+              color: Math.random() < 0.28 ? '#cbd5e1' : flameCol,
+            });
           }
         }
 
@@ -4333,6 +4767,43 @@ export function SolarSystemSim({
               entry.surfaceMat.color.multiply(
                 tmpColor.set(b.meteorKind === 'iron' ? '#94a3b8' : b.color),
               );
+            }
+
+            // Progressive Wavefront Light Illumination: close planets light up FIRST, distant planets LATER
+            let waveBrightness = 0;
+            tmpWaveAccum.setRGB(0, 0, 0);
+            for (let w = 0; w < spaceBlastWaves.length; w++) {
+              const sw = spaceBlastWaves[w];
+              if (!sw.active) continue;
+              const dw = Math.hypot(b.x - sw.x, b.y - sw.y, b.z - sw.z);
+              const bandW = Math.max(46, sw.maxRadius * 0.19);
+              const deltaR = (dw - sw.currentRadius) / bandW;
+              const env = Math.exp(-(deltaR * deltaR));
+              if (env > 0.015) {
+                const progress = Math.min(1, sw.age / Math.max(0.1, sw.duration));
+                const strength = env * (1 - progress * 0.68) * sw.peakGlow * 0.52;
+                waveBrightness += strength;
+                tmpWaveTint.copy(sw.color).multiplyScalar(strength);
+                tmpWaveAccum.add(tmpWaveTint);
+              }
+            }
+            if (waveBrightness > 0.01 && state.colorMode === 'normal') {
+              if (!entry.surfaceMat.emissiveMap) {
+                entry.surfaceMat.emissive.add(tmpWaveAccum);
+                entry.surfaceMat.emissiveIntensity = Math.min(
+                  2.4,
+                  Math.max(entry.surfaceMat.emissiveIntensity, 0) + waveBrightness,
+                );
+              }
+              if (entry.cloudMesh) {
+                const cMat = entry.cloudMesh.material as THREE.MeshStandardMaterial;
+                cMat.emissive.copy(tmpWaveAccum);
+                cMat.emissiveIntensity = Math.min(1.6, waveBrightness * 0.85);
+              }
+            } else if (entry.cloudMesh) {
+              const cMat = entry.cloudMesh.material as THREE.MeshStandardMaterial;
+              cMat.emissive.setRGB(0, 0, 0);
+              cMat.emissiveIntensity = 0;
             }
           } else if (entry.sunShaderMat) {
             const isRed = (b.starTempK ?? 5778) < 3950;
@@ -4555,7 +5026,7 @@ export function SolarSystemSim({
         laserHotspotSprite.visible = false;
         forceArrow.visible = false;
         predictionLine.visible = false;
-        predImpactRing.visible = false;
+        aimReticleGroup.visible = false;
         controls.enabled = true;
         setLoadingTextureName(null);
         bhSwallowTracker.clear();
@@ -4566,6 +5037,10 @@ export function SolarSystemSim({
         for (const fb of fireballPool) {
           fb.active = false;
           fb.grp.visible = false;
+        }
+        for (const sw of spaceBlastWaves) {
+          sw.active = false;
+          sw.grp.visible = false;
         }
         for (const entry of bodyMeshes.values()) {
           worldGroup.remove(entry.root);
@@ -4618,21 +5093,34 @@ export function SolarSystemSim({
       },
       rebuildOrbitGuides,
       rebuildCometVisuals,
-      getScreenEdgeLaunchOrigin: (targetWorld: {x: number; y: number; z: number}) => {
+      getScreenEdgeLaunchOrigin: (
+        targetWorld: {x: number; y: number; z: number},
+        targetRadius = 2,
+      ) => {
         tmpAimTarget.set(targetWorld.x, targetWorld.y, targetWorld.z);
         camera.getWorldDirection(tmpAimCamDir);
         tmpAimRight.crossVectors(tmpAimCamDir, camera.up).normalize();
         tmpAimUp.crossVectors(tmpAimRight, tmpAimCamDir).normalize();
-        const dist = Math.max(12, camera.position.distanceTo(tmpAimTarget));
-        const forwardOff = Math.min(24, dist * 0.2);
-        const sideOff = Math.min(26, dist * 0.09);
-        const downOff = Math.min(18, dist * 0.065);
+        const dist = Math.max(10, camera.position.distanceTo(tmpAimTarget));
+        // Place launch origin inside visible lower-right corner of viewport on both mobile & desktop
+        const spawnDepth = Math.max(
+          7,
+          Math.min(dist * 0.56, Math.max(9, dist - targetRadius * 1.4 - 4)),
+        );
+        const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * spawnDepth;
+        const halfW = halfH * Math.max(0.42, camera.aspect);
+        const sideOff = Math.max(3.5, halfW * 0.72);
+        const downOff = Math.max(2.8, halfH * 0.62);
         tmpAimOrigin
           .copy(camera.position)
-          .addScaledVector(tmpAimCamDir, forwardOff)
+          .addScaledVector(tmpAimCamDir, spawnDepth)
           .addScaledVector(tmpAimRight, sideOff)
           .addScaledVector(tmpAimUp, -downOff);
         return {x: tmpAimOrigin.x, y: tmpAimOrigin.y, z: tmpAimOrigin.z};
+      },
+      clearAimHover: () => {
+        hasAimHover = false;
+        aimHoverBodyId = null;
       },
       triggerBlastAt: triggerVisualBlast,
     };
@@ -4701,7 +5189,17 @@ export function SolarSystemSim({
           : undefined;
         if (body) {
           aimHoverBodyId = body.id;
-          aimHoverWorld.set(body.x, body.y, body.z);
+          if (surfHits.length > 0) {
+            aimHoverWorld.copy(surfHits[0].point);
+          } else {
+            tmpAimTarget.set(body.x, body.y, body.z);
+            aimHoverWorld
+              .copy(camera.position)
+              .sub(tmpAimTarget)
+              .normalize()
+              .multiplyScalar(body.radius)
+              .add(tmpAimTarget);
+          }
           hasAimHover = true;
           return true;
         }
@@ -4739,6 +5237,7 @@ export function SolarSystemSim({
       const state = simStateRef.current;
 
       if (state.rocketPanelOpen) {
+        aimMarkerDismissedRef.current = false;
         resolveAimPointFromPointer(e);
         return;
       }
@@ -4794,6 +5293,9 @@ export function SolarSystemSim({
     const onPointerMove = (e: globalThis.PointerEvent) => {
       const state = simStateRef.current;
       if (state.rocketPanelOpen || state.activeTool === 'collide') {
+        if (e.pointerType !== 'touch') {
+          aimMarkerDismissedRef.current = false;
+        }
         resolveAimPointFromPointer(e);
       }
       if (laserTargetId) {
@@ -5498,11 +6000,33 @@ export function SolarSystemSim({
             if (!b || !entry) continue;
             const overlay = ensureDamageOverlay(entry, b);
             if (!overlay) continue;
-            tmpHitLocal.set(ev.hitX, ev.hitY, ev.hitZ);
-            entry.spinGroup.worldToLocal(tmpHitLocal);
+
+            // Ensure entry transform is synced with current body position before computing local surface UV
+            entry.root.position.set(b.x, b.y, b.z);
+            entry.root.updateMatrixWorld(true);
+
+            if (
+              ev.relDirX !== undefined &&
+              ev.relDirY !== undefined &&
+              ev.relDirZ !== undefined
+            ) {
+              entry.spinGroup.getWorldQuaternion(tmpQuatInv).invert();
+              tmpHitLocal
+                .set(ev.relDirX, ev.relDirY, ev.relDirZ)
+                .applyQuaternion(tmpQuatInv)
+                .normalize();
+            } else {
+              tmpHitLocal.set(ev.hitX, ev.hitY, ev.hitZ);
+              entry.spinGroup.worldToLocal(tmpHitLocal);
+              if (tmpHitLocal.lengthSq() > 0.0001) {
+                tmpHitLocal.normalize();
+              }
+            }
+
             if (tmpHitLocal.lengthSq() > 0.0001) {
-              tmpHitLocal.normalize();
-              if (ev.heatIntensity >= 1.1 || ev.radiusFrac >= 0.16) {
+              if (ev.isLandingMark) {
+                stampLandingMark(overlay, tmpHitLocal);
+              } else if (!ev.rocketVariant && (ev.heatIntensity >= 1.1 || ev.radiusFrac >= 0.16)) {
                 stampMassiveCollisionScars(
                   overlay,
                   tmpHitLocal,
@@ -5516,7 +6040,26 @@ export function SolarSystemSim({
                   ev.radiusFrac,
                   ev.heatIntensity,
                   true,
+                  b.hp ?? 100,
                 );
+              }
+
+              if (ev.rocketVariant) {
+                const region = describeSurfaceImpactRegion(b.id, tmpHitLocal);
+                const prevHp = Math.round(ev.prevHp ?? b.hp ?? 100);
+                const nextHp = Math.round(ev.nextHp ?? b.hp ?? 100);
+                const vLabel =
+                  ev.rocketVariant === 'nuclear'
+                    ? 'Nuklir'
+                    : ev.rocketVariant === 'small_destroyer'
+                      ? 'Penghancur'
+                      : 'Penjelajah';
+                const report =
+                  ev.rocketVariant === 'explorer'
+                    ? `${b.name}: ${nextHp}% HP (1x ${vLabel} mendarat di ${region}, 0% damage)`
+                    : `${b.name}: ${prevHp}% HP → ${nextHp}% HP (Kena 1x ${vLabel}, Kawah di ${region})`;
+                b.lastRocketHitInfo = report;
+                setLastRocketHitReport(report);
               }
             }
           }
@@ -5620,6 +6163,9 @@ export function SolarSystemSim({
           }
           if (cameraFollowIdRef.current && removedIds.has(cameraFollowIdRef.current)) {
             cameraFollowIdRef.current = null;
+            if (!pendingActionRef.current) {
+              setActionCameraLocked(false);
+            }
           }
           if (surfaceViewIdRef.current && removedIds.has(surfaceViewIdRef.current)) {
             surfaceViewIdRef.current = null;
@@ -5662,8 +6208,12 @@ export function SolarSystemSim({
             );
             setSelectedId(targetAlive.id);
             simStateRef.current.selectedId = targetAlive.id;
-            setActionHiddenInspector(false);
-            sceneCallbacksRef.current.refreshInspector(targetAlive.id);
+            if (!state.rocketPanelOpen) {
+              setActionHiddenInspector(false);
+              sceneCallbacksRef.current.refreshInspector(targetAlive.id);
+            } else {
+              setHudTick((t) => (t + 1) % 10000);
+            }
           }
         }
 
@@ -5823,13 +6373,16 @@ export function SolarSystemSim({
       pPosAttr.needsUpdate = true;
       pColAttr.needsUpdate = true;
 
-      // Update pooled Blast PointLights & Expanding Fireball Spheres
+      // Update pooled Blast PointLights, Fireballs, and Long-Range Space Waves
       for (let i = 0; i < blastLights.length; i++) {
         const slot = blastLights[i];
         if (slot.life > 0) {
           slot.life = Math.max(0, slot.life - realDt);
-          const frac = slot.life / Math.max(0.01, slot.maxLife);
-          slot.light.intensity = slot.peakIntensity * frac * frac;
+          const progress = 1 - slot.life / Math.max(0.01, slot.maxLife);
+          const easeOut = 1 - Math.pow(1 - progress, 2.2);
+          slot.light.distance = slot.startDist + (slot.maxDist - slot.startDist) * easeOut;
+          const fade = 1 - progress;
+          slot.light.intensity = slot.peakIntensity * fade * fade;
         } else {
           slot.light.intensity = 0;
         }
@@ -5849,6 +6402,37 @@ export function SolarSystemSim({
           fb.grp.scale.setScalar(curScale);
           fb.coreMat.opacity = Math.max(0, Math.pow(1 - p, 2.2));
           fb.shellMat.opacity = Math.max(0, (1 - p) * 0.85);
+        }
+      }
+
+      for (let i = 0; i < spaceBlastWaves.length; i++) {
+        const sw = spaceBlastWaves[i];
+        if (!sw.active) continue;
+        sw.age += realDt;
+        const p = sw.age / Math.max(0.1, sw.duration);
+        if (p >= 1) {
+          sw.active = false;
+          sw.grp.visible = false;
+          continue;
+        }
+        const easeOut = 1 - Math.pow(1 - p, 1.85);
+        sw.currentRadius = sw.startRadius + (sw.maxRadius - sw.startRadius) * easeOut;
+
+        sw.shellMesh.scale.setScalar(sw.currentRadius);
+        sw.shellMat.uniforms.uTime.value = now * 0.001;
+        sw.shellMat.uniforms.uOpacity.value = Math.max(0, Math.pow(1 - p, 1.65) * 0.62);
+
+        sw.haloMesh.scale.setScalar(sw.currentRadius * 1.08);
+        sw.haloMat.opacity = Math.max(0, Math.pow(1 - p, 1.55) * 0.58);
+
+        // Diffusing cosmic smoke/dust mist widening and dimming gradually like smoke in air
+        const mistFade = Math.max(0, Math.pow(1 - p, 1.35) * 0.44);
+        for (let m = 0; m < sw.mistSprites.length; m++) {
+          const ms = sw.mistSprites[m];
+          const rM = sw.currentRadius * (0.38 + ms.speedMul * 0.58);
+          ms.sprite.position.set(ms.dirX * rM, ms.dirY * rM, ms.dirZ * rM);
+          ms.sprite.scale.setScalar(ms.baseScale * (1 + easeOut * 6.5));
+          ms.mat.opacity = mistFade;
         }
       }
 
@@ -6012,56 +6596,56 @@ export function SolarSystemSim({
         worldGroup.position.set(0, 0, 0);
       }
 
-      // Live Tap-to-Target Aiming Preview Line & Reticle for Rocket AND Collide
+      // Live Tap-to-Target Aiming Line & Small Crosshair Reticle for Rocket AND Collide
+      const hasFlyingRocket = bodiesRef.current.some(
+        (b) => b.kind === 'rocket' && !b.parentId,
+      );
       if (state.hudVisible && state.rocketPanelOpen) {
-        const selBody = state.selectedId
-          ? bodiesRef.current.find((b) => b.id === state.selectedId && b.kind !== 'rocket')
-          : undefined;
         const aimBody = aimHoverBodyId
           ? bodiesRef.current.find((b) => b.id === aimHoverBodyId && b.kind !== 'rocket')
           : undefined;
-        const tgtPt = aimBody
-          ? tmpAimTarget.set(aimBody.x, aimBody.y, aimBody.z)
-          : hasAimHover
-            ? tmpAimTarget.copy(aimHoverWorld)
-            : selBody
-              ? tmpAimTarget.set(selBody.x, selBody.y, selBody.z)
-              : tmpAimTarget.copy(controls.target);
+        const selBody = state.selectedId
+          ? bodiesRef.current.find((b) => b.id === state.selectedId && b.kind !== 'rocket')
+          : undefined;
 
-        const edgeOri = threeApiRef.current!.getScreenEdgeLaunchOrigin({
-          x: tgtPt.x,
-          y: tgtPt.y,
-          z: tgtPt.z,
-        });
-        const segs = 24;
-        for (let i = 0; i <= segs; i++) {
-          const t = i / segs;
-          predPositions[i * 3] = edgeOri.x + (tgtPt.x - edgeOri.x) * t;
-          predPositions[i * 3 + 1] = edgeOri.y + (tgtPt.y - edgeOri.y) * t;
-          predPositions[i * 3 + 2] = edgeOri.z + (tgtPt.z - edgeOri.z) * t;
+        if (hasAimHover && !aimMarkerDismissedRef.current && !hasFlyingRocket) {
+          const tgtPt = tmpAimTarget.copy(aimHoverWorld);
+          const edgeOri = threeApiRef.current!.getScreenEdgeLaunchOrigin(
+            {x: tgtPt.x, y: tgtPt.y, z: tgtPt.z},
+            aimBody?.radius ?? 2,
+          );
+          const segs = 20;
+          for (let i = 0; i <= segs; i++) {
+            const t = i / segs;
+            predPositions[i * 3] = edgeOri.x + (tgtPt.x - edgeOri.x) * t;
+            predPositions[i * 3 + 1] = edgeOri.y + (tgtPt.y - edgeOri.y) * t;
+            predPositions[i * 3 + 2] = edgeOri.z + (tgtPt.z - edgeOri.z) * t;
+          }
+          predGeo.setDrawRange(0, segs + 1);
+          (predGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+          predictionLine.computeLineDistances();
+          const retColor =
+            state.rocketVariant === 'nuclear'
+              ? '#facc15'
+              : state.rocketVariant === 'small_destroyer'
+                ? '#fb923c'
+                : '#38bdf8';
+          predMat.color.set(retColor);
+          predictionLine.visible = true;
+
+          aimReticleGroup.visible = true;
+          aimReticleGroup.position.copy(tgtPt);
+          const dAimCam = Math.max(4, camera.position.distanceTo(tgtPt));
+          const maxRetR = aimBody ? Math.max(0.28, aimBody.radius * 0.14) : 0.68;
+          const reticleScale = Math.min(maxRetR, Math.max(0.20, dAimCam * 0.0085));
+          aimReticleGroup.scale.setScalar(reticleScale);
+          aimReticleGroup.lookAt(camera.position);
+          aimDotMat.color.set(retColor);
+          aimRingMat.color.set(retColor);
+        } else {
+          predictionLine.visible = false;
+          aimReticleGroup.visible = false;
         }
-        predGeo.setDrawRange(0, segs + 1);
-        (predGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-        predictionLine.computeLineDistances();
-        predMat.color.set(
-          state.rocketVariant === 'nuclear'
-            ? '#facc15'
-            : state.rocketVariant === 'small_destroyer'
-              ? '#fb923c'
-              : '#38bdf8',
-        );
-        predictionLine.visible = true;
-
-        predImpactRing.visible = true;
-        predImpactRing.position.copy(tgtPt);
-        const reticleScale = aimBody
-          ? Math.max(1.1, aimBody.radius * 0.42)
-          : selBody && !hasAimHover
-            ? Math.max(1.1, selBody.radius * 0.42)
-            : 1.5;
-        predImpactRing.scale.setScalar(reticleScale * (1 + Math.sin(now * 0.01) * 0.14));
-        predImpactRing.lookAt(camera.position);
-        predRingMat.color.set(state.rocketVariant === 'explorer' ? '#38bdf8' : '#ef4444');
 
         if (frameCount % 6 === 0) {
           setPredictedImpactName(
@@ -6093,31 +6677,34 @@ export function SolarSystemSim({
           predictionLine.computeLineDistances();
           predMat.color.set('#f59e0b');
           predictionLine.visible = true;
-          predImpactRing.visible = true;
-          predImpactRing.position.copy(tgtPt);
-          predImpactRing.scale.setScalar(
-            (aimBody ? Math.max(1.2, aimBody.radius * 0.45) : 1.5) *
-              (1 + Math.sin(now * 0.01) * 0.14),
+          aimReticleGroup.visible = true;
+          aimReticleGroup.position.copy(tgtPt);
+          const dAimCam = Math.max(4, camera.position.distanceTo(tgtPt));
+          aimReticleGroup.scale.setScalar(
+            Math.min(aimBody ? aimBody.radius * 0.22 : 1.0, Math.max(0.32, dAimCam * 0.01)),
           );
-          predImpactRing.lookAt(camera.position);
-          predRingMat.color.set('#f59e0b');
+          aimReticleGroup.lookAt(camera.position);
+          aimDotMat.color.set('#f59e0b');
+          aimRingMat.color.set('#f59e0b');
         } else if (aimBody || actorBody) {
           const focusObj = aimBody ?? actorBody!;
           predictionLine.visible = false;
-          predImpactRing.visible = true;
-          predImpactRing.position.set(focusObj.x, focusObj.y, focusObj.z);
-          predImpactRing.scale.setScalar(
-            Math.max(1.2, focusObj.radius * 0.48) * (1 + Math.sin(now * 0.01) * 0.14),
+          aimReticleGroup.visible = true;
+          aimReticleGroup.position.set(focusObj.x, focusObj.y, focusObj.z);
+          const dAimCam = Math.max(4, camera.position.distanceTo(aimReticleGroup.position));
+          aimReticleGroup.scale.setScalar(
+            Math.min(focusObj.radius * 0.24, Math.max(0.35, dAimCam * 0.011)),
           );
-          predImpactRing.lookAt(camera.position);
-          predRingMat.color.set('#f59e0b');
+          aimReticleGroup.lookAt(camera.position);
+          aimDotMat.color.set('#f59e0b');
+          aimRingMat.color.set('#f59e0b');
         } else {
           predictionLine.visible = false;
-          predImpactRing.visible = false;
+          aimReticleGroup.visible = false;
         }
       } else {
         predictionLine.visible = false;
-        predImpactRing.visible = false;
+        aimReticleGroup.visible = false;
       }
 
       // Screen-space projected Name Labels (ONLY shown on wide system overview, hidden automatically in planet focus / close zoom)
@@ -7765,9 +8352,9 @@ export function SolarSystemSim({
               <div className="mt-2 grid grid-cols-3 gap-1">
                 {(
                   [
-                    {id: 'explorer', title: 'Penjelajah', sub: 'Orbit'},
-                    {id: 'small_destroyer', title: 'Penghancur', sub: '5x'},
-                    {id: 'nuclear', title: 'Nuklir', sub: '1-4x'},
+                    {id: 'explorer', title: 'Penjelajah', sub: 'Orbit · 0%'},
+                    {id: 'small_destroyer', title: 'Penghancur', sub: '2-5% HP'},
+                    {id: 'nuclear', title: 'Nuklir', sub: '10-20% HP'},
                   ] as const
                 ).map((v) => (
                   <button
@@ -7788,14 +8375,30 @@ export function SolarSystemSim({
 
               <p className="mt-2 rounded-lg bg-sky-500/15 px-2 py-1 text-[10px] text-sky-200">
                 {predictedImpactName
-                  ? `Bidikan ke: ${predictedImpactName} — tap layar mana saja untuk menembak!`
-                  : 'Tap di planet atau ruang kosong mana saja untuk menembak roket!'}
+                  ? `Bidikan ke: ${predictedImpactName} — tap permukaan planet atau ruang 3D untuk menembak!`
+                  : 'Tap langsung pada planet atau ruang kosong mana saja untuk menembak roket!'}
               </p>
 
               {activeTarget && (
-                <p className="mt-1.5 text-[10px] text-slate-300">
-                  {activeTarget.name}: {Math.round(targetHp)}% HP ({targetHits} hit
-                  {shotsNeeded ? `, ${shotsNeeded}x lagi` : ''})
+                <div className="mt-1.5 rounded-lg bg-white/[0.06] px-2 py-1 text-[10px] text-slate-200">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">
+                      {activeTarget.name}: {Math.round(targetHp)}% HP
+                    </span>
+                    <span className="text-slate-400">
+                      {targetHits} hit{shotsNeeded ? ` (${shotsNeeded}x lagi)` : ''}
+                    </span>
+                  </div>
+                  {(lastRocketHitReport || activeTarget.lastRocketHitInfo) && (
+                    <p className="mt-0.5 text-[10px] font-medium text-amber-200">
+                      {lastRocketHitReport ?? activeTarget.lastRocketHitInfo}
+                    </p>
+                  )}
+                </div>
+              )}
+              {!activeTarget && lastRocketHitReport && (
+                <p className="mt-1.5 rounded-lg bg-amber-500/15 px-2 py-1 text-[10px] font-medium text-amber-200">
+                  {lastRocketHitReport}
                 </p>
               )}
 

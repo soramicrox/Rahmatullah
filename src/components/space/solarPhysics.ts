@@ -104,7 +104,12 @@ export interface CelestialBody {
   /** Tap-to-target rocket destination (empty space point or tracked body) */
   rocketTargetPoint?: {x: number; y: number; z: number};
   rocketTargetBodyId?: string;
+  rocketTargetLocalOffset?: {x: number; y: number; z: number};
+  rocketFlightDurationSec?: number;
+  rocketFlightElapsedSec?: number;
+  rocketPrevTargetPos?: {x: number; y: number; z: number};
   rocketSpeedSim?: number;
+  lastRocketHitInfo?: string;
 }
 
 export type MeteorKind = 'stone' | 'iron' | 'ice' | 'comet';
@@ -504,6 +509,7 @@ export interface DebrisParticle {
   color: string;
   life: number;
   maxLife: number;
+  decayRate?: number;
 }
 
 export interface Shockwave {
@@ -515,6 +521,8 @@ export interface Shockwave {
   color: string;
   alpha: number;
   isStarburst?: boolean;
+  expandSpeed?: number;
+  alphaDecay?: number;
 }
 
 export interface SimSnapshot {
@@ -1902,27 +1910,40 @@ export function spawnExplosion3D(
   count = 56,
   isSupernova = false,
 ): void {
+  const isMajorBlast = isSupernova || radius >= 6.5;
+  const maxRingR = isSupernova
+    ? 1750
+    : radius >= 12
+      ? Math.max(480, radius * 28)
+      : isMajorBlast
+        ? Math.max(240, radius * 20)
+        : Math.max(22, radius * 6.8);
+
   shockwaves.push({
     x,
     y,
     z,
-    radius: Math.max(3.5, radius * 0.65),
-    maxRadius: isSupernova ? 640 : Math.max(48, radius * 8.2),
+    radius: Math.max(2.0, radius * 0.55),
+    maxRadius: maxRingR,
     color: isSupernova ? '#fde047' : color,
-    alpha: 1.0,
+    alpha: 0.96,
     isStarburst: isSupernova,
+    expandSpeed: isSupernova ? 260 : isMajorBlast ? Math.max(85, maxRingR * 0.22) : undefined,
+    alphaDecay: isSupernova ? 0.14 : isMajorBlast ? 0.19 : 0.65,
   });
 
-  if (isSupernova || radius >= 3.6) {
+  if (isSupernova || radius >= 4.2) {
     shockwaves.push({
       x,
       y,
       z,
-      radius: Math.max(2.5, radius * 0.4),
-      maxRadius: isSupernova ? 440 : Math.max(34, radius * 5.6),
+      radius: Math.max(1.4, radius * 0.35),
+      maxRadius: maxRingR * 0.72,
       color: isSupernova ? '#fb7185' : '#fff7d6',
-      alpha: 0.92,
+      alpha: 0.88,
       isStarburst: isSupernova,
+      expandSpeed: isSupernova ? 195 : isMajorBlast ? Math.max(65, maxRingR * 0.17) : undefined,
+      alphaDecay: isSupernova ? 0.16 : isMajorBlast ? 0.22 : 0.72,
     });
   }
 
@@ -1935,39 +1956,49 @@ export function spawnExplosion3D(
     const theta = Math.random() * Math.PI * 2;
     const s = Math.sqrt(1 - u * u);
     const dirX = s * Math.cos(theta);
-    const dirY = u * (isSupernova ? 0.65 : 0.88);
+    const dirY = u * (isSupernova ? 0.68 : 0.88);
     const dirZ = s * Math.sin(theta);
 
     const isCoreSpark = i % 6 === 0;
     const isSmokeEmber = !isSupernova && i % 6 === 4;
     const blastSpeed = isSupernova
-      ? 6 + Math.random() * 19
-      : isCoreSpark
-        ? 4.2 + Math.random() * 9.5
-        : isSmokeEmber
-          ? 1.1 + Math.random() * 3.6
-          : 2.2 + Math.random() * 7.6;
+      ? 12 + Math.random() * 44
+      : isMajorBlast
+        ? 6 + Math.random() * 26
+        : isCoreSpark
+          ? 2.8 + Math.random() * 6.5
+          : isSmokeEmber
+            ? 0.9 + Math.random() * 2.8
+            : 1.6 + Math.random() * 5.2;
     const life = isSupernova
-      ? 1.9 + Math.random() * 1.9
-      : isSmokeEmber
-        ? 1.4 + Math.random() * 1.6
-        : 0.9 + Math.random() * 1.35;
+      ? 3.2 + Math.random() * 3.8
+      : isMajorBlast
+        ? 2.4 + Math.random() * 3.2
+        : isSmokeEmber
+          ? 1.3 + Math.random() * 1.4
+          : 0.85 + Math.random() * 1.15;
+    const decayRate = isSupernova
+      ? 0.16 + Math.random() * 0.08
+      : isMajorBlast
+        ? 0.2 + Math.random() * 0.12
+        : 0.68;
 
     particles.push({
       x: x + dirX * radius * 0.35,
       y: y + dirY * radius * 0.35,
       z: z + dirZ * radius * 0.35,
-      vx: baseVx * 0.42 + dirX * blastSpeed,
-      vy: baseVy * 0.42 + dirY * blastSpeed,
-      vz: baseVz * 0.42 + dirZ * blastSpeed,
+      vx: baseVx * 0.25 + dirX * blastSpeed,
+      vy: baseVy * 0.25 + dirY * blastSpeed,
+      vz: baseVz * 0.25 + dirZ * blastSpeed,
       size: isSupernova
         ? 2.5 + Math.random() * 4.5
         : isSmokeEmber
           ? 2.2 + Math.random() * 3.4
-          : 1.3 + Math.random() * 2.8,
+          : 1.2 + Math.random() * 2.4,
       color: blastColors[i % blastColors.length],
       life,
       maxLife: life,
+      decayRate,
     });
   }
 }
@@ -2216,15 +2247,18 @@ export function computeRocketDamage(
     return 0;
   }
   if (variant === 'small_destroyer') {
-    if (target.kind === 'asteroid') return 50; // 2x
-    if (target.kind === 'moon') return 34; // 3x
-    return 20; // exact 5x tembakan untuk planet/planet kerdil
+    if (target.kind === 'asteroid') return 15; // ~7x tembakan
+    if (target.kind === 'moon') return 8; // ~13x tembakan
+    if (target.mass >= 50) return 2; // Raksasa gas: 50x tembakan (2% HP)
+    if (target.mass < 0.5) return 5; // Planet batuan kecil (Mars/Merkurius/Pluto): 20x tembakan (5% HP)
+    return 4; // Planet seukuran Bumi/Venus/Uranus/Neptunus: 25x tembakan (4% HP)
   }
-  // nuclear
-  if (target.kind === 'moon' || target.kind === 'asteroid') return 100; // 1x hancur
-  if (target.mass < 0.5) return 50; // Merkurius / Mars / Pluto: 2x hancur
-  if (target.mass < 50) return 34; // Venus / Bumi / Uranus / Neptunus: 3x hancur
-  return 25; // Saturnus / Jupiter: 4x hancur
+  // nuclear: realistis 10-20% per tembak untuk planet (5-10x tembakan)
+  if (target.kind === 'asteroid') return 35; // 3x
+  if (target.kind === 'moon') return 25; // 4x
+  if (target.mass >= 50) return 10; // Saturnus / Jupiter: 10x (10% HP)
+  if (target.mass < 0.5) return 20; // Merkurius / Mars / Pluto: 5x (20% HP)
+  return 15; // Venus / Bumi / Uranus / Neptunus: 7x (15% HP)
 }
 
 export interface RocketTrajectoryPrediction {
@@ -2363,8 +2397,15 @@ export interface SurfaceImpactEvent {
   hitX: number;
   hitY: number;
   hitZ: number;
+  relDirX?: number;
+  relDirY?: number;
+  relDirZ?: number;
   radiusFrac: number;
   heatIntensity: number;
+  isLandingMark?: boolean;
+  rocketVariant?: RocketVariant;
+  prevHp?: number;
+  nextHp?: number;
 }
 
 export interface BlastEvent {
@@ -2480,29 +2521,60 @@ export function stepPhysicsBatch3D(
     hitZ: number,
   ) => {
     const rocket = freeBodies[rIdx];
-    const rvx = bufVx[rIdx];
-    const rvy = bufVy[rIdx];
-    const rvz = bufVz[rIdx];
+    const rvx = rIdx >= 0 ? bufVx[rIdx] : rocket.vx;
+    const rvy = rIdx >= 0 ? bufVy[rIdx] : rocket.vy;
+    const rvz = rIdx >= 0 ? bufVz[rIdx] : rocket.vz;
     const variant: RocketVariant = rocket.rocketVariant ?? 'explorer';
 
-    rocketRetired[rIdx] = 1;
+    if (rIdx >= 0) rocketRetired[rIdx] = 1;
     removedIds.add(rocket.id);
     lastHitBodyId = target.id;
 
-    // Impact velocity relative to target body
-    const relSpeed = Math.hypot(rvx - target.vx, rvy - target.vy, rvz - target.vz);
-    const speedFactor = Math.max(0.75, Math.min(2.6, relSpeed / 12));
+    // Exact surface impact normal from target center
+    let dirX = hitX - target.x;
+    let dirY = hitY - target.y;
+    let dirZ = hitZ - target.z;
+    const dirLen = Math.hypot(dirX, dirY, dirZ);
+    if (dirLen > 0.0001) {
+      dirX /= dirLen;
+      dirY /= dirLen;
+      dirZ /= dirLen;
+    } else if (rocket.rocketTargetLocalOffset) {
+      const ox = rocket.rocketTargetLocalOffset.x;
+      const oy = rocket.rocketTargetLocalOffset.y;
+      const oz = rocket.rocketTargetLocalOffset.z;
+      const oLen = Math.max(0.0001, Math.hypot(ox, oy, oz));
+      dirX = ox / oLen;
+      dirY = oy / oLen;
+      dirZ = oz / oLen;
+    } else {
+      dirX = 0;
+      dirY = 0;
+      dirZ = 1;
+    }
 
-    // Transfer slight physical wobble impulse to impacted planet (scaled by warhead power & speed)
-    if (target.kind !== 'sun' && target.kind !== 'blackhole') {
-      const warheadImpulseMass =
-        variant === 'nuclear' ? 0.085 : variant === 'small_destroyer' ? 0.022 : 0.002;
-      const denom = Math.max(0.15, target.mass);
-      const kick = Math.min(0.65, (warheadImpulseMass * speedFactor) / denom);
+    const surfHitX = target.x + dirX * target.radius;
+    const surfHitY = target.y + dirY * target.radius;
+    const surfHitZ = target.z + dirZ * target.radius;
+
+    const isGuidedRealTime = Boolean(rocket.rocketFlightDurationSec);
+    const relSpeed = Math.hypot(rvx - target.vx, rvy - target.vy, rvz - target.vz);
+    const speedFactor = isGuidedRealTime
+      ? 1.0
+      : Math.max(0.75, Math.min(2.2, relSpeed / 14));
+
+    // Tiny orbital impulse only for explosive warheads (explorer lands softly)
+    if (target.kind !== 'sun' && target.kind !== 'blackhole' && variant !== 'explorer') {
+      const warheadImpulseMass = variant === 'nuclear' ? 0.025 : 0.006;
+      const denom = Math.max(0.25, target.mass);
+      const kick = Math.min(0.25, (warheadImpulseMass * speedFactor) / denom);
       const tIdx = freeBodies.indexOf(target);
-      const dvx = (rvx - target.vx) * kick;
-      const dvy = (rvy - target.vy) * kick;
-      const dvz = (rvz - target.vz) * kick;
+      const rDirX = -dirX;
+      const rDirY = -dirY;
+      const rDirZ = -dirZ;
+      const dvx = rDirX * 12 * kick;
+      const dvy = rDirY * 12 * kick;
+      const dvz = rDirZ * 12 * kick;
       if (tIdx >= 0) {
         bufVx[tIdx] += dvx;
         bufVy[tIdx] += dvy;
@@ -2519,27 +2591,28 @@ export function stepPhysicsBatch3D(
       spawnExplosion3D(
         particles,
         shockwaves,
-        hitX,
-        hitY,
-        hitZ,
+        surfHitX,
+        surfHitY,
+        surfHitZ,
         target.vx,
         target.vy,
         target.vz,
         '#c084fc',
-        Math.max(3.2, target.radius * 0.75),
-        68,
+        Math.max(8.5, target.radius * 1.15),
+        88,
         false,
       );
       blastEvents.push({
         kind: 'bh_swallow',
-        x: hitX,
-        y: hitY,
-        z: hitZ,
-        radius: Math.max(5.5, target.radius * 1.15),
+        x: target.x,
+        y: target.y,
+        z: target.z,
+        radius: Math.max(10, target.radius * 1.65),
         color: '#c084fc',
-        intensity: 1.15,
+        intensity: 1.55,
         bhId: target.id,
       });
+      target.lastRocketHitInfo = `${target.name}: Menelan ${rocket.name}`;
       lastEventMessage = `${rocket.name} tersedot masuk ke ${target.name}!`;
       return;
     }
@@ -2548,71 +2621,103 @@ export function stepPhysicsBatch3D(
     const prevHp = target.hp ?? 100;
     const nextHp = Math.max(0, prevHp - dmg);
 
-    if (dmg > 0) {
+    if (variant === 'explorer') {
+      if (target.kind !== 'sun') {
+        impactEvents.push({
+          bodyId: target.id,
+          hitX: surfHitX,
+          hitY: surfHitY,
+          hitZ: surfHitZ,
+          relDirX: dirX,
+          relDirY: dirY,
+          relDirZ: dirZ,
+          radiusFrac: 0.015,
+          heatIntensity: 0,
+          isLandingMark: true,
+          rocketVariant: variant,
+          prevHp,
+          nextHp: prevHp,
+        });
+      }
+      target.lastRocketHitInfo =
+        target.kind === 'sun'
+          ? `${target.name}: Penjelajah terbakar di fotosfer (0% damage)`
+          : `${target.name}: ${Math.round(prevHp)}% HP (Mendarat Penjelajah — 0% damage)`;
+    } else if (dmg > 0) {
       target.hp = nextHp;
       target.maxHp = target.maxHp ?? 100;
       target.rocketHits = (target.rocketHits ?? 0) + 1;
-      target.temperatureC = Math.min(2800, target.temperatureC + dmg * 4.5 * speedFactor);
+      const isNuclear = variant === 'nuclear';
+      target.temperatureC = Math.min(
+        2800,
+        target.temperatureC + (isNuclear ? dmg * 1.85 : dmg * 1.15),
+      );
       impactEvents.push({
         bodyId: target.id,
-        hitX,
-        hitY,
-        hitZ,
-        radiusFrac: variant === 'nuclear' ? 0.18 : 0.1,
-        heatIntensity: variant === 'nuclear' ? 1.45 : 0.95,
+        hitX: surfHitX,
+        hitY: surfHitY,
+        hitZ: surfHitZ,
+        relDirX: dirX,
+        relDirY: dirY,
+        relDirZ: dirZ,
+        radiusFrac: isNuclear ? 0.056 : 0.022,
+        heatIntensity: isNuclear ? 0.44 : 0.12,
+        rocketVariant: variant,
+        prevHp,
+        nextHp,
       });
+      const hitLabel = isNuclear ? 'Nuklir' : 'Penghancur';
+      target.lastRocketHitInfo = `${target.name}: ${Math.round(prevHp)}% HP → ${Math.round(nextHp)}% HP (Kena 1x ${hitLabel})`;
     }
 
-    // Impact fireball, crater sparks & shockwave scaled by rocket type + impact velocity
+    // Impact fireball, crater sparks & shockwave scaled proportionally to warhead
     const isNuclear = variant === 'nuclear';
     const isSmallDestroyer = variant === 'small_destroyer';
     const blastRadius = isNuclear
-      ? Math.max(8, target.radius * 0.95 * speedFactor)
+      ? Math.max(3.8, target.radius * 0.68)
       : isSmallDestroyer
-        ? Math.max(4.5, target.radius * 0.52 * speedFactor)
-        : 2.8 * speedFactor;
-    const sparkCount = isNuclear
-      ? Math.round(92 * speedFactor)
-      : isSmallDestroyer
-        ? Math.round(54 * speedFactor)
-        : Math.round(30 * speedFactor);
+        ? Math.max(1.6, target.radius * 0.24)
+        : Math.max(0.9, target.radius * 0.14);
+    const sparkCount = isNuclear ? 84 : isSmallDestroyer ? 34 : 16;
     const blastCol = isNuclear ? '#fde047' : isSmallDestroyer ? '#fb923c' : '#7dd3fc';
 
     spawnExplosion3D(
       particles,
       shockwaves,
-      hitX,
-      hitY,
-      hitZ,
+      surfHitX,
+      surfHitY,
+      surfHitZ,
       target.vx,
       target.vy,
       target.vz,
       blastCol,
       blastRadius,
-      Math.min(200, sparkCount),
+      sparkCount,
       isNuclear && nextHp <= 0,
     );
 
-    blastEvents.push({
-      kind: nextHp <= 0 ? 'shatter' : 'rocket',
-      x: hitX,
-      y: hitY,
-      z: hitZ,
-      radius: nextHp <= 0 ? Math.max(10, target.radius * 1.9) : blastRadius * 1.15,
-      color: blastCol,
-      intensity: nextHp <= 0 ? 1.85 : isNuclear ? 1.4 : isSmallDestroyer ? 0.9 : 0.45,
-    });
+    if (isNuclear || isSmallDestroyer || nextHp <= 0) {
+      blastEvents.push({
+        kind: nextHp <= 0 ? 'shatter' : 'rocket',
+        x: surfHitX,
+        y: surfHitY,
+        z: surfHitZ,
+        radius: nextHp <= 0 ? Math.max(10, target.radius * 1.9) : blastRadius,
+        color: blastCol,
+        intensity: nextHp <= 0 ? 1.95 : isNuclear ? 1.35 : 0.45,
+      });
+    }
 
     collisionIntensity = Math.max(
       collisionIntensity,
-      isNuclear ? 1.35 * speedFactor : isSmallDestroyer ? 0.65 * speedFactor : 0.25,
+      isNuclear ? 0.85 : isSmallDestroyer ? 0.25 : 0.05,
     );
 
     if (dmg === 0) {
       lastEventMessage =
         target.kind === 'sun'
           ? `${rocket.name} terbakar di permukaan ${target.name}!`
-          : `${rocket.name} menumbuk permukaan ${target.name} (tanpa kerusakan).`;
+          : `${rocket.name} mendarat di ${target.name} (${Math.round(prevHp)}% HP — tanpa kerusakan).`;
       return;
     }
 
@@ -2626,19 +2731,20 @@ export function stepPhysicsBatch3D(
         target.kind === 'moon' || target.kind === 'asteroid' ? 12 : 24,
         isNuclear ? 1.45 : 1.0,
       );
-      lastEventMessage = `HANCUR! ${target.name} meledak menjadi serpihan asteroid!`;
-    } else if (nextHp <= 55) {
-      const rem = Math.ceil(nextHp / dmg);
-      lastEventMessage = `${target.name} RETAK (${nextHp}% HP) — butuh ${rem}x tembakan lagi!`;
+      lastEventMessage = `HANCUR! ${target.name} hancur menjadi serpihan asteroid!`;
     } else {
-      const rem = Math.ceil(nextHp / dmg);
-      lastEventMessage = `${target.name} terkena kawah (${nextHp}% HP) — butuh ${rem}x tembakan lagi.`;
+      const hitLabel = isNuclear ? 'Nuklir' : 'Penghancur';
+      lastEventMessage = `${target.name}: ${Math.round(prevHp)}% → ${Math.round(nextHp)}% HP (Kena 1x ${hitLabel})`;
     }
   };
 
   if (n > 0 && totalSimDt !== 0) {
     for (let i = 0; i < n; i++) {
       const b = freeBodies[i];
+      const isGuidedRocket =
+        b.kind === 'rocket' &&
+        !b.parentId &&
+        Boolean(b.rocketFlightDurationSec);
       bufX[i] = b.x;
       bufY[i] = b.y;
       bufZ[i] = b.z;
@@ -2646,21 +2752,14 @@ export function stepPhysicsBatch3D(
       bufVy[i] = b.vy;
       bufVz[i] = b.vz;
       bufMass[i] = b.mass;
-      bufPinned[i] = b.kind === 'sun' && !hasSeverePerturbation ? 1 : 0;
+      bufPinned[i] =
+        (b.kind === 'sun' && !hasSeverePerturbation) || isGuidedRocket ? 1 : 0;
     }
 
     const safeSub = Math.max(1, substeps);
     const dt = totalSimDt / safeSub;
 
     for (let s = 0; s < safeSub; s++) {
-      for (let i = 0; i < n; i++) {
-        if (freeBodies[i].kind === 'rocket') {
-          rocketPrevX[i] = bufX[i];
-          rocketPrevY[i] = bufY[i];
-          rocketPrevZ[i] = bufZ[i];
-        }
-      }
-
       for (let i = 0; i < n; i++) {
         if (bufPinned[i] || rocketRetired[i]) continue;
         bufX[i] += Y_C1 * dt * bufVx[i];
@@ -2710,41 +2809,15 @@ export function stepPhysicsBatch3D(
         bufZ[i] += Y_C4 * dt * bufVz[i];
       }
 
-      // Gentle guidance for tap-to-target rockets + continuous swept surface & destination checks (ZERO ghosting!)
+      // Free non-guided rockets (if any) still check swept collisions in sim time
       for (let i = 0; i < n; i++) {
-        if (rocketRetired[i] || freeBodies[i].kind !== 'rocket') continue;
-        const rocket = freeBodies[i];
-
-        if (rocket.rocketTargetBodyId) {
-          const tgtIdx = freeBodies.findIndex((b) => b.id === rocket.rocketTargetBodyId);
-          if (tgtIdx >= 0 && !rocketRetired[tgtIdx]) {
-            const dxT = bufX[tgtIdx] - bufX[i];
-            const dyT = bufY[tgtIdx] - bufY[i];
-            const dzT = bufZ[tgtIdx] - bufZ[i];
-            const distT = Math.hypot(dxT, dyT, dzT);
-            if (distT > 0.5) {
-              const spd = Math.max(
-                rocket.rocketSpeedSim ?? 14,
-                Math.hypot(bufVx[i], bufVy[i], bufVz[i]),
-              );
-              const steerBlend = Math.min(0.45, dt * 0.42);
-              const desVx = (dxT / distT) * spd + bufVx[tgtIdx] * 0.35;
-              const desVy = (dyT / distT) * spd + bufVy[tgtIdx] * 0.35;
-              const desVz = (dzT / distT) * spd + bufVz[tgtIdx] * 0.35;
-              bufVx[i] += (desVx - bufVx[i]) * steerBlend;
-              bufVy[i] += (desVy - bufVy[i]) * steerBlend;
-              bufVz[i] += (desVz - bufVz[i]) * steerBlend;
-            }
-          }
-        }
-
-        let hitAnyBody = false;
+        const rb = freeBodies[i];
+        if (rocketRetired[i] || rb.kind !== 'rocket' || rb.rocketFlightDurationSec) continue;
         for (let j = 0; j < n; j++) {
           if (i === j || rocketRetired[j]) continue;
           const target = freeBodies[j];
           if (removedIds.has(target.id) || target.kind === 'rocket') continue;
-
-          const hitR = target.radius + rocket.radius * 0.45;
+          const hitR = target.radius + rb.radius * 0.45;
           const seg = segmentToPointDistSq(
             rocketPrevX[i],
             rocketPrevY[i],
@@ -2758,62 +2831,7 @@ export function stepPhysicsBatch3D(
           );
           if (seg.distSq <= hitR * hitR) {
             resolveRocketHit(i, target, seg.hitX, seg.hitY, seg.hitZ);
-            hitAnyBody = true;
             break;
-          }
-        }
-
-        // Empty-space tap-to-target arrival detonation
-        if (!hitAnyBody && rocket.rocketTargetPoint) {
-          const tp = rocket.rocketTargetPoint;
-          const arriveR = Math.max(3.2, rocket.radius * 1.45);
-          const segTp = segmentToPointDistSq(
-            rocketPrevX[i],
-            rocketPrevY[i],
-            rocketPrevZ[i],
-            bufX[i],
-            bufY[i],
-            bufZ[i],
-            tp.x,
-            tp.y,
-            tp.z,
-          );
-          if (segTp.distSq <= arriveR * arriveR) {
-            const variant: RocketVariant = rocket.rocketVariant ?? 'explorer';
-            const isNuclear = variant === 'nuclear';
-            const isDestroyer = variant === 'small_destroyer';
-            const bRadius = isNuclear ? 10.5 : isDestroyer ? 5.8 : 3.6;
-            const bColor = isNuclear ? '#fde047' : isDestroyer ? '#fb923c' : '#38bdf8';
-            rocketRetired[i] = 1;
-            removedIds.add(rocket.id);
-            spawnExplosion3D(
-              particles,
-              shockwaves,
-              tp.x,
-              tp.y,
-              tp.z,
-              0,
-              0,
-              0,
-              bColor,
-              bRadius,
-              isNuclear ? 110 : isDestroyer ? 68 : 44,
-              isNuclear,
-            );
-            blastEvents.push({
-              kind: 'rocket',
-              x: tp.x,
-              y: tp.y,
-              z: tp.z,
-              radius: bRadius * 1.25,
-              color: bColor,
-              intensity: isNuclear ? 1.5 : isDestroyer ? 0.95 : 0.55,
-            });
-            collisionIntensity = Math.max(
-              collisionIntensity,
-              isNuclear ? 1.15 : isDestroyer ? 0.55 : 0.25,
-            );
-            lastEventMessage = `${rocket.name} meledak tepat di titik sasaran!`;
           }
         }
       }
@@ -2821,6 +2839,7 @@ export function stepPhysicsBatch3D(
 
     for (let i = 0; i < n; i++) {
       const b = freeBodies[i];
+      if (b.kind === 'rocket' && b.rocketFlightDurationSec) continue;
       b.x = bufX[i];
       b.y = bufY[i];
       b.z = bufZ[i];
@@ -2926,6 +2945,191 @@ export function stepPhysicsBatch3D(
         removedIds.add(m.id);
         collisionIntensity = Math.max(collisionIntensity, 0.9);
         lastEventMessage = `${m.name} menabrak ${parent.name}!`;
+      }
+    }
+  }
+
+  // 3b. Real-Time Guided Rocket Flight (1.65s - 3.8s visible flight regardless of timeScale!)
+  const rRealDt = Math.min(0.05, Math.max(0.001, visualDt));
+  for (let i = 0; i < freeBodies.length; i++) {
+    const rocket = freeBodies[i];
+    if (
+      rocket.kind !== 'rocket' ||
+      rocket.parentId ||
+      removedIds.has(rocket.id) ||
+      !rocket.rocketFlightDurationSec
+    ) {
+      continue;
+    }
+
+    const rIdx = i < n ? i : -1;
+    const tgtBody = rocket.rocketTargetBodyId
+      ? bodyById.get(rocket.rocketTargetBodyId)
+      : undefined;
+
+    // Co-move slightly with orbiting target body so high timeScale never leaves rocket behind
+    if (tgtBody && !removedIds.has(tgtBody.id)) {
+      if (rocket.rocketPrevTargetPos) {
+        rocket.x += tgtBody.x - rocket.rocketPrevTargetPos.x;
+        rocket.y += tgtBody.y - rocket.rocketPrevTargetPos.y;
+        rocket.z += tgtBody.z - rocket.rocketPrevTargetPos.z;
+      }
+      rocket.rocketPrevTargetPos = {x: tgtBody.x, y: tgtBody.y, z: tgtBody.z};
+    }
+
+    const prevElapsed = rocket.rocketFlightElapsedSec ?? 0;
+    const totalDur = Math.max(1.5, rocket.rocketFlightDurationSec);
+    const nextElapsed = prevElapsed + rRealDt;
+    rocket.rocketFlightElapsedSec = nextElapsed;
+
+    const off = rocket.rocketTargetLocalOffset;
+    const aimX =
+      tgtBody && !removedIds.has(tgtBody.id)
+        ? tgtBody.x + (off ? off.x : 0)
+        : rocket.rocketTargetPoint
+          ? rocket.rocketTargetPoint.x
+          : rocket.x + rocket.vx;
+    const aimY =
+      tgtBody && !removedIds.has(tgtBody.id)
+        ? tgtBody.y + (off ? off.y : 0)
+        : rocket.rocketTargetPoint
+          ? rocket.rocketTargetPoint.y
+          : rocket.y + rocket.vy;
+    const aimZ =
+      tgtBody && !removedIds.has(tgtBody.id)
+        ? tgtBody.z + (off ? off.z : 0)
+        : rocket.rocketTargetPoint
+          ? rocket.rocketTargetPoint.z
+          : rocket.z + rocket.vz;
+
+    const dxA = aimX - rocket.x;
+    const dyA = aimY - rocket.y;
+    const dzA = aimZ - rocket.z;
+    const distA = Math.hypot(dxA, dyA, dzA);
+    const remTime = Math.max(0.04, totalDur - prevElapsed);
+    const desiredSpeed = Math.max(4, distA / remTime);
+
+    if (distA > 0.001) {
+      const progress = Math.min(1, nextElapsed / totalDur);
+      // Gentle boost curve at launch that locks sharply onto target in final 40%
+      const arcBoost = Math.max(0, 1 - progress * 1.6) * 0.14;
+      const dirX = dxA / distA;
+      const dirY = dyA / distA + arcBoost;
+      const dirZ = dzA / distA;
+      const dNorm = Math.max(0.001, Math.hypot(dirX, dirY, dirZ));
+      const desVx = (dirX / dNorm) * desiredSpeed;
+      const desVy = (dirY / dNorm) * desiredSpeed;
+      const desVz = (dirZ / dNorm) * desiredSpeed;
+      const steer = Math.min(1, rRealDt * (progress > 0.5 ? 14 : 6.5));
+      rocket.vx += (desVx - rocket.vx) * steer;
+      rocket.vy += (desVy - rocket.vy) * steer;
+      rocket.vz += (desVz - rocket.vz) * steer;
+    }
+
+    const prevX = rocket.x;
+    const prevY = rocket.y;
+    const prevZ = rocket.z;
+    rocket.x += rocket.vx * rRealDt;
+    rocket.y += rocket.vy * rRealDt;
+    rocket.z += rocket.vz * rRealDt;
+    if (rIdx >= 0) {
+      bufX[rIdx] = rocket.x;
+      bufY[rIdx] = rocket.y;
+      bufZ[rIdx] = rocket.z;
+      bufVx[rIdx] = rocket.vx;
+      bufVy[rIdx] = rocket.vy;
+      bufVz[rIdx] = rocket.vz;
+    }
+
+    // Swept collision check against ALL bodies (planets, moons, stars, blackholes, asteroids)
+    let hitAnyBody = false;
+    for (let j = 0; j < bodies.length; j++) {
+      const target = bodies[j];
+      if (
+        target.id === rocket.id ||
+        removedIds.has(target.id) ||
+        target.kind === 'rocket'
+      ) {
+        continue;
+      }
+      // If rocket is targeting a specific surface offset on this body, let it reach that surface spot cleanly
+      // unless it collides with the planet core/surface
+      const hitR = target.radius + rocket.radius * 0.45;
+      const seg = segmentToPointDistSq(
+        prevX,
+        prevY,
+        prevZ,
+        rocket.x,
+        rocket.y,
+        rocket.z,
+        target.x,
+        target.y,
+        target.z,
+      );
+      if (seg.distSq <= hitR * hitR) {
+        resolveRocketHit(rIdx, target, seg.hitX, seg.hitY, seg.hitZ);
+        hitAnyBody = true;
+        break;
+      }
+    }
+
+    // Also resolve arrival if flight duration finished while targeting a body (prevents ever orbiting endlessly)
+    if (!hitAnyBody && tgtBody && !removedIds.has(tgtBody.id) && nextElapsed >= totalDur) {
+      resolveRocketHit(rIdx, tgtBody, aimX, aimY, aimZ);
+      hitAnyBody = true;
+    }
+
+    // Empty-space tap-to-target arrival detonation
+    if (!hitAnyBody && rocket.rocketTargetPoint) {
+      const tp = rocket.rocketTargetPoint;
+      const arriveR = Math.max(1.2, rocket.radius * 2.5);
+      const segTp = segmentToPointDistSq(
+        prevX,
+        prevY,
+        prevZ,
+        rocket.x,
+        rocket.y,
+        rocket.z,
+        tp.x,
+        tp.y,
+        tp.z,
+      );
+      if (segTp.distSq <= arriveR * arriveR || nextElapsed >= totalDur) {
+        const variant: RocketVariant = rocket.rocketVariant ?? 'explorer';
+        const isNuclear = variant === 'nuclear';
+        const isDestroyer = variant === 'small_destroyer';
+        const bRadius = isNuclear ? 9.5 : isDestroyer ? 4.2 : 2.2;
+        const bColor = isNuclear ? '#fde047' : isDestroyer ? '#fb923c' : '#38bdf8';
+        if (rIdx >= 0) rocketRetired[rIdx] = 1;
+        removedIds.add(rocket.id);
+        spawnExplosion3D(
+          particles,
+          shockwaves,
+          tp.x,
+          tp.y,
+          tp.z,
+          0,
+          0,
+          0,
+          bColor,
+          bRadius,
+          isNuclear ? 96 : isDestroyer ? 48 : 24,
+          isNuclear,
+        );
+        blastEvents.push({
+          kind: 'rocket',
+          x: tp.x,
+          y: tp.y,
+          z: tp.z,
+          radius: bRadius * 1.2,
+          color: bColor,
+          intensity: isNuclear ? 1.45 : isDestroyer ? 0.75 : 0.35,
+        });
+        collisionIntensity = Math.max(
+          collisionIntensity,
+          isNuclear ? 0.95 : isDestroyer ? 0.35 : 0.1,
+        );
+        lastEventMessage = `${rocket.name} mencapai titik sasaran!`;
       }
     }
   }
@@ -3047,7 +3251,7 @@ export function stepPhysicsBatch3D(
         z += Y_C4 * bDt * vz;
       }
 
-      // Check black hole swallowing belt objects (emit accretion flare + feed surge)
+      // Check black hole swallowing belt objects (emit accretion flare + expanding cosmic wave)
       for (let h = 0; h < blackHoles.length; h++) {
         const bh = blackHoles[h];
         if (Math.hypot(bh.x - x, bh.y - y, bh.z - z) < bh.radius * 1.18) {
@@ -3062,8 +3266,8 @@ export function stepPhysicsBatch3D(
             bh.vy,
             bh.vz,
             '#c084fc',
-            Math.max(1.8, obj.scale * 1.3),
-            14,
+            Math.max(7.2, bh.radius * 0.95),
+            28,
             false,
           );
           if (!blastEvents.some((ev) => ev.bhId === bh.id && ev.kind === 'bh_swallow')) {
@@ -3072,9 +3276,9 @@ export function stepPhysicsBatch3D(
               x: bh.x,
               y: bh.y,
               z: bh.z,
-              radius: Math.max(4, bh.radius * 1.25),
+              radius: Math.max(10, bh.radius * 1.8),
               color: '#c084fc',
-              intensity: 0.75,
+              intensity: 1.35,
               bhId: bh.id,
             });
           }
@@ -3095,7 +3299,7 @@ export function stepPhysicsBatch3D(
   const pDt = Math.min(0.05, Math.max(0.004, visualDt));
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    p.life -= pDt * 0.65;
+    p.life -= pDt * (p.decayRate ?? 0.65);
     if (p.life <= 0) {
       particles.splice(i, 1);
       continue;
@@ -3123,10 +3327,15 @@ export function stepPhysicsBatch3D(
   // 6. Update 3D shockwaves
   for (let i = shockwaves.length - 1; i >= 0; i--) {
     const sw = shockwaves[i];
-    const rate = sw.isStarburst ? 2.1 : 3.2;
-    sw.radius += (sw.maxRadius - sw.radius) * Math.min(1, pDt * rate);
-    sw.alpha -= pDt * (sw.isStarburst ? 0.42 : 0.72);
-    if (sw.alpha <= 0.02) {
+    if (sw.expandSpeed) {
+      sw.radius = Math.min(sw.maxRadius, sw.radius + sw.expandSpeed * pDt);
+    } else {
+      const rate = sw.isStarburst ? 1.4 : 2.6;
+      sw.radius += (sw.maxRadius - sw.radius) * Math.min(1, pDt * rate);
+    }
+    const decay = sw.alphaDecay ?? (sw.isStarburst ? 0.24 : 0.68);
+    sw.alpha -= pDt * decay;
+    if (sw.alpha <= 0.015) {
       shockwaves.splice(i, 1);
     }
   }
@@ -3559,8 +3768,8 @@ export function stepPhysicsBatch3D(
             survivor.vy,
             survivor.vz,
             '#c084fc',
-            Math.max(4.5, victim.radius * 1.45),
-            95,
+            Math.max(10, survivor.radius * 1.65),
+            120,
             false,
           );
           spawnExplosion3D(
@@ -3573,8 +3782,8 @@ export function stepPhysicsBatch3D(
             survivor.vy,
             survivor.vz,
             '#fde047',
-            Math.max(5.5, survivor.radius * 1.65),
-            48,
+            Math.max(12, survivor.radius * 1.95),
+            72,
             false,
           );
         }
@@ -3591,10 +3800,10 @@ export function stepPhysicsBatch3D(
           z: survivor.kind === 'blackhole' ? survivor.z : cz,
           radius:
             survivor.kind === 'blackhole'
-              ? Math.max(8, survivor.radius * 2.2)
+              ? Math.max(12, survivor.radius * 2.5)
               : targetShattered
-                ? Math.max(10, survivor.radius * 2.1)
-                : Math.max(5.5, Math.max(survivor.radius, victim.radius) * 1.55),
+                ? Math.max(12, survivor.radius * 2.2)
+                : Math.max(7, Math.max(survivor.radius, victim.radius) * 1.65),
           color:
             survivor.kind === 'blackhole'
               ? '#c084fc'
@@ -3603,12 +3812,12 @@ export function stepPhysicsBatch3D(
                 : '#fb923c',
           intensity:
             survivor.kind === 'blackhole'
-              ? 1.75
+              ? 2.15
               : targetShattered
-                ? 2.2
+                ? 2.25
                 : victim.kind === 'planet' || victim.meteorSize === 'giant'
-                  ? 1.65
-                  : 1.1,
+                  ? 1.75
+                  : 1.25,
           bhId: survivor.kind === 'blackhole' ? survivor.id : undefined,
         });
 

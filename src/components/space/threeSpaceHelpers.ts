@@ -2505,7 +2505,16 @@ export function createRocketMeshGroup(
   const plumeMat = new THREE.MeshBasicMaterial({
     color: plumeColor,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.94,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: '#ffffff',
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
   });
 
   const radiusScale = variant === 'nuclear' ? 1.38 : variant === 'small_destroyer' ? 1.12 : 0.95;
@@ -2545,13 +2554,21 @@ export function createRocketMeshGroup(
   group.add(nozzle);
 
   const plume = new THREE.Mesh(
-    new THREE.ConeGeometry(0.75 * radiusScale, variant === 'nuclear' ? 3.2 : 2.4, 12),
+    new THREE.ConeGeometry(0.85 * radiusScale, variant === 'nuclear' ? 4.4 : 3.4, 12),
     plumeMat,
   );
   plume.rotation.x = -Math.PI / 2;
-  plume.position.z = -3.9 * lenScale;
+  plume.position.z = -(variant === 'nuclear' ? 4.6 : 4.1) * lenScale;
   plume.name = 'thrusterPlume';
   group.add(plume);
+
+  const thrusterCore = new THREE.Mesh(
+    new THREE.SphereGeometry(0.75 * radiusScale, 10, 10),
+    coreMat,
+  );
+  thrusterCore.position.z = -3.05 * lenScale;
+  thrusterCore.name = 'thrusterCore';
+  group.add(thrusterCore);
 
   const finGeo = new THREE.BoxGeometry(0.16, 1.25 * radiusScale, 1.4);
   for (let i = 0; i < 4; i++) {
@@ -2582,53 +2599,54 @@ export function applyTemperatureAppearance(
   crackEmissiveTex?: THREE.Texture | null,
   hpPercent = 100,
 ): void {
-  const isCracked = hpPercent <= 55;
+  // Only show whole-planet tectonic molten cracks once HP drops critically (<= 40%)
+  // so 1-2 rocket hits keep natural NASA textures with localized impact craters.
+  const isCriticallyCracked = hpPercent <= 40;
+  const crackSeverity = isCriticallyCracked ? Math.min(1, (45 - hpPercent) / 45) : 0;
 
-  if (currentTempC >= 180) {
-    const t = Math.min(1, (currentTempC - Math.max(120, baseTempC)) / 1400);
-    const clampedT = Math.max(0.18, t);
+  if (currentTempC >= 260) {
+    const t = Math.min(1, (currentTempC - Math.max(180, baseTempC)) / 1400);
+    const clampedT = Math.max(0.15, t);
     if (crackEmissiveTex) {
-      // Scorched dark volcanic crust + blazing molten magma fissures instead of flat red ball
       mat.color
         .copy(neutralTint)
-        .lerp(scorchedCrustTint, Math.min(0.68, 0.25 + clampedT * 0.45));
+        .lerp(scorchedCrustTint, Math.min(0.65, 0.18 + clampedT * 0.45));
       mat.emissiveMap = crackEmissiveTex;
       mat.emissive.set(clampedT > 0.65 ? '#fb923c' : '#ff5518');
       mat.emissiveIntensity = Math.max(
-        0.55 + clampedT * 1.9,
-        isCracked ? 1.85 + clampedT * 0.8 : 0,
+        0.45 + clampedT * 1.75,
+        isCriticallyCracked ? 1.1 + crackSeverity * 1.5 : 0,
       );
     } else {
-      mat.color.copy(neutralTint).lerp(hotTint, clampedT * 0.65);
+      mat.color.copy(neutralTint).lerp(hotTint, clampedT * 0.6);
       mat.emissiveMap = null;
       mat.emissive.set('#ef4444');
-      mat.emissiveIntensity = Math.max(0.25 + clampedT * 1.15, isCracked ? 1.4 : 0);
+      mat.emissiveIntensity = Math.max(0.2 + clampedT * 1.05, isCriticallyCracked ? 1.1 : 0);
     }
   } else if (currentTempC <= -90 && currentTempC < baseTempC - 25) {
     const t = Math.min(1, (baseTempC - currentTempC) / 260);
     mat.color.copy(neutralTint).lerp(coldTint, t * 0.85);
-    mat.emissiveMap = isCracked && crackEmissiveTex ? crackEmissiveTex : null;
-    mat.emissive.set(isCracked ? '#f97316' : '#38bdf8');
-    mat.emissiveIntensity = isCracked ? 1.35 : 0.12 + t * 0.38;
-  } else if (currentTempC >= baseTempC + 60) {
-    const t = Math.min(1, (currentTempC - baseTempC) / 600);
-    if (crackEmissiveTex) {
-      mat.color.copy(neutralTint).lerp(scorchedCrustTint, t * 0.42);
+    mat.emissiveMap = isCriticallyCracked && crackEmissiveTex ? crackEmissiveTex : null;
+    mat.emissive.set(isCriticallyCracked ? '#f97316' : '#38bdf8');
+    mat.emissiveIntensity = isCriticallyCracked ? 0.8 + crackSeverity * 0.9 : 0.12 + t * 0.38;
+  } else if (currentTempC >= baseTempC + 115) {
+    const t = Math.min(1, (currentTempC - baseTempC - 70) / 680);
+    if (crackEmissiveTex && (t > 0.15 || isCriticallyCracked)) {
+      mat.color.copy(neutralTint).lerp(scorchedCrustTint, Math.min(0.35, t * 0.34));
       mat.emissiveMap = crackEmissiveTex;
       mat.emissive.set('#f97316');
-      mat.emissiveIntensity = Math.max(0.35 + t * 1.15, isCracked ? 1.4 : 0);
+      mat.emissiveIntensity = Math.max(0.18 + t * 0.85, isCriticallyCracked ? 0.9 + crackSeverity : 0);
     } else {
-      mat.color.copy(neutralTint).lerp(hotTint, t * 0.5);
+      mat.color.copy(neutralTint).lerp(hotTint, Math.min(0.28, t * 0.28));
       mat.emissiveMap = null;
       mat.emissive.set('#f97316');
-      mat.emissiveIntensity = Math.max(t * 0.65, isCracked ? 1.25 : 0);
+      mat.emissiveIntensity = Math.max(t * 0.4, isCriticallyCracked ? 0.85 : 0);
     }
-  } else if (isCracked && crackEmissiveTex) {
-    const severity = Math.min(1, (65 - hpPercent) / 55);
-    mat.color.copy(neutralTint).lerp(crackedTint, 0.25 + severity * 0.35);
+  } else if (isCriticallyCracked && crackEmissiveTex) {
+    mat.color.copy(neutralTint).lerp(crackedTint, 0.15 + crackSeverity * 0.4);
     mat.emissiveMap = crackEmissiveTex;
     mat.emissive.set('#ff5a1f');
-    mat.emissiveIntensity = 1.25 + severity * 1.35;
+    mat.emissiveIntensity = 0.65 + crackSeverity * 1.65;
   } else {
     mat.color.copy(neutralTint);
     mat.emissiveMap = null;
@@ -4523,6 +4541,7 @@ export interface PlanetDamageOverlay {
   emissiveTex: THREE.CanvasTexture;
   needsTextureUpload: boolean;
   lastCoolTime: number;
+  scars: Array<{dir: THREE.Vector3; hits: number; radiusFrac: number}>;
   dispose: () => void;
 }
 
@@ -4532,8 +4551,8 @@ export interface PlanetDamageOverlay {
  */
 export function createPlanetDamageOverlay(
   sphereGeo: THREE.BufferGeometry,
-  width = 256,
-  height = 128,
+  width = 512,
+  height = 256,
 ): PlanetDamageOverlay | null {
   const albedoCanvas = document.createElement('canvas');
   albedoCanvas.width = width;
@@ -4563,7 +4582,7 @@ export function createPlanetDamageOverlay(
     map: albedoTex,
     emissiveMap: emissiveTex,
     emissive: new THREE.Color('#ff5a1f'),
-    emissiveIntensity: 1.95,
+    emissiveIntensity: 1.75,
     transparent: true,
     roughness: 0.94,
     metalness: 0.05,
@@ -4588,6 +4607,7 @@ export function createPlanetDamageOverlay(
     emissiveTex,
     needsTextureUpload: false,
     lastCoolTime: 0,
+    scars: [],
     dispose: () => {
       albedoTex.dispose();
       emissiveTex.dispose();
@@ -4597,21 +4617,91 @@ export function createPlanetDamageOverlay(
 }
 
 /**
- * Stamps a charred blast crater, radiating fractures, and glowing magma onto a planet's
- * damage overlay at a given local unit direction on the sphere.
+ * Stamps a tiny explorer landing pad scuff mark onto the surface without scorching or damage.
+ */
+export function stampLandingMark(
+  overlay: PlanetDamageOverlay,
+  localDir: THREE.Vector3,
+): void {
+  const {albedoCtx, albedoCanvas} = overlay;
+  const w = albedoCanvas.width;
+  const h = albedoCanvas.height;
+
+  const dir = localDir.clone().normalize();
+  let u = 0.5 - Math.atan2(dir.z, dir.x) / (Math.PI * 2);
+  if (u < 0) u += 1;
+  if (u >= 1) u -= 1;
+  const v = Math.acos(Math.max(-1, Math.min(1, dir.y))) / Math.PI;
+
+  const cx = u * w;
+  const cy = v * h;
+  const rPx = Math.max(1.8, h * 0.011);
+  const latStretch = 1 / Math.max(0.32, Math.sin(v * Math.PI));
+
+  const paintMark = (px: number) => {
+    albedoCtx.save();
+    albedoCtx.translate(px, cy);
+    albedoCtx.scale(latStretch, 1);
+    const padGrad = albedoCtx.createRadialGradient(0, 0, rPx * 0.2, 0, 0, rPx * 1.4);
+    padGrad.addColorStop(0, 'rgba(203, 213, 225, 0.72)');
+    padGrad.addColorStop(0.5, 'rgba(71, 85, 105, 0.48)');
+    padGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    albedoCtx.fillStyle = padGrad;
+    albedoCtx.beginPath();
+    albedoCtx.arc(0, 0, rPx * 1.4, 0, Math.PI * 2);
+    albedoCtx.fill();
+
+    albedoCtx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    albedoCtx.lineWidth = Math.max(0.7, rPx * 0.3);
+    albedoCtx.beginPath();
+    albedoCtx.arc(0, 0, rPx * 0.75, 0, Math.PI * 2);
+    albedoCtx.stroke();
+    albedoCtx.restore();
+  };
+
+  paintMark(cx);
+  if (cx < rPx * latStretch * 2) paintMark(cx + w);
+  if (cx > w - rPx * latStretch * 2) paintMark(cx - w);
+  overlay.needsTextureUpload = true;
+}
+
+/**
+ * Stamps a charred blast crater onto a planet's damage overlay at exact impact coordinates.
+ * Repeated hits near the same crater stack deeper/wider and gradually expose molten glow.
  */
 export function stampPlanetDamage(
   overlay: PlanetDamageOverlay,
   localDir: THREE.Vector3,
-  radiusFrac = 0.08,
-  heatIntensity = 1.0,
+  radiusFrac = 0.04,
+  heatIntensity = 0.35,
   drawCracks = true,
+  planetHp = 100,
 ): void {
   const {albedoCtx, emissiveCtx, albedoCanvas} = overlay;
   const w = albedoCanvas.width;
   const h = albedoCanvas.height;
 
   const dir = localDir.clone().normalize();
+
+  // Check if hitting near an existing crater so repeated hits stack & grow deeper
+  let matchedScar = overlay.scars.find((s) => dir.dot(s.dir) > 0.965);
+  if (matchedScar) {
+    matchedScar.hits += 1;
+    matchedScar.radiusFrac = Math.min(
+      0.22,
+      Math.max(matchedScar.radiusFrac, radiusFrac) * (1 + Math.min(4, matchedScar.hits - 1) * 0.28),
+    );
+  } else {
+    matchedScar = {dir: dir.clone(), hits: 1, radiusFrac};
+    overlay.scars.push(matchedScar);
+    if (overlay.scars.length > 90) overlay.scars.shift();
+  }
+
+  const effRadiusFrac = matchedScar.radiusFrac;
+  const stackBonus = Math.min(0.85, (matchedScar.hits - 1) * 0.24);
+  const hpBonus = planetHp <= 45 ? Math.min(0.65, ((45 - planetHp) / 45) * 0.65) : 0;
+  const effHeat = heatIntensity + stackBonus + hpBonus;
+
   // Three.js SphereGeometry UV mapping: u = 0.5 + atan2(-z, x) / (2π), v = acos(y) / π
   let u = 0.5 - Math.atan2(dir.z, dir.x) / (Math.PI * 2);
   if (u < 0) u += 1;
@@ -4620,69 +4710,70 @@ export function stampPlanetDamage(
 
   const cx = u * w;
   const cy = v * h;
-  const rPx = Math.max(4, radiusFrac * h);
+  const rPx = Math.max(2.4, effRadiusFrac * h);
   const latStretch = 1 / Math.max(0.32, Math.sin(v * Math.PI));
 
   const paintAt = (px: number) => {
-    // 1. Charred crater pit + pulverized ash rim on Albedo overlay
+    // 1. Charred dark brown/black crater pit + ash rim on Albedo overlay
     albedoCtx.save();
     albedoCtx.translate(px, cy);
     albedoCtx.scale(latStretch, 1);
 
     const scorchGrad = albedoCtx.createRadialGradient(0, 0, rPx * 0.1, 0, 0, rPx * 1.45);
-    scorchGrad.addColorStop(0, 'rgba(10, 8, 9, 0.96)');
-    scorchGrad.addColorStop(0.42, 'rgba(26, 20, 18, 0.92)');
-    scorchGrad.addColorStop(0.72, 'rgba(74, 58, 48, 0.72)');
+    scorchGrad.addColorStop(0, 'rgba(12, 10, 10, 0.95)');
+    scorchGrad.addColorStop(0.45, 'rgba(34, 24, 20, 0.88)');
+    scorchGrad.addColorStop(0.76, 'rgba(72, 54, 44, 0.58)');
     scorchGrad.addColorStop(1, 'rgba(30, 24, 22, 0)');
     albedoCtx.fillStyle = scorchGrad;
     albedoCtx.beginPath();
     albedoCtx.arc(0, 0, rPx * 1.45, 0, Math.PI * 2);
     albedoCtx.fill();
 
-    if (drawCracks) {
-      const arms = 4 + Math.floor(Math.random() * 4);
+    if (drawCracks && (effRadiusFrac >= 0.032 || matchedScar!.hits >= 2)) {
+      const arms = 3 + Math.min(5, matchedScar!.hits + Math.floor(Math.random() * 3));
       for (let a = 0; a < arms; a++) {
         let ang = (a / arms) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
         let rx = 0;
         let ry = 0;
         albedoCtx.beginPath();
         albedoCtx.moveTo(0, 0);
-        const segs = 3 + Math.floor(Math.random() * 3);
+        const segs = 2 + Math.floor(Math.random() * 3);
         for (let s = 0; s < segs; s++) {
           ang += (Math.random() - 0.5) * 0.65;
-          const step = rPx * (0.45 + Math.random() * 0.55);
+          const step = rPx * (0.42 + Math.random() * 0.48);
           rx += Math.cos(ang) * step;
           ry += Math.sin(ang) * step;
           albedoCtx.lineTo(rx, ry);
         }
-        albedoCtx.strokeStyle = 'rgba(14, 10, 10, 0.88)';
-        albedoCtx.lineWidth = Math.max(1.2, rPx * 0.16);
+        albedoCtx.strokeStyle = 'rgba(16, 12, 12, 0.85)';
+        albedoCtx.lineWidth = Math.max(0.85, rPx * 0.14);
         albedoCtx.stroke();
       }
     }
     albedoCtx.restore();
 
-    // 2. Glowing molten core + incandescent lava fissures on Emissive overlay
-    if (heatIntensity > 0.05) {
+    // 2. Molten glow ONLY appears when heat is high enough (nuclear, stacked hits, or critically damaged planet)
+    if (effHeat >= 0.36) {
+      const glowScale = Math.min(1.15, (effHeat - 0.22) * 0.9);
       emissiveCtx.save();
       emissiveCtx.translate(px, cy);
       emissiveCtx.scale(latStretch, 1);
 
-      const glowGrad = emissiveCtx.createRadialGradient(0, 0, 0, 0, 0, rPx * 1.15);
-      const a0 = Math.min(1, 0.95 * heatIntensity);
-      const a1 = Math.min(1, 0.72 * heatIntensity);
-      glowGrad.addColorStop(0, `rgba(255, 244, 190, ${a0.toFixed(2)})`);
-      glowGrad.addColorStop(0.38, `rgba(255, 118, 28, ${a1.toFixed(2)})`);
-      glowGrad.addColorStop(0.75, `rgba(185, 28, 28, ${(a1 * 0.55).toFixed(2)})`);
+      const glowGrad = emissiveCtx.createRadialGradient(0, 0, 0, 0, 0, rPx * 0.95);
+      const a0 = Math.min(0.95, 0.65 * glowScale);
+      const a1 = Math.min(0.8, 0.45 * glowScale);
+      glowGrad.addColorStop(0, `rgba(255, 224, 150, ${a0.toFixed(2)})`);
+      glowGrad.addColorStop(0.42, `rgba(249, 115, 22, ${a1.toFixed(2)})`);
+      glowGrad.addColorStop(0.8, `rgba(153, 27, 27, ${(a1 * 0.4).toFixed(2)})`);
       glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
       emissiveCtx.globalCompositeOperation = 'lighter';
       emissiveCtx.fillStyle = glowGrad;
       emissiveCtx.beginPath();
-      emissiveCtx.arc(0, 0, rPx * 1.15, 0, Math.PI * 2);
+      emissiveCtx.arc(0, 0, rPx * 0.95, 0, Math.PI * 2);
       emissiveCtx.fill();
 
-      if (drawCracks) {
-        const arms = 4 + Math.floor(Math.random() * 3);
+      if (drawCracks && effHeat >= 0.58) {
+        const arms = 3 + Math.floor(Math.random() * 3);
         for (let a = 0; a < arms; a++) {
           let ang = (a / arms) * Math.PI * 2 + (Math.random() - 0.5) * 0.6;
           let rx = 0;
@@ -4691,13 +4782,13 @@ export function stampPlanetDamage(
           emissiveCtx.moveTo(0, 0);
           for (let s = 0; s < 3; s++) {
             ang += (Math.random() - 0.5) * 0.5;
-            const step = rPx * (0.45 + Math.random() * 0.5);
+            const step = rPx * (0.4 + Math.random() * 0.45);
             rx += Math.cos(ang) * step;
             ry += Math.sin(ang) * step;
             emissiveCtx.lineTo(rx, ry);
           }
-          emissiveCtx.strokeStyle = `rgba(255, 130, 35, ${Math.min(0.95, 0.7 * heatIntensity).toFixed(2)})`;
-          emissiveCtx.lineWidth = Math.max(1.0, rPx * 0.14);
+          emissiveCtx.strokeStyle = `rgba(255, 130, 35, ${Math.min(0.9, 0.55 * glowScale).toFixed(2)})`;
+          emissiveCtx.lineWidth = Math.max(0.85, rPx * 0.12);
           emissiveCtx.stroke();
         }
       }
