@@ -89,6 +89,8 @@ interface PlanetInspectorPanelProps {
   isMobileLandscapeLayout?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
   isTextureLoading?: boolean;
+  isFollowingCamera?: boolean;
+  onUnfollowCamera?: () => void;
 }
 
 type InspectorTab = 'overview' | 'orbit' | 'surface' | 'actions';
@@ -124,6 +126,8 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   isMobileLandscapeLayout,
   onCollapsedChange,
   isTextureLoading = false,
+  isFollowingCamera = false,
+  onUnfollowCamera,
 }: PlanetInspectorPanelProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>('overview');
   const [collapsed, setCollapsed] = useState(false);
@@ -267,15 +271,28 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
           </div>
 
           <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onFocusCamera}
-              title="Fokus kamera"
-              aria-label="Fokus kamera"
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-violet-200 hover:bg-[#28018a] hover:text-white"
-            >
-              <Focus className="h-3.5 w-3.5" />
-            </button>
+            {isFollowingCamera && onUnfollowCamera ? (
+              <button
+                type="button"
+                onClick={onUnfollowCamera}
+                title="Lepas kamera follow (kamera bebas)"
+                aria-label="Lepas Follow"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/25 px-2 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-400/50 hover:bg-emerald-500/40"
+              >
+                <Focus className="h-3 w-3" />
+                <span>Lepas</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onFocusCamera}
+                title="Fokus & kunci kamera follow"
+                aria-label="Fokus kamera"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-violet-200 hover:bg-[#28018a] hover:text-white"
+              >
+                <Focus className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleCollapsed}
@@ -915,14 +932,26 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={onFocusCamera}
-                    className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#28018a] px-3 py-2 text-xs font-semibold text-white hover:bg-[#3a05bd]"
-                  >
-                    <Focus className="h-3.5 w-3.5" />
-                    <span>Fokus Kamera</span>
-                  </button>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onFocusCamera}
+                      className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#28018a] px-3 py-2 text-xs font-semibold text-white hover:bg-[#3a05bd]"
+                    >
+                      <Focus className="h-3.5 w-3.5" />
+                      <span>{isFollowingCamera ? 'Fokus Ulang' : 'Fokus & Follow'}</span>
+                    </button>
+                    {isFollowingCamera && onUnfollowCamera && (
+                      <button
+                        type="button"
+                        onClick={onUnfollowCamera}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/45 hover:bg-emerald-500/35"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>Lepas</span>
+                      </button>
+                    )}
+                  </div>
 
                   {!isRocket && (
                     <button
