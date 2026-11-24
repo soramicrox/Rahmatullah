@@ -1,4 +1,4 @@
-import {memo, useState} from 'react';
+import {memo, useEffect, useRef, useState, type TouchEvent} from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -20,6 +20,7 @@ import {
   type BodyKind,
   type BodyPhysicsMetrics,
 } from './solarPhysics';
+import {detectMobileSpaceLayout} from './threeSpaceHelpers';
 
 export interface PlanetInspectorData {
   id: string;
@@ -56,6 +57,7 @@ interface PlanetInspectorPanelProps {
   onToggleRings: () => void;
   onExplodeThisPlanet: () => void;
   onDeleteBody: () => void;
+  isMobileLayout?: boolean;
 }
 
 type InspectorTab = 'overview' | 'orbit' | 'surface' | 'actions';
@@ -84,9 +86,56 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   onToggleRings,
   onExplodeThisPlanet,
   onDeleteBody,
+  isMobileLayout,
 }: PlanetInspectorPanelProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>('overview');
   const [collapsed, setCollapsed] = useState(false);
+  const [autoMobile, setAutoMobile] = useState<boolean>(() => detectMobileSpaceLayout());
+  const [dragOffsetY, setDragOffsetY] = useState(0);
+  const touchStartYRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (isMobileLayout !== undefined) return;
+    const onResize = () => setAutoMobile(detectMobileSpaceLayout());
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, [isMobileLayout]);
+
+  useEffect(() => {
+    setDragOffsetY(0);
+    setCollapsed(false);
+  }, [data.id]);
+
+  const isMobile = isMobileLayout ?? autoMobile;
+
+  const handleSheetTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (!isMobile || e.touches.length !== 1) return;
+    touchStartYRef.current = e.touches[0].clientY;
+    setDragOffsetY(0);
+  };
+
+  const handleSheetTouchMove = (e: TouchEvent<HTMLDivElement>) => {
+    if (!isMobile || touchStartYRef.current === null || e.touches.length !== 1) return;
+    const delta = e.touches[0].clientY - touchStartYRef.current;
+    if (delta > 0) {
+      setDragOffsetY(Math.min(180, delta));
+    }
+  };
+
+  const handleSheetTouchEnd = () => {
+    if (!isMobile || touchStartYRef.current === null) return;
+    touchStartYRef.current = null;
+    if (dragOffsetY >= 52) {
+      setDragOffsetY(0);
+      onClose();
+    } else {
+      setDragOffsetY(0);
+    }
+  };
 
   const isSun = data.kind === 'sun';
   const isBlackHole = data.kind === 'blackhole';
@@ -107,73 +156,119 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   return (
     <aside
       aria-label={`Properties ${data.name}`}
-      className="pointer-events-auto fixed top-16 right-2 z-30 flex w-[292px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0f22]/96 text-white shadow-2xl sm:top-16 sm:right-3 sm:w-[336px]"
-      style={{maxHeight: collapsed ? 'auto' : 'calc(100dvh - 154px)'}}
+      className={
+        isMobile
+          ? 'pointer-events-auto fixed inset-x-0 bottom-0 z-40 mx-auto flex w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border-x border-t border-white/20 bg-[#0a0f22]/98 text-white shadow-2xl'
+          : 'pointer-events-auto fixed top-16 right-2 z-30 flex w-[292px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0f22]/96 text-white shadow-2xl sm:top-16 sm:right-3 sm:w-[336px]'
+      }
+      style={
+        isMobile
+          ? {
+              maxHeight: collapsed ? 'auto' : '46dvh',
+              transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
+              transition: dragOffsetY === 0 ? 'transform 160ms ease-out' : undefined,
+            }
+          : {maxHeight: collapsed ? 'auto' : 'calc(100dvh - 154px)'}
+      }
     >
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className="relative flex h-10 w-10 shrink-0 items-center justify-center">
-            {isBlackHole ? (
-              <div className="h-8 w-8 rounded-full bg-black shadow-[0_0_14px_rgba(168,85,247,0.95)] ring-2 ring-purple-400" />
-            ) : (
-              <div
-                className="h-9 w-9 rounded-full shadow-inner ring-1 ring-white/25"
-                style={{
-                  background: getPreviewGradient(
-                    data.color,
-                    data.temperatureC,
-                    data.baseTemperatureC,
-                  ),
-                }}
-              />
-            )}
-            {data.hasRings && !isBlackHole && (
-              <div className="pointer-events-none absolute h-3 w-12 -rotate-12 rounded-full border-2 border-amber-200/75" />
-            )}
+      {/* Mobile swipe-down handle + Header */}
+      <div
+        onTouchStart={handleSheetTouchStart}
+        onTouchMove={handleSheetTouchMove}
+        onTouchEnd={handleSheetTouchEnd}
+        className="border-b border-white/10 select-none"
+      >
+        {isMobile && (
+          <div className="flex justify-center pt-1.5 pb-0.5">
+            <div className="h-1 w-10 rounded-full bg-white/30" />
+          </div>
+        )}
+        <div
+          className={`flex items-center justify-between gap-2 ${
+            isMobile ? 'px-3 py-1.5' : 'px-3 py-2.5'
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <div
+              className={`relative flex shrink-0 items-center justify-center ${
+                isMobile ? 'h-8 w-8' : 'h-10 w-10'
+              }`}
+            >
+              {isBlackHole ? (
+                <div
+                  className={`rounded-full bg-black shadow-[0_0_14px_rgba(168,85,247,0.95)] ring-2 ring-purple-400 ${
+                    isMobile ? 'h-6 w-6' : 'h-8 w-8'
+                  }`}
+                />
+              ) : (
+                <div
+                  className={`rounded-full shadow-inner ring-1 ring-white/25 ${
+                    isMobile ? 'h-7 w-7' : 'h-9 w-9'
+                  }`}
+                  style={{
+                    background: getPreviewGradient(
+                      data.color,
+                      data.temperatureC,
+                      data.baseTemperatureC,
+                    ),
+                  }}
+                />
+              )}
+              {data.hasRings && !isBlackHole && (
+                <div
+                  className={`pointer-events-none absolute -rotate-12 rounded-full border-2 border-amber-200/75 ${
+                    isMobile ? 'h-2.5 w-9' : 'h-3 w-12'
+                  }`}
+                />
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <h3
+                className={`truncate font-[var(--font-display)] font-bold text-white ${
+                  isMobile ? 'text-xs' : 'text-sm'
+                }`}
+              >
+                {data.name}
+              </h3>
+              <p className="text-[10px] font-semibold tracking-wider text-violet-300 uppercase">
+                {metrics.typeLabel}
+              </p>
+            </div>
           </div>
 
-          <div className="min-w-0">
-            <h3 className="truncate font-[var(--font-display)] text-sm font-bold text-white">
-              {data.name}
-            </h3>
-            <p className="text-[10px] font-semibold tracking-wider text-violet-300 uppercase">
-              {metrics.typeLabel}
-            </p>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onFocusCamera}
+              title="Fokus kamera"
+              aria-label="Fokus kamera"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-violet-200 hover:bg-[#28018a] hover:text-white"
+            >
+              <Focus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              title={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
+              aria-label={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+            >
+              {collapsed ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronUp className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Tutup panel objek"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onFocusCamera}
-            title="Fokus kamera"
-            aria-label="Fokus kamera"
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-violet-200 hover:bg-[#28018a] hover:text-white"
-          >
-            <Focus className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            title={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
-            aria-label={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
-          >
-            {collapsed ? (
-              <ChevronDown className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronUp className="h-3.5 w-3.5" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Tutup panel objek"
-            className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
         </div>
       </div>
 
@@ -196,7 +291,9 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition-colors ${
+                  className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 font-semibold transition-colors ${
+                    isMobile ? 'py-1 text-[10px]' : 'py-1.5 text-[10px]'
+                  } ${
                     active
                       ? 'bg-[#28018a] text-white ring-1 ring-violet-400/70'
                       : 'text-slate-300 hover:bg-white/10'
@@ -210,7 +307,11 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
           </div>
 
           {/* Scrollable Tab Content */}
-          <div className="flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-xs">
+          <div
+            className={`flex-1 space-y-2.5 overflow-y-auto overscroll-contain ${
+              isMobile ? 'px-3 py-2 text-[11px]' : 'px-3 py-2.5 text-xs'
+            }`}
+          >
             {activeTab === 'overview' && (
               <>
                 <dl className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">

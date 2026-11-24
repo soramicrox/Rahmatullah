@@ -2,6 +2,7 @@ import {useCallback, useEffect, useState} from 'react';
 import {Eye, EyeOff, Orbit, RotateCw, Smartphone, Sparkles, Sun, X} from 'lucide-react';
 import {MilkyWaySim} from './MilkyWaySim';
 import {SolarSystemSim} from './SolarSystemSim';
+import {detectMobileSpaceLayout} from './threeSpaceHelpers';
 
 interface SpaceEmulatorModalProps {
   onClose: () => void;
@@ -30,6 +31,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
     if (typeof window === 'undefined') return false;
     return isLikelyMobileDevice() && window.innerHeight > window.innerWidth;
   });
+  const [isMobileUi, setIsMobileUi] = useState<boolean>(() => detectMobileSpaceLayout());
 
   useEffect(() => {
     if (!solarEntryBloom) return;
@@ -100,6 +102,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       setIsPortraitMobile(
         isLikelyMobileDevice() && window.innerHeight > window.innerWidth,
       );
+      setIsMobileUi(detectMobileSpaceLayout());
     };
 
     checkOrientation();
@@ -148,21 +151,27 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
           onClick={() => setHudVisible((v) => !v)}
           title="Sembunyikan / Tampilkan Semua Menu (H / Tab)"
           aria-label={hudVisible ? 'Sembunyikan semua menu' : 'Tampilkan semua menu'}
-          className={`fixed top-3 z-[80] inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 px-3 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:border-violet-400 hover:bg-[#28018a] sm:top-4 sm:text-sm ${
-            hudVisible
-              ? 'right-[96px] bg-[#0b1022]/95 sm:right-[112px]'
-              : 'right-3 bg-[#0b1022]/75 sm:right-4'
+          className={`fixed z-[80] inline-flex cursor-pointer items-center gap-1.5 rounded-xl border text-white shadow-lg transition-colors hover:border-violet-400 hover:bg-[#28018a] ${
+            isMobileUi
+              ? hudVisible
+                ? 'top-2 right-[78px] h-8 border-white/20 bg-[#0b1022]/95 px-2.5 text-[11px] font-semibold'
+                : 'top-2 right-2 h-8 border-white/15 bg-[#0b1022]/45 px-2.5 text-[11px] font-semibold'
+              : `top-3 min-h-[42px] border-white/20 px-3 py-2 text-xs font-semibold sm:top-4 sm:text-sm ${
+                  hudVisible
+                    ? 'right-[96px] bg-[#0b1022]/95 sm:right-[112px]'
+                    : 'right-3 bg-[#0b1022]/60 sm:right-4'
+                }`
           }`}
         >
           {hudVisible ? (
             <>
-              <EyeOff className="h-4 w-4 text-violet-300" strokeWidth={2.1} />
+              <EyeOff className={isMobileUi ? 'h-3.5 w-3.5 text-violet-300' : 'h-4 w-4 text-violet-300'} strokeWidth={2.1} />
               <span className="hidden sm:inline">Sembunyikan Menu</span>
               <span className="sm:hidden">Hide</span>
             </>
           ) : (
             <>
-              <Eye className="h-4 w-4 text-violet-300" strokeWidth={2.1} />
+              <Eye className={isMobileUi ? 'h-3.5 w-3.5 text-violet-300' : 'h-4 w-4 text-violet-300'} strokeWidth={2.1} />
               <span>Tampilkan Menu</span>
             </>
           )}
@@ -175,9 +184,13 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
           type="button"
           onClick={() => void restoreOrientationAndExit()}
           aria-label="Keluar dari Space Emulator"
-          className="fixed top-3 right-3 z-[80] inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:border-rose-400 hover:bg-rose-600 sm:top-4 sm:right-4 sm:text-sm"
+          className={`fixed z-[80] inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/95 font-semibold text-white shadow-lg transition-colors hover:border-rose-400 hover:bg-rose-600 ${
+            isMobileUi
+              ? 'top-2 right-2 h-8 px-2.5 text-[11px]'
+              : 'top-3 right-3 min-h-[42px] px-3.5 py-2 text-xs sm:top-4 sm:right-4 sm:text-sm'
+          }`}
         >
-          <X className="h-4 w-4" strokeWidth={2.2} />
+          <X className={isMobileUi ? 'h-3.5 w-3.5' : 'h-4 w-4'} strokeWidth={2.2} />
           <span>Keluar</span>
         </button>
       )}
@@ -206,7 +219,11 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
 
       {/* Mode Selection Screen */}
       {mode === 'select' && (
-        <div className="relative flex h-full w-full flex-col items-center justify-center overflow-y-auto px-6 py-10">
+        <div
+          className={`relative flex h-full w-full flex-col items-center justify-center overflow-y-auto ${
+            isMobileUi ? 'px-4 py-4' : 'px-6 py-10'
+          }`}
+        >
           {/* Ambient Space Glow & Stars */}
           <div
             aria-hidden="true"
@@ -214,36 +231,68 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
           />
 
           <div className="relative z-10 w-full max-w-3xl text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-950/40 px-4 py-1.5 text-xs font-semibold tracking-wider text-violet-200 uppercase">
+            <div
+              className={`inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-950/40 font-semibold tracking-wider text-violet-200 uppercase ${
+                isMobileUi ? 'px-3 py-1 text-[10px]' : 'px-4 py-1.5 text-xs'
+              }`}
+            >
               <Sparkles className="h-3.5 w-3.5 text-amber-300" />
               <span>SPACE EMULATOR</span>
             </div>
 
-            <h1 className="mt-4 font-[var(--font-display)] text-2xl font-bold tracking-tight text-white sm:text-4xl">
+            <h1
+              className={`font-[var(--font-display)] font-bold tracking-tight text-white ${
+                isMobileUi ? 'mt-2 text-xl' : 'mt-4 text-2xl sm:text-4xl'
+              }`}
+            >
               Pilih Mode Penjelajahan
             </h1>
-            <p className="mt-2 text-xs text-slate-300 sm:text-base">
+            <p
+              className={`text-slate-300 ${
+                isMobileUi ? 'mt-1 text-[11px]' : 'mt-2 text-xs sm:text-base'
+              }`}
+            >
               Pilih simulasi Galaksi Bima Sakti 3D atau Tata Surya dengan fisika gravitasi
               N-Body nyata.
             </p>
 
-            <div className="mt-6 grid grid-cols-2 gap-4 sm:mt-8 sm:gap-6">
+            <div
+              className={`grid grid-cols-2 ${
+                isMobileUi ? 'mt-3 gap-3' : 'mt-6 gap-4 sm:mt-8 sm:gap-6'
+              }`}
+            >
               <button
                 type="button"
                 onClick={() => {
                   setEnteredFromGalaxy(false);
                   setMode('milkyway');
                 }}
-                className="group flex min-h-[160px] cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 p-5 text-left transition-all duration-200 hover:border-violet-400 hover:bg-[#16103a] hover:shadow-[0_0_32px_rgba(124,58,237,0.28)] sm:min-h-[210px] sm:p-7"
+                className={`group flex cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 text-left transition-all duration-200 hover:border-violet-400 hover:bg-[#16103a] hover:shadow-[0_0_32px_rgba(124,58,237,0.28)] ${
+                  isMobileUi
+                    ? 'min-h-[116px] p-3.5'
+                    : 'min-h-[160px] p-5 sm:min-h-[210px] sm:p-7'
+                }`}
               >
-                <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-violet-500/20 text-violet-300 transition-colors group-hover:bg-[#28018a] group-hover:text-white">
-                  <Orbit className="h-6 w-6" strokeWidth={1.75} />
+                <span
+                  className={`inline-flex items-center justify-center rounded-xl bg-violet-500/20 text-violet-300 transition-colors group-hover:bg-[#28018a] group-hover:text-white ${
+                    isMobileUi ? 'h-9 w-9' : 'h-12 w-12'
+                  }`}
+                >
+                  <Orbit className={isMobileUi ? 'h-5 w-5' : 'h-6 w-6'} strokeWidth={1.75} />
                 </span>
-                <div className="mt-4">
-                  <h2 className="font-[var(--font-display)] text-base font-bold text-white sm:text-xl">
+                <div className={isMobileUi ? 'mt-2.5' : 'mt-4'}>
+                  <h2
+                    className={`font-[var(--font-display)] font-bold text-white ${
+                      isMobileUi ? 'text-sm' : 'text-base sm:text-xl'
+                    }`}
+                  >
                     Jelajahi Galaksi Bima Sakti
                   </h2>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                  <p
+                    className={`leading-relaxed text-slate-300 ${
+                      isMobileUi ? 'mt-1 text-[11px]' : 'mt-1.5 text-xs sm:text-sm'
+                    }`}
+                  >
                     Galaksi spiral 3D dengan ribuan bintang, zoom bebas, rotasi drag, dan
                     penanda posisi Matahari.
                   </p>
@@ -256,16 +305,32 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
                   setEnteredFromGalaxy(false);
                   setMode('solar');
                 }}
-                className="group flex min-h-[160px] cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 p-5 text-left transition-all duration-200 hover:border-amber-400 hover:bg-[#1b1530] hover:shadow-[0_0_32px_rgba(245,158,11,0.22)] sm:min-h-[210px] sm:p-7"
+                className={`group flex cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 text-left transition-all duration-200 hover:border-amber-400 hover:bg-[#1b1530] hover:shadow-[0_0_32px_rgba(245,158,11,0.22)] ${
+                  isMobileUi
+                    ? 'min-h-[116px] p-3.5'
+                    : 'min-h-[160px] p-5 sm:min-h-[210px] sm:p-7'
+                }`}
               >
-                <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 transition-colors group-hover:bg-amber-500 group-hover:text-slate-950">
-                  <Sun className="h-6 w-6" strokeWidth={1.75} />
+                <span
+                  className={`inline-flex items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 transition-colors group-hover:bg-amber-500 group-hover:text-slate-950 ${
+                    isMobileUi ? 'h-9 w-9' : 'h-12 w-12'
+                  }`}
+                >
+                  <Sun className={isMobileUi ? 'h-5 w-5' : 'h-6 w-6'} strokeWidth={1.75} />
                 </span>
-                <div className="mt-4">
-                  <h2 className="font-[var(--font-display)] text-base font-bold text-white sm:text-xl">
+                <div className={isMobileUi ? 'mt-2.5' : 'mt-4'}>
+                  <h2
+                    className={`font-[var(--font-display)] font-bold text-white ${
+                      isMobileUi ? 'text-sm' : 'text-base sm:text-xl'
+                    }`}
+                  >
                     Jelajahi Tata Surya
                   </h2>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                  <p
+                    className={`leading-relaxed text-slate-300 ${
+                      isMobileUi ? 'mt-1 text-[11px]' : 'mt-1.5 text-xs sm:text-sm'
+                    }`}
+                  >
                     8 planet mengorbit dengan gravitasi nyata. Tambah black hole, ledakkan
                     planet, tabrakan, dan kontrol waktu.
                   </p>

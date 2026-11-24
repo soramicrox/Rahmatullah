@@ -19,6 +19,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  Menu,
   Minus,
   MousePointer2,
   Orbit,
@@ -32,6 +33,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -92,16 +94,18 @@ import {
   createTwinklingStarfieldMaterial,
   createZodiacalGlowTexture,
   detectLikelyMobile,
+  detectMobileSpaceLayout,
   detectSoftwareWebGL,
   getCachedCrackEmissiveTexture,
-  getCachedEarthCloudTexture,
-  getCachedPlanetSurfaceMaps,
   getCachedRingTexture,
+  getImmediateCachedPlanetSurfaceMaps,
+  getOrHydrateEarthCloudTexture,
+  getOrHydratePlanetSurfaceMapsAsync,
+  getPlanetMaterialPbrParams,
   stampPlanetDamage,
   type BodyColorMode,
   type ParticleRingBundle,
   type PlanetDamageOverlay,
-  type PlanetSurfaceMaps,
 } from './threeSpaceHelpers';
 import {
   PlanetInspectorPanel,
@@ -178,6 +182,9 @@ interface BodyVisualEntry {
   trailPositions: Float32Array;
   baseRadius: number;
   lastHasRings: boolean;
+  mapsLoaded: boolean;
+  mapCacheKey: string | null;
+  pendingRing: boolean;
 }
 
 function buildInspectorData(
@@ -345,6 +352,7 @@ export function SolarSystemSim({
     zoomBy: (factor: number) => void;
     resetCamera: (pos?: [number, number, number]) => void;
     focusBody: (id: string, distScale?: number) => void;
+    prioritizeBody: (id: string) => void;
     syncBodiesImmediately: () => void;
     rebuildOrbitGuides: () => void;
     rebuildCometVisuals: () => void;
@@ -360,6 +368,26 @@ export function SolarSystemSim({
     length: 0,
     index: 0,
   });
+
+  const [isMobileUi, setIsMobileUi] = useState(() => detectMobileSpaceLayout());
+  const isMobileUiRef = useRef(isMobileUi);
+  useEffect(() => {
+    isMobileUiRef.current = isMobileUi;
+  }, [isMobileUi]);
+  useEffect(() => {
+    const syncLayout = () => setIsMobileUi(detectMobileSpaceLayout());
+    window.addEventListener('resize', syncLayout);
+    window.addEventListener('orientationchange', syncLayout);
+    return () => {
+      window.removeEventListener('resize', syncLayout);
+      window.removeEventListener('orientationchange', syncLayout);
+    };
+  }, []);
+
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSection, setMobileSection] = useState<
+    'waktu' | 'presets' | 'tools' | 'view' | null
+  >('waktu');
 
   const [localHudVisible, setLocalHudVisible] = useState(true);
   const hudVisible = controlledHudVisible ?? localHudVisible;
@@ -560,10 +588,17 @@ export function SolarSystemSim({
         });
         return;
       }
+      threeApiRef.current?.prioritizeBody(targetId);
       window.requestAnimationFrame(() => {
         if (seq !== clickSeqRef.current) return;
         startTransition(() => {
           if (seq !== clickSeqRef.current) return;
+          if (isMobileUiRef.current) {
+            setMobileMenuOpen(false);
+            setViewMenuOpen(false);
+            setRocketPanelOpen(false);
+            setShowChart(false);
+          }
           setSelectedId(targetId);
           refreshInspector(targetId);
           if (rocketTargetCandidate) {
@@ -595,6 +630,13 @@ export function SolarSystemSim({
       surfaceViewIdRef.current = null;
       setSurfaceViewActive(false);
       shakeIntensityRef.current = 0;
+
+      if (isMobileUiRef.current) {
+        setMobileMenuOpen(false);
+        setViewMenuOpen(false);
+        setRocketPanelOpen(false);
+        setShowChart(false);
+      }
 
       setCollideFirstId(null);
       setLastCollisionEnergyJ(null);
@@ -631,6 +673,7 @@ export function SolarSystemSim({
       }
 
       if (targetFocusBody) {
+        threeApiRef.current?.prioritizeBody(targetFocusBody.id);
         setSelectedId(targetFocusBody.id);
         refreshInspector(targetFocusBody.id);
         if (presetId === 'earth-mars-collision') {
@@ -988,6 +1031,12 @@ export function SolarSystemSim({
 
       bodies.push(newBody);
       setIsRewinding(false);
+      if (isMobileUiRef.current) {
+        setMobileMenuOpen(false);
+        setViewMenuOpen(false);
+        setRocketPanelOpen(false);
+        setShowChart(false);
+      }
       setSelectedId(newBody.id);
       refreshInspector(newBody.id);
       threeApiRef.current?.syncBodiesImmediately();
@@ -1168,6 +1217,12 @@ export function SolarSystemSim({
         bodies.push(rocket);
         setIsRewinding(false);
         setIsPlaying(true);
+        if (isMobileUiRef.current) {
+          setMobileMenuOpen(false);
+          setViewMenuOpen(false);
+          setRocketPanelOpen(false);
+          setShowChart(false);
+        }
         setSelectedId(rocket.id);
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
@@ -1229,6 +1284,12 @@ export function SolarSystemSim({
       bodies.push(rocket);
       setIsRewinding(false);
       setIsPlaying(true);
+      if (isMobileUiRef.current) {
+        setMobileMenuOpen(false);
+        setViewMenuOpen(false);
+        setRocketPanelOpen(false);
+        setShowChart(false);
+      }
       setSelectedId(rocket.id);
       surfaceViewIdRef.current = null;
       setSurfaceViewActive(false);
@@ -1341,6 +1402,12 @@ export function SolarSystemSim({
     setCollisionsEnabled(true);
     setIsRewinding(false);
     setIsPlaying(true);
+    if (isMobileUiRef.current) {
+      setMobileMenuOpen(false);
+      setViewMenuOpen(false);
+      setRocketPanelOpen(false);
+      setShowChart(false);
+    }
     surfaceViewIdRef.current = null;
     setSurfaceViewActive(false);
     setSelectedId(target.id);
@@ -1515,6 +1582,12 @@ export function SolarSystemSim({
     setCollisionsEnabled(true);
     setIsRewinding(false);
     setIsPlaying(true);
+    if (isMobileUiRef.current) {
+      setMobileMenuOpen(false);
+      setViewMenuOpen(false);
+      setRocketPanelOpen(false);
+      setShowChart(false);
+    }
     surfaceViewIdRef.current = null;
     setSurfaceViewActive(false);
     setSelectedId(target.id);
@@ -1906,6 +1979,12 @@ export function SolarSystemSim({
     (item: (typeof searchResults)[number]) => {
       setSearchQuery('');
       setSearchFocused(false);
+      if (isMobileUiRef.current) {
+        setMobileMenuOpen(false);
+        setViewMenuOpen(false);
+        setRocketPanelOpen(false);
+        setShowChart(false);
+      }
       if (item.inCurrent) {
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
@@ -1976,7 +2055,7 @@ export function SolarSystemSim({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
-    const maxPixelRatio = isSoftwareGl ? 1 : isMobile ? 1.5 : 2;
+    const maxPixelRatio = isSoftwareGl ? 1 : isMobile ? 1.75 : 2;
     let activePixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
     renderer.setPixelRatio(activePixelRatio);
     renderer.setSize(width, height);
@@ -2010,10 +2089,8 @@ export function SolarSystemSim({
     if (!isSoftwareGl) {
       composer = new EffectComposer(renderer);
       renderPass = new RenderPass(scene, camera);
-      const bloomW = isMobile ? Math.max(1, Math.floor(width * 0.5)) : width;
-      const bloomH = isMobile ? Math.max(1, Math.floor(height * 0.5)) : height;
       bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(bloomW, bloomH),
+        new THREE.Vector2(width, height),
         0.42,
         0.52,
         0.88,
@@ -2057,10 +2134,7 @@ export function SolarSystemSim({
     const secondaryStarLight = new THREE.PointLight('#ffd8b5', 0, 0, 0.01);
     const sunShadowLight = new THREE.SpotLight('#fff8eb', 1.45, 0, 0.08, 0.35, 0);
     sunShadowLight.castShadow = !isSoftwareGl;
-    sunShadowLight.shadow.mapSize.set(
-      isMobile ? 1024 : 2048,
-      isMobile ? 1024 : 2048,
-    );
+    sunShadowLight.shadow.mapSize.set(2048, 2048);
     sunShadowLight.shadow.bias = -0.00045;
     sunShadowLight.shadow.normalBias = 0.025;
     worldGroup.add(
@@ -2075,8 +2149,8 @@ export function SolarSystemSim({
     const disposables: Array<{dispose: () => void}> = [envRT];
     const sphereGeo = new THREE.SphereGeometry(
       1,
-      isSoftwareGl ? 24 : isMobile ? 36 : 48,
-      isSoftwareGl ? 18 : isMobile ? 28 : 36,
+      isSoftwareGl ? 24 : 48,
+      isSoftwareGl ? 18 : 36,
     );
     const rockGeo = createJaggedRockGeometry(1337, 1);
     const ringBoulderGeo = createJaggedRockGeometry(9001, 0);
@@ -2103,12 +2177,7 @@ export function SolarSystemSim({
       64,
     );
     const ringTextureGold = getCachedRingTexture('#e8d5a8');
-    const earthCloudTex = getCachedEarthCloudTexture(
-      'earth',
-      0.5,
-      isMobile ? 384 : 768,
-      isMobile ? 192 : 384,
-    );
+    const earthCloudTex = getOrHydrateEarthCloudTexture('earth', 0.5, 768, 384);
     const crackEmissiveTex = getCachedCrackEmissiveTexture();
     const sharpStarTex = createSharpStarTexture(64);
     const zodiacalGlowTex = createZodiacalGlowTexture(256);
@@ -2313,7 +2382,7 @@ export function SolarSystemSim({
     disposables.push(predGeo, predMat, predRingGeo, predRingMat);
 
     // 1. Background Starfield
-    const bgStarCount = isMobile ? 3600 : 5200;
+    const bgStarCount = 5200;
     const gPos = new Float32Array(bgStarCount * 3);
     const gCol = new Float32Array(bgStarCount * 3);
     const gSize = new Float32Array(bgStarCount);
@@ -2528,18 +2597,19 @@ export function SolarSystemSim({
     disposables.push(shockwaveGeo);
     const shockwaveMeshes: THREE.Mesh[] = [];
 
-    // Body PBR texture cache (module-level persistent across clicks & mode switches)
+    // Body PBR texture spec & non-blocking async Worker/IndexedDB hydration (full resolution everywhere)
     const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    const getBodyMaps = (b: CelestialBody): PlanetSurfaceMaps => {
+    const getBodyMapSpec = (b: CelestialBody) => {
       const seedName =
         b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon'
           ? b.id
           : b.textureKind;
-      const texW = isMobile ? 384 : b.kind === 'planet' ? 768 : 512;
-      const texH = isMobile ? 192 : b.kind === 'planet' ? 384 : 256;
+      const texW = b.kind === 'planet' ? 768 : 512;
+      const texH = b.kind === 'planet' ? 384 : 256;
       const key = `${b.textureKind}:${b.color}:${b.meteorKind ?? ''}:${seedName}:${texW}x${texH}`;
-      return getCachedPlanetSurfaceMaps(
-        {
+      return {
+        key,
+        options: {
           kind: b.textureKind,
           baseColorHex: b.color,
           seedKey: seedName,
@@ -2553,8 +2623,94 @@ export function SolarSystemSim({
           height: texH,
           maxAnisotropy,
         },
-        key,
-      );
+      };
+    };
+
+    interface HydrationJob {
+      bodyId: string;
+      key: string;
+      priority: number;
+      options: Parameters<typeof getOrHydratePlanetSurfaceMapsAsync>[0];
+    }
+    const hydrationQueue: HydrationJob[] = [];
+    const queuedOrActiveKeys = new Set<string>();
+    let activeHydrations = 0;
+    const MAX_CONCURRENT_HYDRATIONS = 2;
+
+    const processHydrationQueue = () => {
+      if (disposed || activeHydrations >= MAX_CONCURRENT_HYDRATIONS || hydrationQueue.length === 0) {
+        return;
+      }
+      hydrationQueue.sort((a, b) => b.priority - a.priority);
+      while (activeHydrations < MAX_CONCURRENT_HYDRATIONS && hydrationQueue.length > 0) {
+        const job = hydrationQueue.shift()!;
+        activeHydrations++;
+        getOrHydratePlanetSurfaceMapsAsync(job.options, job.key)
+          .then((maps) => {
+            if (disposed) return;
+            for (const entry of bodyMeshes.values()) {
+              if (entry.mapCacheKey === job.key && entry.surfaceMat) {
+                entry.surfaceMat.map = maps.map;
+                entry.surfaceMat.bumpMap = maps.bumpMap;
+                entry.surfaceMat.bumpScale = maps.bumpScale;
+                entry.surfaceMat.roughnessMap = maps.roughnessMap;
+                entry.surfaceMat.needsUpdate = true;
+                entry.mapsLoaded = true;
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            queuedOrActiveKeys.delete(job.key);
+            activeHydrations = Math.max(0, activeHydrations - 1);
+            if (!disposed) {
+              window.setTimeout(processHydrationQueue, 0);
+            }
+          });
+      }
+    };
+
+    const enqueueBodyTextureHydration = (b: CelestialBody, priorityBoost = 0) => {
+      if (b.kind === 'sun' || b.kind === 'blackhole' || b.kind === 'rocket') return;
+      const spec = getBodyMapSpec(b);
+      const imm = getImmediateCachedPlanetSurfaceMaps(spec.key);
+      if (imm) {
+        const entry = bodyMeshes.get(b.id);
+        if (entry && entry.surfaceMat && !entry.mapsLoaded) {
+          entry.surfaceMat.map = imm.map;
+          entry.surfaceMat.bumpMap = imm.bumpMap;
+          entry.surfaceMat.bumpScale = imm.bumpScale;
+          entry.surfaceMat.roughnessMap = imm.roughnessMap;
+          entry.surfaceMat.needsUpdate = true;
+          entry.mapsLoaded = true;
+        }
+        return;
+      }
+      const camDist = camera.position.distanceTo(tmpTargetVec.set(b.x, b.y, b.z));
+      const proximityScore = Math.max(0, 2000 - camDist) * 0.05;
+      const kindScore = b.kind === 'planet' ? 120 : b.kind === 'dwarf' ? 70 : 40;
+      const selScore =
+        b.id === simStateRef.current.selectedId ||
+        b.id === cameraFollowIdRef.current ||
+        b.id === 'earth' ||
+        b.id === 'trappist-1e'
+          ? 500
+          : 0;
+      const priority = kindScore + proximityScore + selScore + priorityBoost;
+      const existing = hydrationQueue.find((j) => j.key === spec.key);
+      if (existing) {
+        if (priority > existing.priority) existing.priority = priority;
+        return;
+      }
+      if (queuedOrActiveKeys.has(spec.key)) return;
+      queuedOrActiveKeys.add(spec.key);
+      hydrationQueue.push({
+        bodyId: b.id,
+        key: spec.key,
+        priority,
+        options: spec.options,
+      });
+      window.setTimeout(processHydrationQueue, 0);
     };
 
     const ATMOSPHERE_SPECS: Record<
@@ -2614,12 +2770,13 @@ export function SolarSystemSim({
       const ringBundle = createPlanetaryParticleRing({
         seedKey: b.id,
         isIceRing,
-        rockCount: isSoftwareGl ? 320 : isMobile ? 950 : 1750,
-        dustCount: isSoftwareGl ? 240 : isMobile ? 700 : 1350,
+        rockCount: isSoftwareGl ? 320 : 1750,
+        dustCount: isSoftwareGl ? 240 : 1350,
         sharedRockGeo: ringBoulderGeo,
       });
       entry.spinGroup.add(ringBundle.group);
       entry.ringBundle = ringBundle;
+      entry.pendingRing = false;
     };
 
     const ensureDamageOverlay = (entry: BodyVisualEntry, b: CelestialBody) => {
@@ -2627,8 +2784,8 @@ export function SolarSystemSim({
       if (b.kind === 'sun' || b.kind === 'blackhole' || b.kind === 'rocket') return null;
       const overlay = createPlanetDamageOverlay(
         b.kind === 'asteroid' ? rockGeo : sphereGeo,
-        isMobile ? 256 : 384,
-        isMobile ? 128 : 192,
+        384,
+        192,
       );
       if (overlay) {
         entry.spinGroup.add(overlay.mesh);
@@ -2655,6 +2812,8 @@ export function SolarSystemSim({
       let sunFlareMat: THREE.SpriteMaterial | null = null;
       let ringMesh: THREE.Mesh | null = null;
 
+      let mapsLoaded = true;
+      let mapCacheKey: string | null = null;
       if (b.kind === 'sun') {
         const starTemp = b.starTempK ?? 5778;
         const isRedDwarf = starTemp < 3950;
@@ -2726,15 +2885,24 @@ export function SolarSystemSim({
         rocketGroup.scale.setScalar(0.55);
         spinGroup.add(rocketGroup);
       } else {
-        const maps = getBodyMaps(b);
+        const spec = getBodyMapSpec(b);
+        mapCacheKey = spec.key;
+        const immMaps = getImmediateCachedPlanetSurfaceMaps(spec.key);
+        const pbr = getPlanetMaterialPbrParams(
+          spec.options.kind,
+          spec.options.habitableZone,
+          spec.options.earthLike,
+        );
         const isIronMeteor = b.meteorKind === 'iron';
+        mapsLoaded = Boolean(immMaps);
         surfaceMat = new THREE.MeshStandardMaterial({
-          map: maps.map,
-          bumpMap: maps.bumpMap,
-          bumpScale: maps.bumpScale,
-          roughnessMap: maps.roughnessMap,
-          roughness: isIronMeteor ? 0.36 : maps.roughness,
-          metalness: isIronMeteor ? 0.72 : maps.metalness,
+          color: immMaps ? '#ffffff' : isIronMeteor ? '#94a3b8' : b.color,
+          map: immMaps ? immMaps.map : null,
+          bumpMap: immMaps ? immMaps.bumpMap : null,
+          bumpScale: immMaps ? immMaps.bumpScale : pbr.bumpScale,
+          roughnessMap: immMaps ? immMaps.roughnessMap : null,
+          roughness: isIronMeteor ? 0.36 : immMaps ? immMaps.roughness : pbr.roughness,
+          metalness: isIronMeteor ? 0.72 : immMaps ? immMaps.metalness : pbr.metalness,
           envMapIntensity:
             isIronMeteor ? 0.32 : b.kind === 'moon' || b.kind === 'asteroid' ? 0.015 : 0.08,
         });
@@ -2746,6 +2914,9 @@ export function SolarSystemSim({
         surfaceMesh.receiveShadow = !isSoftwareGl;
         spinGroup.add(surfaceMesh);
         disposables.push(surfaceMat);
+        if (!immMaps) {
+          enqueueBodyTextureHydration(b);
+        }
 
         if (b.meteorKind === 'ice') {
           const comaMat = new THREE.SpriteMaterial({
@@ -2818,6 +2989,14 @@ export function SolarSystemSim({
       worldGroup.add(root);
       disposables.push(trailGeo, trailMat);
 
+      const wantsRingNow =
+        Boolean(b.hasRings) &&
+        (b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon');
+      const buildRingSync =
+        wantsRingNow &&
+        (b.id === simStateRef.current.selectedId ||
+          b.id === cameraFollowIdRef.current);
+
       const entry: BodyVisualEntry = {
         root,
         spinGroup,
@@ -2839,9 +3018,12 @@ export function SolarSystemSim({
         trailPositions,
         baseRadius: b.radius,
         lastHasRings: Boolean(b.hasRings),
+        mapsLoaded,
+        mapCacheKey,
+        pendingRing: wantsRingNow && !buildRingSync,
       };
 
-      if (b.hasRings && (b.kind === 'planet' || b.kind === 'dwarf' || b.kind === 'moon')) {
+      if (buildRingSync) {
         attachRingToEntry(entry, b);
       }
 
@@ -2993,6 +3175,7 @@ export function SolarSystemSim({
               entry.spinGroup.remove(entry.ringBundle.group);
               entry.ringBundle.dispose();
               entry.ringBundle = null;
+              entry.pendingRing = false;
             }
             entry.lastHasRings = wantsRings;
           }
@@ -3012,6 +3195,11 @@ export function SolarSystemSim({
               crackEmissiveTex,
               b.hp ?? 100,
             );
+            if (!entry.mapsLoaded && state.colorMode === 'normal') {
+              entry.surfaceMat.color.multiply(
+                tmpColor.set(b.meteorKind === 'iron' ? '#94a3b8' : b.color),
+              );
+            }
             if (
               b.id === state.selectedId &&
               state.colorMode === 'normal' &&
@@ -3177,6 +3365,18 @@ export function SolarSystemSim({
     let currentSurfacePickTargets: THREE.Object3D[] = [];
     let currentPickTargets: THREE.Object3D[] = syncVisualsWithBodies(0, 0, 0);
 
+    const prioritizeBodyVisual = (id: string) => {
+      const target = bodiesRef.current.find((b) => b.id === id);
+      if (!target) return;
+      const entry = bodyMeshes.get(id);
+      if (entry && entry.pendingRing && !entry.ringBundle && target.hasRings) {
+        attachRingToEntry(entry, target);
+      }
+      if (entry && !entry.mapsLoaded) {
+        enqueueBodyTextureHydration(target, 1200);
+      }
+    };
+
     threeApiRef.current = {
       zoomBy: (factor: number) => {
         tmpOffset.copy(camera.position).sub(controls.target);
@@ -3203,6 +3403,7 @@ export function SolarSystemSim({
       focusBody: (id: string, distScale = 5.4) => {
         const target = bodiesRef.current.find((b) => b.id === id);
         if (!target) return;
+        prioritizeBodyVisual(id);
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
         cameraFollowIdRef.current = id;
@@ -3218,6 +3419,7 @@ export function SolarSystemSim({
         );
         controls.update();
       },
+      prioritizeBody: prioritizeBodyVisual,
       syncBodiesImmediately: () => {
         currentPickTargets = syncVisualsWithBodies(0);
         syncBeltInstancedMeshes();
@@ -3613,9 +3815,7 @@ export function SolarSystemSim({
       gMat.uniforms.uPixelRatio.value = activePixelRatio;
       if (composer && bloomPass) {
         composer.setSize(w, h);
-        const bw = isMobile ? Math.max(1, Math.floor(w * 0.5)) : w;
-        const bh = isMobile ? Math.max(1, Math.floor(h * 0.5)) : h;
-        bloomPass.resolution.set(bw, bh);
+        bloomPass.resolution.set(w, h);
       }
       if (fxaaPass) {
         fxaaPass.material.uniforms['resolution'].value.set(
@@ -4014,6 +4214,21 @@ export function SolarSystemSim({
       currentPickTargets = syncVisualsWithBodies(visualRotDt, now * 0.001, realDt);
       if (beltDirty) {
         syncBeltInstancedMeshes();
+      }
+
+      // Stage 1 heavy boulder ring per frame after initial paint so frame 0 mounts instantaneously
+      if (frameCount >= 1) {
+        for (const [id, entry] of bodyMeshes.entries()) {
+          if (entry.pendingRing && !entry.ringBundle) {
+            const b = bodiesRef.current.find((item) => item.id === id);
+            if (b && b.hasRings) {
+              attachRingToEntry(entry, b);
+            } else {
+              entry.pendingRing = false;
+            }
+            break;
+          }
+        }
       }
 
       for (const entry of bodyMeshes.values()) {
@@ -4480,15 +4695,743 @@ export function SolarSystemSim({
           type="button"
           onClick={toggleHud}
           aria-label="Tampilkan semua menu"
-          className="fixed top-3 right-3 z-40 inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0a0f22]/88 px-3.5 py-2 text-xs font-semibold text-white shadow-xl hover:border-violet-400 hover:bg-[#28018a]"
+          className={`fixed right-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 text-white shadow-xl hover:border-violet-400 hover:bg-[#28018a] ${
+            isMobileUi
+              ? 'top-2 min-h-[34px] bg-[#0a0f22]/55 px-2.5 py-1 text-[11px] font-semibold'
+              : 'top-3 min-h-[42px] bg-[#0a0f22]/88 px-3.5 py-2 text-xs font-semibold'
+          }`}
         >
-          <Eye className="h-4 w-4 text-violet-300" />
+          <Eye className="h-3.5 w-3.5 text-violet-300" />
           <span>Tampilkan Menu</span>
         </button>
       )}
 
-      {/* A. TOP BAR: Navigation, Time & Gravity Panel, Search, Presets */}
-      {hudVisible && (
+      {/* MOBILE HUD: Clean entry, small top-left hamburger toggle, mutual exclusion drawer */}
+      {hudVisible && isMobileUi && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              const nextOpen = !mobileMenuOpen;
+              if (nextOpen) {
+                setSelectedId(null);
+                setInspectorData(null);
+                setRocketPanelOpen(false);
+                setShowChart(false);
+                setViewMenuOpen(false);
+              }
+              setMobileMenuOpen(nextOpen);
+            }}
+            aria-label={mobileMenuOpen ? 'Tutup menu simulasi' : 'Buka menu simulasi'}
+            className={`pointer-events-auto fixed top-2 left-2 z-35 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border shadow-xl transition-colors ${
+              mobileMenuOpen
+                ? 'border-violet-400 bg-[#28018a] text-white'
+                : 'border-white/20 bg-[#0a0f22]/90 text-white'
+            }`}
+          >
+            {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
+
+          {!onToggleHud && (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                toggleHud();
+              }}
+              aria-label="Sembunyikan semua menu"
+              className="pointer-events-auto fixed top-2 right-2 z-35 inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-white/15 bg-[#0a0f22]/90 px-2.5 text-[11px] font-semibold text-white shadow-xl"
+            >
+              <EyeOff className="h-3.5 w-3.5 text-violet-300" />
+              <span>Hide</span>
+            </button>
+          )}
+
+          {mobileMenuOpen && (
+            <nav
+              aria-label="Menu Kontrol Tata Surya"
+              className="pointer-events-auto fixed top-12 left-2 z-35 max-h-[68dvh] w-[min(86vw,300px)] space-y-2 overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#0a0f22]/96 p-2.5 text-xs shadow-2xl"
+            >
+              {/* Quick Action Bar */}
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onBackToModes();
+                  }}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-white/10 px-2 text-[11px] font-semibold text-white"
+                >
+                  <Compass className="h-3.5 w-3.5 text-violet-300" />
+                  <span>Mode</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRewinding(false);
+                    setIsPlaying((p) => !p);
+                  }}
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-bold text-white ${
+                    isPlaying && !isRewinding ? 'bg-[#28018a]' : 'bg-emerald-600'
+                  }`}
+                >
+                  {isPlaying && !isRewinding ? (
+                    <Pause className="h-3.5 w-3.5" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5" />
+                  )}
+                  <span>{isPlaying && !isRewinding ? 'Jeda' : 'Putar'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReset}
+                  title="Reset Simulasi"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => threeApiRef.current?.zoomBy(0.76)}
+                  aria-label="Zoom in"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => threeApiRef.current?.zoomBy(1.3)}
+                  aria-label="Zoom out"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    threeApiRef.current?.resetCamera(
+                      createPresetScenario(activePreset).initialCamPos,
+                    )
+                  }
+                  className="inline-flex h-8 cursor-pointer items-center rounded-lg bg-white/10 px-2 text-[11px] font-semibold text-slate-200"
+                >
+                  Pusat
+                </button>
+              </div>
+
+              {/* Search Input */}
+              <div className="relative">
+                <div className="flex h-8 items-center gap-1.5 rounded-xl border border-white/15 bg-[#121936] px-2">
+                  <Search className="h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onFocus={() => setSearchFocused(true)}
+                    onBlur={() => window.setTimeout(() => setSearchFocused(false), 180)}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari planet/exoplanet..."
+                    aria-label="Cari Planet atau Exoplanet"
+                    className="w-full bg-transparent text-[11px] text-white placeholder:text-slate-400 focus:outline-none"
+                  />
+                </div>
+                {searchFocused && searchResults.length > 0 && (
+                  <ul className="mt-1 max-h-40 overflow-y-auto rounded-xl border border-white/15 bg-[#060918] p-1">
+                    {searchResults.map((res) => (
+                      <li key={res.id}>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handlePickSearchResult(res);
+                          }}
+                          className="flex w-full cursor-pointer flex-col rounded-lg px-2 py-1 text-left hover:bg-[#28018a]"
+                        >
+                          <span className="text-[11px] font-bold text-white">{res.name}</span>
+                          <span className="text-[10px] text-slate-300">{res.subtitle}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              {/* Collapsible Accordion 1: Waktu, Gravitasi & Rewind */}
+              <div className="rounded-xl border border-white/10 bg-white/[0.03]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileSection((s) => (s === 'waktu' ? null : 'waktu'))
+                  }
+                  className="flex w-full cursor-pointer items-center justify-between px-2.5 py-2 text-[11px] font-bold text-violet-200"
+                >
+                  <span>Waktu & Gravitasi ({timeScale}× · G {gravityMultiplier.toFixed(1)}×)</span>
+                  {mobileSection === 'waktu' ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {mobileSection === 'waktu' && (
+                  <div className="space-y-2 border-t border-white/10 p-2">
+                    <div>
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-semibold text-slate-300">Kecepatan Waktu</span>
+                        <span className="font-mono font-bold text-violet-300">{timeScale}×</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-1}
+                        max={4}
+                        step={0.05}
+                        value={speedToSlider(timeScale)}
+                        onChange={(e) => setTimeScale(sliderToSpeed(Number(e.target.value)))}
+                        aria-label="Slider Kecepatan Waktu"
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-violet-500"
+                      />
+                      <p className="mt-0.5 truncate font-mono text-[10px] text-sky-200">
+                        {realTimeEquationLabel} · Thn {simYearsDisplay.toFixed(1)}
+                      </p>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-semibold text-slate-300">Gravitasi (G)</span>
+                        <div className="flex items-center gap-1">
+                          <span className="font-mono font-bold text-amber-300">
+                            {gravityMultiplier.toFixed(2)}× G
+                          </span>
+                          {Math.abs(gravityMultiplier - 1) > 0.02 && (
+                            <button
+                              type="button"
+                              onClick={() => setGravityMultiplier(1)}
+                              className="cursor-pointer rounded bg-white/15 px-1 text-[9px] text-white"
+                            >
+                              1×
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={2}
+                        step={0.05}
+                        value={gravityMultiplier}
+                        onChange={(e) => setGravityMultiplier(Number(e.target.value))}
+                        aria-label="Slider Gravitasi G"
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-amber-400"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsRewinding((r) => !r);
+                            setIsPlaying(false);
+                          }}
+                          className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold ${
+                            isRewinding ? 'bg-violet-600 text-white' : 'bg-white/10 text-slate-200'
+                          }`}
+                        >
+                          <Rewind className="h-2.5 w-2.5" />
+                          <span>Rewind ({secondsBehindLive === 0 ? 'LIVE' : `-${secondsBehindLive}s`})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCollisionsEnabled((c) => !c)}
+                          className={`cursor-pointer font-semibold ${
+                            collisionsEnabled ? 'text-emerald-300' : 'text-slate-400'
+                          }`}
+                        >
+                          Tabrakan: {collisionsEnabled ? 'ON' : 'OFF'}
+                        </button>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={Math.max(0, historyMeta.length - 1)}
+                        step={1}
+                        value={Math.min(historyMeta.index, Math.max(0, historyMeta.length - 1))}
+                        onChange={(e) => handleScrubHistory(Number(e.target.value))}
+                        aria-label="Scrub Rekaman"
+                        className="mt-1 h-1.5 w-full cursor-pointer accent-sky-400"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        handleSkipToStarExplosion();
+                      }}
+                      className="inline-flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg bg-rose-600/30 py-1.5 text-[11px] font-bold text-rose-200 ring-1 ring-rose-400/40"
+                    >
+                      <Sun className="h-3.5 w-3.5" />
+                      <span>Supernova Bintang!</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Collapsible Accordion 2: Skenario */}
+              <div className="rounded-xl border border-white/10 bg-white/[0.03]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileSection((s) => (s === 'presets' ? null : 'presets'))
+                  }
+                  className="flex w-full cursor-pointer items-center justify-between px-2.5 py-2 text-[11px] font-bold text-sky-200"
+                >
+                  <span>Skenario & Sistem Bintang</span>
+                  {mobileSection === 'presets' ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {mobileSection === 'presets' && (
+                  <div className="flex flex-wrap gap-1 border-t border-white/10 p-2">
+                    {(
+                      [
+                        {id: 'solar', label: 'Tata Surya'},
+                        {id: 'trappist-1', label: 'TRAPPIST-1'},
+                        {id: 'earth-mars-collision', label: 'Bumi vs Mars'},
+                        {id: 'kepler-16', label: 'Kepler-16'},
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => loadPresetScenario(preset.id)}
+                        className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                          activePreset === preset.id
+                            ? 'bg-[#28018a] text-white ring-1 ring-violet-400'
+                            : 'bg-white/[0.08] text-slate-200'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    {onSwitchToGalaxy && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onSwitchToGalaxy();
+                        }}
+                        className="cursor-pointer rounded-lg bg-indigo-500/25 px-2 py-1 text-[11px] font-semibold text-indigo-200 ring-1 ring-indigo-400/40"
+                      >
+                        Galaksi Bima Sakti →
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Collapsible Accordion 3: Alat Sandbox, Tambah & Tabrakan */}
+              <div className="rounded-xl border border-white/10 bg-white/[0.03]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileSection((s) => (s === 'tools' ? null : 'tools'))
+                  }
+                  className="flex w-full cursor-pointer items-center justify-between px-2.5 py-2 text-[11px] font-bold text-amber-200"
+                >
+                  <span>Alat Sandbox & Tabrakan</span>
+                  {mobileSection === 'tools' ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {mobileSection === 'tools' && (
+                  <div className="space-y-2 border-t border-white/10 p-2">
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          {id: 'select', label: 'Pilih', icon: MousePointer2},
+                          {id: 'add', label: 'Tambah', icon: Plus},
+                          {id: 'force', label: 'Dorong', icon: ArrowUpRight},
+                          {id: 'collide', label: 'Tabrak', icon: Crosshair},
+                          {id: 'laser', label: 'Laser', icon: Zap},
+                          {id: 'explode', label: 'Ledakkan', icon: Flame},
+                          {id: 'delete', label: 'Hapus', icon: Trash2},
+                        ] as const
+                      ).map((tool) => {
+                        const Icon = tool.icon;
+                        const active = activeTool === tool.id;
+                        return (
+                          <button
+                            key={tool.id}
+                            type="button"
+                            onClick={() => {
+                              setCollideFirstId(null);
+                              setActiveTool(tool.id);
+                              if (
+                                tool.id !== 'add' &&
+                                tool.id !== 'collide'
+                              ) {
+                                setMobileMenuOpen(false);
+                              }
+                            }}
+                            className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-semibold ${
+                              active
+                                ? tool.id === 'laser' || tool.id === 'explode'
+                                  ? 'bg-rose-600 text-white'
+                                  : tool.id === 'collide'
+                                    ? 'bg-amber-500 text-slate-950'
+                                    : 'bg-[#28018a] text-white'
+                                : 'bg-white/10 text-slate-200'
+                            }`}
+                          >
+                            <Icon className="h-3 w-3" />
+                            <span>{tool.label}</span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setSelectedId(null);
+                          setInspectorData(null);
+                          setShowChart(false);
+                          setViewMenuOpen(false);
+                          setRocketPanelOpen(true);
+                        }}
+                        className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-semibold ${
+                          rocketPanelOpen
+                            ? 'bg-amber-500 text-slate-950'
+                            : 'bg-white/10 text-amber-200'
+                        }`}
+                      >
+                        <Rocket className="h-3 w-3" />
+                        <span>Roket</span>
+                      </button>
+                    </div>
+
+                    {activeTool === 'add' && (
+                      <div className="flex flex-wrap gap-1 rounded-lg bg-white/5 p-1.5">
+                        {(
+                          [
+                            {id: 'rocky_planet', label: 'Planet Batu'},
+                            {id: 'gas_planet', label: 'Planet Gas'},
+                            {id: 'moon', label: 'Bulan'},
+                            {id: 'asteroid', label: 'Asteroid'},
+                            {id: 'star', label: 'Bintang'},
+                            {id: 'blackhole', label: 'Black Hole'},
+                          ] as const
+                        ).map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setAddSubType(item.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`cursor-pointer rounded px-1.5 py-1 text-[10px] font-semibold ${
+                              addSubType === item.id
+                                ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
+                                : 'bg-white/10 text-slate-200'
+                            }`}
+                          >
+                            + {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeTool === 'collide' &&
+                      (() => {
+                        const allTargets = bodiesRef.current.filter(
+                          (b) => b.kind !== 'rocket' && !b.isIncomingImpactor,
+                        );
+                        const activeTarget =
+                          allTargets.find((b) => b.id === collideTargetId) ??
+                          allTargets.find((b) => b.id === 'earth') ??
+                          allTargets.find((b) => b.kind === 'planet') ??
+                          allTargets[0];
+                        return (
+                          <div className="space-y-1.5 rounded-lg border border-amber-400/30 bg-white/5 p-1.5 text-[10px]">
+                            <div className="grid grid-cols-3 gap-1">
+                              {(
+                                [
+                                  {id: 'meteor', label: 'Meteor'},
+                                  {id: 'planet', label: 'Planet'},
+                                  {id: 'manual', label: '2 Objek'},
+                                ] as const
+                              ).map((tab) => (
+                                <button
+                                  key={tab.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setCollideFirstId(null);
+                                    setCollideSubMode(tab.id);
+                                  }}
+                                  className={`cursor-pointer rounded py-1 font-bold ${
+                                    collideSubMode === tab.id
+                                      ? 'bg-amber-500 text-slate-950'
+                                      : 'bg-white/10 text-slate-200'
+                                  }`}
+                                >
+                                  {tab.label}
+                                </button>
+                              ))}
+                            </div>
+
+                            {collideSubMode === 'meteor' && (
+                              <>
+                                <div className="grid grid-cols-3 gap-1">
+                                  {(
+                                    [
+                                      {id: 'stone', label: 'Batu'},
+                                      {id: 'iron', label: 'Besi'},
+                                      {id: 'ice', label: 'Es'},
+                                    ] as const
+                                  ).map((k) => (
+                                    <button
+                                      key={k.id}
+                                      type="button"
+                                      onClick={() => setMeteorKind(k.id)}
+                                      className={`cursor-pointer rounded py-1 font-semibold ${
+                                        meteorKind === k.id
+                                          ? 'bg-[#28018a] text-white'
+                                          : 'bg-white/10 text-slate-300'
+                                      }`}
+                                    >
+                                      {k.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <div className="grid grid-cols-4 gap-1">
+                                  {(
+                                    [
+                                      {id: 'small', label: 'Kecil'},
+                                      {id: 'medium', label: 'Sedang'},
+                                      {id: 'large', label: 'Besar'},
+                                      {id: 'giant', label: 'Raksasa'},
+                                    ] as const
+                                  ).map((sz) => (
+                                    <button
+                                      key={sz.id}
+                                      type="button"
+                                      onClick={() => setMeteorSize(sz.id)}
+                                      className={`cursor-pointer rounded py-1 font-semibold ${
+                                        meteorSize === sz.id
+                                          ? 'bg-amber-500/35 text-amber-200'
+                                          : 'bg-white/10 text-slate-300'
+                                      }`}
+                                    >
+                                      {sz.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                <select
+                                  value={activeTarget?.id ?? ''}
+                                  onChange={(e) => setCollideTargetId(e.target.value)}
+                                  className="w-full rounded-lg border border-white/15 bg-[#121936] px-2 py-1 text-[11px] text-white"
+                                >
+                                  {allTargets.map((b) => (
+                                    <option key={b.id} value={b.id}>
+                                      Target: {b.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={handleLaunchMeteorImpact}
+                                  className="w-full cursor-pointer rounded-lg bg-amber-500 py-1.5 text-[11px] font-bold text-slate-950"
+                                >
+                                  Tabrak Meteor ke {activeTarget?.name ?? 'Target'}!
+                                </button>
+                              </>
+                            )}
+
+                            {collideSubMode === 'planet' && (
+                              <>
+                                <select
+                                  value={collidePlanetChoice}
+                                  onChange={(e) => setCollidePlanetChoice(e.target.value)}
+                                  className="w-full rounded-lg border border-white/15 bg-[#121936] px-2 py-1 text-[11px] text-white"
+                                >
+                                  {PLANET_ATTACK_TEMPLATES.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      Penabrak: {p.name} ({p.mass} M⊕)
+                                    </option>
+                                  ))}
+                                  <option value="custom">Planet Kustom...</option>
+                                </select>
+                                <select
+                                  value={activeTarget?.id ?? ''}
+                                  onChange={(e) => setCollideTargetId(e.target.value)}
+                                  className="w-full rounded-lg border border-white/15 bg-[#121936] px-2 py-1 text-[11px] text-white"
+                                >
+                                  {allTargets.map((b) => (
+                                    <option key={b.id} value={b.id}>
+                                      Target: {b.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <div className="grid grid-cols-2 gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setCollisionMode('merge')}
+                                    className={`cursor-pointer rounded py-1 font-bold ${
+                                      collisionMode === 'merge'
+                                        ? 'bg-rose-600 text-white'
+                                        : 'bg-white/10 text-slate-300'
+                                    }`}
+                                  >
+                                    Gabung
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCollisionMode('bounce')}
+                                    className={`cursor-pointer rounded py-1 font-bold ${
+                                      collisionMode === 'bounce'
+                                        ? 'bg-sky-500 text-slate-950'
+                                        : 'bg-white/10 text-slate-300'
+                                    }`}
+                                  >
+                                    Mental
+                                  </button>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={handleLaunchPlanetImpact}
+                                  className="w-full cursor-pointer rounded-lg bg-rose-600 py-1.5 text-[11px] font-bold text-white"
+                                >
+                                  Tabrak Planet ke {activeTarget?.name ?? 'Target'}!
+                                </button>
+                              </>
+                            )}
+
+                            {collideSubMode === 'manual' && (
+                              <div className="space-y-1">
+                                <p className="text-slate-300">
+                                  Tutup menu lalu klik 2 objek di layar 3D untuk menabrakkannya.
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => setMobileMenuOpen(false)}
+                                  className="w-full cursor-pointer rounded-lg bg-[#28018a] py-1 font-bold text-white"
+                                >
+                                  Pilih di Layar 3D
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+                  </div>
+                )}
+              </div>
+
+              {/* Collapsible Accordion 4: Tampilan & Grafik */}
+              <div className="rounded-xl border border-white/10 bg-white/[0.03]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileSection((s) => (s === 'view' ? null : 'view'))
+                  }
+                  className="flex w-full cursor-pointer items-center justify-between px-2.5 py-2 text-[11px] font-bold text-emerald-200"
+                >
+                  <span>Tampilan & Grafik</span>
+                  {mobileSection === 'view' ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {mobileSection === 'view' && (
+                  <div className="space-y-1.5 border-t border-white/10 p-2 text-[10px]">
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowOrbitLines((o) => !o)}
+                        className={`cursor-pointer rounded-lg py-1.5 font-semibold ${
+                          showOrbitLines
+                            ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
+                            : 'bg-white/10 text-slate-400'
+                        }`}
+                      >
+                        Orbit: {showOrbitLines ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowLabels((l) => !l)}
+                        className={`cursor-pointer rounded-lg py-1.5 font-semibold ${
+                          showLabels
+                            ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
+                            : 'bg-white/10 text-slate-400'
+                        }`}
+                      >
+                        Label: {showLabels ? 'Auto' : 'Mati'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowTrails((t) => !t)}
+                        className={`cursor-pointer rounded-lg py-1.5 font-semibold ${
+                          showTrails
+                            ? 'bg-violet-500/30 text-violet-200 ring-1 ring-violet-400/50'
+                            : 'bg-white/10 text-slate-400'
+                        }`}
+                      >
+                        Trail: {showTrails ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          setSelectedId(null);
+                          setInspectorData(null);
+                          setRocketPanelOpen(false);
+                          setShowChart(true);
+                        }}
+                        className={`cursor-pointer rounded-lg py-1.5 font-semibold ${
+                          showChart
+                            ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
+                            : 'bg-white/10 text-slate-300'
+                        }`}
+                      >
+                        Buka Grafik Lab
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          {id: 'normal', label: 'Normal'},
+                          {id: 'temp', label: 'Suhu'},
+                          {id: 'speed', label: 'Cepat'},
+                          {id: 'mass', label: 'Massa'},
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setColorMode(m.id)}
+                          className={`cursor-pointer rounded-md py-1 font-semibold ${
+                            colorMode === m.id
+                              ? 'bg-[#28018a] text-white'
+                              : 'bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </nav>
+          )}
+        </>
+      )}
+
+      {/* A. DESKTOP TOP BAR: Navigation, Time & Gravity Panel, Search, Presets (Unchanged on PC) */}
+      {hudVisible && !isMobileUi && (
         <div className="pointer-events-none fixed inset-x-2 top-2 z-30 flex flex-col gap-1.5 pr-48 sm:inset-x-3 sm:top-3 sm:pr-56">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -4800,6 +5743,7 @@ export function SolarSystemSim({
 
       {/* Status Toast / Active Tool Hint */}
       {hudVisible &&
+        (!isMobileUi || (!inspectorData && !mobileMenuOpen && !rocketPanelOpen)) &&
         (toast ||
           activeTool === 'force' ||
           activeTool === 'laser' ||
@@ -4808,10 +5752,14 @@ export function SolarSystemSim({
           activeTool === 'delete' ||
           surfaceViewActive ||
           lastCollisionEnergyJ !== null) && (
-          <div className="pointer-events-none fixed bottom-20 left-1/2 z-30 -translate-x-1/2 sm:bottom-24">
-            <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-violet-400/45 bg-[#12092e]/95 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xl">
+          <div
+            className={`pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 ${
+              isMobileUi ? 'bottom-2.5 max-w-[92vw]' : 'bottom-20 sm:bottom-24'
+            }`}
+          >
+            <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-violet-400/45 bg-[#12092e]/95 px-3 py-1.5 text-[11px] font-semibold text-white shadow-xl sm:px-3.5 sm:text-xs">
               <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-              <span>
+              <span className={isMobileUi ? 'line-clamp-2' : undefined}>
                 {toast
                   ? toast
                   : surfaceViewActive
@@ -4840,7 +5788,7 @@ export function SolarSystemSim({
                 <button
                   type="button"
                   onClick={handleToggleSurfaceView}
-                  className="cursor-pointer rounded-md bg-white/15 px-2 py-0.5 text-[10px] hover:bg-white/25"
+                  className="shrink-0 cursor-pointer rounded-md bg-white/15 px-2 py-0.5 text-[10px] hover:bg-white/25"
                 >
                   Keluar Permukaan
                 </button>
@@ -4849,10 +5797,11 @@ export function SolarSystemSim({
           </div>
         )}
 
-      {/* B. RIGHT SIDE: 4-Tab Properties Panel */}
+      {/* B. RIGHT SIDE (Desktop) / BOTTOM SHEET (Mobile): 4-Tab Properties Panel */}
       {hudVisible && inspectorData && (
         <PlanetInspectorPanel
           data={inspectorData}
+          isMobileLayout={isMobileUi}
           onClose={handleCloseInspector}
           onFocusCamera={handleFocusSelectedCamera}
           onToggleSurfaceView={handleToggleSurfaceView}
@@ -4871,6 +5820,7 @@ export function SolarSystemSim({
       {/* Optional Rocket Launcher Drawer */}
       {hudVisible &&
         rocketPanelOpen &&
+        (!isMobileUi || (!inspectorData && !mobileMenuOpen)) &&
         (() => {
           const bodies = bodiesRef.current;
           const originOptions = bodies.filter(
@@ -4894,7 +5844,11 @@ export function SolarSystemSim({
           return (
             <section
               aria-label="Emulator Roket"
-              className="pointer-events-auto fixed bottom-20 left-2 z-30 max-h-[calc(100dvh-210px)] w-[288px] overflow-y-auto rounded-2xl border border-amber-400/35 bg-[#0a0f22]/96 p-3 shadow-2xl sm:left-3 sm:w-[310px]"
+              className={
+                isMobileUi
+                  ? 'pointer-events-auto fixed inset-x-2 bottom-2 z-35 mx-auto max-h-[46dvh] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border border-amber-400/35 bg-[#0a0f22]/96 p-2.5 shadow-2xl'
+                  : 'pointer-events-auto fixed bottom-20 left-2 z-30 max-h-[calc(100dvh-210px)] w-[288px] overflow-y-auto rounded-2xl border border-amber-400/35 bg-[#0a0f22]/96 p-3 shadow-2xl sm:left-3 sm:w-[310px]'
+              }
             >
               <div className="flex items-center justify-between">
                 <h3 className="inline-flex items-center gap-1.5 font-[var(--font-display)] text-xs font-bold text-amber-200">
@@ -5024,8 +5978,67 @@ export function SolarSystemSim({
           );
         })()}
 
-      {/* D. BOTTOM-LEFT: View Menu & Live Physics Lab Chart */}
-      {hudVisible && (
+      {/* Mobile Live Physics Lab Chart (only when no other mobile drawer/sheet open) */}
+      {hudVisible &&
+        isMobileUi &&
+        showChart &&
+        !inspectorData &&
+        !mobileMenuOpen &&
+        !rocketPanelOpen && (
+          <section
+            aria-label="Grafik Fisika Orbit"
+            className="pointer-events-auto fixed bottom-2 left-2 z-35 w-[min(86vw,268px)] rounded-2xl border border-white/15 bg-[#0a0f22]/95 p-2.5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold tracking-wider text-violet-300 uppercase">
+                Grafik Live: Pilih Planet
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowChart(false)}
+                className="cursor-pointer text-[10px] text-slate-400 hover:text-white"
+              >
+                Tutup
+              </button>
+            </div>
+            {chartData ? (
+              <>
+                <svg
+                  viewBox="0 0 230 88"
+                  className="mt-1.5 h-20 w-full rounded-lg bg-[#050814]"
+                >
+                  <polyline
+                    fill="none"
+                    stroke="#38bdf8"
+                    strokeWidth="1.8"
+                    points={chartData.distPts}
+                  />
+                  <polyline
+                    fill="none"
+                    stroke="#fbbf24"
+                    strokeWidth="1.8"
+                    points={chartData.speedPts}
+                  />
+                </svg>
+                <div className="mt-1 flex justify-between font-mono text-[10px]">
+                  <span className="text-sky-300">
+                    Jarak: {chartData.latestDist.toFixed(3)} AU
+                  </span>
+                  <span className="text-amber-300">
+                    V: {chartData.latestSpeed.toFixed(1)} km/s
+                  </span>
+                </div>
+              </>
+            ) : (
+              <p className="mt-1.5 text-[10px] text-slate-400">
+                Klik planet &amp; jalankan simulasi untuk merekam kurva Jarak &amp; Kecepatan.
+              </p>
+            )}
+          </section>
+        )}
+
+      {/* D. DESKTOP BOTTOM-LEFT: View Menu & Live Physics Lab Chart (Unchanged on PC) */}
+      {hudVisible && !isMobileUi && (
         <div className="pointer-events-none fixed bottom-2 left-2 z-30 flex flex-col items-start gap-2 sm:bottom-3 sm:left-3">
           {showChart && (
             <section
@@ -5195,8 +6208,8 @@ export function SolarSystemSim({
         </div>
       )}
 
-      {/* C. BOTTOM DOCK: Universe Sandbox Powers / Tools */}
-      {hudVisible && (
+      {/* C. DESKTOP BOTTOM DOCK: Universe Sandbox Powers / Tools (Unchanged on PC) */}
+      {hudVisible && !isMobileUi && (
         <div className="pointer-events-none fixed right-2 bottom-2 z-25 flex flex-col items-end gap-1.5 sm:right-3 sm:bottom-3 sm:items-center sm:left-1/2 sm:right-auto sm:-translate-x-1/2">
           {/* Sub-options when TAMBAH or TABRAK is active */}
           {!toolsCollapsed && activeTool === 'add' && (

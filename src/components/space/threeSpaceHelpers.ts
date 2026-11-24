@@ -21,6 +21,16 @@ export function detectLikelyMobile(): boolean {
   return coarse || smallViewport;
 }
 
+export function detectMobileSpaceLayout(): boolean {
+  if (typeof window === 'undefined') return false;
+  const w = window.innerWidth || 1024;
+  const h = window.innerHeight || 768;
+  const coarse =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  return w < 768 || (coarse && Math.min(w, h) < 768) || (w <= 960 && h < 500);
+}
+
 export function createGlowTexture(
   innerColor = 'rgba(255,255,255,1)',
   midColor = 'rgba(196,181,253,0.45)',
@@ -1022,14 +1032,618 @@ export function createRingTexture(tintHex = '#e6d4a3'): THREE.CanvasTexture {
   return tex;
 }
 
-// Persistent module-level texture caches so switching planets or Galaxy <-> Solar modes never regenerates PBR textures
+export function getPlanetMaterialPbrParams(
+  kind: PlanetTextureKind,
+  habitableZone = false,
+  earthLike = false,
+): {roughness: number; metalness: number; bumpScale: number} {
+  const isHabitableOceanWorld =
+    kind === 'earth' || (earthLike && habitableZone);
+  const isGenericRocky =
+    kind === 'mercury' || kind === 'moon' || kind === 'rock' || kind === 'custom';
+  const isGasOrIceGiant =
+    kind === 'jupiter' ||
+    kind === 'saturn' ||
+    kind === 'uranus' ||
+    kind === 'neptune' ||
+    kind === 'venus' ||
+    kind === 'titan';
+
+  return {
+    roughness: isGasOrIceGiant ? 0.72 : 1.0,
+    metalness: kind === 'moon' || kind === 'rock' ? 0.0 : kind === 'mercury' ? 0.05 : 0.02,
+    bumpScale:
+      kind === 'moon' || kind === 'rock'
+        ? 0.095
+        : kind === 'mars'
+          ? 0.075
+          : isGenericRocky
+            ? 0.068
+            : isHabitableOceanWorld
+              ? 0.048
+              : isGasOrIceGiant
+                ? 0.012
+                : 0.045,
+  };
+}
+
+// Persistent module-level + IndexedDB texture caches so switching planets, modes, or reloading the page never recalculates PBR textures
 const GLOBAL_SURFACE_MAPS_CACHE = new Map<string, PlanetSurfaceMaps>();
 const GLOBAL_EARTH_CLOUD_CACHE = new Map<string, THREE.CanvasTexture>();
 const GLOBAL_RING_TEX_CACHE = new Map<string, THREE.CanvasTexture>();
+const GLOBAL_GALAXY_NEBULA_CACHE = new Map<number, THREE.CanvasTexture>();
+const GLOBAL_GALAXY_DUST_CACHE = new Map<number, THREE.CanvasTexture>();
 let GLOBAL_CRACK_TEX: THREE.CanvasTexture | null = null;
+
+const INFLIGHT_SURFACE_PROMISES = new Map<string, Promise<PlanetSurfaceMaps>>();
+const INFLIGHT_CLOUD_PROMISES = new Map<string, Promise<THREE.CanvasTexture>>();
+
+// --- IndexedDB Persistent Texture Cache ---
+const IDB_DB_NAME = 'space_emulator_textures_v1';
+const IDB_STORE_NAME = 'textures';
+let idbDbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openTextureDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbDbPromise) return idbDbPromise;
+  idbDbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+          db.createObjectStore(IDB_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return idbDbPromise;
+}
+
+async function idbGetRecord<T>(key: string): Promise<T | null> {
+  const db = await openTextureDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      const req = store.get(key);
+      req.onsuccess = () => resolve((req.result as T | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPutRecord(key: string, value: unknown): Promise<void> {
+  const db = await openTextureDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_NAME);
+      store.put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob((blob) => resolve(blob), 'image/png');
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function decodeBlobToCanvas(
+  blob: Blob,
+  width: number,
+  height: number,
+): Promise<HTMLCanvasElement | null> {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      bitmap.close?.();
+      return canvas;
+    } catch {
+      // Fallback to HTMLImageElement below
+    }
+  }
+
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, width, height);
+      URL.revokeObjectURL(url);
+      resolve(canvas);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+}
+
+interface StoredSurfaceRecord {
+  v: 1;
+  width: number;
+  height: number;
+  albedoBlob: Blob;
+  bumpBlob: Blob;
+  roughBlob: Blob;
+  roughness: number;
+  metalness: number;
+  bumpScale: number;
+}
+
+interface StoredSingleTexRecord {
+  v: 1;
+  width: number;
+  height: number;
+  blob: Blob;
+}
+
+// --- Off-Main-Thread Procedural Texture Blob Web Worker ---
+const PLANET_TEX_WORKER_SOURCE = `
+function mulberry32(seed) {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6d2b79f5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function hash3i(ix, iy, iz, seed) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(iz, 2147483647) + seed;
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+function smooth(t) { return t * t * (3 - 2 * t); }
+function lerpNum(a, b, t) { return a + (b - a) * t; }
+function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+function noise3D(x, y, z, seed) {
+  const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+  const fx = smooth(x - ix), fy = smooth(y - iy), fz = smooth(z - iz);
+  const n000 = hash3i(ix, iy, iz, seed), n100 = hash3i(ix + 1, iy, iz, seed);
+  const n010 = hash3i(ix, iy + 1, iz, seed), n110 = hash3i(ix + 1, iy + 1, iz, seed);
+  const n001 = hash3i(ix, iy, iz + 1, seed), n101 = hash3i(ix + 1, iy, iz + 1, seed);
+  const n011 = hash3i(ix, iy + 1, iz + 1, seed), n111 = hash3i(ix + 1, iy + 1, iz + 1, seed);
+  const nx00 = lerpNum(n000, n100, fx), nx10 = lerpNum(n010, n110, fx);
+  const nx01 = lerpNum(n001, n101, fx), nx11 = lerpNum(n011, n111, fx);
+  return lerpNum(lerpNum(nx00, nx10, fy), lerpNum(nx01, nx11, fy), fz);
+}
+function fbm3D(x, y, z, seed, octaves) {
+  let sum = 0, amp = 0.52, freq = 1, norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    sum += amp * noise3D(x * freq, y * freq, z * freq, seed + o * 1013);
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.04;
+  }
+  return sum / norm;
+}
+function lerpRgb(a, b, t) {
+  const u = clamp01(t);
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * u),
+    Math.round(a[1] + (b[1] - a[1]) * u),
+    Math.round(a[2] + (b[2] - a[2]) * u),
+  ];
+}
+
+function generateSurfacePixels(p) {
+  const { kind, baseColorHex, baseRgb, seedKey, habitableZone, earthLike, width, height } = p;
+  const seed = hashString(kind + ':' + baseColorHex + ':' + (seedKey || kind));
+  const rand = mulberry32(seed);
+  const len = width * height * 4;
+  const aData = new Uint8ClampedArray(len);
+  const bData = new Uint8ClampedArray(len);
+  const rData = new Uint8ClampedArray(len);
+
+  const isHabitableOceanWorld = kind === 'earth' || (earthLike && habitableZone);
+  const isGenericRocky = kind === 'mercury' || kind === 'moon' || kind === 'rock' || kind === 'custom';
+  const variantRoll = rand();
+  const exoOceanDeep = kind === 'earth' ? [11, 46, 86] : variantRoll < 0.33 ? [13, 52, 92] : variantRoll < 0.66 ? [16, 62, 88] : [22, 48, 82];
+  const exoOceanShallow = kind === 'earth' ? [26, 98, 138] : [28, 108, 136];
+  const exoLandLow = kind === 'earth' ? [47, 94, 52] : variantRoll < 0.35 ? [62, 98, 60] : variantRoll < 0.7 ? [96, 84, 52] : [78, 66, 56];
+  const exoLandHigh = kind === 'earth' ? [126, 108, 76] : [132, 114, 90];
+  const exoMountain = [122, 115, 108];
+  const neutralStone = kind === 'rock' ? [96, 89, 82] : [114, 111, 106];
+  const rockyTone = lerpRgb(baseRgb, neutralStone, kind === 'mercury' ? 0.55 : kind === 'rock' ? 0.72 : 0.42);
+  const rockyDark = lerpRgb(rockyTone, [36, 35, 36], 0.58);
+  const rockyLight = lerpRgb(rockyTone, [164, 158, 149], 0.38);
+
+  const craters = [];
+  if (kind === 'mercury' || kind === 'moon' || kind === 'mars' || kind === 'rock' || kind === 'pluto' || kind === 'custom') {
+    const craterCount = (kind === 'moon' || kind === 'rock') ? 105 : kind === 'mercury' ? 76 : kind === 'mars' ? 38 : 44;
+    for (let c = 0; c < craterCount; c++) {
+      const th = rand() * Math.PI * 2;
+      const ph = Math.acos(2 * rand() - 1);
+      const isMicro = (kind === 'moon' || kind === 'rock') && c >= 32;
+      const angRadius = isMicro ? 0.02 + Math.pow(rand(), 1.8) * 0.048 : 0.055 + Math.pow(rand(), 2.0) * 0.16;
+      craters.push({
+        cx: Math.sin(ph) * Math.cos(th),
+        cy: Math.cos(ph),
+        cz: Math.sin(ph) * Math.sin(th),
+        angRadius,
+        cosLimit14: Math.cos(angRadius * 1.4),
+        cosLimit165: Math.cos(angRadius * 1.65),
+        depth: isMicro ? 0.42 + rand() * 0.48 : 0.52 + rand() * 0.48,
+        isFresh: !isMicro && c < 8,
+      });
+    }
+  }
+
+  const cosPhiArr = new Float32Array(height);
+  const sinPhiArr = new Float32Array(height);
+  const latNormArr = new Float32Array(height);
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const phi = v * Math.PI;
+    cosPhiArr[y] = Math.cos(phi);
+    sinPhiArr[y] = Math.sin(phi);
+    latNormArr[y] = Math.abs(v - 0.5) * 2;
+  }
+  const cosThetaArr = new Float32Array(width);
+  const sinThetaArr = new Float32Array(width);
+  for (let x = 0; x < width; x++) {
+    const theta = ((x + 0.5) / width) * Math.PI * 2;
+    cosThetaArr[x] = Math.cos(theta);
+    sinThetaArr[x] = Math.sin(theta);
+  }
+
+  const seaLevel = kind === 'earth' ? 0.49 : 0.44 + (rand() - 0.5) * 0.12;
+  const bandWarpStrength = kind === 'jupiter' ? 0.24 : kind === 'saturn' ? 0.11 : kind === 'venus' ? 0.28 : 0.16;
+
+  for (let y = 0; y < height; y++) {
+    const sy = sinPhiArr[y], ny = cosPhiArr[y], latAbs = latNormArr[y], v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const nx = sy * cosThetaArr[x], nz = sy * sinThetaArr[x];
+      const pIdx = (y * width + x) * 4;
+      let rgb = [140, 140, 140], bumpVal = 0.5, roughVal = 0.85;
+
+      if (kind === 'sun') {
+        const gran = fbm3D(nx * 9.5, ny * 9.5, nz * 9.5, seed, 4);
+        const flare = fbm3D(nx * 3.8 + 2.1, ny * 3.8, nz * 3.8, seed + 51, 3);
+        const heat = clamp01(gran * 0.65 + flare * 0.45);
+        rgb = lerpRgb([214, 92, 18], [255, 244, 198], clamp01((heat - 0.2) * 1.5));
+        bumpVal = heat; roughVal = 0.9;
+      } else if (isHabitableOceanWorld) {
+        const cont = fbm3D(nx * 2.25, ny * 2.25, nz * 2.25, seed, 5);
+        const ridge = Math.abs(fbm3D(nx * 5.2, ny * 5.2, nz * 5.2, seed + 31, 4) - 0.5) * 2;
+        const detail = fbm3D(nx * 9.4, ny * 9.4, nz * 9.4, seed + 77, 3);
+        const elev = cont * 0.68 + detail * 0.24 + (1 - ridge) * 0.08;
+        const polarEdge = (kind === 'earth' ? 0.82 : 0.77) + (detail - 0.5) * 0.11;
+        if (latAbs > polarEdge) {
+          rgb = lerpRgb([214, 226, 238], [244, 248, 252], detail);
+          bumpVal = 0.55 + detail * 0.22; roughVal = 0.56;
+        } else if (elev < seaLevel) {
+          const depthT = clamp01((seaLevel - elev) / 0.22);
+          const shelfBoost = depthT < 0.16 ? 1 - depthT / 0.16 : 0;
+          rgb = lerpRgb(exoOceanShallow, exoOceanDeep, Math.pow(depthT, 0.82));
+          if (shelfBoost > 0) rgb = lerpRgb(rgb, [46, 134, 158], shelfBoost * 0.55);
+          bumpVal = 0.15; roughVal = 0.2;
+        } else {
+          const landT = clamp01((elev - seaLevel) / 0.32);
+          const aridBelt = Math.exp(-Math.pow((latAbs - 0.27) / 0.15, 2)) * (0.45 + detail * 0.75);
+          const tundraT = clamp01((latAbs - 0.62) / 0.22);
+          let ground = lerpRgb(exoLandLow, exoLandHigh, clamp01(aridBelt * 1.15 + landT * 0.32));
+          if (tundraT > 0) ground = lerpRgb(ground, [118, 120, 108], tundraT * 0.65);
+          if (landT > 0.56) ground = lerpRgb(ground, exoMountain, (landT - 0.56) / 0.44);
+          if (landT > 0.84) ground = lerpRgb(ground, [226, 232, 238], (landT - 0.84) / 0.16);
+          rgb = ground; bumpVal = 0.36 + landT * 0.62; roughVal = 0.85 + landT * 0.11;
+        }
+      } else if (kind === 'mars') {
+        const macro = fbm3D(nx * 2.5, ny * 2.5, nz * 2.5, seed, 5);
+        const micro = fbm3D(nx * 10.2, ny * 10.2, nz * 10.2, seed + 33, 3);
+        let h = macro * 0.66 + micro * 0.34;
+        for (let c = 0; c < craters.length; c++) {
+          const cr = craters[c];
+          const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          if (dot <= cr.cosLimit14) continue;
+          const u = Math.acos(dot) / cr.angRadius;
+          if (u < 0.85) h -= (1 - (u / 0.85) * (u / 0.85)) * 0.21 * cr.depth;
+          else h += Math.exp(-Math.pow((u - 0.98) / 0.17, 2)) * 0.15 * cr.depth;
+        }
+        h = clamp01(h);
+        if (latAbs > 0.88 + (micro - 0.5) * 0.06) {
+          rgb = [228, 224, 218]; bumpVal = 0.6; roughVal = 0.68;
+        } else {
+          const basalt = lerpRgb([86, 42, 28], [166, 82, 45], clamp01(h * 1.38));
+          rgb = lerpRgb(basalt, [204, 128, 76], clamp01((h - 0.5) * 1.75));
+          bumpVal = h; roughVal = 0.93;
+        }
+      } else if (kind === 'jupiter' || kind === 'saturn' || kind === 'venus' || kind === 'uranus' || kind === 'neptune') {
+        const turb = fbm3D(nx * 4.2, ny * 5.8, nz * 4.2, seed, 5);
+        const fine = fbm3D(nx * 11.0, ny * 11.0, nz * 11.0, seed + 91, 3);
+        const eddy = fbm3D(nx * 7.5 + turb * 1.8, ny * 7.5, nz * 7.5 + fine * 1.2, seed + 149, 3);
+        const warpedV = clamp01(v + (turb - 0.5) * bandWarpStrength + (fine - 0.5) * 0.045);
+        if (kind === 'jupiter') {
+          const bandWave = Math.sin(warpedV * Math.PI * 14.5) * 0.48 + Math.sin(warpedV * Math.PI * 29.0 + turb * 2.5) * 0.28 + (eddy - 0.5) * 0.36 + (fine - 0.5) * 0.22;
+          const tBand = clamp01(bandWave * 0.5 + 0.5);
+          rgb = lerpRgb([130, 80, 48], [226, 208, 184], tBand);
+          if (warpedV > 0.41 && warpedV < 0.56) rgb = lerpRgb(rgb, [178, 106, 58], 0.48);
+          if (Math.abs(v - 0.48) < 0.04 && eddy > 0.62) rgb = lerpRgb(rgb, [126, 144, 162], (eddy - 0.62) * 1.4);
+          if (latAbs > 0.72) rgb = lerpRgb(rgb, [98, 92, 86], ((latAbs - 0.72) / 0.28) * 0.68);
+          const u = (x + 0.5) / width, dxSpot = ((u - 0.62 + 1.5) % 1 - 0.5) * 5.2, dySpot = (v - 0.63) * 13.5;
+          const spotR = Math.hypot(dxSpot, dySpot);
+          if (spotR < 1.15) {
+            const swirl = Math.cos(spotR * Math.PI * 2.3) * 0.18;
+            rgb = lerpRgb(rgb, lerpRgb([180, 76, 46], [228, 148, 110], clamp01(0.42 + swirl)), clamp01(1 - spotR / 1.12) * 0.94);
+          }
+          bumpVal = 0.46 + tBand * 0.16; roughVal = 0.64;
+        } else if (kind === 'saturn') {
+          const band = Math.sin(warpedV * Math.PI * 11.0) * 0.5 + 0.5;
+          rgb = lerpRgb([178, 152, 108], [224, 206, 168], clamp01(band * 0.78 + fine * 0.22));
+          if (latAbs > 0.76) rgb = lerpRgb(rgb, [138, 142, 130], ((latAbs - 0.76) / 0.24) * 0.55);
+          bumpVal = 0.48 + band * 0.08; roughVal = 0.6;
+        } else if (kind === 'venus') {
+          const chevron = Math.sin(warpedV * Math.PI * 6.5 + Math.abs(nx) * 1.4) * 0.5 + 0.5;
+          rgb = lerpRgb([188, 154, 98], [234, 218, 178], clamp01(chevron * 0.65 + turb * 0.35));
+          bumpVal = 0.45 + turb * 0.15; roughVal = 0.72;
+        } else if (kind === 'uranus') {
+          const haze = Math.sin(warpedV * Math.PI * 5.0) * 0.5 + 0.5;
+          rgb = lerpRgb([124, 188, 198], [172, 216, 222], clamp01(haze * 0.5 + fine * 0.35));
+          bumpVal = 0.5; roughVal = 0.52;
+        } else {
+          const band = Math.sin(warpedV * Math.PI * 8.0) * 0.5 + 0.5;
+          rgb = lerpRgb([46, 84, 168], [88, 138, 218], clamp01(band * 0.6 + turb * 0.4));
+          if (fine > 0.72 && latAbs < 0.65) rgb = lerpRgb(rgb, [212, 228, 248], (fine - 0.72) * 2.4);
+          bumpVal = 0.48 + fine * 0.08; roughVal = 0.5;
+        }
+      } else if (kind === 'io') {
+        const sulfur = fbm3D(nx * 3.4, ny * 3.4, nz * 3.4, seed, 4);
+        const caldera = fbm3D(nx * 10.5, ny * 10.5, nz * 10.5, seed + 19, 3);
+        rgb = lerpRgb([196, 158, 52], [226, 212, 118], sulfur);
+        if (caldera > 0.68) rgb = lerpRgb(rgb, [146, 46, 26], clamp01((caldera - 0.68) * 3.2));
+        else if (caldera < 0.27) rgb = lerpRgb(rgb, [46, 36, 32], 0.7);
+        bumpVal = sulfur * 0.65 + caldera * 0.35; roughVal = 0.86;
+      } else if (kind === 'europa' || kind === 'ice') {
+        const iceBase = fbm3D(nx * 2.8, ny * 2.8, nz * 2.8, seed, 4);
+        const ridgeA = Math.abs(fbm3D(nx * 7.5, ny * 7.5, nz * 7.5, seed + 29, 3) - 0.5);
+        const ridgeB = Math.abs(fbm3D(nx * 11.2 + 1.3, ny * 11.2, nz * 11.2, seed + 71, 2) - 0.5);
+        const crack = clamp01(1 - Math.min(ridgeA, ridgeB) * 18);
+        const tintIce = kind === 'europa' ? lerpRgb([194, 200, 206], [228, 232, 236], iceBase) : lerpRgb(lerpRgb(baseRgb, [175, 206, 224], 0.65), [228, 238, 246], iceBase);
+        const crackColor = kind === 'europa' ? [146, 98, 68] : [108, 156, 186];
+        rgb = lerpRgb(tintIce, crackColor, crack * 0.72);
+        bumpVal = clamp01(0.55 + iceBase * 0.25 - crack * 0.35); roughVal = 0.34 + crack * 0.38;
+      } else if (kind === 'titan') {
+        const haze = fbm3D(nx * 2.6, ny * 4.2, nz * 2.6, seed, 4);
+        const band = Math.sin(v * Math.PI * 5 + haze * 1.6) * 0.5 + 0.5;
+        rgb = lerpRgb([168, 108, 44], [218, 168, 92], clamp01(band * 0.6 + haze * 0.4));
+        bumpVal = 0.5; roughVal = 0.68;
+      } else if (kind === 'pluto') {
+        const terrain = fbm3D(nx * 3.1, ny * 3.1, nz * 3.1, seed, 4);
+        const micro = fbm3D(nx * 8.4, ny * 8.4, nz * 8.4, seed + 41, 3);
+        let h = terrain * 0.68 + micro * 0.32;
+        rgb = lerpRgb([108, 78, 62], [198, 184, 168], h);
+        const u = (x + 0.5) / width, distH = Math.hypot(((u - 0.55 + 1.5) % 1 - 0.5) * 4.4, (v - 0.52) * 5.8);
+        if (distH < 1.0) {
+          const blend = clamp01(1 - distH);
+          rgb = lerpRgb(rgb, [232, 228, 222], blend * 0.85);
+          h = lerpNum(h, 0.42, blend * 0.6);
+        }
+        bumpVal = h; roughVal = 0.78;
+      } else if (kind === 'moon') {
+        const maria = fbm3D(nx * 1.55, ny * 1.55, nz * 1.55, seed, 4);
+        const meso = fbm3D(nx * 4.4, ny * 4.4, nz * 4.4, seed + 29, 3);
+        const micro = fbm3D(nx * 13.5, ny * 13.5, nz * 13.5, seed + 61, 3);
+        let h = maria * 0.56 + meso * 0.26 + micro * 0.18;
+        let rimHighlight = 0;
+        for (let c = 0; c < craters.length; c++) {
+          const cr = craters[c];
+          const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          if (dot <= cr.cosLimit165) continue;
+          const u = Math.acos(dot) / cr.angRadius;
+          if (u < 0.82) h -= (1 - (u / 0.82) * (u / 0.82)) * 0.28 * cr.depth;
+          else {
+            const rim = Math.exp(-Math.pow((u - 0.96) / 0.18, 2));
+            h += rim * 0.19 * cr.depth;
+            if (cr.isFresh) rimHighlight = Math.max(rimHighlight, rim * 0.72);
+          }
+        }
+        h = clamp01(h);
+        const mariaRgb = lerpRgb([52, 52, 54], [76, 75, 73], clamp01(micro * 0.85));
+        const highlandRgb = lerpRgb([94, 92, 89], [134, 131, 126], clamp01((h - 0.38) * 1.65));
+        rgb = lerpRgb(highlandRgb, mariaRgb, clamp01((0.49 - maria) * 5.2) * 0.88);
+        if (rimHighlight > 0.05) rgb = lerpRgb(rgb, [156, 153, 147], clamp01(rimHighlight * 0.65));
+        bumpVal = h; roughVal = 0.95 + (1 - h) * 0.04;
+      } else {
+        const macro = fbm3D(nx * 2.6, ny * 2.6, nz * 2.6, seed, 4);
+        const micro = fbm3D(nx * 10.4, ny * 10.4, nz * 10.4, seed + 61, 3);
+        let h = macro * 0.62 + micro * 0.38;
+        for (let c = 0; c < craters.length; c++) {
+          const cr = craters[c];
+          const dot = clamp01(nx * cr.cx + ny * cr.cy + nz * cr.cz);
+          if (dot <= cr.cosLimit14) continue;
+          const u = Math.acos(dot) / cr.angRadius;
+          if (u < 0.84) h -= (1 - (u / 0.84) * (u / 0.84)) * 0.25 * cr.depth;
+          else h += Math.exp(-Math.pow((u - 0.98) / 0.19, 2)) * 0.17 * cr.depth;
+        }
+        h = clamp01(h);
+        if (habitableZone && latAbs > 0.8) {
+          rgb = lerpRgb(rockyLight, [218, 226, 232], (latAbs - 0.8) / 0.2);
+          roughVal = 0.72;
+        } else {
+          rgb = h < 0.45 ? lerpRgb(rockyDark, rockyTone, h / 0.45) : lerpRgb(rockyTone, rockyLight, (h - 0.45) / 0.55);
+          roughVal = isGenericRocky ? 0.93 + (1 - h) * 0.06 : 0.88;
+        }
+        bumpVal = h;
+      }
+
+      aData[pIdx] = rgb[0]; aData[pIdx + 1] = rgb[1]; aData[pIdx + 2] = rgb[2]; aData[pIdx + 3] = 255;
+      const bByte = Math.round(clamp01(bumpVal) * 255);
+      bData[pIdx] = bByte; bData[pIdx + 1] = bByte; bData[pIdx + 2] = bByte; bData[pIdx + 3] = 255;
+      const rByte = Math.round(clamp01(roughVal) * 255);
+      rData[pIdx] = rByte; rData[pIdx + 1] = rByte; rData[pIdx + 2] = rByte; rData[pIdx + 3] = 255;
+    }
+  }
+  return { aData, bData, rData };
+}
+
+function generateCloudPixels(p) {
+  const { seedKey, coverage, width, height } = p;
+  const seed = hashString('clouds:' + seedKey);
+  const data = new Uint8ClampedArray(width * height * 4);
+  const threshold = 1 - coverage;
+  for (let y = 0; y < height; y++) {
+    const phi = ((y + 0.5) / height) * Math.PI;
+    const sy = Math.sin(phi), ny = Math.cos(phi);
+    for (let x = 0; x < width; x++) {
+      const theta = ((x + 0.5) / width) * Math.PI * 2;
+      const nx = sy * Math.cos(theta), nz = sy * Math.sin(theta);
+      const swirl = fbm3D(nx * 2.7, ny * 4.4, nz * 2.7, seed, 4);
+      const wisp = fbm3D(nx * 6.4 + swirl * 1.4, ny * 7.2, nz * 6.4, seed + 173, 3);
+      const density = clamp01((swirl * 0.62 + wisp * 0.38 - threshold) / (1 - threshold));
+      const idx = (y * width + x) * 4;
+      data[idx] = 248; data[idx + 1] = 250; data[idx + 2] = 255;
+      data[idx + 3] = Math.round(Math.pow(density, 1.35) * 232);
+    }
+  }
+  return data;
+}
+
+self.onmessage = (e) => {
+  const msg = e.data;
+  if (msg.task === 'surface') {
+    const { aData, bData, rData } = generateSurfacePixels(msg);
+    self.postMessage(
+      { id: msg.id, task: 'surface', aBuf: aData.buffer, bBuf: bData.buffer, rBuf: rData.buffer },
+      [aData.buffer, bData.buffer, rData.buffer]
+    );
+  } else if (msg.task === 'clouds') {
+    const cData = generateCloudPixels(msg);
+    self.postMessage(
+      { id: msg.id, task: 'clouds', cBuf: cData.buffer },
+      [cData.buffer]
+    );
+  }
+};
+`;
+
+let planetTexWorker: Worker | null = null;
+let planetTexWorkerFailed = false;
+let workerReqSeq = 1;
+const workerCallbacks = new Map<
+  number,
+  {resolve: (res: Record<string, ArrayBuffer>) => void; reject: (err: unknown) => void}
+>();
+
+function getPlanetTexWorker(): Worker | null {
+  if (planetTexWorkerFailed || typeof Worker === 'undefined') return null;
+  if (planetTexWorker) return planetTexWorker;
+  try {
+    const blob = new Blob([PLANET_TEX_WORKER_SOURCE], {type: 'application/javascript'});
+    const url = URL.createObjectURL(blob);
+    const worker = new Worker(url);
+    URL.revokeObjectURL(url);
+    worker.onmessage = (e: MessageEvent) => {
+      const {id, ...rest} = e.data as {id: number} & Record<string, ArrayBuffer>;
+      const cb = workerCallbacks.get(id);
+      if (cb) {
+        workerCallbacks.delete(id);
+        cb.resolve(rest);
+      }
+    };
+    worker.onerror = (err) => {
+      planetTexWorkerFailed = true;
+      for (const [, cb] of workerCallbacks) {
+        cb.reject(err);
+      }
+      workerCallbacks.clear();
+      planetTexWorker?.terminate();
+      planetTexWorker = null;
+    };
+    planetTexWorker = worker;
+    return worker;
+  } catch {
+    planetTexWorkerFailed = true;
+    return null;
+  }
+}
+
+function runWorkerTask(payload: Record<string, unknown>): Promise<Record<string, ArrayBuffer> | null> {
+  const worker = getPlanetTexWorker();
+  if (!worker) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const id = workerReqSeq++;
+    workerCallbacks.set(id, {
+      resolve: (res) => resolve(res),
+      reject: () => resolve(null),
+    });
+    worker.postMessage({id, ...payload});
+  });
+}
+
+function makeCanvasTexture(
+  canvas: HTMLCanvasElement,
+  colorSpace: THREE.ColorSpace,
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = colorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = maxAnisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function putBuffersToCanvas(
+  buf: ArrayBuffer,
+  width: number,
+  height: number,
+): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const clamped = new Uint8ClampedArray(buf);
+    ctx.putImageData(new ImageData(clamped, width, height), 0, 0);
+  }
+  return canvas;
+}
 
 export function hasCachedPlanetSurfaceMaps(cacheKey: string): boolean {
   return GLOBAL_SURFACE_MAPS_CACHE.has(cacheKey);
+}
+
+export function getImmediateCachedPlanetSurfaceMaps(
+  cacheKey: string,
+): PlanetSurfaceMaps | null {
+  return GLOBAL_SURFACE_MAPS_CACHE.get(cacheKey) ?? null;
 }
 
 export function getCachedPlanetSurfaceMaps(
@@ -1066,6 +1680,149 @@ export function getCachedPlanetSurfaceMaps(
   return cached;
 }
 
+export function getOrHydratePlanetSurfaceMapsAsync(
+  options: Parameters<typeof createPlanetSurfaceMaps>[0],
+  cacheKey?: string,
+): Promise<PlanetSurfaceMaps> {
+  const {
+    kind,
+    baseColorHex,
+    seedKey = kind,
+    habitableZone = false,
+    earthLike = false,
+    width = 512,
+    height = 256,
+    maxAnisotropy = 4,
+  } = options;
+  const key =
+    cacheKey ??
+    `${kind}:${baseColorHex}:${seedKey}:${habitableZone ? 1 : 0}:${earthLike ? 1 : 0}:${width}x${height}`;
+
+  const mem = GLOBAL_SURFACE_MAPS_CACHE.get(key);
+  if (mem) return Promise.resolve(mem);
+
+  const inflight = INFLIGHT_SURFACE_PROMISES.get(key);
+  if (inflight) return inflight;
+
+  const pbr = getPlanetMaterialPbrParams(kind, habitableZone, earthLike);
+  const promise = (async (): Promise<PlanetSurfaceMaps> => {
+    try {
+      const idbRec = await idbGetRecord<StoredSurfaceRecord>(`surface:${key}`);
+      if (
+        idbRec &&
+        idbRec.v === 1 &&
+        idbRec.width === width &&
+        idbRec.height === height
+      ) {
+        const [aCvs, bCvs, rCvs] = await Promise.all([
+          decodeBlobToCanvas(idbRec.albedoBlob, width, height),
+          decodeBlobToCanvas(idbRec.bumpBlob, width, height),
+          decodeBlobToCanvas(idbRec.roughBlob, width, height),
+        ]);
+        if (aCvs && bCvs && rCvs) {
+          const maps: PlanetSurfaceMaps = {
+            map: makeCanvasTexture(aCvs, THREE.SRGBColorSpace, maxAnisotropy),
+            bumpMap: makeCanvasTexture(bCvs, THREE.NoColorSpace, maxAnisotropy),
+            roughnessMap: makeCanvasTexture(rCvs, THREE.NoColorSpace, maxAnisotropy),
+            roughness: idbRec.roughness,
+            metalness: idbRec.metalness,
+            bumpScale: idbRec.bumpScale,
+          };
+          GLOBAL_SURFACE_MAPS_CACHE.set(key, maps);
+          return maps;
+        }
+      }
+
+      const workerRes = await runWorkerTask({
+        task: 'surface',
+        kind,
+        baseColorHex,
+        baseRgb: hexToRgb(baseColorHex),
+        seedKey,
+        habitableZone,
+        earthLike,
+        width,
+        height,
+      });
+
+      if (workerRes && workerRes.aBuf && workerRes.bBuf && workerRes.rBuf) {
+        const aCvs = putBuffersToCanvas(workerRes.aBuf, width, height);
+        const bCvs = putBuffersToCanvas(workerRes.bBuf, width, height);
+        const rCvs = putBuffersToCanvas(workerRes.rBuf, width, height);
+        const maps: PlanetSurfaceMaps = {
+          map: makeCanvasTexture(aCvs, THREE.SRGBColorSpace, maxAnisotropy),
+          bumpMap: makeCanvasTexture(bCvs, THREE.NoColorSpace, maxAnisotropy),
+          roughnessMap: makeCanvasTexture(rCvs, THREE.NoColorSpace, maxAnisotropy),
+          roughness: pbr.roughness,
+          metalness: pbr.metalness,
+          bumpScale: pbr.bumpScale,
+        };
+        GLOBAL_SURFACE_MAPS_CACHE.set(key, maps);
+
+        // Persist PNG blobs to IndexedDB cleanly off the critical path
+        window.setTimeout(() => {
+          void Promise.all([
+            canvasToPngBlob(aCvs),
+            canvasToPngBlob(bCvs),
+            canvasToPngBlob(rCvs),
+          ]).then(([albedoBlob, bumpBlob, roughBlob]) => {
+            if (albedoBlob && bumpBlob && roughBlob) {
+              void idbPutRecord(`surface:${key}`, {
+                v: 1,
+                width,
+                height,
+                albedoBlob,
+                bumpBlob,
+                roughBlob,
+                roughness: pbr.roughness,
+                metalness: pbr.metalness,
+                bumpScale: pbr.bumpScale,
+              } satisfies StoredSurfaceRecord);
+            }
+          });
+        }, 60);
+
+        return maps;
+      }
+
+      // Worker unavailable fallback
+      const syncMaps = getCachedPlanetSurfaceMaps(options, key);
+      const aImg = syncMaps.map.image as HTMLCanvasElement | undefined;
+      const bImg = syncMaps.bumpMap.image as HTMLCanvasElement | undefined;
+      const rImg = syncMaps.roughnessMap.image as HTMLCanvasElement | undefined;
+      if (aImg && bImg && rImg) {
+        window.setTimeout(() => {
+          void Promise.all([
+            canvasToPngBlob(aImg),
+            canvasToPngBlob(bImg),
+            canvasToPngBlob(rImg),
+          ]).then(([albedoBlob, bumpBlob, roughBlob]) => {
+            if (albedoBlob && bumpBlob && roughBlob) {
+              void idbPutRecord(`surface:${key}`, {
+                v: 1,
+                width,
+                height,
+                albedoBlob,
+                bumpBlob,
+                roughBlob,
+                roughness: syncMaps.roughness,
+                metalness: syncMaps.metalness,
+                bumpScale: syncMaps.bumpScale,
+              } satisfies StoredSurfaceRecord);
+            }
+          });
+        }, 60);
+      }
+      return syncMaps;
+    } finally {
+      INFLIGHT_SURFACE_PROMISES.delete(key);
+    }
+  })();
+
+  INFLIGHT_SURFACE_PROMISES.set(key, promise);
+  return promise;
+}
+
 export function getCachedEarthCloudTexture(
   seedKey = 'earth',
   coverage = 0.48,
@@ -1078,6 +1835,112 @@ export function getCachedEarthCloudTexture(
     tex = createEarthCloudTexture(seedKey, coverage, width, height);
     GLOBAL_EARTH_CLOUD_CACHE.set(key, tex);
   }
+  return tex;
+}
+
+/**
+ * Returns a live CanvasTexture immediately (cached or lightweight transparent placeholder)
+ * and hydrates full high-res clouds off-main-thread via IndexedDB / Blob Web Worker.
+ */
+export function getOrHydrateEarthCloudTexture(
+  seedKey = 'earth',
+  coverage = 0.48,
+  width = 384,
+  height = 192,
+): THREE.CanvasTexture {
+  const key = `${seedKey}:${coverage}:${width}x${height}`;
+  const existing = GLOBAL_EARTH_CLOUD_CACHE.get(key);
+  if (existing) return existing;
+
+  const placeholderCanvas = document.createElement('canvas');
+  placeholderCanvas.width = width;
+  placeholderCanvas.height = height;
+  const tex = new THREE.CanvasTexture(placeholderCanvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  GLOBAL_EARTH_CLOUD_CACHE.set(key, tex);
+
+  if (!INFLIGHT_CLOUD_PROMISES.has(key)) {
+    const p = (async () => {
+      try {
+        const idbKey = `clouds:${key}`;
+        const idbRec = await idbGetRecord<StoredSingleTexRecord>(idbKey);
+        if (idbRec && idbRec.v === 1 && idbRec.width === width && idbRec.height === height) {
+          const decoded = await decodeBlobToCanvas(idbRec.blob, width, height);
+          if (decoded) {
+            const ctx = placeholderCanvas.getContext('2d');
+            if (ctx) {
+              ctx.clearRect(0, 0, width, height);
+              ctx.drawImage(decoded, 0, 0, width, height);
+              tex.needsUpdate = true;
+            }
+            return tex;
+          }
+        }
+
+        const workerRes = await runWorkerTask({
+          task: 'clouds',
+          seedKey,
+          coverage,
+          width,
+          height,
+        });
+        if (workerRes && workerRes.cBuf) {
+          const ctx = placeholderCanvas.getContext('2d');
+          if (ctx) {
+            ctx.putImageData(
+              new ImageData(new Uint8ClampedArray(workerRes.cBuf), width, height),
+              0,
+              0,
+            );
+            tex.needsUpdate = true;
+          }
+          window.setTimeout(() => {
+            void canvasToPngBlob(placeholderCanvas).then((blob) => {
+              if (blob) {
+                void idbPutRecord(idbKey, {
+                  v: 1,
+                  width,
+                  height,
+                  blob,
+                } satisfies StoredSingleTexRecord);
+              }
+            });
+          }, 80);
+          return tex;
+        }
+
+        const syncTex = createEarthCloudTexture(seedKey, coverage, width, height);
+        const ctx = placeholderCanvas.getContext('2d');
+        if (ctx && syncTex.image) {
+          ctx.drawImage(syncTex.image as HTMLCanvasElement, 0, 0, width, height);
+          tex.needsUpdate = true;
+        }
+        syncTex.dispose();
+        return tex;
+      } finally {
+        INFLIGHT_CLOUD_PROMISES.delete(key);
+      }
+    })();
+    INFLIGHT_CLOUD_PROMISES.set(key, p);
+  }
+
+  return tex;
+}
+
+export function getCachedSpiralGalaxyNebulaTexture(size = 1024): THREE.CanvasTexture {
+  const mem = GLOBAL_GALAXY_NEBULA_CACHE.get(size);
+  if (mem) return mem;
+  const tex = createSpiralGalaxyNebulaTexture(size);
+  GLOBAL_GALAXY_NEBULA_CACHE.set(size, tex);
+  return tex;
+}
+
+export function getCachedSpiralDustLaneTexture(size = 1024): THREE.CanvasTexture {
+  const mem = GLOBAL_GALAXY_DUST_CACHE.get(size);
+  if (mem) return mem;
+  const tex = createSpiralDustLaneTexture(size);
+  GLOBAL_GALAXY_DUST_CACHE.set(size, tex);
   return tex;
 }
 
