@@ -100,11 +100,13 @@ import {
 } from './solarPhysics';
 import {
   applyBodyColorModeAppearance,
+  buildSplitHemisphereGeometry,
   coolPlanetDamage,
   createAnimatedStarMaterial,
   createFresnelAtmosphereMaterial,
   createGlowTexture,
   createJaggedRockGeometry,
+  createMoltenCrossSectionCapMaterial,
   createPlanetaryRadialRingMesh,
   createPlanetDamageOverlay,
   createRealisticBlackHoleBundle,
@@ -115,10 +117,13 @@ import {
   createStarFlareTexture,
   createTwinklingStarfieldMaterial,
   createZodiacalGlowTexture,
+  deformPlanetGeometry,
+  describeSurfaceRegion,
   detectLikelyMobile,
   detectMobileLandscape,
   detectMobileSpaceLayout,
   detectSoftwareWebGL,
+  formatPlanetDamageReport,
   getCachedCrackEmissiveTexture,
   getCachedRealSpaceTexture,
   getImmediateCachedPlanetSurfaceMaps,
@@ -133,6 +138,7 @@ import {
   normalizeRealBodyId,
   preloadPrioritySpaceTextures,
   stampLandingMark,
+  stampLaserSliceSegment,
   stampMassiveCollisionScars,
   stampPlanetDamage,
   type BodyColorMode,
@@ -222,6 +228,14 @@ interface BodyVisualEntry {
   blackHoleBundle: RealisticBlackHoleBundle | null;
   cloudDriftSpeed: number;
   damageOverlay: PlanetDamageOverlay | null;
+  baseSpherePos: Float32Array | null;
+  localSliceCapMesh: THREE.Mesh | null;
+  localSliceCapCleanup: (() => void) | null;
+  splitCapMesh: THREE.Mesh | null;
+  splitCapCleanup: (() => void) | null;
+  isSplitMesh: boolean;
+  splitHemi: 'pos' | 'neg' | null;
+  splitNormalKey: string | null;
   hitMesh: THREE.Mesh;
   trailLine: THREE.Line;
   trailGeo: THREE.BufferGeometry;
@@ -351,6 +365,11 @@ function buildInspectorData(
     metrics,
     blackHoleMeta,
     gravInteraction,
+    crackPct: body.crackPct,
+    slicePct: body.slicePct,
+    holeCount: body.holeCount,
+    damagedRegions: body.damagedRegions,
+    damageSummaryText: body.damageSummaryText,
   };
 }
 
@@ -449,32 +468,6 @@ function buildActionDeltaSummary(
         ? 'Aksi selesai — objek tetap stabil tanpa perubahan parameter besar.'
         : undefined,
   };
-}
-
-function describeSurfaceImpactRegion(bodyId: string, localDir: THREE.Vector3): string {
-  const dir = localDir.clone().normalize();
-  if (dir.y > 0.78) return 'Kutub Utara';
-  if (dir.y < -0.78) return 'Antartika / Kutub Selatan';
-  if (bodyId !== 'earth') {
-    if (dir.y > 0.35) return 'Belahan Utara';
-    if (dir.y < -0.35) return 'Belahan Selatan';
-    return 'Zona Khatulistiwa';
-  }
-  let u = 0.5 - Math.atan2(dir.z, dir.x) / (Math.PI * 2);
-  if (u < 0) u += 1;
-  if (u >= 1) u -= 1;
-  const lon = (u - 0.5) * 360;
-  const lat = Math.asin(Math.max(-1, Math.min(1, dir.y))) * (180 / Math.PI);
-  if (lon >= -165 && lon < -30) {
-    return lat >= 12 ? 'Amerika Utara' : 'Amerika Selatan';
-  }
-  if (lon >= -30 && lon < 60) {
-    return lat >= 34 ? 'Eropa' : 'Afrika';
-  }
-  if (lon >= 60 && lon < 155) {
-    return lat <= -10 ? 'Australia' : 'Asia';
-  }
-  return 'Samudra Pasifik';
 }
 
 export function SolarSystemSim({
@@ -649,6 +642,7 @@ export function SolarSystemSim({
   const [moonPresetId, setMoonPresetId] = useState<MoonPresetId>('earth_moon');
   const [asteroidPresetId, setAsteroidPresetId] = useState<AsteroidPresetId>('medium_ast');
   const [toolPowerLevel, setToolPowerLevel] = useState<ToolPowerLevel>('medium');
+  const [laserColor, setLaserColor] = useState<'red' | 'blue'>('red');
   const [collideFirstId, setCollideFirstId] = useState<string | null>(null);
   const [collideSubMode, setCollideSubMode] = useState<CollideSubMode>('meteor');
   const [meteorKind, setMeteorKind] = useState<MeteorKind>('stone');
@@ -723,6 +717,7 @@ export function SolarSystemSim({
     moonPresetId,
     asteroidPresetId,
     toolPowerLevel,
+    laserColor,
     collideFirstId,
     collideSubMode,
     selectedId,
@@ -754,6 +749,7 @@ export function SolarSystemSim({
       moonPresetId,
       asteroidPresetId,
       toolPowerLevel,
+      laserColor,
       collideFirstId,
       collideSubMode,
       selectedId: prevSel,
@@ -782,6 +778,7 @@ export function SolarSystemSim({
     moonPresetId,
     asteroidPresetId,
     toolPowerLevel,
+    laserColor,
     collideFirstId,
     collideSubMode,
     hudVisible,
@@ -1656,6 +1653,13 @@ export function SolarSystemSim({
             y: (toOriY / toOriLen) * resolvedBody.radius,
             z: (toOriZ / toOriLen) * resolvedBody.radius,
           };
+        } else if (resolvedBody.hasRings && offLen > resolvedBody.radius * 1.08) {
+          const clampR = Math.min(resolvedBody.radius * 2.5, offLen);
+          localOffset = {
+            x: (offX / offLen) * clampR,
+            y: (offY / offLen) * clampR,
+            z: (offZ / offLen) * clampR,
+          };
         } else {
           localOffset = {
             x: (offX / offLen) * resolvedBody.radius,
@@ -1896,6 +1900,15 @@ export function SolarSystemSim({
           trail: [],
         } as CelestialBody);
 
+      const aimOffset =
+        target && overridePoint
+          ? {
+              x: overridePoint.x - target.x,
+              y: overridePoint.y - target.y,
+              z: overridePoint.z - target.z,
+            }
+          : undefined;
+
       const launch = computeImpactorLaunchState(
         bodies,
         virtualTarget,
@@ -1903,6 +1916,7 @@ export function SolarSystemSim({
         spawnDist,
         closingSpeed,
         simStateRef.current.gravityMultiplier,
+        aimOffset,
       );
 
       const count = spawnCounterRef.current.meteor++;
@@ -2142,6 +2156,15 @@ export function SolarSystemSim({
           trail: [],
         } as CelestialBody);
 
+      const aimOffset =
+        target && overridePoint
+          ? {
+              x: overridePoint.x - target.x,
+              y: overridePoint.y - target.y,
+              z: overridePoint.z - target.z,
+            }
+          : undefined;
+
       const launch = computeImpactorLaunchState(
         bodies,
         virtualTarget,
@@ -2149,6 +2172,7 @@ export function SolarSystemSim({
         spawnDist,
         closingSpeed,
         simStateRef.current.gravityMultiplier,
+        aimOffset,
       );
 
       const attacker: CelestialBody = {
@@ -3177,32 +3201,73 @@ export function SolarSystemSim({
     forceArrow.visible = false;
     worldGroup.add(forceArrow);
 
-    const laserGeo = new THREE.CylinderGeometry(0.45, 1.25, 1, 10, 1, true);
+    const laserCoreGeo = new THREE.CylinderGeometry(0.16, 0.22, 1, 12, 1, false);
+    laserCoreGeo.translate(0, 0.5, 0);
+    const laserCoreMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      transparent: false,
+    });
+    const laserGeo = new THREE.CylinderGeometry(0.42, 0.58, 1, 14, 1, true);
     laserGeo.translate(0, 0.5, 0);
     const laserMat = new THREE.MeshBasicMaterial({
-      color: '#ff4500',
+      color: '#ff3b1f',
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.84,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const laserBeamMesh = new THREE.Mesh(laserGeo, laserMat);
+    const laserOuterGeo = new THREE.CylinderGeometry(0.92, 1.38, 1, 14, 1, true);
+    laserOuterGeo.translate(0, 0.5, 0);
+    const laserOuterMat = new THREE.MeshBasicMaterial({
+      color: '#fb923c',
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const laserBeamMesh = new THREE.Group();
+    const laserCoreMesh = new THREE.Mesh(laserCoreGeo, laserCoreMat);
+    const laserInnerMesh = new THREE.Mesh(laserGeo, laserMat);
+    const laserOuterMesh = new THREE.Mesh(laserOuterGeo, laserOuterMat);
+    laserBeamMesh.add(laserOuterMesh, laserInnerMesh, laserCoreMesh);
     laserBeamMesh.visible = false;
     worldGroup.add(laserBeamMesh);
+
+    const laserMuzzleMat = new THREE.SpriteMaterial({
+      map: sunGlowTex,
+      color: '#fff7ed',
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const laserMuzzleSprite = new THREE.Sprite(laserMuzzleMat);
+    laserMuzzleSprite.visible = false;
+    worldGroup.add(laserMuzzleSprite);
 
     const laserHotspotMat = new THREE.SpriteMaterial({
       map: sunGlowTex,
       color: '#fff7d6',
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const laserHotspotSprite = new THREE.Sprite(laserHotspotMat);
     laserHotspotSprite.visible = false;
     worldGroup.add(laserHotspotSprite);
-    disposables.push(laserGeo, laserMat, laserHotspotMat);
+    disposables.push(
+      laserCoreGeo,
+      laserCoreMat,
+      laserGeo,
+      laserMat,
+      laserOuterGeo,
+      laserOuterMat,
+      laserMuzzleMat,
+      laserHotspotMat,
+    );
 
     // Dynamic Orbit Guide Rings (rebuilt cleanly on preset changes)
     const orbitGuideGroup = new THREE.Group();
@@ -4191,6 +4256,8 @@ export function SolarSystemSim({
 
       if (b.id === 'saturn') {
         const radial = createSaturnRadialRingMesh(maxAnisotropy, 1.36, 2.42);
+        radial.mesh.userData.bodyId = b.id;
+        radial.mesh.userData.isRingHit = true;
         entry.spinGroup.add(radial.mesh);
         entry.ringRadialMesh = radial.mesh;
         entry.ringRadialCleanup = () => {
@@ -4212,6 +4279,8 @@ export function SolarSystemSim({
           opacity: isUranus ? 0.62 : 0.82,
           maxAnisotropy,
         });
+        radial.mesh.userData.bodyId = b.id;
+        radial.mesh.userData.isRingHit = true;
         entry.spinGroup.add(radial.mesh);
         entry.ringRadialMesh = radial.mesh;
         entry.ringRadialCleanup = () => {
@@ -4225,11 +4294,22 @@ export function SolarSystemSim({
     const ensureDamageOverlay = (entry: BodyVisualEntry, b: CelestialBody) => {
       if (entry.damageOverlay) return entry.damageOverlay;
       if (b.kind === 'sun' || b.kind === 'blackhole' || b.kind === 'rocket') return null;
-      const overlay = createPlanetDamageOverlay(
-        b.kind === 'asteroid' ? rockGeo : sphereGeo,
-        512,
-        256,
-      );
+
+      let targetGeo = b.kind === 'asteroid' ? rockGeo : sphereGeo;
+      if (b.kind !== 'asteroid' && !b.isSplit && entry.surfaceMesh && !entry.baseSpherePos) {
+        const clonedGeo = sphereGeo.clone();
+        const posAttr = clonedGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
+        if (posAttr) {
+          entry.baseSpherePos = new Float32Array(posAttr.array as Float32Array);
+        }
+        entry.surfaceMesh.geometry = clonedGeo;
+        disposables.push(clonedGeo);
+        targetGeo = clonedGeo;
+      } else if (entry.surfaceMesh) {
+        targetGeo = entry.surfaceMesh.geometry;
+      }
+
+      const overlay = createPlanetDamageOverlay(targetGeo, 768, 384);
       if (overlay) {
         entry.spinGroup.add(overlay.mesh);
         entry.damageOverlay = overlay;
@@ -4457,10 +4537,16 @@ export function SolarSystemSim({
           };
         }
 
-        surfaceMesh = new THREE.Mesh(
-          b.kind === 'asteroid' ? rockGeo : sphereGeo,
-          surfaceMat,
-        );
+        const isSplitHalf = Boolean(b.isSplit && b.splitHemisphere && b.splitNormal);
+        const splitGeo = isSplitHalf
+          ? buildSplitHemisphereGeometry(b.splitHemisphere!, b.splitNormal!)
+          : null;
+        const baseMeshGeo = splitGeo ?? (b.kind === 'asteroid' ? rockGeo : sphereGeo);
+        if (splitGeo) {
+          disposables.push(splitGeo);
+        }
+
+        surfaceMesh = new THREE.Mesh(baseMeshGeo, surfaceMat);
         surfaceMesh.castShadow = !isSoftwareGl;
         surfaceMesh.receiveShadow = !isSoftwareGl;
         spinGroup.add(surfaceMesh);
@@ -4510,7 +4596,7 @@ export function SolarSystemSim({
           disposables.push(comaMat);
         }
 
-        if (realCfg?.cloudUrl) {
+        if (realCfg?.cloudUrl && !isSplitHalf) {
           cloudDriftSpeed = realCfg.cloudDriftSpeed ?? 0.14;
           const cloudMat = new THREE.MeshStandardMaterial({
             map: immRealBundle?.cloudMap ?? null,
@@ -4527,7 +4613,10 @@ export function SolarSystemSim({
           cloudMesh.visible = Boolean(immRealBundle?.cloudMap);
           spinGroup.add(cloudMesh);
           disposables.push(cloudMat);
-        } else if (b.id === 'trappist-1e' || (!realCfg && b.textureKind === 'earth')) {
+        } else if (
+          !isSplitHalf &&
+          (b.id === 'trappist-1e' || (!realCfg && b.textureKind === 'earth'))
+        ) {
           cloudDriftSpeed = 0.14;
           const cloudMat = new THREE.MeshStandardMaterial({
             map: earthCloudTex,
@@ -4592,6 +4681,39 @@ export function SolarSystemSim({
         (b.id === simStateRef.current.selectedId ||
           b.id === cameraFollowIdRef.current);
 
+      let splitCapMesh: THREE.Mesh | null = null;
+      let splitCapCleanup: (() => void) | null = null;
+      const isSplitVisual = Boolean(b.isSplit && b.splitHemisphere && b.splitNormal);
+      const splitNormKey = b.splitNormal
+        ? `${b.splitNormal.x.toFixed(3)},${b.splitNormal.y.toFixed(3)},${b.splitNormal.z.toFixed(3)}`
+        : null;
+      if (isSplitVisual && b.splitNormal) {
+        const isRockyInterior =
+          b.textureKind !== 'jupiter' &&
+          b.textureKind !== 'saturn' &&
+          b.textureKind !== 'uranus' &&
+          b.textureKind !== 'neptune' &&
+          b.textureKind !== 'ice';
+        const capBundle = createMoltenCrossSectionCapMaterial(b.color, isRockyInterior);
+        const capGeo = new THREE.CircleGeometry(0.992, 40);
+        splitCapMesh = new THREE.Mesh(capGeo, capBundle.material);
+        const normVec = new THREE.Vector3(
+          b.splitNormal.x,
+          b.splitNormal.y,
+          b.splitNormal.z,
+        ).normalize();
+        const sign = b.splitHemisphere === 'pos' ? 1 : -1;
+        splitCapMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normVec);
+        splitCapMesh.position.copy(normVec).multiplyScalar(0.018 * sign);
+        splitCapMesh.userData.bodyId = b.id;
+        spinGroup.add(splitCapMesh);
+        splitCapCleanup = () => {
+          spinGroup.remove(splitCapMesh!);
+          capGeo.dispose();
+          capBundle.dispose();
+        };
+      }
+
       const entry: BodyVisualEntry = {
         root,
         tidalGroup,
@@ -4613,6 +4735,14 @@ export function SolarSystemSim({
         blackHoleBundle,
         cloudDriftSpeed,
         damageOverlay: null,
+        baseSpherePos: null,
+        localSliceCapMesh: null,
+        localSliceCapCleanup: null,
+        splitCapMesh,
+        splitCapCleanup,
+        isSplitMesh: isSplitVisual,
+        splitHemi: b.splitHemisphere ?? null,
+        splitNormalKey: splitNormKey,
         hitMesh,
         trailLine,
         trailGeo,
@@ -4667,6 +4797,8 @@ export function SolarSystemSim({
           entry.ringBundle?.dispose();
           entry.blackHoleBundle?.dispose();
           entry.damageOverlay?.dispose();
+          entry.localSliceCapCleanup?.();
+          entry.splitCapCleanup?.();
           bodyMeshes.delete(id);
         }
       }
@@ -4714,6 +4846,23 @@ export function SolarSystemSim({
       for (let i = 0; i < bodies.length; i++) {
         const b = bodies[i];
         let entry = bodyMeshes.get(b.id);
+        const wantSplit = Boolean(b.isSplit && b.splitHemisphere && b.splitNormal);
+        if (
+          entry &&
+          (entry.isSplitMesh !== wantSplit ||
+            (wantSplit && entry.splitHemi !== (b.splitHemisphere ?? null)))
+        ) {
+          worldGroup.remove(entry.root);
+          worldGroup.remove(entry.trailLine);
+          entry.ringRadialCleanup?.();
+          entry.ringBundle?.dispose();
+          entry.blackHoleBundle?.dispose();
+          entry.damageOverlay?.dispose();
+          entry.localSliceCapCleanup?.();
+          entry.splitCapCleanup?.();
+          bodyMeshes.delete(b.id);
+          entry = undefined;
+        }
         if (!entry) {
           entry = createBodyVisual(b);
           bodyMeshes.set(b.id, entry);
@@ -5063,6 +5212,9 @@ export function SolarSystemSim({
         if (entry.surfaceMesh) {
           surfacePickList.push(entry.surfaceMesh);
         }
+        if (entry.ringRadialMesh) {
+          surfacePickList.push(entry.ringRadialMesh);
+        }
       }
 
       // Tight SpotLight shadow tracking (active only when close enough for shadows to resolve cleanly)
@@ -5243,11 +5395,15 @@ export function SolarSystemSim({
         sceneCallbacksRef.current.onFollowChange(null);
       },
       fullSceneReset: () => {
+        laserActive = false;
         laserTargetId = null;
+        hasPrevLaserLocalDir = false;
+        hasPrevLaserWorldPos = false;
         forceDragBodyId = null;
         hasAimHover = false;
         aimHoverBodyId = null;
         laserBeamMesh.visible = false;
+        laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
         forceArrow.visible = false;
         predictionLine.visible = false;
@@ -5274,6 +5430,8 @@ export function SolarSystemSim({
           entry.ringBundle?.dispose();
           entry.blackHoleBundle?.dispose();
           entry.damageOverlay?.dispose();
+          entry.localSliceCapCleanup?.();
+          entry.splitCapCleanup?.();
         }
         bodyMeshes.clear();
         for (const el of labelDomMap.values()) {
@@ -5360,8 +5518,14 @@ export function SolarSystemSim({
     let downX = 0;
     let downY = 0;
     let forceDragBodyId: string | null = null;
+    let laserActive = false;
     let laserTargetId: string | null = null;
     const laserLocalDir = new THREE.Vector3(0, 0, 1);
+    const prevLaserLocalDir = new THREE.Vector3(0, 0, 1);
+    let hasPrevLaserLocalDir = false;
+    const laserFreeWorldTarget = new THREE.Vector3();
+    const prevLaserWorldPos = new THREE.Vector3();
+    let hasPrevLaserWorldPos = false;
     let lastLaserStampTime = 0;
     let lastLaserSparkTime = 0;
     let hasAimHover = false;
@@ -5381,28 +5545,44 @@ export function SolarSystemSim({
       return rect;
     };
 
-    const updateLaserHitDir = (targetId: string) => {
-      const entry = bodyMeshes.get(targetId);
-      const targetBody = bodiesRef.current.find((b) => b.id === targetId);
-      if (!entry || !targetBody) return;
-      if (entry.surfaceMesh) {
-        const surfHits = raycaster.intersectObject(entry.surfaceMesh, false);
-        if (surfHits.length > 0) {
-          tmpHitLocal.copy(surfHits[0].point);
+    const updateLaserAimFromPointer = (e: globalThis.PointerEvent) => {
+      resolveAimPointFromPointer(e);
+      if (aimHoverBodyId) {
+        const nextId = aimHoverBodyId;
+        const entry = bodyMeshes.get(nextId);
+        const targetBody = bodiesRef.current.find((b) => b.id === nextId);
+        if (entry && targetBody) {
+          if (laserTargetId !== nextId) {
+            if (laserTargetId) {
+              const prevEntry = bodyMeshes.get(laserTargetId);
+              if (prevEntry?.damageOverlay) prevEntry.damageOverlay.lastLaserDir = null;
+            }
+            laserTargetId = nextId;
+            hasPrevLaserLocalDir = false;
+          }
+          laserFreeWorldTarget.copy(aimHoverWorld);
+          tmpHitLocal.copy(aimHoverWorld);
           entry.spinGroup.worldToLocal(tmpHitLocal);
           if (tmpHitLocal.lengthSq() > 0.0001) {
             laserLocalDir.copy(tmpHitLocal).normalize();
-            return;
+          } else {
+            tmpHitLocal.copy(camera.position).sub(entry.root.position).normalize();
+            tmpHitLocal.multiplyScalar(Math.max(1, targetBody.radius)).add(entry.root.position);
+            entry.spinGroup.worldToLocal(tmpHitLocal);
+            if (tmpHitLocal.lengthSq() > 0.0001) {
+              laserLocalDir.copy(tmpHitLocal).normalize();
+            }
           }
+          return;
         }
       }
-      // Fallback: aim toward surface point facing the camera
-      tmpHitLocal.copy(camera.position).sub(entry.root.position).normalize();
-      tmpHitLocal.multiplyScalar(Math.max(1, targetBody.radius)).add(entry.root.position);
-      entry.spinGroup.worldToLocal(tmpHitLocal);
-      if (tmpHitLocal.lengthSq() > 0.0001) {
-        laserLocalDir.copy(tmpHitLocal).normalize();
+      if (laserTargetId) {
+        const prevEntry = bodyMeshes.get(laserTargetId);
+        if (prevEntry?.damageOverlay) prevEntry.damageOverlay.lastLaserDir = null;
       }
+      laserTargetId = null;
+      hasPrevLaserLocalDir = false;
+      laserFreeWorldTarget.copy(aimHoverWorld);
     };
 
     const resolveAimPointFromPointer = (e: globalThis.PointerEvent) => {
@@ -5623,7 +5803,29 @@ export function SolarSystemSim({
         return;
       }
 
-      if (state.activeTool === 'force' || state.activeTool === 'laser') {
+      if (state.activeTool === 'laser' && activeTouchMap.size <= 1 && e.button === 0) {
+        aimMarkerDismissedRef.current = false;
+        laserActive = true;
+        hasPrevLaserLocalDir = false;
+        hasPrevLaserWorldPos = false;
+        lastLaserStampTime = 0;
+        lastLaserSparkTime = 0;
+        updateLaserAimFromPointer(e);
+        if (laserTargetId) {
+          const targetBody = bodiesRef.current.find((b) => b.id === laserTargetId);
+          if (targetBody) {
+            pointerActionRef.current = {
+              actionLabel: 'Laser Panas',
+              targetId: targetBody.id,
+              before: captureActionSnapshot(targetBody, auWorldUnitsRef.current),
+            };
+          }
+        }
+        controls.enabled = false;
+        return;
+      }
+
+      if (state.activeTool === 'force') {
         getNdcFromPointer(e);
         raycaster.setFromCamera(tmpNdc, camera);
         const surfHits = raycaster.intersectObjects(currentSurfacePickTargets, false);
@@ -5645,8 +5847,7 @@ export function SolarSystemSim({
           const targetBody = bodiesRef.current.find((b) => b.id === hitId);
           if (targetBody) {
             pointerActionRef.current = {
-              actionLabel:
-                state.activeTool === 'laser' ? 'Laser Panas' : 'Dorongan Δv',
+              actionLabel: 'Dorongan Δv',
               targetId: hitId,
               before: captureActionSnapshot(targetBody, auWorldUnitsRef.current),
             };
@@ -5658,16 +5859,8 @@ export function SolarSystemSim({
             cameraFollowIdRef.current = hitId;
             sceneCallbacksRef.current.onFollowChange(hitId);
           }
-          if (state.activeTool === 'force') {
-            forceDragBodyId = hitId;
-            controls.enabled = false;
-          } else if (state.activeTool === 'laser') {
-            laserTargetId = hitId;
-            lastLaserStampTime = 0;
-            lastLaserSparkTime = 0;
-            updateLaserHitDir(hitId);
-            controls.enabled = false;
-          }
+          forceDragBodyId = hitId;
+          controls.enabled = false;
         }
       }
     };
@@ -5696,16 +5889,20 @@ export function SolarSystemSim({
         lastFollowBodyId = null;
       }
       const state = simStateRef.current;
-      if (state.rocketPanelOpen || state.activeTool === 'collide') {
+      if (
+        state.rocketPanelOpen ||
+        state.activeTool === 'collide' ||
+        state.activeTool === 'laser' ||
+        state.activeTool === 'explode' ||
+        state.activeTool === 'force'
+      ) {
         if (e.pointerType !== 'touch') {
           aimMarkerDismissedRef.current = false;
         }
         resolveAimPointFromPointer(e);
       }
-      if (laserTargetId) {
-        getNdcFromPointer(e);
-        raycaster.setFromCamera(tmpNdc, camera);
-        updateLaserHitDir(laserTargetId);
+      if (laserActive) {
+        updateLaserAimFromPointer(e);
         return;
       }
       if (forceDragBodyId) {
@@ -5744,17 +5941,25 @@ export function SolarSystemSim({
       if (activeTouchMap.size === 0) hadMultiTouch = false;
       isPanGesture = false;
 
-      if (laserTargetId) {
+      if (laserActive) {
         const endedId = laserTargetId;
         const pAct = pointerActionRef.current;
         pointerActionRef.current = null;
+        if (endedId) {
+          const prevEntry = bodyMeshes.get(endedId);
+          if (prevEntry?.damageOverlay) prevEntry.damageOverlay.lastLaserDir = null;
+        }
+        laserActive = false;
         laserTargetId = null;
+        hasPrevLaserLocalDir = false;
+        hasPrevLaserWorldPos = false;
         laserBeamMesh.visible = false;
+        laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
         setActionCameraLocked(false);
         controls.enabled = true;
         sceneCallbacksRef.current.onAimPanelCollapse(false);
-        const body = bodiesRef.current.find((b) => b.id === endedId);
+        const body = endedId ? bodiesRef.current.find((b) => b.id === endedId) : undefined;
         if (body) {
           const summary = pAct && pAct.targetId === body.id
             ? buildActionDeltaSummary(
@@ -5883,24 +6088,23 @@ export function SolarSystemSim({
         return;
       }
 
-      // Tap-to-Target Collide (works on ANY tapped planet OR empty space point, zero target dropdown!)
+      // Tap-to-Target Collide (works on ANY tapped planet/ring point OR empty space point!)
       if (state.activeTool === 'collide') {
         resolveAimPointFromPointer(e);
+        const exactPt = hasAimHover
+          ? {x: aimHoverWorld.x, y: aimHoverWorld.y, z: aimHoverWorld.z}
+          : undefined;
         if (state.collideSubMode === 'meteor') {
           sceneCallbacksRef.current.handleLaunchMeteorImpact(
             aimHoverBodyId ?? undefined,
-            aimHoverBodyId
-              ? undefined
-              : {x: aimHoverWorld.x, y: aimHoverWorld.y, z: aimHoverWorld.z},
+            exactPt,
           );
           return;
         }
         if (state.collideSubMode === 'planet') {
           sceneCallbacksRef.current.handleLaunchPlanetImpact(
             aimHoverBodyId ?? undefined,
-            aimHoverBodyId
-              ? undefined
-              : {x: aimHoverWorld.x, y: aimHoverWorld.y, z: aimHoverWorld.z},
+            exactPt,
           );
           return;
         }
@@ -6126,6 +6330,38 @@ export function SolarSystemSim({
             return;
           }
         }
+        // Free-Aim Explode anywhere in empty space
+        if (state.activeTool === 'explode') {
+          if (resolveAimPointFromPointer(e)) {
+            const pMult = TOOL_POWER_LABELS[state.toolPowerLevel].mult;
+            const blastR = 10 * Math.sqrt(pMult);
+            spawnExplosion3D(
+              particlesRef.current,
+              shockwavesRef.current,
+              aimHoverWorld.x,
+              aimHoverWorld.y,
+              aimHoverWorld.z,
+              0,
+              0,
+              0,
+              '#fb923c',
+              blastR,
+              Math.round(58 * Math.min(2, pMult)),
+              false,
+            );
+            triggerVisualBlast(
+              aimHoverWorld.x,
+              aimHoverWorld.y,
+              aimHoverWorld.z,
+              blastR * 1.4,
+              '#fb923c',
+              1.4,
+            );
+            shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.9 * Math.sqrt(pMult));
+            sceneCallbacksRef.current.showToast('Ledakan bebas di titik sasaran!');
+          }
+          return;
+        }
         // Clicked empty space in Select mode: stop Follow Mode (stay at current viewpoint)
         if (cameraFollowIdRef.current) {
           threeApiRef.current?.unfollowCamera();
@@ -6197,51 +6433,154 @@ export function SolarSystemSim({
 
       const state = simStateRef.current;
 
-      // Active 3D Laser Heating + Exact Surface Impact Hotspot + Molten Sparks + Scorch Craters + Shatter at 0% HP
-      if (laserTargetId && state.activeTool === 'laser') {
-        const targetIdx = bodiesRef.current.findIndex((b) => b.id === laserTargetId);
+      // Active 3D Free-Aim Laser (Planet/Ring/Open Space) + Multi-Layer Core/Glow + Muzzle Flash + Sweep Trail + Slicing & Splitting
+      if (laserActive && state.activeTool === 'laser') {
+        const targetIdx = laserTargetId
+          ? bodiesRef.current.findIndex((b) => b.id === laserTargetId)
+          : -1;
         const target = targetIdx !== -1 ? bodiesRef.current[targetIdx] : undefined;
-        if (target) {
-          const entry = bodyMeshes.get(target.id);
-          if (entry && target.kind !== 'rocket') {
-            tmpLaserTo.copy(laserLocalDir);
-            entry.spinGroup.localToWorld(tmpLaserTo);
-            tmpSurfaceNormal
-              .subVectors(tmpLaserTo, entry.root.position)
-              .normalize();
+        const entry = target ? bodyMeshes.get(target.id) : undefined;
+
+        if (target && entry && target.kind !== 'rocket') {
+          tmpLaserTo.copy(laserLocalDir);
+          if (aimHoverWorld && laserFreeWorldTarget.distanceTo(entry.root.position) > target.radius * 1.12 && target.hasRings) {
+            tmpLaserTo.copy(laserFreeWorldTarget);
           } else {
-            tmpLaserTo.set(target.x, target.y, target.z);
-            tmpSurfaceNormal
-              .subVectors(camera.position, tmpLaserTo)
-              .normalize();
+            entry.spinGroup.localToWorld(tmpLaserTo);
+          }
+          tmpSurfaceNormal
+            .subVectors(tmpLaserTo, entry.root.position)
+            .normalize();
+        } else if (target) {
+          tmpLaserTo.set(target.x, target.y, target.z);
+          tmpSurfaceNormal
+            .subVectors(camera.position, tmpLaserTo)
+            .normalize();
+        } else {
+          tmpLaserTo.copy(laserFreeWorldTarget);
+          tmpSurfaceNormal
+            .subVectors(camera.position, tmpLaserTo)
+            .normalize();
+        }
+
+        // Launch origin offset slightly below/right of camera viewport like a mounted high-energy beam emitter
+        camera.getWorldDirection(tmpAimCamDir);
+        tmpAimRight.crossVectors(tmpAimCamDir, camera.up).normalize();
+        tmpAimUp.crossVectors(tmpAimRight, tmpAimCamDir).normalize();
+        tmpLaserFrom
+          .copy(camera.position)
+          .addScaledVector(tmpAimCamDir, 6.2)
+          .addScaledVector(tmpAimRight, 2.2)
+          .addScaledVector(tmpAimUp, -2.1);
+
+        const beamDist = Math.max(1, tmpLaserFrom.distanceTo(tmpLaserTo));
+        tmpLaserDir.subVectors(tmpLaserTo, tmpLaserFrom).normalize();
+
+        const isBlueLaser = state.laserColor === 'blue';
+        laserMat.color.set(isBlueLaser ? '#38bdf8' : '#ff2a1a');
+        laserOuterMat.color.set(isBlueLaser ? '#2563eb' : '#fb923c');
+        laserMuzzleMat.color.set(isBlueLaser ? '#e0f2fe' : '#fff7ed');
+        laserHotspotMat.color.set(isBlueLaser ? '#bae6fd' : '#fff3c4');
+
+        const laserPowerMult = TOOL_POWER_LABELS[state.toolPowerLevel].mult;
+        const pulse = 1 + Math.sin(now * 0.042) * 0.16;
+        const beamWidthMul = (0.95 + laserPowerMult * 0.55) * pulse;
+        laserBeamMesh.visible = true;
+        laserBeamMesh.position.copy(tmpLaserFrom);
+        laserBeamMesh.quaternion.setFromUnitVectors(tmpUpAxis, tmpLaserDir);
+        laserBeamMesh.scale.set(beamWidthMul, beamDist, beamWidthMul);
+
+        laserMuzzleSprite.visible = true;
+        laserMuzzleSprite.position.copy(tmpLaserFrom);
+        const muzScale = (3.4 + laserPowerMult * 1.4) * (1 + Math.sin(now * 0.055) * 0.22);
+        laserMuzzleSprite.scale.set(muzScale, muzScale, 1);
+
+        laserHotspotSprite.visible = true;
+        const targetRad = target ? target.radius : 2.8;
+        laserHotspotSprite.position
+          .copy(tmpLaserTo)
+          .addScaledVector(tmpSurfaceNormal, Math.max(0.18, targetRad * 0.04));
+        const hsScale =
+          Math.max(1.8, targetRad * (0.52 + laserPowerMult * 0.24)) *
+          (1 + Math.sin(now * 0.045) * 0.18);
+        laserHotspotSprite.scale.set(hsScale, hsScale, 1);
+
+        // Muzzle flash smoke & sweeping fire/light trail particles (works in open space AND on planets)
+        if (now - lastLaserSparkTime >= 36) {
+          lastLaserSparkTime = now;
+          const particles = particlesRef.current;
+          const sparkPrimary = isBlueLaser ? '#7dd3fc' : '#fb923c';
+          const sparkHot = isBlueLaser ? '#ffffff' : '#fffbeb';
+          const sparkDeep = isBlueLaser ? '#38bdf8' : '#ef4444';
+
+          // Subtle muzzle smoke/ignition sparks at emitter origin
+          if (particles.length < MAX_PARTICLES - 6) {
+            particles.push({
+              x: tmpLaserFrom.x + (Math.random() - 0.5) * 0.4,
+              y: tmpLaserFrom.y + (Math.random() - 0.5) * 0.4,
+              z: tmpLaserFrom.z + (Math.random() - 0.5) * 0.4,
+              vx: tmpLaserDir.x * 6 + (Math.random() - 0.5) * 1.6,
+              vy: tmpLaserDir.y * 6 + (Math.random() - 0.5) * 1.6,
+              vz: tmpLaserDir.z * 6 + (Math.random() - 0.5) * 1.6,
+              size: 0.75 + Math.random() * 0.9,
+              life: 0.28 + Math.random() * 0.22,
+              maxLife: 0.5,
+              color: Math.random() < 0.35 ? '#cbd5e1' : sparkPrimary,
+            });
           }
 
-          tmpLaserFrom
-            .copy(camera.position)
-            .addScaledVector(camera.getWorldDirection(tmpCamDir), 6);
-          tmpLaserFrom.y -= 2.5;
-          const beamDist = Math.max(1, tmpLaserFrom.distanceTo(tmpLaserTo));
-          tmpLaserDir.subVectors(tmpLaserTo, tmpLaserFrom).normalize();
+          // Swept glowing fire/plasma trail left behind as laser moves
+          if (hasPrevLaserWorldPos) {
+            const sweepDist = prevLaserWorldPos.distanceTo(tmpLaserTo);
+            if (sweepDist > 0.15) {
+              const trailPts = Math.min(6, Math.max(2, Math.ceil(sweepDist * 0.45)));
+              for (let tIdx = 0; tIdx < trailPts && particles.length < MAX_PARTICLES; tIdx++) {
+                const f = tIdx / trailPts;
+                particles.push({
+                  x: prevLaserWorldPos.x + (tmpLaserTo.x - prevLaserWorldPos.x) * f,
+                  y: prevLaserWorldPos.y + (tmpLaserTo.y - prevLaserWorldPos.y) * f,
+                  z: prevLaserWorldPos.z + (tmpLaserTo.z - prevLaserWorldPos.z) * f,
+                  vx: (Math.random() - 0.5) * 1.8,
+                  vy: (Math.random() - 0.5) * 1.8,
+                  vz: (Math.random() - 0.5) * 1.8,
+                  size: 1.05 + Math.random() * 1.25,
+                  life: 0.38 + Math.random() * 0.32,
+                  maxLife: 0.7,
+                  decayRate: 1.4,
+                  color: tIdx % 2 === 0 ? sparkHot : sparkPrimary,
+                });
+              }
+            }
+          }
+          prevLaserWorldPos.copy(tmpLaserTo);
+          hasPrevLaserWorldPos = true;
 
-          const laserPowerMult = TOOL_POWER_LABELS[state.toolPowerLevel].mult;
-          const beamWidthMul = 0.75 + laserPowerMult * 0.45;
-          laserBeamMesh.visible = true;
-          laserBeamMesh.position.copy(tmpLaserFrom);
-          laserBeamMesh.quaternion.setFromUnitVectors(tmpUpAxis, tmpLaserDir);
-          laserBeamMesh.scale.set(
-            beamWidthMul * (1 + Math.sin(now * 0.03) * 0.25),
-            beamDist,
-            beamWidthMul * (1 + Math.sin(now * 0.03) * 0.25),
-          );
+          // Impact burn sparks at laser tip
+          const sparkBurst = Math.round((target ? 6 : 3) * Math.min(2.2, laserPowerMult));
+          for (let s = 0; s < sparkBurst && particles.length < MAX_PARTICLES; s++) {
+            const spd = 2.6 + Math.random() * 5.6 * Math.sqrt(laserPowerMult);
+            particles.push({
+              x: tmpLaserTo.x + tmpSurfaceNormal.x * 0.3,
+              y: tmpLaserTo.y + tmpSurfaceNormal.y * 0.3,
+              z: tmpLaserTo.z + tmpSurfaceNormal.z * 0.3,
+              vx:
+                (target?.vx ?? 0) +
+                (tmpSurfaceNormal.x + (Math.random() - 0.5) * 0.95) * spd,
+              vy:
+                (target?.vy ?? 0) +
+                (tmpSurfaceNormal.y + (Math.random() - 0.5) * 0.95) * spd,
+              vz:
+                (target?.vz ?? 0) +
+                (tmpSurfaceNormal.z + (Math.random() - 0.5) * 0.95) * spd,
+              size: 0.78 + Math.random() * 1.2,
+              life: 0.45 + Math.random() * 0.45,
+              maxLife: 0.9,
+              color: s % 3 === 0 ? sparkHot : s % 3 === 1 ? sparkPrimary : sparkDeep,
+            });
+          }
+        }
 
-          laserHotspotSprite.visible = true;
-          laserHotspotSprite.position
-            .copy(tmpLaserTo)
-            .addScaledVector(tmpSurfaceNormal, Math.max(0.18, target.radius * 0.05));
-          const hsScale =
-            Math.max(1.4, target.radius * (0.48 + laserPowerMult * 0.22)) *
-            (1 + Math.sin(now * 0.045) * 0.18);
-          laserHotspotSprite.scale.set(hsScale, hsScale, 1);
+        if (target) {
 
           if (target.kind === 'sun') {
             target.temperatureC = Math.min(
@@ -6278,56 +6617,142 @@ export function SolarSystemSim({
             );
             const baseHpDrainRate =
               target.kind === 'rocket'
-                ? 95
+                ? 85
                 : target.kind === 'asteroid' || target.kind === 'moon'
-                  ? 42
+                  ? 26
                   : target.mass > 40
-                    ? 18
-                    : 28;
+                    ? 10
+                    : 15;
             target.hp = Math.max(
               0,
               (target.hp ?? 100) - baseHpDrainRate * laserPowerMult * realDt,
             );
 
-            if (entry && now - lastLaserStampTime >= 85) {
+            const hittingRing =
+              Boolean(target.hasRings) &&
+              tmpLaserTo.distanceTo(entry?.root.position ?? tmpLaserTo) > target.radius * 1.12;
+
+            if (entry && !hittingRing && now - lastLaserStampTime >= 45) {
               lastLaserStampTime = now;
               const overlay = ensureDamageOverlay(entry, target);
               if (overlay) {
-                const baseCrater = target.kind === 'moon' ? 0.13 : 0.09;
-                stampPlanetDamage(
-                  overlay,
+                const regionLabel = describeSurfaceRegion(
                   laserLocalDir,
-                  Math.min(0.24, baseCrater * (0.72 + laserPowerMult * 0.35)),
-                  1.0,
-                  Math.random() < 0.65,
+                  target.id,
+                  target.textureKind,
                 );
-              }
-            }
+                const sliceWidth = Math.min(0.068, 0.03 + laserPowerMult * 0.014);
+                const fromDir = hasPrevLaserLocalDir ? prevLaserLocalDir : laserLocalDir;
+                stampLaserSliceSegment(
+                  overlay,
+                  fromDir,
+                  laserLocalDir,
+                  sliceWidth,
+                  state.laserColor,
+                  regionLabel,
+                );
+                prevLaserLocalDir.copy(laserLocalDir);
+                hasPrevLaserLocalDir = true;
 
-            if (now - lastLaserSparkTime >= 50) {
-              lastLaserSparkTime = now;
-              const particles = particlesRef.current;
-              const sparkBurst = Math.round(5 * Math.min(2.2, laserPowerMult));
-              for (let s = 0; s < sparkBurst && particles.length < MAX_PARTICLES; s++) {
-                const spd = 2.5 + Math.random() * 5.2 * Math.sqrt(laserPowerMult);
-                particles.push({
-                  x: tmpLaserTo.x + tmpSurfaceNormal.x * 0.35,
-                  y: tmpLaserTo.y + tmpSurfaceNormal.y * 0.35,
-                  z: tmpLaserTo.z + tmpSurfaceNormal.z * 0.35,
-                  vx:
-                    target.vx +
-                    (tmpSurfaceNormal.x + (Math.random() - 0.5) * 0.85) * spd,
-                  vy:
-                    target.vy +
-                    (tmpSurfaceNormal.y + (Math.random() - 0.5) * 0.85) * spd,
-                  vz:
-                    target.vz +
-                    (tmpSurfaceNormal.z + (Math.random() - 0.5) * 0.85) * spd,
-                  size: 0.7 + Math.random() * 1.15,
-                  life: 0.45 + Math.random() * 0.45,
-                  maxLife: 0.9,
-                  color: s % 2 === 0 ? '#fffbeb' : '#fb923c',
-                });
+                target.crackPct = overlay.crackPct;
+                target.slicePct = overlay.slicePct;
+                target.holeCount = overlay.holeCount;
+                target.damagedRegions = [...overlay.damagedRegions];
+                target.damageSummaryText = formatPlanetDamageReport(target.name, overlay);
+
+                if (
+                  overlay.slicePct >= 88 &&
+                  !target.isSplit &&
+                  target.kind !== 'asteroid' &&
+                  target.kind !== 'rocket'
+                ) {
+                  const cutNormalLocal = overlay.cutPlaneNormal
+                    ? overlay.cutPlaneNormal.clone().normalize()
+                    : new THREE.Vector3(1, 0.25, 0).normalize();
+                  const worldCutNormal = cutNormalLocal
+                    .clone()
+                    .applyQuaternion(entry.spinGroup.getWorldQuaternion(tmpQuatInv))
+                    .normalize();
+
+                  const sepDist = Math.max(0.32, target.radius * 0.34);
+                  const sepSpd = Math.max(1.2, target.radius * 0.36);
+
+                  const half2: CelestialBody = {
+                    ...target,
+                    id: `${target.id}-split-${Date.now()}`,
+                    name: `${target.name} (Belahan 2)`,
+                    mass: Math.max(0.001, target.mass * 0.5),
+                    hp: Math.max(20, Math.round(target.hp ?? 35)),
+                    trail: [],
+                    parentId: undefined,
+                    userPerturbed: true,
+                    isSplit: true,
+                    splitHemisphere: 'neg',
+                    splitNormal: {
+                      x: cutNormalLocal.x,
+                      y: cutNormalLocal.y,
+                      z: cutNormalLocal.z,
+                    },
+                    x: target.x - worldCutNormal.x * sepDist,
+                    y: target.y - worldCutNormal.y * sepDist,
+                    z: target.z - worldCutNormal.z * sepDist,
+                    vx: target.vx - worldCutNormal.x * sepSpd,
+                    vy: target.vy - worldCutNormal.y * sepSpd,
+                    vz: target.vz - worldCutNormal.z * sepSpd,
+                    slicePct: 100,
+                    damageSummaryText: `${target.name} (Belahan 2): Terbelah 100%`,
+                  };
+
+                  target.mass = Math.max(0.001, target.mass * 0.5);
+                  target.hp = Math.max(20, Math.round(target.hp ?? 35));
+                  target.parentId = undefined;
+                  target.userPerturbed = true;
+                  target.isSplit = true;
+                  target.splitHemisphere = 'pos';
+                  target.splitNormal = {
+                    x: cutNormalLocal.x,
+                    y: cutNormalLocal.y,
+                    z: cutNormalLocal.z,
+                  };
+                  target.x += worldCutNormal.x * sepDist;
+                  target.y += worldCutNormal.y * sepDist;
+                  target.z += worldCutNormal.z * sepDist;
+                  target.vx += worldCutNormal.x * sepSpd;
+                  target.vy += worldCutNormal.y * sepSpd;
+                  target.vz += worldCutNormal.z * sepSpd;
+                  target.slicePct = 100;
+                  target.damageSummaryText = `${target.name}: Terbelah menjadi 2 bagian!`;
+
+                  bodiesRef.current.push(half2);
+                  spawnExplosion3D(
+                    particlesRef.current,
+                    shockwavesRef.current,
+                    target.x,
+                    target.y,
+                    target.z,
+                    target.vx,
+                    target.vy,
+                    target.vz,
+                    isBlueLaser ? '#38bdf8' : '#fb923c',
+                    Math.max(5, target.radius * 1.4),
+                    48,
+                    false,
+                  );
+                  triggerVisualBlast(
+                    target.x,
+                    target.y,
+                    target.z,
+                    Math.max(6, target.radius * 1.6),
+                    isBlueLaser ? '#38bdf8' : '#fb923c',
+                    1.65,
+                  );
+                  shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 1.35);
+                  sceneCallbacksRef.current.showToast(
+                    `${target.name} terbelah menjadi 2 bagian! Inti planet terbuka!`,
+                  );
+                  laserTargetId = null;
+                  hasPrevLaserLocalDir = false;
+                }
               }
             }
 
@@ -6370,26 +6795,24 @@ export function SolarSystemSim({
               setActionCameraLocked(false);
               setActionHiddenInspector(false);
               setActionSummary(null);
+              laserActive = false;
               laserTargetId = null;
+              hasPrevLaserLocalDir = false;
+              hasPrevLaserWorldPos = false;
               laserBeamMesh.visible = false;
+              laserMuzzleSprite.visible = false;
               laserHotspotSprite.visible = false;
               controls.enabled = true;
-              threeApiRef.current?.resetCamera(
-                createPresetScenario(activePresetRef.current).initialCamPos,
-              );
             }
           }
 
           if (laserTargetId && frameCount % 4 === 0 && state.selectedId === target.id) {
             sceneCallbacksRef.current.refreshInspector(target.id);
           }
-        } else {
-          laserBeamMesh.visible = false;
-          laserHotspotSprite.visible = false;
-          laserTargetId = null;
         }
       } else {
         laserBeamMesh.visible = false;
+        laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
       }
 
@@ -6490,6 +6913,7 @@ export function SolarSystemSim({
             }
 
             if (tmpHitLocal.lengthSq() > 0.0001) {
+              const region = describeSurfaceRegion(tmpHitLocal, b.id, b.textureKind);
               if (ev.isLandingMark) {
                 stampLandingMark(overlay, tmpHitLocal);
               } else if (!ev.rocketVariant && (ev.heatIntensity >= 1.1 || ev.radiusFrac >= 0.16)) {
@@ -6498,6 +6922,7 @@ export function SolarSystemSim({
                   tmpHitLocal,
                   ev.radiusFrac,
                   ev.heatIntensity,
+                  region,
                 );
               } else {
                 stampPlanetDamage(
@@ -6507,11 +6932,17 @@ export function SolarSystemSim({
                   ev.heatIntensity,
                   true,
                   b.hp ?? 100,
+                  region,
                 );
               }
 
+              b.crackPct = overlay.crackPct;
+              b.slicePct = overlay.slicePct;
+              b.holeCount = overlay.holeCount;
+              b.damagedRegions = [...overlay.damagedRegions];
+              b.damageSummaryText = formatPlanetDamageReport(b.name, overlay);
+
               if (ev.rocketVariant) {
-                const region = describeSurfaceImpactRegion(b.id, tmpHitLocal);
                 const prevHp = Math.round(ev.prevHp ?? b.hp ?? 100);
                 const nextHp = Math.round(ev.nextHp ?? b.hp ?? 100);
                 const vLabel =
@@ -6523,7 +6954,7 @@ export function SolarSystemSim({
                 const report =
                   ev.rocketVariant === 'explorer'
                     ? `${b.name}: ${nextHp}% HP (1x ${vLabel} mendarat di ${region}, 0% damage)`
-                    : `${b.name}: ${prevHp}% HP → ${nextHp}% HP (Kena 1x ${vLabel}, Kawah di ${region})`;
+                    : `${formatPlanetDamageReport(b.name, overlay)} (${prevHp}% → ${nextHp}% HP, 1x ${vLabel})`;
                 b.lastRocketHitInfo = report;
                 setLastRocketHitReport(report);
               }
@@ -6791,9 +7222,20 @@ export function SolarSystemSim({
         }
       }
 
-      for (const entry of bodyMeshes.values()) {
+      for (const [id, entry] of bodyMeshes.entries()) {
         const ov = entry.damageOverlay;
         if (!ov) continue;
+        if (ov.needsGeometryUpdate && entry.baseSpherePos && entry.surfaceMesh) {
+          deformPlanetGeometry(entry.baseSpherePos, entry.surfaceMesh.geometry, ov);
+          const bodyObj = bodiesRef.current.find((item) => item.id === id);
+          if (bodyObj) {
+            bodyObj.crackPct = ov.crackPct;
+            bodyObj.slicePct = ov.slicePct;
+            bodyObj.holeCount = ov.holeCount;
+            bodyObj.damagedRegions = [...ov.damagedRegions];
+            bodyObj.damageSummaryText = formatPlanetDamageReport(bodyObj.name, ov);
+          }
+        }
         if (state.isPlaying && !laserTargetId && now - ov.lastCoolTime >= 150) {
           ov.lastCoolTime = now;
           coolPlanetDamage(ov, 0.028);
@@ -7198,14 +7640,29 @@ export function SolarSystemSim({
           aimReticleGroup.lookAt(camera.position);
           aimDotMat.color.set('#f59e0b');
           aimRingMat.color.set('#f59e0b');
-        } else if (aimBody || actorBody) {
-          const focusObj = aimBody ?? actorBody!;
-          predictionLine.visible = false;
+        } else if (hasAimHover) {
+          const tgtPt = tmpAimTarget.copy(aimHoverWorld);
+          const edgeOri = threeApiRef.current!.getScreenEdgeLaunchOrigin(
+            {x: tgtPt.x, y: tgtPt.y, z: tgtPt.z},
+            aimBody?.radius ?? 2,
+          );
+          const segs = 20;
+          for (let i = 0; i <= segs; i++) {
+            const t = i / segs;
+            predPositions[i * 3] = edgeOri.x + (tgtPt.x - edgeOri.x) * t;
+            predPositions[i * 3 + 1] = edgeOri.y + (tgtPt.y - edgeOri.y) * t;
+            predPositions[i * 3 + 2] = edgeOri.z + (tgtPt.z - edgeOri.z) * t;
+          }
+          predGeo.setDrawRange(0, segs + 1);
+          (predGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+          predictionLine.computeLineDistances();
+          predMat.color.set('#f59e0b');
+          predictionLine.visible = true;
           aimReticleGroup.visible = true;
-          aimReticleGroup.position.set(focusObj.x, focusObj.y, focusObj.z);
-          const dAimCam = Math.max(4, camera.position.distanceTo(aimReticleGroup.position));
+          aimReticleGroup.position.copy(tgtPt);
+          const dAimCam = Math.max(4, camera.position.distanceTo(tgtPt));
           aimReticleGroup.scale.setScalar(
-            Math.min(focusObj.radius * 0.24, Math.max(0.35, dAimCam * 0.011)),
+            Math.min(aimBody ? Math.max(0.28, aimBody.radius * 0.16) : 0.72, Math.max(0.22, dAimCam * 0.009)),
           );
           aimReticleGroup.lookAt(camera.position);
           aimDotMat.color.set('#f59e0b');
@@ -7214,6 +7671,51 @@ export function SolarSystemSim({
           predictionLine.visible = false;
           aimReticleGroup.visible = false;
         }
+      } else if (
+        state.hudVisible &&
+        (state.activeTool === 'laser' ||
+          state.activeTool === 'explode' ||
+          state.activeTool === 'force') &&
+        hasAimHover &&
+        !laserActive
+      ) {
+        const aimBody = aimHoverBodyId
+          ? bodiesRef.current.find((b) => b.id === aimHoverBodyId && b.kind !== 'rocket')
+          : undefined;
+        const tgtPt = tmpAimTarget.copy(aimHoverWorld);
+        const edgeOri = threeApiRef.current!.getScreenEdgeLaunchOrigin(
+          {x: tgtPt.x, y: tgtPt.y, z: tgtPt.z},
+          aimBody?.radius ?? 2,
+        );
+        const segs = 20;
+        for (let i = 0; i <= segs; i++) {
+          const t = i / segs;
+          predPositions[i * 3] = edgeOri.x + (tgtPt.x - edgeOri.x) * t;
+          predPositions[i * 3 + 1] = edgeOri.y + (tgtPt.y - edgeOri.y) * t;
+          predPositions[i * 3 + 2] = edgeOri.z + (tgtPt.z - edgeOri.z) * t;
+        }
+        predGeo.setDrawRange(0, segs + 1);
+        (predGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        predictionLine.computeLineDistances();
+        const aimCol =
+          state.activeTool === 'laser'
+            ? state.laserColor === 'blue'
+              ? '#38bdf8'
+              : '#ef4444'
+            : state.activeTool === 'explode'
+              ? '#fb923c'
+              : '#a855f7';
+        predMat.color.set(aimCol);
+        predictionLine.visible = state.activeTool === 'laser' || state.activeTool === 'explode';
+        aimReticleGroup.visible = true;
+        aimReticleGroup.position.copy(tgtPt);
+        const dAimCam = Math.max(4, camera.position.distanceTo(tgtPt));
+        aimReticleGroup.scale.setScalar(
+          Math.min(aimBody ? Math.max(0.28, aimBody.radius * 0.14) : 0.72, Math.max(0.20, dAimCam * 0.0085)),
+        );
+        aimReticleGroup.lookAt(camera.position);
+        aimDotMat.color.set(aimCol);
+        aimRingMat.color.set(aimCol);
       } else {
         predictionLine.visible = false;
         aimReticleGroup.visible = false;
@@ -7395,6 +7897,8 @@ export function SolarSystemSim({
         entry.ringBundle?.dispose();
         entry.blackHoleBundle?.dispose();
         entry.damageOverlay?.dispose();
+        entry.localSliceCapCleanup?.();
+        entry.splitCapCleanup?.();
       }
       for (const d of disposables) {
         d.dispose();
@@ -7994,8 +8498,39 @@ export function SolarSystemSim({
                     </div>
 
                     {(activeTool === 'laser' || activeTool === 'force') && (
-                      <div className="space-y-1 rounded-lg bg-white/5 p-1.5 text-[10px]">
-                        <span className="font-semibold text-slate-300">
+                      <div className="space-y-1.5 rounded-lg bg-white/5 p-1.5 text-[10px]">
+                        {activeTool === 'laser' && (
+                          <div className="space-y-1">
+                            <span className="font-semibold text-slate-300">
+                              Jenis Sinar Laser:
+                            </span>
+                            <div className="grid grid-cols-2 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setLaserColor('red')}
+                                className={`cursor-pointer rounded py-1 font-semibold ${
+                                  laserColor === 'red'
+                                    ? 'bg-rose-600 text-white ring-1 ring-rose-300'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                Laser Merah
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setLaserColor('blue')}
+                                className={`cursor-pointer rounded py-1 font-semibold ${
+                                  laserColor === 'blue'
+                                    ? 'bg-sky-600 text-white ring-1 ring-sky-300'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                Laser Biru
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        <span className="block font-semibold text-slate-300">
                           {activeTool === 'laser' ? 'Daya Tembak Laser:' : 'Kekuatan Dorongan (Δv):'}
                         </span>
                         <div className="grid grid-cols-3 gap-1">
@@ -9233,6 +9768,37 @@ export function SolarSystemSim({
               {/* 2. LASER & FORCE OPTIONS */}
               {!rocketPanelOpen && (activeTool === 'laser' || activeTool === 'force') && (
                 <div className="mt-2 space-y-2">
+                  {activeTool === 'laser' && (
+                    <div className="space-y-1">
+                      <span className="text-[9.5px] font-semibold text-slate-300">
+                        Jenis Sinar Laser:
+                      </span>
+                      <div className="grid grid-cols-2 gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setLaserColor('red')}
+                          className={`cursor-pointer rounded-lg py-1 text-[10px] font-semibold ${
+                            laserColor === 'red'
+                              ? 'bg-rose-600 text-white ring-1 ring-rose-300'
+                              : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                          }`}
+                        >
+                          Merah
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLaserColor('blue')}
+                          className={`cursor-pointer rounded-lg py-1 text-[10px] font-semibold ${
+                            laserColor === 'blue'
+                              ? 'bg-sky-600 text-white ring-1 ring-sky-300'
+                              : 'bg-white/10 text-slate-200 hover:bg-white/20'
+                          }`}
+                        >
+                          Biru
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div className="space-y-1">
                     <span className="text-[9.5px] font-semibold text-slate-300">
                       {activeTool === 'laser' ? 'Daya Tembak Laser:' : 'Kekuatan Dorong (Δv):'}
@@ -9249,7 +9815,9 @@ export function SolarSystemSim({
                           className={`flex cursor-pointer items-center justify-between rounded-lg px-2 py-1 text-[10px] font-semibold ${
                             toolPowerLevel === lvl
                               ? activeTool === 'laser'
-                                ? 'bg-rose-600 text-white ring-1 ring-rose-300'
+                                ? laserColor === 'blue'
+                                  ? 'bg-sky-600 text-white ring-1 ring-sky-300'
+                                  : 'bg-rose-600 text-white ring-1 ring-rose-300'
                                 : 'bg-[#28018a] text-white ring-1 ring-violet-300'
                               : 'bg-white/10 text-slate-200 hover:bg-white/20'
                           }`}
@@ -9264,7 +9832,7 @@ export function SolarSystemSim({
                   </div>
                   <p className="rounded-lg bg-white/5 px-2 py-1 text-[9.5px] leading-snug text-slate-300">
                     {activeTool === 'laser'
-                      ? 'Tekan & tahan planet untuk membakar permukaan dan menaikkan suhu.'
+                      ? 'Tahan & geser bebas ke mana saja untuk mengiris atau membakar planet.'
                       : 'Klik planet & tarik garis vektor untuk memberi dorongan Δv.'}
                   </p>
                   {selectedTarget && actionCameraLocked && (

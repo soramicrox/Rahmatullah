@@ -58,6 +58,11 @@ export interface PlanetInspectorData {
     description?: string;
   };
   gravInteraction?: GravitationalInteractionInfo | null;
+  crackPct?: number;
+  slicePct?: number;
+  holeCount?: number;
+  damagedRegions?: string[];
+  damageSummaryText?: string;
 }
 
 export interface ActionDeltaSummary {
@@ -467,6 +472,26 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                   </div>
                 </dl>
 
+                {((data.crackPct ?? 0) > 0 || (data.holeCount ?? 0) > 0 || (data.slicePct ?? 0) > 0) && (
+                  <div className="rounded-xl border border-rose-400/40 bg-rose-950/35 p-2.5 text-[11px]">
+                    <p className="text-[10px] font-bold tracking-wider text-rose-200 uppercase">
+                      Kerusakan Permukaan
+                    </p>
+                    <p className="mt-0.5 font-semibold text-amber-100">
+                      {data.damageSummaryText ??
+                        `${data.name}: Retak ${Math.round(data.crackPct ?? 0)}%${
+                          (data.holeCount ?? 0) > 0
+                            ? `, Bolong ${data.holeCount}x${
+                                data.damagedRegions && data.damagedRegions.length > 0
+                                  ? ` di ${data.damagedRegions[data.damagedRegions.length - 1]}`
+                                  : ''
+                              }`
+                            : ''
+                        }${(data.slicePct ?? 0) > 0 ? `, Terbelah ${Math.round(data.slicePct ?? 0)}%` : ''}`}
+                    </p>
+                  </div>
+                )}
+
                 {isBlackHole && data.blackHoleMeta && (
                   <div className="space-y-1.5 rounded-xl border border-purple-400/35 bg-purple-950/30 p-2.5 text-[11px]">
                     <p className="text-[10px] font-bold tracking-wider text-purple-200 uppercase">
@@ -735,6 +760,37 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
 
             {activeTab === 'surface' && (
               <div className="space-y-2.5">
+                {((data.crackPct ?? 0) > 0 || (data.holeCount ?? 0) > 0 || (data.slicePct ?? 0) > 0) && (
+                  <div className="rounded-xl border border-rose-400/40 bg-rose-950/35 p-2.5 text-[11px]">
+                    <p className="text-[10px] font-bold tracking-wider text-rose-200 uppercase">
+                      Status Kerusakan Fisik
+                    </p>
+                    <p className="mt-0.5 font-semibold text-amber-100">
+                      {data.damageSummaryText ??
+                        `${data.name}: Retak ${Math.round(data.crackPct ?? 0)}%, Bolong ${data.holeCount ?? 0}x, Terbelah ${Math.round(data.slicePct ?? 0)}%`}
+                    </p>
+                    <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-[10px]">
+                      <div className="rounded-lg bg-black/35 px-2 py-1">
+                        <span className="block text-slate-400">Retak</span>
+                        <span className="font-mono font-bold text-orange-300">
+                          {Math.round(data.crackPct ?? 0)}%
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-black/35 px-2 py-1">
+                        <span className="block text-slate-400">Kawah/Bolong</span>
+                        <span className="font-mono font-bold text-rose-300">
+                          {data.holeCount ?? 0} titik
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-black/35 px-2 py-1">
+                        <span className="block text-slate-400">Terbelah</span>
+                        <span className="font-mono font-bold text-amber-300">
+                          {Math.round(data.slicePct ?? 0)}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 <dl className="space-y-2 rounded-xl border border-white/10 bg-white/[0.04] p-2.5">
                   <div>
                     <dt className="text-[10px] text-slate-400">Jenis Permukaan</dt>

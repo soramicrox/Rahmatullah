@@ -81,6 +81,16 @@ export interface CelestialBody {
   hp?: number;
   maxHp?: number;
   rocketHits?: number;
+  /** Detailed visual & structural damage metrics */
+  crackPct?: number;
+  slicePct?: number;
+  holeCount?: number;
+  damagedRegions?: string[];
+  damageSummaryText?: string;
+  /** Split-in-two planet hemisphere metadata */
+  splitHemisphere?: 'pos' | 'neg';
+  splitNormal?: {x: number; y: number; z: number};
+  isSplit?: boolean;
   /** Physical radiative & interior metadata for live Universe Sandbox calculations */
   albedo?: number;
   greenhouseK?: number;
@@ -101,6 +111,8 @@ export interface CelestialBody {
   meteorSize?: MeteorSize;
   impactorCollisionMode?: CollisionMode;
   impactTargetId?: string;
+  impactLocalOffset?: {x: number; y: number; z: number};
+  impactTargetPoint?: {x: number; y: number; z: number};
   /** Tap-to-target rocket destination (empty space point or tracked body) */
   rocketTargetPoint?: {x: number; y: number; z: number};
   rocketTargetBodyId?: string;
@@ -1637,15 +1649,20 @@ export function computeImpactorLaunchState(
   spawnDistance: number,
   closingSpeedSim: number,
   gravityMultiplier = 1,
+  aimOffset?: {x: number; y: number; z: number},
 ): {x: number; y: number; z: number; vx: number; vy: number; vz: number; flightSimTime: number} {
   const dLen = Math.max(0.001, Math.hypot(spawnDirUnit.x, spawnDirUnit.y, spawnDirUnit.z));
   const ux = spawnDirUnit.x / dLen;
   const uy = spawnDirUnit.y / dLen;
   const uz = spawnDirUnit.z / dLen;
 
-  const sx = target.x + ux * spawnDistance;
-  const sy = target.y + uy * spawnDistance;
-  const sz = target.z + uz * spawnDistance;
+  const offX = aimOffset?.x ?? 0;
+  const offY = aimOffset?.y ?? 0;
+  const offZ = aimOffset?.z ?? 0;
+
+  const sx = target.x + offX + ux * spawnDistance;
+  const sy = target.y + offY + uy * spawnDistance;
+  const sz = target.z + offZ + uz * spawnDistance;
 
   const gEff = G_CONST * Math.max(0, gravityMultiplier);
   const stars = bodies.filter((b) => b.kind === 'sun' || b.kind === 'blackhole');
@@ -1708,7 +1725,7 @@ export function computeImpactorLaunchState(
   let vz = target.vz - uz * closingSpeedSim;
 
   for (let iter = 0; iter < 5; iter++) {
-    const tFut = propagateUnderStarGravity(
+    const tFutRaw = propagateUnderStarGravity(
       target.x,
       target.y,
       target.z,
@@ -1717,10 +1734,11 @@ export function computeImpactorLaunchState(
       target.vz,
       tHit,
     );
+    const tFut = {x: tFutRaw.x + offX, y: tFutRaw.y + offY, z: tFutRaw.z + offZ};
     if (iter === 0) {
       const chord = Math.hypot(tFut.x - sx, tFut.y - sy, tFut.z - sz);
       tHit = Math.max(1.2, chord / Math.max(1.0, closingSpeedSim));
-      const tFut2 = propagateUnderStarGravity(
+      const tFut2Raw = propagateUnderStarGravity(
         target.x,
         target.y,
         target.z,
@@ -1729,6 +1747,7 @@ export function computeImpactorLaunchState(
         target.vz,
         tHit,
       );
+      const tFut2 = {x: tFut2Raw.x + offX, y: tFut2Raw.y + offY, z: tFut2Raw.z + offZ};
       vx = (tFut2.x - sx) / tHit;
       vy = (tFut2.y - sy) / tHit;
       vz = (tFut2.z - sz) / tHit;
@@ -2699,6 +2718,7 @@ export interface SurfaceImpactEvent {
   radiusFrac: number;
   heatIntensity: number;
   isLandingMark?: boolean;
+  isRingHit?: boolean;
   rocketVariant?: RocketVariant;
   prevHp?: number;
   nextHp?: number;
@@ -3348,6 +3368,11 @@ export function stepPhysicsBatch3D(
 
     // Swept collision check against ALL bodies (planets, moons, stars, blackholes, asteroids)
     let hitAnyBody = false;
+    const targetRingOffsetLen = off ? Math.hypot(off.x, off.y, off.z) : 0;
+    const isTargetingRing =
+      Boolean(tgtBody?.hasRings) &&
+      targetRingOffsetLen > (tgtBody?.radius ?? 0) * 1.1;
+
     for (let j = 0; j < bodies.length; j++) {
       const target = bodies[j];
       if (
@@ -3357,9 +3382,11 @@ export function stepPhysicsBatch3D(
       ) {
         continue;
       }
-      // If rocket is targeting a specific surface offset on this body, let it reach that surface spot cleanly
-      // unless it collides with the planet core/surface
-      const hitR = target.radius + rocket.radius * 0.45;
+      // When specifically aiming at a planetary ring, only intercept on the planet globe itself if literally inside its surface
+      const hitR =
+        isTargetingRing && tgtBody && target.id === tgtBody.id
+          ? target.radius * 0.96
+          : target.radius + rocket.radius * 0.45;
       const seg = segmentToPointDistSq(
         prevX,
         prevY,
@@ -3378,7 +3405,69 @@ export function stepPhysicsBatch3D(
       }
     }
 
-    // Also resolve arrival if flight duration finished while targeting a body (prevents ever orbiting endlessly)
+    // Ring-target arrival detonation (explodes on the exact ring coordinate without touching planet center)
+    if (!hitAnyBody && isTargetingRing && tgtBody && !removedIds.has(tgtBody.id)) {
+      const segRing = segmentToPointDistSq(
+        prevX,
+        prevY,
+        prevZ,
+        rocket.x,
+        rocket.y,
+        rocket.z,
+        aimX,
+        aimY,
+        aimZ,
+      );
+      const ringArriveR = Math.max(1.4, rocket.radius * 2.4);
+      if (segRing.distSq <= ringArriveR * ringArriveR || nextElapsed >= totalDur) {
+        const variant: RocketVariant = rocket.rocketVariant ?? 'explorer';
+        const isNuclear = variant === 'nuclear';
+        const isDestroyer = variant === 'small_destroyer';
+        const bRadius = isNuclear ? 8.2 : isDestroyer ? 3.8 : 1.9;
+        const bColor = isNuclear ? '#fde047' : isDestroyer ? '#fb923c' : '#7dd3fc';
+        if (rIdx >= 0) rocketRetired[rIdx] = 1;
+        removedIds.add(rocket.id);
+        spawnExplosion3D(
+          particles,
+          shockwaves,
+          aimX,
+          aimY,
+          aimZ,
+          tgtBody.vx,
+          tgtBody.vy,
+          tgtBody.vz,
+          bColor,
+          bRadius,
+          isNuclear ? 88 : isDestroyer ? 42 : 20,
+          false,
+        );
+        blastEvents.push({
+          kind: 'rocket',
+          x: aimX,
+          y: aimY,
+          z: aimZ,
+          radius: bRadius * 1.2,
+          color: bColor,
+          intensity: isNuclear ? 1.3 : isDestroyer ? 0.65 : 0.3,
+        });
+        impactEvents.push({
+          bodyId: tgtBody.id,
+          hitX: aimX,
+          hitY: aimY,
+          hitZ: aimZ,
+          radiusFrac: isNuclear ? 0.04 : 0.02,
+          heatIntensity: isNuclear ? 0.35 : 0.12,
+          isRingHit: true,
+          rocketVariant: variant,
+          prevHp: tgtBody.hp ?? 100,
+          nextHp: tgtBody.hp ?? 100,
+        });
+        lastEventMessage = `${rocket.name} menghantam cincin ${tgtBody.name}!`;
+        hitAnyBody = true;
+      }
+    }
+
+    // Also resolve arrival if flight duration finished while targeting a body surface
     if (!hitAnyBody && tgtBody && !removedIds.has(tgtBody.id) && nextElapsed >= totalDur) {
       resolveRocketHit(rIdx, tgtBody, aimX, aimY, aimZ);
       hitAnyBody = true;
