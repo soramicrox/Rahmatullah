@@ -1495,7 +1495,7 @@ class SpaceAudioEngine {
 
     // Open, consonant, luminous Cmaj9 voicing (C2, C3, G3, D4, E4) — pure warmth, zero dark clusters
     const freqs = [65.41, 130.81, 196.0, 293.66, 329.63];
-    const voiceBaseGains = [0.13, 0.075, 0.042, 0.046, 0.032];
+    const voiceBaseGains = [0.234, 0.135, 0.076, 0.083, 0.058];
     const voiceTypes: OscillatorType[] = ['sine', 'sine', 'sine', 'sine', 'triangle'];
     const voicePans = [0, -0.46, 0.46, -0.64, 0.64];
     const voiceDetunes = [-1.5, 1.5, -2, 2, -1.5];
@@ -1545,7 +1545,7 @@ class SpaceAudioEngine {
       lp2.frequency.setValueAtTime(260, ctx.currentTime);
       lp2.Q.setValueAtTime(0.55, ctx.currentTime);
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.004, ctx.currentTime);
+      nGain.gain.setValueAtTime(0.007, ctx.currentTime);
       nebula.connect(lp1);
       lp1.connect(lp2);
       lp2.connect(nGain);
@@ -1580,26 +1580,26 @@ class SpaceAudioEngine {
       Array<{freq: number; delayMs: number; pan: number; dur: number; gain: number; type: OscillatorType}>
     > = [
       [
-        {freq: 329.63, delayMs: 0, pan: -0.38, dur: 3.4, gain: 0.026, type: 'triangle'}, // E4
-        {freq: 392.0, delayMs: 1250, pan: 0.24, dur: 3.5, gain: 0.027, type: 'triangle'}, // G4
-        {freq: 587.33, delayMs: 2600, pan: -0.18, dur: 3.8, gain: 0.025, type: 'triangle'}, // D5
-        {freq: 523.25, delayMs: 4100, pan: 0.34, dur: 4.2, gain: 0.024, type: 'sine'}, // C5
+        {freq: 329.63, delayMs: 0, pan: -0.38, dur: 3.4, gain: 0.047, type: 'triangle'}, // E4
+        {freq: 392.0, delayMs: 1250, pan: 0.24, dur: 3.5, gain: 0.049, type: 'triangle'}, // G4
+        {freq: 587.33, delayMs: 2600, pan: -0.18, dur: 3.8, gain: 0.045, type: 'triangle'}, // D5
+        {freq: 523.25, delayMs: 4100, pan: 0.34, dur: 4.2, gain: 0.043, type: 'sine'}, // C5
       ],
       [
-        {freq: 493.88, delayMs: 0, pan: 0.42, dur: 3.5, gain: 0.025, type: 'triangle'}, // B4
-        {freq: 440.0, delayMs: 1350, pan: -0.26, dur: 3.4, gain: 0.026, type: 'triangle'}, // A4
-        {freq: 392.0, delayMs: 2700, pan: 0.16, dur: 4.0, gain: 0.026, type: 'sine'}, // G4
+        {freq: 493.88, delayMs: 0, pan: 0.42, dur: 3.5, gain: 0.045, type: 'triangle'}, // B4
+        {freq: 440.0, delayMs: 1350, pan: -0.26, dur: 3.4, gain: 0.047, type: 'triangle'}, // A4
+        {freq: 392.0, delayMs: 2700, pan: 0.16, dur: 4.0, gain: 0.047, type: 'sine'}, // G4
       ],
       [
-        {freq: 261.63, delayMs: 0, pan: -0.32, dur: 3.5, gain: 0.027, type: 'triangle'}, // C4
-        {freq: 329.63, delayMs: 1200, pan: 0.3, dur: 3.4, gain: 0.026, type: 'triangle'}, // E4
-        {freq: 440.0, delayMs: 2500, pan: -0.22, dur: 3.8, gain: 0.026, type: 'triangle'}, // A4
-        {freq: 392.0, delayMs: 3950, pan: 0.28, dur: 4.2, gain: 0.024, type: 'sine'}, // G4
+        {freq: 261.63, delayMs: 0, pan: -0.32, dur: 3.5, gain: 0.049, type: 'triangle'}, // C4
+        {freq: 329.63, delayMs: 1200, pan: 0.3, dur: 3.4, gain: 0.047, type: 'triangle'}, // E4
+        {freq: 440.0, delayMs: 2500, pan: -0.22, dur: 3.8, gain: 0.047, type: 'triangle'}, // A4
+        {freq: 392.0, delayMs: 3950, pan: 0.28, dur: 4.2, gain: 0.043, type: 'sine'}, // G4
       ],
       [
-        {freq: 329.63, delayMs: 0, pan: 0.36, dur: 3.4, gain: 0.026, type: 'triangle'}, // E4
-        {freq: 392.0, delayMs: 1300, pan: -0.3, dur: 3.5, gain: 0.026, type: 'triangle'}, // G4
-        {freq: 493.88, delayMs: 2650, pan: 0.22, dur: 4.1, gain: 0.024, type: 'sine'}, // B4
+        {freq: 329.63, delayMs: 0, pan: 0.36, dur: 3.4, gain: 0.047, type: 'triangle'}, // E4
+        {freq: 392.0, delayMs: 1300, pan: -0.3, dur: 3.5, gain: 0.047, type: 'triangle'}, // G4
+        {freq: 493.88, delayMs: 2650, pan: 0.22, dur: 4.1, gain: 0.043, type: 'sine'}, // B4
       ],
     ];
     let phraseStep = 0;
@@ -1699,7 +1699,7 @@ class SpaceAudioEngine {
 
     // Light, sunny, supportive pad cushion (D2, D3, A3, D4, F#4)
     const freqs = [73.42, 146.83, 220.0, 293.66, 369.99];
-    const voiceBaseGains = [0.095, 0.042, 0.034, 0.024, 0.026];
+    const voiceBaseGains = [0.171, 0.076, 0.061, 0.043, 0.047];
     const voiceTypes: OscillatorType[] = ['sine', 'sine', 'sine', 'sine', 'triangle'];
     const voicePans = [0, -0.16, 0.16, -0.24, 0.24];
     const voiceDetunes = [-1.5, 1.5, -1.5, 1.5, -1];
@@ -1741,85 +1741,85 @@ class SpaceAudioEngine {
     const solarPhrases: SolarMotifNote[][] = [
       // Bar 1: Dadd9 — Departure & Curiosity
       [
-        {freq: 146.83, delayMs: 0, gain: 0.028, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
-        {freq: 293.66, delayMs: 0, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // D4
-        {freq: 440.0, delayMs: 450, gain: 0.027, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.08}, // A4
-        {freq: 369.99, delayMs: 900, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.06}, // F#4
-        {freq: 440.0, delayMs: 1350, gain: 0.026, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
-        {freq: 110.0, delayMs: 1800, gain: 0.026, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
-        {freq: 587.33, delayMs: 1800, gain: 0.027, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: 0.04}, // D5
+        {freq: 146.83, delayMs: 0, gain: 0.05, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 293.66, delayMs: 0, gain: 0.045, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // D4
+        {freq: 440.0, delayMs: 450, gain: 0.049, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.08}, // A4
+        {freq: 369.99, delayMs: 900, gain: 0.045, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.06}, // F#4
+        {freq: 440.0, delayMs: 1350, gain: 0.047, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
+        {freq: 110.0, delayMs: 1800, gain: 0.047, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 587.33, delayMs: 1800, gain: 0.049, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: 0.04}, // D5
       ],
       // Bar 2: Dadd9 — Gentle Answer
       [
-        {freq: 146.83, delayMs: 0, gain: 0.027, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
-        {freq: 659.25, delayMs: 450, gain: 0.025, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: -0.12}, // E5
-        {freq: 220.0, delayMs: 900, gain: 0.02, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp A3
-        {freq: 587.33, delayMs: 900, gain: 0.026, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: 0.1}, // D5
-        {freq: 493.88, delayMs: 1350, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.08}, // B4
-        {freq: 185.0, delayMs: 1800, gain: 0.025, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass F#3
-        {freq: 440.0, delayMs: 1800, gain: 0.026, dur: 1.85, type: 'triangle', attackSec: 0.022, pan: 0.06}, // A4
-        {freq: 329.63, delayMs: 2700, gain: 0.02, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp E4
+        {freq: 146.83, delayMs: 0, gain: 0.049, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 659.25, delayMs: 450, gain: 0.045, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: -0.12}, // E5
+        {freq: 220.0, delayMs: 900, gain: 0.036, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp A3
+        {freq: 587.33, delayMs: 900, gain: 0.047, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: 0.1}, // D5
+        {freq: 493.88, delayMs: 1350, gain: 0.045, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.08}, // B4
+        {freq: 185.0, delayMs: 1800, gain: 0.045, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass F#3
+        {freq: 440.0, delayMs: 1800, gain: 0.047, dur: 1.85, type: 'triangle', attackSec: 0.022, pan: 0.06}, // A4
+        {freq: 329.63, delayMs: 2700, gain: 0.036, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp E4
       ],
       // Bar 3: Aadd9 — Crossing Orbit
       [
-        {freq: 110.0, delayMs: 0, gain: 0.028, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
-        {freq: 554.37, delayMs: 0, gain: 0.026, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: 0.1}, // C#5
-        {freq: 493.88, delayMs: 450, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // B4
-        {freq: 440.0, delayMs: 900, gain: 0.026, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.06}, // A4
-        {freq: 329.63, delayMs: 1350, gain: 0.024, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.12}, // E4
-        {freq: 164.81, delayMs: 1800, gain: 0.026, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
-        {freq: 440.0, delayMs: 1800, gain: 0.026, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
+        {freq: 110.0, delayMs: 0, gain: 0.05, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 554.37, delayMs: 0, gain: 0.047, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: 0.1}, // C#5
+        {freq: 493.88, delayMs: 450, gain: 0.045, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // B4
+        {freq: 440.0, delayMs: 900, gain: 0.047, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.06}, // A4
+        {freq: 329.63, delayMs: 1350, gain: 0.043, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.12}, // E4
+        {freq: 164.81, delayMs: 1800, gain: 0.047, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
+        {freq: 440.0, delayMs: 1800, gain: 0.047, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
       ],
       // Bar 4: Aadd9 — Starlight Call
       [
-        {freq: 110.0, delayMs: 0, gain: 0.027, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
-        {freq: 493.88, delayMs: 450, gain: 0.025, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: -0.12}, // B4
-        {freq: 277.18, delayMs: 900, gain: 0.02, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp C#4
-        {freq: 554.37, delayMs: 1350, gain: 0.026, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.12}, // C#5
-        {freq: 164.81, delayMs: 1800, gain: 0.025, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
-        {freq: 659.25, delayMs: 2250, gain: 0.026, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: -0.04}, // E5
-        {freq: 329.63, delayMs: 2700, gain: 0.02, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp E4
+        {freq: 110.0, delayMs: 0, gain: 0.049, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 493.88, delayMs: 450, gain: 0.045, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: -0.12}, // B4
+        {freq: 277.18, delayMs: 900, gain: 0.036, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp C#4
+        {freq: 554.37, delayMs: 1350, gain: 0.047, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.12}, // C#5
+        {freq: 164.81, delayMs: 1800, gain: 0.045, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
+        {freq: 659.25, delayMs: 2250, gain: 0.047, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: -0.04}, // E5
+        {freq: 329.63, delayMs: 2700, gain: 0.036, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp E4
       ],
       // Bar 5: Gmaj9 — Sunlit Horizon
       [
-        {freq: 98.0, delayMs: 0, gain: 0.028, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass G2
-        {freq: 587.33, delayMs: 0, gain: 0.027, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: -0.1}, // D5
-        {freq: 493.88, delayMs: 450, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.1}, // B4
-        {freq: 392.0, delayMs: 900, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.06}, // G4
-        {freq: 440.0, delayMs: 1350, gain: 0.026, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
-        {freq: 146.83, delayMs: 1800, gain: 0.026, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
-        {freq: 493.88, delayMs: 1800, gain: 0.026, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.08}, // B4
-        {freq: 659.25, delayMs: 2700, gain: 0.025, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.12}, // E5
+        {freq: 98.0, delayMs: 0, gain: 0.05, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass G2
+        {freq: 587.33, delayMs: 0, gain: 0.049, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: -0.1}, // D5
+        {freq: 493.88, delayMs: 450, gain: 0.045, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.1}, // B4
+        {freq: 392.0, delayMs: 900, gain: 0.045, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.06}, // G4
+        {freq: 440.0, delayMs: 1350, gain: 0.047, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
+        {freq: 146.83, delayMs: 1800, gain: 0.047, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 493.88, delayMs: 1800, gain: 0.047, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.08}, // B4
+        {freq: 659.25, delayMs: 2700, gain: 0.045, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.12}, // E5
       ],
       // Bar 6: Gmaj9 — Gliding Past Moons
       [
-        {freq: 98.0, delayMs: 0, gain: 0.027, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass G2
-        {freq: 659.25, delayMs: 450, gain: 0.025, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: -0.1}, // E5
-        {freq: 246.94, delayMs: 900, gain: 0.02, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp B3
-        {freq: 587.33, delayMs: 900, gain: 0.026, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.08}, // D5
-        {freq: 146.83, delayMs: 1800, gain: 0.025, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
-        {freq: 493.88, delayMs: 1800, gain: 0.026, dur: 1.8, type: 'triangle', attackSec: 0.022, pan: -0.06}, // B4
-        {freq: 293.66, delayMs: 2700, gain: 0.02, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp D4
+        {freq: 98.0, delayMs: 0, gain: 0.049, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass G2
+        {freq: 659.25, delayMs: 450, gain: 0.045, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: -0.1}, // E5
+        {freq: 246.94, delayMs: 900, gain: 0.036, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp B3
+        {freq: 587.33, delayMs: 900, gain: 0.047, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.08}, // D5
+        {freq: 146.83, delayMs: 1800, gain: 0.045, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 493.88, delayMs: 1800, gain: 0.047, dur: 1.8, type: 'triangle', attackSec: 0.022, pan: -0.06}, // B4
+        {freq: 293.66, delayMs: 2700, gain: 0.036, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp D4
       ],
       // Bar 7: Dmaj9/A — Homecoming Lift
       [
-        {freq: 110.0, delayMs: 0, gain: 0.028, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
-        {freq: 440.0, delayMs: 0, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.1}, // A4
-        {freq: 493.88, delayMs: 450, gain: 0.026, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // B4
-        {freq: 587.33, delayMs: 900, gain: 0.027, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: 0.08}, // D5
-        {freq: 164.81, delayMs: 1800, gain: 0.026, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
-        {freq: 659.25, delayMs: 1800, gain: 0.026, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: -0.08}, // E5
-        {freq: 554.37, delayMs: 2700, gain: 0.025, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.12}, // C#5
+        {freq: 110.0, delayMs: 0, gain: 0.05, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 440.0, delayMs: 0, gain: 0.045, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.1}, // A4
+        {freq: 493.88, delayMs: 450, gain: 0.047, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // B4
+        {freq: 587.33, delayMs: 900, gain: 0.049, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: 0.08}, // D5
+        {freq: 164.81, delayMs: 1800, gain: 0.047, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
+        {freq: 659.25, delayMs: 1800, gain: 0.047, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: -0.08}, // E5
+        {freq: 554.37, delayMs: 2700, gain: 0.045, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.12}, // C#5
       ],
       // Bar 8: Dmaj9/A -> Resolve Home
       [
-        {freq: 146.83, delayMs: 0, gain: 0.028, dur: 1.25, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
-        {freq: 587.33, delayMs: 0, gain: 0.027, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: -0.06}, // D5
-        {freq: 369.99, delayMs: 900, gain: 0.02, dur: 1.25, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp F#4
-        {freq: 440.0, delayMs: 900, gain: 0.025, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: 0.08}, // A4
-        {freq: 110.0, delayMs: 1800, gain: 0.025, dur: 1.2, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
-        {freq: 369.99, delayMs: 1800, gain: 0.025, dur: 1.9, type: 'triangle', attackSec: 0.022, pan: -0.04}, // F#4
-        {freq: 293.66, delayMs: 2250, gain: 0.02, dur: 1.4, type: 'sine', attackSec: 0.028, pan: -0.18}, // Accomp D4
+        {freq: 146.83, delayMs: 0, gain: 0.05, dur: 1.25, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 587.33, delayMs: 0, gain: 0.049, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: -0.06}, // D5
+        {freq: 369.99, delayMs: 900, gain: 0.036, dur: 1.25, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp F#4
+        {freq: 440.0, delayMs: 900, gain: 0.045, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: 0.08}, // A4
+        {freq: 110.0, delayMs: 1800, gain: 0.045, dur: 1.2, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 369.99, delayMs: 1800, gain: 0.045, dur: 1.9, type: 'triangle', attackSec: 0.022, pan: -0.04}, // F#4
+        {freq: 293.66, delayMs: 2250, gain: 0.036, dur: 1.4, type: 'sine', attackSec: 0.028, pan: -0.18}, // Accomp D4
       ],
     ];
 
