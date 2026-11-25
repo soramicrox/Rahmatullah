@@ -616,7 +616,11 @@ export function SolarSystemSim({
     if (onToggleHud) {
       onToggleHud();
     } else {
-      setLocalHudVisible((v) => !v);
+      setLocalHudVisible((v) => {
+        const next = !v;
+        spaceAudio.playTogglePanel(next);
+        return next;
+      });
     }
   }, [onToggleHud]);
   const [topCollapsed, setTopCollapsed] = useState(false);
@@ -920,7 +924,7 @@ export function SolarSystemSim({
       if (isFullReset) {
         spaceAudio.playReset();
       } else {
-        spaceAudio.playModeSwitch();
+        spaceAudio.playPresetSelect('scenario');
       }
       const scenario = createPresetScenario(presetId);
       setActivePreset(presetId);
@@ -1463,7 +1467,7 @@ export function SolarSystemSim({
       refreshInspector(newBody.id);
       threeApiRef.current?.syncBodiesImmediately();
       if (newBody.kind === 'blackhole') {
-        spaceAudio.playBlackHoleAbsorption(newBody, cameraObjRef.current, newBody.radius);
+        spaceAudio.playSpawnObject('blackhole', newBody, cameraObjRef.current);
         threeApiRef.current?.triggerBlastAt(
           newBody.x,
           newBody.y,
@@ -1473,7 +1477,7 @@ export function SolarSystemSim({
           1.85,
         );
       } else {
-        spaceAudio.playSelectObject(newBody.kind);
+        spaceAudio.playSpawnObject(newBody.kind, newBody, cameraObjRef.current);
       }
     },
     [refreshInspector, showToast],
@@ -1539,6 +1543,7 @@ export function SolarSystemSim({
 
     bodiesRef.current.push(moon);
     threeApiRef.current?.syncBodiesImmediately();
+    spaceAudio.playAddMoon();
     showToast(`${moon.name} mulai mengorbit ${parent.name}!`);
   }, [showToast]);
 
@@ -2237,6 +2242,7 @@ export function SolarSystemSim({
       };
 
       bodies.push(attacker);
+      spaceAudio.playLaunchPlanetImpact();
       setCollisionsEnabled(true);
       setIsRewinding(false);
       setIsPlaying(true);
@@ -2353,6 +2359,7 @@ export function SolarSystemSim({
       setSimYearsDisplay(snap.simYears);
       setHistoryMeta({length: hist.length, index: clamped});
       threeApiRef.current?.syncBodiesImmediately();
+      spaceAudio.playRewindStep(false);
       const curSelectedId = simStateRef.current.selectedId;
       if (curSelectedId) refreshInspector(curSelectedId);
     },
@@ -2373,6 +2380,7 @@ export function SolarSystemSim({
       b.radius = Math.max(0.7, Math.min(36, b.baseRadius * scaleFactor));
       b.gravityMs2 = computeSurfaceGravity(b) * Math.max(0, simStateRef.current.gravityMultiplier);
       b.userPerturbed = true;
+      spaceAudio.playSliderTick(Math.min(1, Math.log10(Math.max(0.01, clampedMass) * 100) / 5));
       refreshInspector(curSelectedId);
     },
     [refreshInspector],
@@ -2389,6 +2397,7 @@ export function SolarSystemSim({
       b.diameterKm = clampedDiam;
       b.radius = Math.max(0.7, Math.min(36, b.baseRadius * ratio));
       b.gravityMs2 = computeSurfaceGravity(b) * Math.max(0, simStateRef.current.gravityMultiplier);
+      spaceAudio.playSliderTick(Math.min(1, Math.max(0, newRadiusKm / 75000)));
       refreshInspector(curSelectedId);
     },
     [refreshInspector],
@@ -2401,6 +2410,7 @@ export function SolarSystemSim({
       const b = bodiesRef.current.find((item) => item.id === curSelectedId);
       if (!b) return;
       b.temperatureC = newTempC;
+      spaceAudio.playSliderTick(Math.min(1, Math.max(0, (newTempC + 270) / 2270)));
       refreshInspector(curSelectedId);
     },
     [refreshInspector],
@@ -2413,6 +2423,7 @@ export function SolarSystemSim({
       const b = bodiesRef.current.find((item) => item.id === curSelectedId);
       if (!b) return;
       b.rotationRate = newRate;
+      spaceAudio.playSliderTick(Math.min(1, Math.max(0, newRate / 6)));
       refreshInspector(curSelectedId);
     },
     [refreshInspector],
@@ -2469,6 +2480,7 @@ export function SolarSystemSim({
         b.vz = (dx / distXZ) * targetSpeed;
       }
       b.userPerturbed = true;
+      spaceAudio.playSliderTick(Math.min(1, Math.max(0, factor / 2)));
       refreshInspector(curSelectedId);
     },
     [refreshInspector],
@@ -2480,6 +2492,7 @@ export function SolarSystemSim({
     const b = bodiesRef.current.find((item) => item.id === curSelectedId);
     if (!b || (b.kind !== 'planet' && b.kind !== 'dwarf' && b.kind !== 'moon')) return;
     b.hasRings = !b.hasRings;
+    spaceAudio.playUiToggle(b.hasRings);
     threeApiRef.current?.syncBodiesImmediately();
     refreshInspector(curSelectedId);
     showToast(
@@ -2496,6 +2509,7 @@ export function SolarSystemSim({
       if (idx === -1) return;
       const target = bodies[idx];
       if (target.kind === 'blackhole') {
+        spaceAudio.playBlockedAction();
         showToast('Black hole tidak dapat diledakkan!');
         return;
       }
@@ -2584,6 +2598,7 @@ export function SolarSystemSim({
       if (idx === -1) return;
       const removed = bodies[idx];
       bodies.splice(idx, 1);
+      spaceAudio.playDeleteBody();
       const hadTarget =
         cameraFollowIdRef.current === removed.id ||
         simStateRef.current.selectedId === removed.id;
@@ -2622,12 +2637,14 @@ export function SolarSystemSim({
     if (surfaceViewIdRef.current === curSelectedId) {
       surfaceViewIdRef.current = null;
       setSurfaceViewActive(false);
+      spaceAudio.playSurfaceView(false);
       threeApiRef.current?.focusBody(curSelectedId);
       showToast('Kembali ke kamera orbit');
     } else {
       surfaceViewIdRef.current = curSelectedId;
       cameraFollowIdRef.current = curSelectedId;
       setSurfaceViewActive(true);
+      spaceAudio.playSurfaceView(true);
       const b = bodiesRef.current.find((x) => x.id === curSelectedId);
       showToast(`Mendarat di permukaan ${b?.name ?? 'planet'} — geser kamera untuk melihat langit!`);
     }
@@ -2636,6 +2653,7 @@ export function SolarSystemSim({
 
   const handleCloseInspector = useCallback(() => {
     clickSeqRef.current++;
+    spaceAudio.playTogglePanel(false);
     cameraFollowIdRef.current = null;
     setFollowingBodyId(null);
     surfaceViewIdRef.current = null;
@@ -2655,6 +2673,7 @@ export function SolarSystemSim({
   }, []);
 
   const handleUnfollowCamera = useCallback(() => {
+    spaceAudio.playCameraUnfollow();
     threeApiRef.current?.unfollowCamera();
     showToast('Mode Follow dilepas — kamera bebas (zoom/geser ke mana saja)');
   }, [showToast]);
@@ -2662,6 +2681,7 @@ export function SolarSystemSim({
   const handleFocusSelectedCamera = useCallback(() => {
     const curSelectedId = simStateRef.current.selectedId;
     if (curSelectedId) {
+      spaceAudio.playCameraTargetLock();
       threeApiRef.current?.focusBody(curSelectedId);
       setFollowingBodyId(curSelectedId);
     }
@@ -2678,6 +2698,7 @@ export function SolarSystemSim({
   }, [deleteBodyById]);
 
   const handleUnlockActionCamera = useCallback(() => {
+    spaceAudio.playCameraUnfollow();
     pendingActionRef.current = null;
     pointerActionRef.current = null;
     setActionCameraLocked(false);
@@ -2692,6 +2713,7 @@ export function SolarSystemSim({
 
   const prepareToolActionForSelected = useCallback(
     (nextTool: SandboxTool, lockCamera: boolean) => {
+      spaceAudio.playToolSelect(nextTool);
       const curId = simStateRef.current.selectedId;
       setRocketPanelOpen(false);
       setShowChart(false);
@@ -2736,6 +2758,7 @@ export function SolarSystemSim({
 
   const handleOpenRocketForSelected = useCallback(() => {
     if (simStateRef.current.rocketPanelOpen) {
+      spaceAudio.playTogglePanel(false);
       setRocketPanelOpen(false);
       setActionCameraLocked(false);
       setActionHiddenInspector(false);
@@ -2745,6 +2768,7 @@ export function SolarSystemSim({
       }
       return;
     }
+    spaceAudio.playToolSelect('rocket');
 
     const curId = simStateRef.current.selectedId;
     const bodies = bodiesRef.current;
@@ -2789,6 +2813,7 @@ export function SolarSystemSim({
         prepareToolActionForSelected('collide', true);
         setActionSidePanelCollapsed(false);
       } else if (action === 'rocket') {
+        spaceAudio.playToolSelect('rocket');
         setRocketTargetId(curId);
         setActiveTool('select');
         setShowChart(false);
@@ -6077,6 +6102,7 @@ export function SolarSystemSim({
               body.vx += dx * dvScale;
               body.vz += dz * dvScale;
               body.userPerturbed = true;
+              spaceAudio.playForcePush(pMult, body, camera);
               spawnExplosion3D(
                 particlesRef.current,
                 shockwavesRef.current,
@@ -6189,6 +6215,7 @@ export function SolarSystemSim({
           setCollideFirstId(aimHoverBodyId);
           const picked = bodiesRef.current.find((b) => b.id === aimHoverBodyId);
           if (picked) {
+            spaceAudio.playSelectObject(picked.kind);
             sceneCallbacksRef.current.showToast(
               `Penabrak: ${picked.name} — tap planet tujuan atau titik ruang mana saja!`,
             );
@@ -6225,6 +6252,7 @@ export function SolarSystemSim({
             actor.vz = picked.vz + (aimZ / aimDist) * interceptSpeed;
             actor.userPerturbed = true;
             picked.userPerturbed = true;
+            spaceAudio.playForcePush(1.25, actor, camera);
             setCollisionsEnabled(true);
             setIsPlaying(true);
 
@@ -6271,6 +6299,7 @@ export function SolarSystemSim({
             actor.vy = (aimY / aimDist) * launchSpeed;
             actor.vz = (aimZ / aimDist) * launchSpeed;
             actor.userPerturbed = true;
+            spaceAudio.playForcePush(1.2, actor, camera);
             setCollisionsEnabled(true);
             setIsPlaying(true);
             setActionHiddenInspector(true);
@@ -6399,6 +6428,7 @@ export function SolarSystemSim({
             camera.position.copy(controls.target).add(tmpOffset);
             controls.update();
             sceneCallbacksRef.current.onFollowChange(comet.id);
+            spaceAudio.playCameraTargetLock();
             sceneCallbacksRef.current.showToast(
               `Kamera mengunci & mengikuti ${comet.name}`,
             );
@@ -6445,6 +6475,7 @@ export function SolarSystemSim({
         }
         // Clicked empty space in Select mode: stop Follow Mode (stay at current viewpoint)
         if (cameraFollowIdRef.current) {
+          spaceAudio.playCameraUnfollow();
           threeApiRef.current?.unfollowCamera();
           sceneCallbacksRef.current.showToast('Mode Follow dilepas — kamera bebas');
         }
@@ -6841,6 +6872,7 @@ export function SolarSystemSim({
                     1.65,
                   );
                   shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 1.35);
+                  spaceAudio.playPlanetSplit(target, camera);
                   sceneCallbacksRef.current.showToast(
                     `${target.name} terbelah menjadi 2 bagian! Inti planet terbuka!`,
                   );
@@ -6922,8 +6954,8 @@ export function SolarSystemSim({
         if (laserActive) {
           laserActive = false;
           controls.enabled = true;
+          spaceAudio.stopLaser();
         }
-        spaceAudio.stopLaser();
       }
 
       // 1. Rewind OR Live Newton N-Body Simulation
@@ -6939,9 +6971,11 @@ export function SolarSystemSim({
           beltDirty = true;
           setHistoryMeta({length: hist.length, index: historyCursorRef.current});
           setSimYearsDisplay(snap.simYears);
+          spaceAudio.playRewindStep(true);
         } else {
           setIsRewinding(false);
           setIsPlaying(false);
+          spaceAudio.playBlockedAction();
           sceneCallbacksRef.current.showToast('Batas awal rekaman tercapai');
         }
       } else if (state.isPlaying && bodiesRef.current.length > 0) {
@@ -7145,18 +7179,22 @@ export function SolarSystemSim({
               }
             }
 
-            if (bev.kind === 'bh_mega') {
-              spaceAudio.playBlackHoleMerger(bev, camera, bev.radius);
-            } else if (bev.kind === 'bh_swallow') {
-              spaceAudio.playBlackHoleAbsorption(bev, camera, bev.radius);
-            } else if (bev.audioCategory) {
-              spaceAudio.playDestruction(bev.audioCategory, bev, camera, bev.intensity);
-            } else if (bev.kind === 'shatter') {
-              spaceAudio.playDestruction('large_planet', bev, camera, bev.intensity);
-            } else if (bev.kind === 'rocket') {
-              spaceAudio.playDestruction('rocket_destroyer', bev, camera, bev.intensity);
-            } else {
-              spaceAudio.playCollisionImpact(bev, camera, bev.intensity);
+            try {
+              if (bev.kind === 'bh_mega') {
+                spaceAudio.playBlackHoleMerger(bev, camera, bev.radius);
+              } else if (bev.kind === 'bh_swallow') {
+                spaceAudio.playBlackHoleAbsorption(bev, camera, bev.radius);
+              } else if (bev.audioCategory) {
+                spaceAudio.playDestruction(bev.audioCategory, bev, camera, bev.intensity);
+              } else if (bev.kind === 'shatter') {
+                spaceAudio.playDestruction('large_planet', bev, camera, bev.intensity);
+              } else if (bev.kind === 'rocket') {
+                spaceAudio.playDestruction('rocket_destroyer', bev, camera, bev.intensity);
+              } else {
+                spaceAudio.playCollisionImpact(bev, camera, bev.intensity);
+              }
+            } catch (audioErr) {
+              console.warn('[SolarSystemSim] Blast audio tick recovered:', audioErr);
             }
           }
         }
@@ -7199,9 +7237,6 @@ export function SolarSystemSim({
             }
           }
 
-          spaceAudio.updateRocketPropulsion(Boolean(closestRocket), closestRocket, camera);
-          spaceAudio.updateMeteorRush(Boolean(closestMeteor), closestMeteor, camera);
-
           let maxTidal = 0;
           let maxHorizon = 0;
           let strongestBh: CelestialBody | null = null;
@@ -7238,7 +7273,14 @@ export function SolarSystemSim({
               }
             }
           }
-          spaceAudio.updateBlackHoleSuction(maxTidal, maxHorizon, strongestBh, camera);
+
+          try {
+            spaceAudio.updateRocketPropulsion(Boolean(closestRocket), closestRocket, camera);
+            spaceAudio.updateMeteorRush(Boolean(closestMeteor), closestMeteor, camera);
+            spaceAudio.updateBlackHoleSuction(maxTidal, maxHorizon, strongestBh, camera);
+          } catch (audioErr) {
+            console.warn('[SolarSystemSim] Continuous audio tick recovered:', audioErr);
+          }
         }
 
         stepComets3D(
@@ -8258,6 +8300,7 @@ export function SolarSystemSim({
               type="button"
               onClick={() => {
                 const nextOpen = !mobileMenuOpen;
+                spaceAudio.playTogglePanel(nextOpen);
                 if (nextOpen) {
                   setSelectedId(null);
                   setInspectorData(null);
@@ -8378,6 +8421,7 @@ export function SolarSystemSim({
                 <button
                   type="button"
                   onClick={() => {
+                    spaceAudio.playModeSwitch();
                     setMobileMenuOpen(false);
                     onBackToModes();
                   }}
@@ -8478,7 +8522,11 @@ export function SolarSystemSim({
                 <button
                   type="button"
                   onClick={() =>
-                    setMobileSection((s) => (s === 'waktu' ? null : 'waktu'))
+                    setMobileSection((s) => {
+                      const next = s === 'waktu' ? null : 'waktu';
+                      spaceAudio.playUiAccordion(next !== null);
+                      return next;
+                    })
                   }
                   className="flex w-full cursor-pointer items-center justify-between px-2.5 py-2 text-[11px] font-bold text-violet-200"
                 >
@@ -8502,7 +8550,11 @@ export function SolarSystemSim({
                         max={4}
                         step={0.05}
                         value={speedToSlider(timeScale)}
-                        onChange={(e) => setTimeScale(sliderToSpeed(Number(e.target.value)))}
+                        onChange={(e) => {
+                          const s = Number(e.target.value);
+                          spaceAudio.playSliderTick((s + 1) / 5);
+                          setTimeScale(sliderToSpeed(s));
+                        }}
                         aria-label="Slider Kecepatan Waktu"
                         className="mt-1 h-1.5 w-full cursor-pointer accent-violet-500"
                       />
@@ -8521,7 +8573,10 @@ export function SolarSystemSim({
                           {Math.abs(gravityMultiplier - 1) > 0.02 && (
                             <button
                               type="button"
-                              onClick={() => setGravityMultiplier(1)}
+                              onClick={() => {
+                                spaceAudio.playUiToggle(true);
+                                setGravityMultiplier(1);
+                              }}
                               className="cursor-pointer rounded bg-white/15 px-1 text-[9px] text-white"
                             >
                               1×
@@ -8535,7 +8590,11 @@ export function SolarSystemSim({
                         max={2}
                         step={0.05}
                         value={gravityMultiplier}
-                        onChange={(e) => setGravityMultiplier(Number(e.target.value))}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          spaceAudio.playSliderTick(v / 2);
+                          setGravityMultiplier(v);
+                        }}
                         aria-label="Slider Gravitasi G"
                         className="mt-1 h-1.5 w-full cursor-pointer accent-amber-400"
                       />
@@ -8546,7 +8605,11 @@ export function SolarSystemSim({
                         <button
                           type="button"
                           onClick={() => {
-                            setIsRewinding((r) => !r);
+                            setIsRewinding((r) => {
+                              const next = !r;
+                              spaceAudio.playUiToggle(next);
+                              return next;
+                            });
                             setIsPlaying(false);
                           }}
                           className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold ${
@@ -8558,7 +8621,13 @@ export function SolarSystemSim({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setCollisionsEnabled((c) => !c)}
+                          onClick={() =>
+                            setCollisionsEnabled((c) => {
+                              const next = !c;
+                              spaceAudio.playUiToggle(next);
+                              return next;
+                            })
+                          }
                           className={`cursor-pointer font-semibold ${
                             collisionsEnabled ? 'text-emerald-300' : 'text-slate-400'
                           }`}
@@ -8598,7 +8667,11 @@ export function SolarSystemSim({
                 <button
                   type="button"
                   onClick={() =>
-                    setMobileSection((s) => (s === 'presets' ? null : 'presets'))
+                    setMobileSection((s) => {
+                      const next = s === 'presets' ? null : 'presets';
+                      spaceAudio.playUiAccordion(next !== null);
+                      return next;
+                    })
                   }
                   className="flex w-full cursor-pointer items-center justify-between px-2.5 py-2 text-[11px] font-bold text-sky-200"
                 >
@@ -8636,6 +8709,7 @@ export function SolarSystemSim({
                       <button
                         type="button"
                         onClick={() => {
+                          spaceAudio.playModeSwitch();
                           setMobileMenuOpen(false);
                           onSwitchToGalaxy();
                         }}
@@ -8653,7 +8727,11 @@ export function SolarSystemSim({
                 <button
                   type="button"
                   onClick={() =>
-                    setMobileSection((s) => (s === 'tools' ? null : 'tools'))
+                    setMobileSection((s) => {
+                      const next = s === 'tools' ? null : 'tools';
+                      spaceAudio.playUiAccordion(next !== null);
+                      return next;
+                    })
                   }
                   className="flex w-full cursor-pointer items-center justify-between px-2.5 py-2 text-[11px] font-bold text-amber-200"
                 >
@@ -8685,6 +8763,7 @@ export function SolarSystemSim({
                             key={tool.id}
                             type="button"
                             onClick={() => {
+                              spaceAudio.playToolSelect(tool.id);
                               setCollideFirstId(null);
                               setActiveTool(tool.id);
                               if (
@@ -8733,7 +8812,10 @@ export function SolarSystemSim({
                             <div className="grid grid-cols-2 gap-1">
                               <button
                                 type="button"
-                                onClick={() => setLaserColor('red')}
+                                onClick={() => {
+                                  spaceAudio.playPresetSelect('variant');
+                                  setLaserColor('red');
+                                }}
                                 className={`cursor-pointer rounded py-1 font-semibold ${
                                   laserColor === 'red'
                                     ? 'bg-rose-600 text-white ring-1 ring-rose-300'
@@ -8744,7 +8826,10 @@ export function SolarSystemSim({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setLaserColor('blue')}
+                                onClick={() => {
+                                  spaceAudio.playPresetSelect('variant');
+                                  setLaserColor('blue');
+                                }}
                                 className={`cursor-pointer rounded py-1 font-semibold ${
                                   laserColor === 'blue'
                                     ? 'bg-sky-600 text-white ring-1 ring-sky-300'
@@ -8764,7 +8849,10 @@ export function SolarSystemSim({
                             <button
                               key={lvl}
                               type="button"
-                              onClick={() => setToolPowerLevel(lvl)}
+                              onClick={() => {
+                                spaceAudio.playPresetSelect('variant');
+                                setToolPowerLevel(lvl);
+                              }}
                               className={`cursor-pointer rounded py-1 font-semibold ${
                                 toolPowerLevel === lvl
                                   ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
@@ -8794,7 +8882,12 @@ export function SolarSystemSim({
                             <button
                               key={item.id}
                               type="button"
-                              onClick={() => setAddSubType(item.id)}
+                              onClick={() => {
+                                spaceAudio.playPresetSelect(
+                                  item.id === 'blackhole' ? 'blackhole' : 'variant',
+                                );
+                                setAddSubType(item.id);
+                              }}
                               className={`cursor-pointer rounded px-1.5 py-1 text-[10px] font-semibold ${
                                 addSubType === item.id
                                   ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
@@ -8812,6 +8905,7 @@ export function SolarSystemSim({
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
+                                  spaceAudio.playPresetSelect('variant');
                                   setRockyPresetId(p.id);
                                   setMobileMenuOpen(false);
                                 }}
@@ -8831,6 +8925,7 @@ export function SolarSystemSim({
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
+                                  spaceAudio.playPresetSelect('variant');
                                   setGasPresetId(p.id);
                                   setMobileMenuOpen(false);
                                 }}
@@ -8850,6 +8945,7 @@ export function SolarSystemSim({
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
+                                  spaceAudio.playPresetSelect('variant');
                                   setStarPresetId(p.id);
                                   setMobileMenuOpen(false);
                                 }}
@@ -8869,6 +8965,7 @@ export function SolarSystemSim({
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
+                                  spaceAudio.playPresetSelect('blackhole');
                                   setBlackHolePresetId(p.id);
                                   setMobileMenuOpen(false);
                                 }}
@@ -8888,6 +8985,7 @@ export function SolarSystemSim({
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
+                                  spaceAudio.playPresetSelect('variant');
                                   setMoonPresetId(p.id);
                                   setMobileMenuOpen(false);
                                 }}
@@ -8907,6 +9005,7 @@ export function SolarSystemSim({
                                 key={p.id}
                                 type="button"
                                 onClick={() => {
+                                  spaceAudio.playPresetSelect('variant');
                                   setAsteroidPresetId(p.id);
                                   setMobileMenuOpen(false);
                                 }}
@@ -8941,7 +9040,10 @@ export function SolarSystemSim({
                         <div className="grid grid-cols-2 gap-1 pt-0.5">
                           <button
                             type="button"
-                            onClick={() => setSpawnVelocityMode('orbit')}
+                            onClick={() => {
+                              spaceAudio.playUiToggle(true);
+                              setSpawnVelocityMode('orbit');
+                            }}
                             className={`cursor-pointer rounded py-1 text-[9px] font-semibold ${
                               spawnVelocityMode === 'orbit'
                                 ? 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400'
@@ -8952,7 +9054,10 @@ export function SolarSystemSim({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setSpawnVelocityMode('zero')}
+                            onClick={() => {
+                              spaceAudio.playUiToggle(false);
+                              setSpawnVelocityMode('zero');
+                            }}
                             className={`cursor-pointer rounded py-1 text-[9px] font-semibold ${
                               spawnVelocityMode === 'zero'
                                 ? 'bg-amber-500/30 text-amber-100 ring-1 ring-amber-400'
@@ -8988,6 +9093,7 @@ export function SolarSystemSim({
                                   key={tab.id}
                                   type="button"
                                   onClick={() => {
+                                    spaceAudio.playUiTabSwitch();
                                     setCollideFirstId(
                                       tab.id === 'manual' ? simStateRef.current.selectedId : null,
                                     );
@@ -9018,7 +9124,10 @@ export function SolarSystemSim({
                                     <button
                                       key={k.id}
                                       type="button"
-                                      onClick={() => setMeteorKind(k.id)}
+                                      onClick={() => {
+                                        spaceAudio.playPresetSelect('variant');
+                                        setMeteorKind(k.id);
+                                      }}
                                       className={`cursor-pointer rounded py-1 font-semibold ${
                                         meteorKind === k.id
                                           ? 'bg-[#28018a] text-white'
@@ -9041,7 +9150,10 @@ export function SolarSystemSim({
                                     <button
                                       key={sz.id}
                                       type="button"
-                                      onClick={() => setMeteorSize(sz.id)}
+                                      onClick={() => {
+                                        spaceAudio.playPresetSelect('variant');
+                                        setMeteorSize(sz.id);
+                                      }}
                                       className={`cursor-pointer rounded py-1 font-semibold ${
                                         meteorSize === sz.id
                                           ? 'bg-amber-500/35 text-amber-200'
@@ -9063,7 +9175,10 @@ export function SolarSystemSim({
                                 ) : (
                                   <button
                                     type="button"
-                                    onClick={() => setMobileMenuOpen(false)}
+                                    onClick={() => {
+                                      spaceAudio.playTogglePanel(false);
+                                      setMobileMenuOpen(false);
+                                    }}
                                     className="w-full cursor-pointer rounded-lg bg-amber-500 py-1.5 text-[11px] font-bold text-slate-950"
                                   >
                                     Tap Planet / Layar 3D untuk Tabrak!
@@ -9076,7 +9191,10 @@ export function SolarSystemSim({
                               <>
                                 <select
                                   value={collidePlanetChoice}
-                                  onChange={(e) => setCollidePlanetChoice(e.target.value)}
+                                  onChange={(e) => {
+                                    spaceAudio.playPresetSelect('variant');
+                                    setCollidePlanetChoice(e.target.value);
+                                  }}
                                   className="w-full rounded-lg border border-white/15 bg-[#121936] px-2 py-1 text-[11px] text-white"
                                 >
                                   {PLANET_ATTACK_TEMPLATES.map((p) => (
@@ -9089,7 +9207,10 @@ export function SolarSystemSim({
                                 <div className="grid grid-cols-2 gap-1">
                                   <button
                                     type="button"
-                                    onClick={() => setCollisionMode('merge')}
+                                    onClick={() => {
+                                      spaceAudio.playPresetSelect('variant');
+                                      setCollisionMode('merge');
+                                    }}
                                     className={`cursor-pointer rounded py-1 font-bold ${
                                       collisionMode === 'merge'
                                         ? 'bg-rose-600 text-white'
@@ -9100,7 +9221,10 @@ export function SolarSystemSim({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setCollisionMode('bounce')}
+                                    onClick={() => {
+                                      spaceAudio.playPresetSelect('variant');
+                                      setCollisionMode('bounce');
+                                    }}
                                     className={`cursor-pointer rounded py-1 font-bold ${
                                       collisionMode === 'bounce'
                                         ? 'bg-sky-500 text-slate-950'
@@ -9121,7 +9245,10 @@ export function SolarSystemSim({
                                 ) : (
                                   <button
                                     type="button"
-                                    onClick={() => setMobileMenuOpen(false)}
+                                    onClick={() => {
+                                      spaceAudio.playTogglePanel(false);
+                                      setMobileMenuOpen(false);
+                                    }}
                                     className="w-full cursor-pointer rounded-lg bg-rose-600 py-1.5 text-[11px] font-bold text-white"
                                   >
                                     Tap Planet / Layar 3D untuk Tabrak!
@@ -9139,7 +9266,10 @@ export function SolarSystemSim({
                                 </p>
                                 <button
                                   type="button"
-                                  onClick={() => setMobileMenuOpen(false)}
+                                  onClick={() => {
+                                    spaceAudio.playTogglePanel(false);
+                                    setMobileMenuOpen(false);
+                                  }}
                                   className="w-full cursor-pointer rounded-lg bg-[#28018a] py-1 font-bold text-white"
                                 >
                                   Bidik di Layar 3D
@@ -9158,7 +9288,11 @@ export function SolarSystemSim({
                 <button
                   type="button"
                   onClick={() =>
-                    setMobileSection((s) => (s === 'view' ? null : 'view'))
+                    setMobileSection((s) => {
+                      const next = s === 'view' ? null : 'view';
+                      spaceAudio.playUiAccordion(next !== null);
+                      return next;
+                    })
                   }
                   className="flex w-full cursor-pointer items-center justify-between px-2.5 py-2 text-[11px] font-bold text-emerald-200"
                 >
@@ -9174,7 +9308,13 @@ export function SolarSystemSim({
                     <div className="grid grid-cols-2 gap-1">
                       <button
                         type="button"
-                        onClick={() => setShowOrbitLines((o) => !o)}
+                        onClick={() =>
+                          setShowOrbitLines((o) => {
+                            const next = !o;
+                            spaceAudio.playUiToggle(next);
+                            return next;
+                          })
+                        }
                         className={`cursor-pointer rounded-lg py-1.5 font-semibold ${
                           showOrbitLines
                             ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
@@ -9185,7 +9325,13 @@ export function SolarSystemSim({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setShowLabels((l) => !l)}
+                        onClick={() =>
+                          setShowLabels((l) => {
+                            const next = !l;
+                            spaceAudio.playUiToggle(next);
+                            return next;
+                          })
+                        }
                         className={`cursor-pointer rounded-lg py-1.5 font-semibold ${
                           showLabels
                             ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
@@ -9196,7 +9342,13 @@ export function SolarSystemSim({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setShowTrails((t) => !t)}
+                        onClick={() =>
+                          setShowTrails((t) => {
+                            const next = !t;
+                            spaceAudio.playUiToggle(next);
+                            return next;
+                          })
+                        }
                         className={`cursor-pointer rounded-lg py-1.5 font-semibold ${
                           showTrails
                             ? 'bg-violet-500/30 text-violet-200 ring-1 ring-violet-400/50'
@@ -9208,6 +9360,7 @@ export function SolarSystemSim({
                       <button
                         type="button"
                         onClick={() => {
+                          spaceAudio.playTogglePanel(true);
                           setMobileMenuOpen(false);
                           setSelectedId(null);
                           setInspectorData(null);
@@ -9235,7 +9388,10 @@ export function SolarSystemSim({
                         <button
                           key={m.id}
                           type="button"
-                          onClick={() => setColorMode(m.id)}
+                          onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
+                            setColorMode(m.id);
+                          }}
                           className={`cursor-pointer rounded-md py-1 font-semibold ${
                             colorMode === m.id
                               ? 'bg-[#28018a] text-white'
@@ -9320,7 +9476,13 @@ export function SolarSystemSim({
 
                 <button
                   type="button"
-                  onClick={() => setTopCollapsed((c) => !c)}
+                  onClick={() =>
+                    setTopCollapsed((c) => {
+                      const next = !c;
+                      spaceAudio.playTogglePanel(!next);
+                      return next;
+                    })
+                  }
                   title={topCollapsed ? 'Buka Kontrol Waktu & Preset' : 'Tutup Bar'}
                   className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2 text-[11px] font-semibold text-violet-200 hover:bg-white/20"
                 >
@@ -9438,7 +9600,11 @@ export function SolarSystemSim({
                   max={4}
                   step={0.05}
                   value={speedToSlider(timeScale)}
-                  onChange={(e) => setTimeScale(sliderToSpeed(Number(e.target.value)))}
+                  onChange={(e) => {
+                    const s = Number(e.target.value);
+                    spaceAudio.playSliderTick((s + 1) / 5);
+                    setTimeScale(sliderToSpeed(s));
+                  }}
                   aria-label="Slider Kecepatan Waktu"
                   className="mt-1 h-1.5 w-full cursor-pointer accent-violet-500"
                 />
@@ -9460,7 +9626,10 @@ export function SolarSystemSim({
                     {Math.abs(gravityMultiplier - 1) > 0.02 && (
                       <button
                         type="button"
-                        onClick={() => setGravityMultiplier(1)}
+                        onClick={() => {
+                          spaceAudio.playUiToggle(true);
+                          setGravityMultiplier(1);
+                        }}
                         className="cursor-pointer rounded bg-white/15 px-1 text-[9px] text-white hover:bg-amber-500 hover:text-black"
                       >
                         1×
@@ -9474,7 +9643,11 @@ export function SolarSystemSim({
                   max={2}
                   step={0.05}
                   value={gravityMultiplier}
-                  onChange={(e) => setGravityMultiplier(Number(e.target.value))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    spaceAudio.playSliderTick(v / 2);
+                    setGravityMultiplier(v);
+                  }}
                   aria-label="Slider Gravitasi G"
                   className="mt-1 h-1.5 w-full cursor-pointer accent-amber-400"
                 />
@@ -9495,7 +9668,11 @@ export function SolarSystemSim({
                     <button
                       type="button"
                       onClick={() => {
-                        setIsRewinding((r) => !r);
+                        setIsRewinding((r) => {
+                          const next = !r;
+                          spaceAudio.playUiToggle(next);
+                          return next;
+                        });
                         setIsPlaying(false);
                       }}
                       className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-bold ${
@@ -9531,7 +9708,13 @@ export function SolarSystemSim({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCollisionsEnabled((c) => !c)}
+                    onClick={() =>
+                      setCollisionsEnabled((c) => {
+                        const next = !c;
+                        spaceAudio.playUiToggle(next);
+                        return next;
+                      })
+                    }
                     className={`cursor-pointer font-semibold ${
                       collisionsEnabled ? 'text-emerald-300' : 'text-slate-400'
                     }`}
@@ -9706,6 +9889,7 @@ export function SolarSystemSim({
                       : Trash2;
 
           const closeUnifiedActionPanel = () => {
+            spaceAudio.playTogglePanel(false);
             setRocketPanelOpen(false);
             setActiveTool('select');
             setCollideFirstId(null);
@@ -9781,7 +9965,10 @@ export function SolarSystemSim({
                 <div className="flex items-center gap-1 rounded-xl border border-amber-400/45 bg-[#0a0f22]/94 p-1 shadow-2xl">
                   <button
                     type="button"
-                    onClick={() => setActionSidePanelCollapsed(false)}
+                    onClick={() => {
+                      spaceAudio.playTogglePanel(true);
+                      setActionSidePanelCollapsed(false);
+                    }}
                     aria-label="Buka panel aksi samping"
                     className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2 text-[10.5px] font-bold text-amber-200 hover:bg-[#28018a] hover:text-white"
                   >
@@ -9873,7 +10060,10 @@ export function SolarSystemSim({
                 <div className="flex shrink-0 items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setActionSidePanelCollapsed(true)}
+                    onClick={() => {
+                      spaceAudio.playTogglePanel(false);
+                      setActionSidePanelCollapsed(true);
+                    }}
                     title="Perkecil panel ke pinggir untuk membidik"
                     aria-label="Perkecil panel ke pinggir"
                     className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-[#28018a]"
@@ -9907,6 +10097,7 @@ export function SolarSystemSim({
                         key={v.id}
                         type="button"
                         onClick={() => {
+                          spaceAudio.playPresetSelect('variant');
                           setRocketVariant(v.id);
                           if (isMobileUi && !selectedTarget) {
                             setActionSidePanelCollapsed(true);
@@ -9986,7 +10177,10 @@ export function SolarSystemSim({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setActionSidePanelCollapsed(true)}
+                      onClick={() => {
+                        spaceAudio.playTogglePanel(false);
+                        setActionSidePanelCollapsed(true);
+                      }}
                       className="w-full cursor-pointer rounded-xl bg-sky-500/25 py-1 text-[10px] font-bold text-sky-200 ring-1 ring-sky-400/40"
                     >
                       Bidik di Layar 3D →
@@ -10006,7 +10200,10 @@ export function SolarSystemSim({
                       <div className="grid grid-cols-2 gap-1">
                         <button
                           type="button"
-                          onClick={() => setLaserColor('red')}
+                          onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
+                            setLaserColor('red');
+                          }}
                           className={`cursor-pointer rounded-lg py-1 text-[10px] font-semibold ${
                             laserColor === 'red'
                               ? 'bg-rose-600 text-white ring-1 ring-rose-300'
@@ -10017,7 +10214,10 @@ export function SolarSystemSim({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setLaserColor('blue')}
+                          onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
+                            setLaserColor('blue');
+                          }}
                           className={`cursor-pointer rounded-lg py-1 text-[10px] font-semibold ${
                             laserColor === 'blue'
                               ? 'bg-sky-600 text-white ring-1 ring-sky-300'
@@ -10039,6 +10239,7 @@ export function SolarSystemSim({
                           key={lvl}
                           type="button"
                           onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
                             setToolPowerLevel(lvl);
                             if (isMobileUi) setActionSidePanelCollapsed(true);
                           }}
@@ -10094,7 +10295,12 @@ export function SolarSystemSim({
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setAddSubType(item.id)}
+                        onClick={() => {
+                          spaceAudio.playPresetSelect(
+                            item.id === 'blackhole' ? 'blackhole' : 'variant',
+                          );
+                          setAddSubType(item.id);
+                        }}
                         className={`cursor-pointer rounded-lg px-1.5 py-1 text-[9.5px] font-semibold ${
                           addSubType === item.id
                             ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
@@ -10113,6 +10319,7 @@ export function SolarSystemSim({
                           key={p.id}
                           type="button"
                           onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
                             setRockyPresetId(p.id);
                             if (isMobileUi) setActionSidePanelCollapsed(true);
                           }}
@@ -10132,6 +10339,7 @@ export function SolarSystemSim({
                           key={p.id}
                           type="button"
                           onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
                             setGasPresetId(p.id);
                             if (isMobileUi) setActionSidePanelCollapsed(true);
                           }}
@@ -10151,6 +10359,7 @@ export function SolarSystemSim({
                           key={p.id}
                           type="button"
                           onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
                             setStarPresetId(p.id);
                             if (isMobileUi) setActionSidePanelCollapsed(true);
                           }}
@@ -10170,6 +10379,7 @@ export function SolarSystemSim({
                           key={p.id}
                           type="button"
                           onClick={() => {
+                            spaceAudio.playPresetSelect('blackhole');
                             setBlackHolePresetId(p.id);
                             if (isMobileUi) setActionSidePanelCollapsed(true);
                           }}
@@ -10189,6 +10399,7 @@ export function SolarSystemSim({
                           key={p.id}
                           type="button"
                           onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
                             setMoonPresetId(p.id);
                             if (isMobileUi) setActionSidePanelCollapsed(true);
                           }}
@@ -10208,6 +10419,7 @@ export function SolarSystemSim({
                           key={p.id}
                           type="button"
                           onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
                             setAsteroidPresetId(p.id);
                             if (isMobileUi) setActionSidePanelCollapsed(true);
                           }}
@@ -10244,7 +10456,10 @@ export function SolarSystemSim({
                   <div className="grid grid-cols-2 gap-1 border-t border-white/10 pt-1.5">
                     <button
                       type="button"
-                      onClick={() => setSpawnVelocityMode('orbit')}
+                      onClick={() => {
+                        spaceAudio.playUiToggle(true);
+                        setSpawnVelocityMode('orbit');
+                      }}
                       className={`cursor-pointer rounded-md py-1 text-[9.5px] font-semibold ${
                         spawnVelocityMode === 'orbit'
                           ? 'bg-sky-500/30 text-white ring-1 ring-sky-400'
@@ -10255,7 +10470,10 @@ export function SolarSystemSim({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSpawnVelocityMode('zero')}
+                      onClick={() => {
+                        spaceAudio.playUiToggle(false);
+                        setSpawnVelocityMode('zero');
+                      }}
                       className={`cursor-pointer rounded-md py-1 text-[9.5px] font-semibold ${
                         spawnVelocityMode === 'zero'
                           ? 'bg-amber-500/30 text-white ring-1 ring-amber-400'
@@ -10288,6 +10506,7 @@ export function SolarSystemSim({
                         key={tab.id}
                         type="button"
                         onClick={() => {
+                          spaceAudio.playUiTabSwitch();
                           setCollideFirstId(
                             tab.id === 'manual' ? simStateRef.current.selectedId : null,
                           );
@@ -10318,7 +10537,10 @@ export function SolarSystemSim({
                           <button
                             key={k.id}
                             type="button"
-                            onClick={() => setMeteorKind(k.id)}
+                            onClick={() => {
+                              spaceAudio.playPresetSelect('variant');
+                              setMeteorKind(k.id);
+                            }}
                             className={`cursor-pointer rounded-lg py-1 text-[9.5px] font-semibold ${
                               meteorKind === k.id
                                 ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
@@ -10341,7 +10563,10 @@ export function SolarSystemSim({
                           <button
                             key={sz.id}
                             type="button"
-                            onClick={() => setMeteorSize(sz.id)}
+                            onClick={() => {
+                              spaceAudio.playPresetSelect('variant');
+                              setMeteorSize(sz.id);
+                            }}
                             className={`cursor-pointer rounded-lg py-1 text-[9.5px] font-semibold ${
                               meteorSize === sz.id
                                 ? 'bg-amber-500/35 text-amber-200 ring-1 ring-amber-400'
@@ -10363,7 +10588,10 @@ export function SolarSystemSim({
                           <button
                             key={sp.id}
                             type="button"
-                            onClick={() => setCollideSpeedPreset(sp.id)}
+                            onClick={() => {
+                              spaceAudio.playPresetSelect('variant');
+                              setCollideSpeedPreset(sp.id);
+                            }}
                             className={`cursor-pointer rounded-md py-1 text-[9px] font-semibold ${
                               collideSpeedPreset === sp.id
                                 ? 'bg-sky-500 text-slate-950'
@@ -10396,7 +10624,10 @@ export function SolarSystemSim({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => setActionSidePanelCollapsed(true)}
+                          onClick={() => {
+                            spaceAudio.playTogglePanel(false);
+                            setActionSidePanelCollapsed(true);
+                          }}
                           className="w-full cursor-pointer rounded-xl bg-amber-500/20 py-1 text-[10px] font-semibold text-amber-200"
                         >
                           Bidik Layar 3D →
@@ -10409,7 +10640,10 @@ export function SolarSystemSim({
                     <div className="space-y-1.5">
                       <select
                         value={collidePlanetChoice}
-                        onChange={(e) => setCollidePlanetChoice(e.target.value)}
+                        onChange={(e) => {
+                          spaceAudio.playPresetSelect('variant');
+                          setCollidePlanetChoice(e.target.value);
+                        }}
                         className="w-full rounded-lg border border-white/15 bg-[#121936] px-1.5 py-1 text-[10px] text-white"
                       >
                         {PLANET_ATTACK_TEMPLATES.map((p) => (
@@ -10434,7 +10668,11 @@ export function SolarSystemSim({
                             max={120}
                             step={0.1}
                             value={customPlanetMass}
-                            onChange={(e) => setCustomPlanetMass(Number(e.target.value))}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              spaceAudio.playSliderTick(v / 120);
+                              setCustomPlanetMass(v);
+                            }}
                             className="h-1.5 w-full cursor-pointer accent-amber-400"
                           />
                           <div className="grid grid-cols-3 gap-1">
@@ -10448,7 +10686,10 @@ export function SolarSystemSim({
                               <button
                                 key={st.id}
                                 type="button"
-                                onClick={() => setCustomPlanetStyle(st.id)}
+                                onClick={() => {
+                                  spaceAudio.playPresetSelect('variant');
+                                  setCustomPlanetStyle(st.id);
+                                }}
                                 className={`cursor-pointer rounded py-1 text-[9px] font-semibold ${
                                   customPlanetStyle === st.id
                                     ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
@@ -10473,7 +10714,10 @@ export function SolarSystemSim({
                           <button
                             key={sp.id}
                             type="button"
-                            onClick={() => setCollideSpeedPreset(sp.id)}
+                            onClick={() => {
+                              spaceAudio.playPresetSelect('variant');
+                              setCollideSpeedPreset(sp.id);
+                            }}
                             className={`cursor-pointer rounded-md py-1 text-[9px] font-semibold ${
                               collideSpeedPreset === sp.id
                                 ? 'bg-sky-500 text-slate-950'
@@ -10488,7 +10732,10 @@ export function SolarSystemSim({
                       <div className="grid grid-cols-2 gap-1">
                         <button
                           type="button"
-                          onClick={() => setCollisionMode('merge')}
+                          onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
+                            setCollisionMode('merge');
+                          }}
                           className={`cursor-pointer rounded-md py-1 text-[9.5px] font-bold ${
                             collisionMode === 'merge'
                               ? 'bg-rose-600 text-white'
@@ -10499,7 +10746,10 @@ export function SolarSystemSim({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setCollisionMode('bounce')}
+                          onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
+                            setCollisionMode('bounce');
+                          }}
                           className={`cursor-pointer rounded-md py-1 text-[9.5px] font-bold ${
                             collisionMode === 'bounce'
                               ? 'bg-sky-500 text-slate-950'
@@ -10528,7 +10778,10 @@ export function SolarSystemSim({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => setActionSidePanelCollapsed(true)}
+                          onClick={() => {
+                            spaceAudio.playTogglePanel(false);
+                            setActionSidePanelCollapsed(true);
+                          }}
                           className="w-full cursor-pointer rounded-xl bg-rose-500/25 py-1 text-[10px] font-semibold text-rose-200"
                         >
                           Bidik Layar 3D →
@@ -10542,7 +10795,10 @@ export function SolarSystemSim({
                       <div className="grid grid-cols-2 gap-1">
                         <button
                           type="button"
-                          onClick={() => setCollisionMode('merge')}
+                          onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
+                            setCollisionMode('merge');
+                          }}
                           className={`cursor-pointer rounded-md py-1 text-[9.5px] font-bold ${
                             collisionMode === 'merge'
                               ? 'bg-rose-600 text-white'
@@ -10553,7 +10809,10 @@ export function SolarSystemSim({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setCollisionMode('bounce')}
+                          onClick={() => {
+                            spaceAudio.playPresetSelect('variant');
+                            setCollisionMode('bounce');
+                          }}
                           className={`cursor-pointer rounded-md py-1 text-[9.5px] font-bold ${
                             collisionMode === 'bounce'
                               ? 'bg-sky-500 text-slate-950'
@@ -10570,7 +10829,10 @@ export function SolarSystemSim({
                       </p>
                       <button
                         type="button"
-                        onClick={() => setActionSidePanelCollapsed(true)}
+                        onClick={() => {
+                          spaceAudio.playTogglePanel(false);
+                          setActionSidePanelCollapsed(true);
+                        }}
                         className="w-full cursor-pointer rounded-xl bg-[#28018a] py-1 text-[10px] font-bold text-white"
                       >
                         Bidik di Layar 3D →
@@ -10590,7 +10852,10 @@ export function SolarSystemSim({
                   </p>
                   <button
                     type="button"
-                    onClick={() => setActionSidePanelCollapsed(true)}
+                    onClick={() => {
+                      spaceAudio.playTogglePanel(false);
+                      setActionSidePanelCollapsed(true);
+                    }}
                     className="w-full cursor-pointer rounded-xl bg-white/10 py-1 text-[10px] font-semibold text-white hover:bg-[#28018a]"
                   >
                     Bidik di Layar 3D →
@@ -10618,7 +10883,10 @@ export function SolarSystemSim({
               </span>
               <button
                 type="button"
-                onClick={() => setShowChart(false)}
+                onClick={() => {
+                  spaceAudio.playTogglePanel(false);
+                  setShowChart(false);
+                }}
                 className="cursor-pointer text-[10px] text-slate-400 hover:text-white"
               >
                 Tutup
@@ -10674,7 +10942,10 @@ export function SolarSystemSim({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setShowChart(false)}
+                  onClick={() => {
+                    spaceAudio.playTogglePanel(false);
+                    setShowChart(false);
+                  }}
                   className="cursor-pointer text-[10px] text-slate-400 hover:text-white"
                 >
                   Tutup
@@ -10726,7 +10997,13 @@ export function SolarSystemSim({
               <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                 <button
                   type="button"
-                  onClick={() => setShowOrbitLines((o) => !o)}
+                  onClick={() =>
+                    setShowOrbitLines((o) => {
+                      const next = !o;
+                      spaceAudio.playUiToggle(next);
+                      return next;
+                    })
+                  }
                   className={`cursor-pointer rounded-lg px-2 py-1.5 font-semibold ${
                     showOrbitLines
                       ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
@@ -10737,7 +11014,13 @@ export function SolarSystemSim({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowLabels((l) => !l)}
+                  onClick={() =>
+                    setShowLabels((l) => {
+                      const next = !l;
+                      spaceAudio.playUiToggle(next);
+                      return next;
+                    })
+                  }
                   className={`cursor-pointer rounded-lg px-2 py-1.5 font-semibold ${
                     showLabels
                       ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50'
@@ -10748,7 +11031,13 @@ export function SolarSystemSim({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowTrails((t) => !t)}
+                  onClick={() =>
+                    setShowTrails((t) => {
+                      const next = !t;
+                      spaceAudio.playUiToggle(next);
+                      return next;
+                    })
+                  }
                   className={`cursor-pointer rounded-lg px-2 py-1.5 font-semibold ${
                     showTrails
                       ? 'bg-violet-500/30 text-violet-200 ring-1 ring-violet-400/50'
@@ -10759,7 +11048,13 @@ export function SolarSystemSim({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setShowChart((c) => !c)}
+                  onClick={() =>
+                    setShowChart((c) => {
+                      const next = !c;
+                      spaceAudio.playTogglePanel(next);
+                      return next;
+                    })
+                  }
                   className={`cursor-pointer rounded-lg px-2 py-1.5 font-semibold ${
                     showChart
                       ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/50'
@@ -10786,7 +11081,10 @@ export function SolarSystemSim({
                     <button
                       key={m.id}
                       type="button"
-                      onClick={() => setColorMode(m.id)}
+                      onClick={() => {
+                        spaceAudio.playPresetSelect('variant');
+                        setColorMode(m.id);
+                      }}
                       className={`cursor-pointer rounded-md py-1 font-semibold ${
                         colorMode === m.id
                           ? 'bg-[#28018a] text-white ring-1 ring-violet-400'
@@ -10807,6 +11105,7 @@ export function SolarSystemSim({
               onClick={() => {
                 setViewMenuOpen((v) => {
                   const next = !v;
+                  spaceAudio.playTogglePanel(next);
                   if (next) setActionSidePanelCollapsed(true);
                   return next;
                 });
@@ -10826,6 +11125,7 @@ export function SolarSystemSim({
               onClick={() => {
                 setShowChart((c) => {
                   const next = !c;
+                  spaceAudio.playTogglePanel(next);
                   if (next) setActionSidePanelCollapsed(true);
                   return next;
                 });
@@ -10850,7 +11150,13 @@ export function SolarSystemSim({
           <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-[#0a0f22]/95 p-1 shadow-2xl">
             <button
               type="button"
-              onClick={() => setToolsCollapsed((c) => !c)}
+              onClick={() =>
+                setToolsCollapsed((c) => {
+                  const next = !c;
+                  spaceAudio.playTogglePanel(!next);
+                  return next;
+                })
+              }
               title="Perkecil / Buka Toolbar"
               className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl bg-white/10 text-slate-300 hover:bg-white/20 sm:hidden"
             >
@@ -10931,7 +11237,10 @@ export function SolarSystemSim({
               <div className="pointer-events-auto flex w-full max-w-2xl items-center gap-1 rounded-2xl border border-white/15 bg-[#0a0f22]/94 p-1 shadow-2xl">
                 <button
                   type="button"
-                  onClick={() => setMobileToolsOpen(false)}
+                  onClick={() => {
+                    spaceAudio.playTogglePanel(false);
+                    setMobileToolsOpen(false);
+                  }}
                   title="Tutup bar aksi"
                   aria-label="Tutup bar aksi bawah"
                   className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-white/10 text-slate-300"
@@ -11073,6 +11382,9 @@ export function SolarSystemSim({
                         key={item.id}
                         type="button"
                         onClick={() => {
+                          spaceAudio.playPresetSelect(
+                            item.id === 'blackhole' ? 'blackhole' : 'variant',
+                          );
                           setRocketPanelOpen(false);
                           setActionCameraLocked(false);
                           setActionHiddenInspector(true);
@@ -11132,7 +11444,10 @@ export function SolarSystemSim({
             ) : (
               <button
                 type="button"
-                onClick={() => setMobileToolsOpen(true)}
+                onClick={() => {
+                  spaceAudio.playTogglePanel(true);
+                  setMobileToolsOpen(true);
+                }}
                 className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-[#0a0f22]/92 px-3 text-[11px] font-semibold text-white shadow-xl"
               >
                 <ChevronUp className="h-3.5 w-3.5 text-violet-300" />

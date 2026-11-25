@@ -347,7 +347,7 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                   key={t.id}
                   type="button"
                   onClick={() => {
-                    spaceAudio.playMenuClick();
+                    spaceAudio.playUiTabSwitch();
                     setActiveTab(t.id);
                   }}
                   className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 font-semibold transition-colors ${
@@ -380,7 +380,10 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                   {onDismissActionSummary && (
                     <button
                       type="button"
-                      onClick={onDismissActionSummary}
+                      onClick={() => {
+                        spaceAudio.playTogglePanel(false);
+                        onDismissActionSummary();
+                      }}
                       aria-label="Tutup ringkasan hasil aksi"
                       className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded bg-white/10 text-slate-300 hover:bg-white/20"
                     >

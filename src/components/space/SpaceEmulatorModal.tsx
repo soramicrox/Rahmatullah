@@ -139,7 +139,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (mode !== 'select' && (e.key === 'h' || e.key === 'H' || e.key === 'Tab')) {
         e.preventDefault();
-        spaceAudio.playMenuClick();
+        spaceAudio.playTogglePanel(!hudVisible);
         setHudVisible((v) => !v);
       }
     };
@@ -176,7 +176,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
         <button
           type="button"
           onClick={() => {
-            spaceAudio.playMenuClick();
+            spaceAudio.playTogglePanel(!hudVisible);
             setHudVisible((v) => !v);
           }}
           title="Sembunyikan / Tampilkan Semua Menu (H / Tab)"
@@ -246,7 +246,10 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
           </p>
           <button
             type="button"
-            onClick={() => setPortraitDismissed(true)}
+            onClick={() => {
+              spaceAudio.playTogglePanel(false);
+              setPortraitDismissed(true);
+            }}
             className="mt-6 inline-flex min-h-[40px] cursor-pointer items-center justify-center rounded-xl border border-violet-400/50 bg-[#28018a] px-4 py-2 text-xs font-semibold text-white shadow-lg transition-colors hover:bg-[#3a05bd]"
           >
             Lanjut di Mode Portrait

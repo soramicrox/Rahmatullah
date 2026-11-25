@@ -770,7 +770,11 @@ export function MilkyWaySim({
     if (onToggleHud) {
       onToggleHud();
     } else {
-      setLocalHudVisible((v) => !v);
+      setLocalHudVisible((v) => {
+        const next = !v;
+        spaceAudio.playTogglePanel(next);
+        return next;
+      });
     }
   };
 
@@ -4472,8 +4476,11 @@ export function MilkyWaySim({
             <button
               type="button"
               onClick={() => {
-                spaceAudio.playMenuClick();
-                setAutoRotate((prev) => !prev);
+                setAutoRotate((prev) => {
+                  const next = !prev;
+                  spaceAudio.playUiToggle(next);
+                  return next;
+                });
               }}
               aria-label={autoRotate ? 'Jeda rotasi galaksi' : 'Putar rotasi galaksi'}
               className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border px-2 text-[11px] font-bold whitespace-nowrap text-white shadow-lg ${
@@ -4507,7 +4514,10 @@ export function MilkyWaySim({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setMobileMenuOpen(false)}
+                  onClick={() => {
+                    spaceAudio.playTogglePanel(false);
+                    setMobileMenuOpen(false);
+                  }}
                   aria-label="Tutup menu"
                   className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-white/10 text-slate-300"
                 >
@@ -4519,6 +4529,7 @@ export function MilkyWaySim({
                 <button
                   type="button"
                   onClick={() => {
+                    spaceAudio.playModeSwitch();
                     setMobileMenuOpen(false);
                     onBackToModes();
                   }}
@@ -4571,14 +4582,24 @@ export function MilkyWaySim({
                   max={100}
                   step={5}
                   value={nebulaBrightness}
-                  onChange={(e) => setNebulaBrightness(Number(e.target.value))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    spaceAudio.playSliderTick(v / 100);
+                    setNebulaBrightness(v);
+                  }}
                   className="h-1.5 w-full cursor-pointer accent-violet-400"
                 />
 
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   <button
                     type="button"
-                    onClick={() => setAutoRotate((prev) => !prev)}
+                    onClick={() => {
+                      setAutoRotate((prev) => {
+                        const next = !prev;
+                        spaceAudio.playUiToggle(next);
+                        return next;
+                      });
+                    }}
                     className={`inline-flex min-h-[32px] flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold ${
                       autoRotate
                         ? 'bg-[#28018a] text-white'
@@ -4626,7 +4647,13 @@ export function MilkyWaySim({
                 <div className="flex items-center justify-between gap-1.5 border-t border-white/10 pt-1.5">
                   <button
                     type="button"
-                    onClick={() => setLocalOrbitLines((v) => !v)}
+                    onClick={() => {
+                      setLocalOrbitLines((v) => {
+                        const next = !v;
+                        spaceAudio.playUiToggle(next);
+                        return next;
+                      });
+                    }}
                     className={`cursor-pointer rounded-md px-2 py-1 text-[10px] font-semibold ${
                       localOrbitLines
                         ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
@@ -4640,7 +4667,10 @@ export function MilkyWaySim({
                       <button
                         key={spd}
                         type="button"
-                        onClick={() => setLocalTimeScale(spd)}
+                        onClick={() => {
+                          spaceAudio.playPresetSelect('variant');
+                          setLocalTimeScale(spd);
+                        }}
                         className={`cursor-pointer rounded-md px-2 py-1 text-[10px] font-bold ${
                           localTimeScale === spd
                             ? 'bg-amber-500 text-slate-950'
@@ -4658,7 +4688,13 @@ export function MilkyWaySim({
               <div className="rounded-xl border border-emerald-400/30 bg-emerald-950/20 p-2">
                 <button
                   type="button"
-                  onClick={() => setExoplanetMenuOpen((v) => !v)}
+                  onClick={() => {
+                    setExoplanetMenuOpen((v) => {
+                      const next = !v;
+                      spaceAudio.playUiAccordion(next);
+                      return next;
+                    });
+                  }}
                   className="flex w-full cursor-pointer items-center justify-between text-left text-[11px] font-bold text-emerald-200"
                 >
                   <span className="inline-flex items-center gap-1.5">
@@ -4759,8 +4795,11 @@ export function MilkyWaySim({
             <button
               type="button"
               onClick={() => {
-                spaceAudio.playMenuClick();
-                setExoplanetMenuOpen((v) => !v);
+                setExoplanetMenuOpen((v) => {
+                  const next = !v;
+                  spaceAudio.playTogglePanel(next);
+                  return next;
+                });
               }}
               className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
                 exoplanetMenuOpen
@@ -4780,7 +4819,10 @@ export function MilkyWaySim({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setExoplanetMenuOpen(false)}
+                    onClick={() => {
+                      spaceAudio.playTogglePanel(false);
+                      setExoplanetMenuOpen(false);
+                    }}
                     aria-label="Tutup daftar exoplanet"
                     className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-white"
                   >
@@ -4903,7 +4945,13 @@ export function MilkyWaySim({
                   {isMobileUi && (
                     <button
                       type="button"
-                      onClick={() => setMwInspectorCollapsed((c) => !c)}
+                      onClick={() => {
+                        setMwInspectorCollapsed((c) => {
+                          const next = !c;
+                          spaceAudio.playTogglePanel(!next);
+                          return next;
+                        });
+                      }}
                       title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
@@ -4989,7 +5037,10 @@ export function MilkyWaySim({
                     <button
                       key={t.id}
                       type="button"
-                      onClick={() => setLocalInspectorTab(t.id)}
+                      onClick={() => {
+                        spaceAudio.playUiTabSwitch();
+                        setLocalInspectorTab(t.id);
+                      }}
                       className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-semibold transition-colors ${
                         active
                           ? 'bg-[#28018a] text-white ring-1 ring-sky-400/50'
@@ -5307,7 +5358,13 @@ export function MilkyWaySim({
                   {isMobileUi && (
                     <button
                       type="button"
-                      onClick={() => setMwInspectorCollapsed((c) => !c)}
+                      onClick={() => {
+                        setMwInspectorCollapsed((c) => {
+                          const next = !c;
+                          spaceAudio.playTogglePanel(!next);
+                          return next;
+                        });
+                      }}
                       title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
@@ -5410,7 +5467,13 @@ export function MilkyWaySim({
                   {isMobileUi && (
                     <button
                       type="button"
-                      onClick={() => setMwInspectorCollapsed((c) => !c)}
+                      onClick={() => {
+                        setMwInspectorCollapsed((c) => {
+                          const next = !c;
+                          spaceAudio.playTogglePanel(!next);
+                          return next;
+                        });
+                      }}
                       title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
@@ -5494,7 +5557,13 @@ export function MilkyWaySim({
                   {isMobileUi && (
                     <button
                       type="button"
-                      onClick={() => setMwInspectorCollapsed((c) => !c)}
+                      onClick={() => {
+                        setMwInspectorCollapsed((c) => {
+                          const next = !c;
+                          spaceAudio.playTogglePanel(!next);
+                          return next;
+                        });
+                      }}
                       title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
@@ -5595,7 +5664,13 @@ export function MilkyWaySim({
               {isMobileUi && (
                 <button
                   type="button"
-                  onClick={() => setMwInspectorCollapsed((c) => !c)}
+                  onClick={() => {
+                    setMwInspectorCollapsed((c) => {
+                      const next = !c;
+                      spaceAudio.playTogglePanel(!next);
+                      return next;
+                    });
+                  }}
                   title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                   aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                   className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
@@ -5692,7 +5767,13 @@ export function MilkyWaySim({
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={() => setLocalOrbitLines((v) => !v)}
+                      onClick={() => {
+                        setLocalOrbitLines((v) => {
+                          const next = !v;
+                          spaceAudio.playUiToggle(next);
+                          return next;
+                        });
+                      }}
                       className={`cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
                         localOrbitLines
                           ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
@@ -5705,7 +5786,10 @@ export function MilkyWaySim({
                       <button
                         key={spd}
                         type="button"
-                        onClick={() => setLocalTimeScale(spd)}
+                        onClick={() => {
+                          spaceAudio.playPresetSelect('variant');
+                          setLocalTimeScale(spd);
+                        }}
                         className={`cursor-pointer rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
                           localTimeScale === spd
                             ? 'bg-amber-500 text-slate-950'
@@ -5853,7 +5937,11 @@ export function MilkyWaySim({
                 max={100}
                 step={5}
                 value={nebulaBrightness}
-                onChange={(e) => setNebulaBrightness(Number(e.target.value))}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  spaceAudio.playSliderTick(v / 100);
+                  setNebulaBrightness(v);
+                }}
                 className="h-1.5 w-20 cursor-pointer accent-violet-400 sm:w-24"
               />
               <span className="w-8 text-right font-mono text-[11px] font-semibold text-violet-200 tabular-nums">
@@ -5864,8 +5952,11 @@ export function MilkyWaySim({
             <button
               type="button"
               onClick={() => {
-                spaceAudio.playMenuClick();
-                setAutoRotate((prev) => !prev);
+                setAutoRotate((prev) => {
+                  const next = !prev;
+                  spaceAudio.playUiToggle(next);
+                  return next;
+                });
               }}
               className={`inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
                 autoRotate
@@ -5926,7 +6017,10 @@ export function MilkyWaySim({
               <div className="pointer-events-auto flex w-full max-w-2xl items-center gap-1 rounded-2xl border border-white/15 bg-[#0b1022]/94 p-1 shadow-2xl">
                 <button
                   type="button"
-                  onClick={() => setMwBottomToolsOpen(false)}
+                  onClick={() => {
+                    spaceAudio.playTogglePanel(false);
+                    setMwBottomToolsOpen(false);
+                  }}
                   title="Tutup bar aksi"
                   aria-label="Tutup bar aksi bawah"
                   className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-white/10 text-slate-300"
@@ -5956,6 +6050,7 @@ export function MilkyWaySim({
                   <button
                     type="button"
                     onClick={() => {
+                      spaceAudio.playTogglePanel(true);
                       setMobileMenuOpen(true);
                       setExoplanetMenuOpen(true);
                     }}
@@ -5976,7 +6071,13 @@ export function MilkyWaySim({
 
                   <button
                     type="button"
-                    onClick={() => setAutoRotate((prev) => !prev)}
+                    onClick={() => {
+                      setAutoRotate((prev) => {
+                        const next = !prev;
+                        spaceAudio.playUiToggle(next);
+                        return next;
+                      });
+                    }}
                     className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl px-2.5 text-[11px] font-semibold whitespace-nowrap ${
                       autoRotate
                         ? 'bg-[#28018a] text-white'
@@ -6028,7 +6129,13 @@ export function MilkyWaySim({
 
                   <button
                     type="button"
-                    onClick={() => setLocalOrbitLines((v) => !v)}
+                    onClick={() => {
+                      setLocalOrbitLines((v) => {
+                        const next = !v;
+                        spaceAudio.playUiToggle(next);
+                        return next;
+                      });
+                    }}
                     className={`inline-flex h-8 shrink-0 cursor-pointer items-center rounded-xl px-2.5 text-[11px] font-semibold whitespace-nowrap ${
                       localOrbitLines
                         ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
@@ -6042,7 +6149,10 @@ export function MilkyWaySim({
                     <button
                       key={spd}
                       type="button"
-                      onClick={() => setLocalTimeScale(spd)}
+                      onClick={() => {
+                        spaceAudio.playPresetSelect('variant');
+                        setLocalTimeScale(spd);
+                      }}
                       className={`inline-flex h-8 shrink-0 cursor-pointer items-center rounded-xl px-2.5 text-[11px] font-bold whitespace-nowrap ${
                         localTimeScale === spd
                           ? 'bg-amber-500 text-slate-950'
@@ -6057,7 +6167,10 @@ export function MilkyWaySim({
             ) : (
               <button
                 type="button"
-                onClick={() => setMwBottomToolsOpen(true)}
+                onClick={() => {
+                  spaceAudio.playTogglePanel(true);
+                  setMwBottomToolsOpen(true);
+                }}
                 className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-white/15 bg-[#0b1022]/92 px-3 text-[11px] font-semibold text-white shadow-xl"
               >
                 <ChevronUp className="h-3.5 w-3.5 text-violet-300" />
