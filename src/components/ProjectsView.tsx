@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {motion} from 'motion/react';
 import {Rocket, Sparkles} from 'lucide-react';
 import {SpaceEmulatorModal} from './space/SpaceEmulatorModal';
+import {spaceAudio} from './space/spaceAudio';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
@@ -149,7 +150,10 @@ export function ProjectsView() {
         <div className="mt-9">
           <button
             type="button"
-            onClick={() => setIsEmulatorOpen(true)}
+            onClick={() => {
+              spaceAudio.initAndEnter();
+              setIsEmulatorOpen(true);
+            }}
             className="inline-flex min-h-[54px] cursor-pointer items-center justify-center gap-3 rounded-2xl bg-[#28018a] px-8 py-3.5 text-sm font-bold tracking-wide text-white shadow-[0_0_38px_rgba(124,58,237,0.5)] ring-1 ring-violet-400/55 transition-all duration-[250ms] ease-out hover:scale-[1.02] hover:bg-[#3b07bd] sm:text-base"
           >
             <Rocket className="h-5 w-5 text-amber-300" strokeWidth={2} />

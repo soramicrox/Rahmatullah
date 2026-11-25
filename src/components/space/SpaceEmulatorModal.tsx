@@ -2,6 +2,8 @@ import {useCallback, useEffect, useState} from 'react';
 import {Eye, EyeOff, Orbit, RotateCw, Smartphone, Sparkles, Sun, X} from 'lucide-react';
 import {MilkyWaySim} from './MilkyWaySim';
 import {SolarSystemSim} from './SolarSystemSim';
+import {SpaceAudioControl} from './SpaceAudioControl';
+import {spaceAudio} from './spaceAudio';
 import {
   detectLikelyMobile,
   detectMobileSpaceLayout,
@@ -40,7 +42,14 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
 
   useEffect(() => {
     preloadPrioritySpaceTextures(detectLikelyMobile() ? 2 : 4);
+    return () => {
+      spaceAudio.shutdown();
+    };
   }, []);
+
+  useEffect(() => {
+    spaceAudio.setMode(mode);
+  }, [mode]);
 
   useEffect(() => {
     if (!solarEntryBloom) return;
@@ -62,6 +71,8 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
   }, [solarEntryBloom]);
 
   const restoreOrientationAndExit = useCallback(async () => {
+    spaceAudio.playMenuClick();
+    spaceAudio.shutdown();
     try {
       const orientation = screen.orientation as unknown as OrientationLockApi | undefined;
       if (orientation?.lock && isLikelyMobileDevice()) {
@@ -128,6 +139,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (mode !== 'select' && (e.key === 'h' || e.key === 'H' || e.key === 'Tab')) {
         e.preventDefault();
+        spaceAudio.playMenuClick();
         setHudVisible((v) => !v);
       }
     };
@@ -153,11 +165,20 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       aria-label="SPACE EMULATOR - Jelajahi Bima Sakti"
       className="fixed inset-0 z-50 overflow-hidden bg-[#04060e] text-white"
     >
+      <SpaceAudioControl
+        mode={mode}
+        hudVisible={hudVisible}
+        isMobileUi={isMobileUi}
+      />
+
       {/* Top-Right Hide/Show Menu Toggle (available whenever inside a 3D simulation) */}
       {mode !== 'select' && (
         <button
           type="button"
-          onClick={() => setHudVisible((v) => !v)}
+          onClick={() => {
+            spaceAudio.playMenuClick();
+            setHudVisible((v) => !v);
+          }}
           title="Sembunyikan / Tampilkan Semua Menu (H / Tab)"
           aria-label={hudVisible ? 'Sembunyikan semua menu' : 'Tampilkan semua menu'}
           className={`fixed z-[80] inline-flex cursor-pointer items-center gap-1.5 rounded-xl border text-white shadow-lg transition-colors hover:border-violet-400 hover:bg-[#28018a] ${
@@ -280,6 +301,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
               <button
                 type="button"
                 onClick={() => {
+                  spaceAudio.playModeSwitch();
                   setEnteredFromGalaxy(false);
                   setMode('milkyway');
                 }}
@@ -318,6 +340,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
               <button
                 type="button"
                 onClick={() => {
+                  spaceAudio.playModeSwitch();
                   setEnteredFromGalaxy(false);
                   setMode('solar');
                 }}
@@ -363,11 +386,13 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
           hudVisible={hudVisible}
           onToggleHud={() => setHudVisible((v) => !v)}
           onBackToModes={() => {
+            spaceAudio.playModeSwitch();
             setHudVisible(true);
             setEnteredFromGalaxy(false);
             setMode('select');
           }}
           onEnterSolarSystem={() => {
+            spaceAudio.playWarpToSolar();
             setEnteredFromGalaxy(true);
             setSolarEntryBloom(true);
             setMode('solar');
@@ -381,11 +406,13 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
           onToggleHud={() => setHudVisible((v) => !v)}
           enteredFromGalaxy={enteredFromGalaxy}
           onBackToModes={() => {
+            spaceAudio.playModeSwitch();
             setHudVisible(true);
             setEnteredFromGalaxy(false);
             setMode('select');
           }}
           onSwitchToGalaxy={() => {
+            spaceAudio.playModeSwitch();
             setEnteredFromGalaxy(false);
             setMode('milkyway');
           }}

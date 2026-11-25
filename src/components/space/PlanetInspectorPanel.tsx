@@ -31,6 +31,7 @@ import {
   detectMobileLandscape,
   detectMobileSpaceLayout,
 } from './threeSpaceHelpers';
+import {spaceAudio} from './spaceAudio';
 
 export interface PlanetInspectorData {
   id: string;
@@ -168,6 +169,7 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
       const next = !prev;
+      spaceAudio.playTogglePanel(!next);
       onCollapsedChange?.(next);
       return next;
     });
@@ -313,7 +315,10 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                spaceAudio.playTogglePanel(false);
+                onClose();
+              }}
               aria-label="Tutup panel objek"
               className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
             >
@@ -341,7 +346,10 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => setActiveTab(t.id)}
+                  onClick={() => {
+                    spaceAudio.playMenuClick();
+                    setActiveTab(t.id);
+                  }}
                   className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg px-1 font-semibold transition-colors ${
                     isMobile ? 'py-1 text-[10px]' : 'py-1.5 text-[10px]'
                   } ${

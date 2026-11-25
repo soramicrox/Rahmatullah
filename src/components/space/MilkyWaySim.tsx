@@ -8,6 +8,7 @@ import {OutputPass} from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {ShaderPass} from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import {FXAAShader} from 'three/examples/jsm/shaders/FXAAShader.js';
 import {VignetteShader} from 'three/examples/jsm/shaders/VignetteShader.js';
+import {spaceAudio} from './spaceAudio';
 import {
   ArrowLeft,
   ChevronDown,
@@ -3001,6 +3002,7 @@ export function MilkyWaySim({
 
     cameraApiRef.current = {
       zoomBy: (factor: number) => {
+        spaceAudio.playZoom(factor < 1 ? 'in' : 'out', 120);
         flightMode = 'none';
         tmpOffset.copy(camera.position).sub(controls.target);
         const currentLen = tmpOffset.length();
@@ -3013,6 +3015,7 @@ export function MilkyWaySim({
         controls.update();
       },
       resetView: () => {
+        spaceAudio.playReset();
         flightMode = 'reset';
         lockedStarIdx = null;
         lockedOrdinaryStarIdx = null;
@@ -3022,6 +3025,7 @@ export function MilkyWaySim({
         scheduleStarPanelUpdate(null, true);
       },
       focusSun: () => {
+        spaceAudio.playSelectObject('sun');
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
         lockedOrdinaryStarIdx = null;
@@ -3036,6 +3040,7 @@ export function MilkyWaySim({
         );
       },
       enterSunTransition: () => {
+        spaceAudio.playWarpToSolar();
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
         lockedOrdinaryStarIdx = null;
@@ -3049,6 +3054,7 @@ export function MilkyWaySim({
         );
       },
       focusFeaturedStar: (starIdx: number) => {
+        spaceAudio.playSelectObject('sun');
         flightStarIdx = starIdx;
         lockedStarIdx = starIdx;
         lockedOrdinaryStarIdx = null;
@@ -3085,6 +3091,7 @@ export function MilkyWaySim({
         const sys = FEATURED_STAR_SYSTEMS[starIdx];
         const spec = sys.planets[planetIdx];
         if (!spec) return;
+        spaceAudio.playSelectObject('planet');
         lockedStarIdx = starIdx;
         lockedOrdinaryStarIdx = null;
         configureLocalSystemForStar(starIdx, planetIdx);
@@ -3116,6 +3123,7 @@ export function MilkyWaySim({
         if (starIdx === null) return;
         const moon = activeLocalMoons[moonIdx];
         if (!moon) return;
+        spaceAudio.playSelectObject('moon');
         const sys = FEATURED_STAR_SYSTEMS[starIdx];
         lockedStarIdx = starIdx;
         lockedOrdinaryStarIdx = null;
@@ -3180,6 +3188,7 @@ export function MilkyWaySim({
         if (starIdx === null) return;
         const asteroid = activeLocalAsteroids[astIdx];
         if (!asteroid) return;
+        spaceAudio.playSelectObject('asteroid');
         const sys = FEATURED_STAR_SYSTEMS[starIdx];
         lockedStarIdx = starIdx;
         lockedOrdinaryStarIdx = null;
@@ -3218,6 +3227,7 @@ export function MilkyWaySim({
         );
       },
       backToStarSystem: () => {
+        spaceAudio.playTogglePanel(false);
         const starIdx =
           lockedStarIdx !== null ? lockedStarIdx : activeLocalStarIdx;
         lockedLocalTarget = null;
@@ -3241,6 +3251,7 @@ export function MilkyWaySim({
         }
       },
       focusSgrA: () => {
+        spaceAudio.playSelectObject('blackhole');
         lockedStarIdx = null;
         lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
@@ -3364,13 +3375,20 @@ export function MilkyWaySim({
           getOrdinaryStarWorldPos(sIdx, prevLockedOrdPos);
           controls.minDistance = 2.0;
           flightMode = 'focus_ordinary_star';
+          spaceAudio.playSelectObject('sun');
           scheduleStarPanelUpdate(info, true);
         }
       }
     };
 
+    const onWheelZoom = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) < 2) return;
+      spaceAudio.playZoom(e.deltaY < 0 ? 'in' : 'out', 220);
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('wheel', onWheelZoom, {passive: true});
 
     const handleResize = () => {
       if (!container) return;
@@ -4255,6 +4273,7 @@ export function MilkyWaySim({
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('wheel', onWheelZoom);
       controls.removeEventListener('start', cancelCameraFlight);
       controls.dispose();
       bloomPass?.dispose();
@@ -4396,6 +4415,7 @@ export function MilkyWaySim({
             <button
               type="button"
               onClick={() => {
+                spaceAudio.playMenuClick();
                 const nextOpen = !mobileMenuOpen;
                 setMobileMenuOpen(nextOpen);
                 if (nextOpen) {
@@ -4451,7 +4471,10 @@ export function MilkyWaySim({
 
             <button
               type="button"
-              onClick={() => setAutoRotate((prev) => !prev)}
+              onClick={() => {
+                spaceAudio.playMenuClick();
+                setAutoRotate((prev) => !prev);
+              }}
               aria-label={autoRotate ? 'Jeda rotasi galaksi' : 'Putar rotasi galaksi'}
               className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border px-2 text-[11px] font-bold whitespace-nowrap text-white shadow-lg ${
                 autoRotate
@@ -4735,7 +4758,10 @@ export function MilkyWaySim({
           <div className="pointer-events-auto relative">
             <button
               type="button"
-              onClick={() => setExoplanetMenuOpen((v) => !v)}
+              onClick={() => {
+                spaceAudio.playMenuClick();
+                setExoplanetMenuOpen((v) => !v);
+              }}
               className={`inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors sm:text-sm ${
                 exoplanetMenuOpen
                   ? 'border-violet-400 bg-[#28018a] text-white'
@@ -5837,7 +5863,10 @@ export function MilkyWaySim({
 
             <button
               type="button"
-              onClick={() => setAutoRotate((prev) => !prev)}
+              onClick={() => {
+                spaceAudio.playMenuClick();
+                setAutoRotate((prev) => !prev);
+              }}
               className={`inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-colors ${
                 autoRotate
                   ? 'bg-[#28018a] text-white'

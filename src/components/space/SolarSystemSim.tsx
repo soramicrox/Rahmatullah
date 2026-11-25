@@ -40,6 +40,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {spaceAudio} from './spaceAudio';
 import {
   ASTEROID_PRESETS,
   AU_IN_WORLD_UNITS,
@@ -699,6 +700,7 @@ export function SolarSystemSim({
   inspectorOpenRef.current = Boolean(inspectorData) && !actionHiddenInspector;
   const inspectorCollapsedRef = useRef(false);
   inspectorCollapsedRef.current = mobileInspectorCollapsed;
+  const cameraObjRef = useRef<THREE.Camera | null>(null);
 
   const simStateRef = useRef({
     isPlaying,
@@ -794,6 +796,10 @@ export function SolarSystemSim({
     simStateRef.current.selectedId = selectedId;
   }, [selectedId]);
 
+  useEffect(() => {
+    spaceAudio.setPaused(!isPlaying || isRewinding);
+  }, [isPlaying, isRewinding]);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
@@ -812,9 +818,14 @@ export function SolarSystemSim({
       if (e.code === 'Space') {
         e.preventDefault();
         setIsRewinding(false);
-        setIsPlaying((p) => !p);
+        setIsPlaying((p) => {
+          const next = !p;
+          spaceAudio.playPauseResume(next);
+          return next;
+        });
       } else if (!onToggleHud && (e.key === 'h' || e.key === 'H' || e.key === 'Tab')) {
         e.preventDefault();
+        spaceAudio.playMenuClick();
         toggleHud();
       }
     };
@@ -872,6 +883,8 @@ export function SolarSystemSim({
       }
       inspectorOpenRef.current = true;
       inspectorCollapsedRef.current = false;
+      const selectedBodyObj = bodiesRef.current.find((b) => b.id === targetId);
+      spaceAudio.playSelectObject(selectedBodyObj?.kind ?? 'planet');
       threeApiRef.current?.prioritizeBody(targetId);
       if (autoFocus) {
         threeApiRef.current?.focusBody(targetId);
@@ -904,6 +917,11 @@ export function SolarSystemSim({
   // Switch between Universe Sandbox presets OR perform full reset
   const loadPresetScenario = useCallback(
     (presetId: PresetScenarioId, focusBodyName?: string, isFullReset = false) => {
+      if (isFullReset) {
+        spaceAudio.playReset();
+      } else {
+        spaceAudio.playModeSwitch();
+      }
       const scenario = createPresetScenario(presetId);
       setActivePreset(presetId);
       activePresetRef.current = presetId;
@@ -1445,6 +1463,7 @@ export function SolarSystemSim({
       refreshInspector(newBody.id);
       threeApiRef.current?.syncBodiesImmediately();
       if (newBody.kind === 'blackhole') {
+        spaceAudio.playBlackHoleAbsorption(newBody, cameraObjRef.current, newBody.radius);
         threeApiRef.current?.triggerBlastAt(
           newBody.x,
           newBody.y,
@@ -1453,6 +1472,8 @@ export function SolarSystemSim({
           '#a855f7',
           1.85,
         );
+      } else {
+        spaceAudio.playSelectObject(newBody.kind);
       }
     },
     [refreshInspector, showToast],
@@ -1747,6 +1768,7 @@ export function SolarSystemSim({
       };
 
       bodies.push(rocket);
+      spaceAudio.playRocketLaunch(rocketVariant);
 
       // Muzzle ignition sparks & smoke at launch point
       const sparkCol =
@@ -1957,6 +1979,7 @@ export function SolarSystemSim({
       };
 
       bodies.push(meteor);
+      spaceAudio.playMeteorLaunch(meteorKind, meteorSize);
       setCollisionsEnabled(true);
       setIsRewinding(false);
       setIsPlaying(true);
@@ -2300,6 +2323,7 @@ export function SolarSystemSim({
 
     shakeIntensityRef.current = 2.6;
     threeApiRef.current?.triggerBlastAt(0, 0, 0, 38, '#fde047', 3.4);
+    spaceAudio.playDestruction('supernova', {x: 0, y: 0, z: 0}, cameraObjRef.current, 1.4);
     setIsRewinding(false);
     setIsPlaying(true);
     threeApiRef.current?.syncBodiesImmediately();
@@ -2507,6 +2531,16 @@ export function SolarSystemSim({
         Math.max(10, target.radius * 2.5),
         '#fb923c',
         2.35,
+      );
+      spaceAudio.playDestruction(
+        target.kind === 'moon' || target.kind === 'asteroid' || target.kind === 'dwarf'
+          ? 'small_asteroid'
+          : target.mass >= 15
+            ? 'large_planet'
+            : 'small_planet',
+        target,
+        cameraObjRef.current,
+        1.15,
       );
       shakeIntensityRef.current = 1.65;
       bodies.splice(idx, 1);
@@ -2885,6 +2919,7 @@ export function SolarSystemSim({
     const height = Math.max(1, container.clientHeight);
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.2, 18000);
+    cameraObjRef.current = camera;
     let entryGlideActive = Boolean(enteredFromGalaxy);
     if (entryGlideActive) {
       camera.position.set(0, 72, 145);
@@ -5356,8 +5391,12 @@ export function SolarSystemSim({
         tmpOffset.setLength(len);
         camera.position.copy(controls.target).add(tmpOffset);
         controls.update();
+        spaceAudio.playZoom(factor < 1 ? 'in' : 'out', 120);
       },
       resetCamera: (pos?: [number, number, number], immediate = false) => {
+        if (!immediate) {
+          spaceAudio.playCenterCamera();
+        }
         camFlightActive = false;
         camFlightBodyId = null;
         entryGlideActive = false;
@@ -5396,6 +5435,10 @@ export function SolarSystemSim({
       },
       fullSceneReset: () => {
         laserActive = false;
+        spaceAudio.stopLaser();
+        spaceAudio.updateRocketPropulsion(false);
+        spaceAudio.updateMeteorRush(false);
+        spaceAudio.updateBlackHoleSuction(0, 0);
         laserTargetId = null;
         hasPrevLaserLocalDir = false;
         hasPrevLaserWorldPos = false;
@@ -5767,6 +5810,9 @@ export function SolarSystemSim({
 
     const onWheelCapture = (e: WheelEvent) => {
       anchorZoomAtClientPoint(e.clientX, e.clientY, e.deltaY < 0);
+      if (Math.abs(e.deltaY) >= 2) {
+        spaceAudio.playZoom(e.deltaY < 0 ? 'in' : 'out', 220);
+      }
     };
 
     const onPointerDown = (e: globalThis.PointerEvent) => {
@@ -5811,6 +5857,10 @@ export function SolarSystemSim({
         lastLaserStampTime = 0;
         lastLaserSparkTime = 0;
         updateLaserAimFromPointer(e);
+        spaceAudio.startLaser(
+          state.laserColor,
+          TOOL_POWER_LABELS[state.toolPowerLevel].mult,
+        );
         if (laserTargetId) {
           const targetBody = bodiesRef.current.find((b) => b.id === laserTargetId);
           if (targetBody) {
@@ -5927,11 +5977,35 @@ export function SolarSystemSim({
       }
     };
 
+    const stopLaserSafely = () => {
+      if (laserActive) {
+        laserActive = false;
+        laserTargetId = null;
+        hasPrevLaserLocalDir = false;
+        hasPrevLaserWorldPos = false;
+        laserBeamMesh.visible = false;
+        laserMuzzleSprite.visible = false;
+        laserHotspotSprite.visible = false;
+        setActionCameraLocked(false);
+        controls.enabled = true;
+        sceneCallbacksRef.current.onAimPanelCollapse(false);
+        setActionHiddenInspector(false);
+      }
+      spaceAudio.stopLaser();
+    };
+
+    const onWindowVisibilityOrBlur = () => {
+      if (document.hidden || !document.hasFocus()) {
+        stopLaserSafely();
+      }
+    };
+
     const onPointerCancel = (e: globalThis.PointerEvent) => {
       activeTouchMap.delete(e.pointerId);
       if (activeTouchMap.size < 2) prevPinchDist = 0;
       if (activeTouchMap.size === 0) hadMultiTouch = false;
       isPanGesture = false;
+      stopLaserSafely();
     };
 
     const onPointerUp = (e: globalThis.PointerEvent) => {
@@ -5956,6 +6030,7 @@ export function SolarSystemSim({
         laserBeamMesh.visible = false;
         laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
+        spaceAudio.stopLaser();
         setActionCameraLocked(false);
         controls.enabled = true;
         sceneCallbacksRef.current.onAimPanelCollapse(false);
@@ -6357,6 +6432,12 @@ export function SolarSystemSim({
               '#fb923c',
               1.4,
             );
+            spaceAudio.playDestruction(
+              'small_planet',
+              aimHoverWorld,
+              camera,
+              Math.sqrt(pMult),
+            );
             shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 0.9 * Math.sqrt(pMult));
             sceneCallbacksRef.current.showToast('Ledakan bebas di titik sasaran!');
           }
@@ -6378,6 +6459,9 @@ export function SolarSystemSim({
     renderer.domElement.addEventListener('pointermove', onPointerMove, {capture: true});
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('pointerup', stopLaserSafely);
+    window.addEventListener('blur', stopLaserSafely);
+    document.addEventListener('visibilitychange', onWindowVisibilityOrBlur);
 
     const handleResize = () => {
       if (!container) return;
@@ -6483,6 +6567,16 @@ export function SolarSystemSim({
         laserHotspotMat.color.set(isBlueLaser ? '#bae6fd' : '#fff3c4');
 
         const laserPowerMult = TOOL_POWER_LABELS[state.toolPowerLevel].mult;
+        const audioHitKind =
+          target?.textureKind === 'ice' ? 'ice' : target?.kind;
+        spaceAudio.updateLaserFrame(
+          Boolean(target),
+          state.laserColor,
+          laserPowerMult,
+          audioHitKind,
+          tmpLaserTo,
+          camera,
+        );
         const pulse = 1 + Math.sin(now * 0.042) * 0.16;
         const beamWidthMul = (0.95 + laserPowerMult * 0.55) * pulse;
         laserBeamMesh.visible = true;
@@ -6803,6 +6897,17 @@ export function SolarSystemSim({
               laserMuzzleSprite.visible = false;
               laserHotspotSprite.visible = false;
               controls.enabled = true;
+              spaceAudio.playDestruction(
+                target.kind === 'moon' || target.kind === 'asteroid' || target.kind === 'dwarf'
+                  ? 'small_asteroid'
+                  : target.mass >= 15
+                    ? 'large_planet'
+                    : 'small_planet',
+                target,
+                camera,
+                1.2,
+              );
+              spaceAudio.stopLaser();
             }
           }
 
@@ -6814,6 +6919,11 @@ export function SolarSystemSim({
         laserBeamMesh.visible = false;
         laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
+        if (laserActive) {
+          laserActive = false;
+          controls.enabled = true;
+        }
+        spaceAudio.stopLaser();
       }
 
       // 1. Rewind OR Live Newton N-Body Simulation
@@ -6916,6 +7026,12 @@ export function SolarSystemSim({
               const region = describeSurfaceRegion(tmpHitLocal, b.id, b.textureKind);
               if (ev.isLandingMark) {
                 stampLandingMark(overlay, tmpHitLocal);
+                spaceAudio.playDestruction(
+                  'rocket_explorer',
+                  {x: ev.hitX, y: ev.hitY, z: ev.hitZ},
+                  camera,
+                  0.8,
+                );
               } else if (!ev.rocketVariant && (ev.heatIntensity >= 1.1 || ev.radiusFrac >= 0.16)) {
                 stampMassiveCollisionScars(
                   overlay,
@@ -7028,7 +7144,101 @@ export function SolarSystemSim({
                 shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 2.25);
               }
             }
+
+            if (bev.kind === 'bh_mega') {
+              spaceAudio.playBlackHoleMerger(bev, camera, bev.radius);
+            } else if (bev.kind === 'bh_swallow') {
+              spaceAudio.playBlackHoleAbsorption(bev, camera, bev.radius);
+            } else if (bev.audioCategory) {
+              spaceAudio.playDestruction(bev.audioCategory, bev, camera, bev.intensity);
+            } else if (bev.kind === 'shatter') {
+              spaceAudio.playDestruction('large_planet', bev, camera, bev.intensity);
+            } else if (bev.kind === 'rocket') {
+              spaceAudio.playDestruction('rocket_destroyer', bev, camera, bev.intensity);
+            } else {
+              spaceAudio.playCollisionImpact(bev, camera, bev.intensity);
+            }
           }
+        }
+
+        // Update continuous flight & black hole suction loops for live simulation state
+        {
+          const liveBodies = bodiesRef.current;
+          const bhs: CelestialBody[] = [];
+          let closestRocket: CelestialBody | null = null;
+          let minRocketDistSq = Infinity;
+          let closestMeteor: CelestialBody | null = null;
+          let minMeteorDistSq = Infinity;
+
+          for (let i = 0; i < liveBodies.length; i++) {
+            const lb = liveBodies[i];
+            if (lb.kind === 'blackhole') {
+              bhs.push(lb);
+            } else if (lb.kind === 'rocket' && !lb.parentId && !removedIds.has(lb.id)) {
+              const dSq =
+                (lb.x - camera.position.x) ** 2 +
+                (lb.y - camera.position.y) ** 2 +
+                (lb.z - camera.position.z) ** 2;
+              if (dSq < minRocketDistSq) {
+                minRocketDistSq = dSq;
+                closestRocket = lb;
+              }
+            } else if (
+              lb.isIncomingImpactor &&
+              lb.kind === 'asteroid' &&
+              !removedIds.has(lb.id)
+            ) {
+              const dSq =
+                (lb.x - camera.position.x) ** 2 +
+                (lb.y - camera.position.y) ** 2 +
+                (lb.z - camera.position.z) ** 2;
+              if (dSq < minMeteorDistSq) {
+                minMeteorDistSq = dSq;
+                closestMeteor = lb;
+              }
+            }
+          }
+
+          spaceAudio.updateRocketPropulsion(Boolean(closestRocket), closestRocket, camera);
+          spaceAudio.updateMeteorRush(Boolean(closestMeteor), closestMeteor, camera);
+
+          let maxTidal = 0;
+          let maxHorizon = 0;
+          let strongestBh: CelestialBody | null = null;
+          if (bhs.length > 0) {
+            for (let i = 0; i < liveBodies.length; i++) {
+              const lb = liveBodies[i];
+              if (lb.kind === 'blackhole' || lb.kind === 'rocket' || removedIds.has(lb.id)) {
+                continue;
+              }
+              for (let h = 0; h < bhs.length; h++) {
+                const bh = bhs[h];
+                const d = Math.hypot(bh.x - lb.x, bh.y - lb.y, bh.z - lb.z);
+                const outer = bh.radius * 7.2;
+                if (d < outer && d > 0.05) {
+                  const inner = bh.radius * 1.1;
+                  const tRaw = THREE.MathUtils.clamp(
+                    1 - (d - inner) / Math.max(0.5, outer - inner),
+                    0,
+                    1,
+                  );
+                  const horizon = THREE.MathUtils.clamp(
+                    1 - (d - bh.radius) / Math.max(1, bh.radius * 1.6),
+                    0,
+                    1,
+                  );
+                  if (tRaw > maxTidal) {
+                    maxTidal = tRaw;
+                    strongestBh = bh;
+                  }
+                  if (horizon > maxHorizon) {
+                    maxHorizon = horizon;
+                  }
+                }
+              }
+            }
+          }
+          spaceAudio.updateBlackHoleSuction(maxTidal, maxHorizon, strongestBh, camera);
         }
 
         stepComets3D(
@@ -7864,9 +8074,17 @@ export function SolarSystemSim({
 
     return () => {
       disposed = true;
+      cameraObjRef.current = null;
+      spaceAudio.stopLaser();
+      spaceAudio.updateRocketPropulsion(false);
+      spaceAudio.updateMeteorRush(false);
+      spaceAudio.updateBlackHoleSuction(0, 0);
       if (timerId !== null) window.clearTimeout(timerId);
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('pointerup', stopLaserSafely);
+      window.removeEventListener('blur', stopLaserSafely);
+      document.removeEventListener('visibilitychange', onWindowVisibilityOrBlur);
       renderer.domElement.removeEventListener('wheel', onWheelCapture, {
         capture: true,
       });
@@ -8097,7 +8315,11 @@ export function SolarSystemSim({
               type="button"
               onClick={() => {
                 setIsRewinding(false);
-                setIsPlaying((p) => !p);
+                setIsPlaying((p) => {
+                  const next = !p;
+                  spaceAudio.playPauseResume(next);
+                  return next;
+                });
               }}
               aria-label={isPlaying && !isRewinding ? 'Jeda simulasi' : 'Putar simulasi'}
               className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border px-2 text-[11px] font-bold whitespace-nowrap text-white shadow-xl ${
@@ -8168,7 +8390,11 @@ export function SolarSystemSim({
                   type="button"
                   onClick={() => {
                     setIsRewinding(false);
-                    setIsPlaying((p) => !p);
+                    setIsPlaying((p) => {
+                      const next = !p;
+                      spaceAudio.playPauseResume(next);
+                      return next;
+                    });
                   }}
                   className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-bold text-white ${
                     isPlaying && !isRewinding ? 'bg-[#28018a]' : 'bg-emerald-600'
@@ -9059,7 +9285,11 @@ export function SolarSystemSim({
                   type="button"
                   onClick={() => {
                     setIsRewinding(false);
-                    setIsPlaying((p) => !p);
+                    setIsPlaying((p) => {
+                      const next = !p;
+                      spaceAudio.playPauseResume(next);
+                      return next;
+                    });
                   }}
                   title="Play / Pause (Spasi)"
                   className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-bold ${

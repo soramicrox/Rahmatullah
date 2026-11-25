@@ -2724,6 +2724,16 @@ export interface SurfaceImpactEvent {
   nextHp?: number;
 }
 
+export type BlastAudioCategory =
+  | 'small_asteroid'
+  | 'small_planet'
+  | 'large_planet'
+  | 'star_merger'
+  | 'rocket_nuclear'
+  | 'rocket_destroyer'
+  | 'meteor_impact'
+  | 'planet_impact';
+
 export interface BlastEvent {
   kind: 'collision' | 'shatter' | 'rocket' | 'bh_swallow' | 'bh_mega';
   x: number;
@@ -2733,6 +2743,7 @@ export interface BlastEvent {
   color: string;
   intensity: number;
   bhId?: string;
+  audioCategory?: BlastAudioCategory;
 }
 
 export interface StepBatchResult {
@@ -3021,6 +3032,16 @@ export function stepPhysicsBatch3D(
         radius: nextHp <= 0 ? Math.max(10, target.radius * 1.9) : blastRadius,
         color: blastCol,
         intensity: nextHp <= 0 ? 1.95 : isNuclear ? 1.35 : 0.45,
+        audioCategory:
+          nextHp <= 0
+            ? target.kind === 'moon' || target.kind === 'asteroid' || target.kind === 'dwarf'
+              ? 'small_asteroid'
+              : target.mass >= 15
+                ? 'large_planet'
+                : 'small_planet'
+            : isNuclear
+              ? 'rocket_nuclear'
+              : 'rocket_destroyer',
       });
     }
 
@@ -3268,6 +3289,16 @@ export function stepPhysicsBatch3D(
           false,
         );
         removedIds.add(m.id);
+        blastEvents.push({
+          kind: 'collision',
+          x: m.x,
+          y: m.y,
+          z: m.z,
+          radius: Math.max(3, m.radius * 1.6),
+          color: m.color,
+          intensity: 0.85,
+          audioCategory: 'small_asteroid',
+        });
         collisionIntensity = Math.max(collisionIntensity, 0.9);
         lastEventMessage = `${m.name} menabrak ${parent.name}!`;
       }
@@ -3449,6 +3480,11 @@ export function stepPhysicsBatch3D(
           radius: bRadius * 1.2,
           color: bColor,
           intensity: isNuclear ? 1.3 : isDestroyer ? 0.65 : 0.3,
+          audioCategory: isNuclear
+            ? 'rocket_nuclear'
+            : isDestroyer
+              ? 'rocket_destroyer'
+              : undefined,
         });
         impactEvents.push({
           bodyId: tgtBody.id,
@@ -3518,6 +3554,11 @@ export function stepPhysicsBatch3D(
           radius: bRadius * 1.2,
           color: bColor,
           intensity: isNuclear ? 1.45 : isDestroyer ? 0.75 : 0.35,
+          audioCategory: isNuclear
+            ? 'rocket_nuclear'
+            : isDestroyer
+              ? 'rocket_destroyer'
+              : undefined,
         });
         collisionIntensity = Math.max(
           collisionIntensity,
@@ -3965,6 +4006,11 @@ export function stepPhysicsBatch3D(
             radius: Math.max(a.radius, b.radius) * (anyBounceShatter ? 2.2 : 1.5),
             color: anyBounceShatter ? '#fde047' : '#fb923c',
             intensity: anyBounceShatter ? 2.1 : 1.45,
+            audioCategory: anyBounceShatter
+              ? Math.max(a.mass, b.mass) >= 15
+                ? 'large_planet'
+                : 'small_planet'
+              : 'planet_impact',
           });
           collisionIntensity = Math.max(collisionIntensity, 1.35);
           const shatteredNames = [
@@ -4399,6 +4445,23 @@ export function stepPhysicsBatch3D(
                     ? 1.75
                     : 1.25,
           bhId: survivor.kind === 'blackhole' ? survivor.id : undefined,
+          audioCategory: isStarStarMerger
+            ? 'star_merger'
+            : targetShattered
+              ? survivor.kind === 'moon' ||
+                survivor.kind === 'asteroid' ||
+                survivor.kind === 'dwarf'
+                ? 'small_asteroid'
+                : survivor.mass >= 15
+                  ? 'large_planet'
+                  : 'small_planet'
+              : victim.kind === 'asteroid'
+                ? victim.meteorSize === 'giant'
+                  ? 'large_planet'
+                  : victim.meteorSize === 'large'
+                    ? 'meteor_impact'
+                    : 'small_asteroid'
+                : 'planet_impact',
         });
 
         removedIds.add(victim.id);
