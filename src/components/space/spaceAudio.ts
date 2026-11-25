@@ -159,7 +159,7 @@ class SpaceAudioEngine {
   private masterGain: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
 
-  // Dedicated Music Bus, Dynamic Ducking & Stereo FDN Reverb (isolated from SFX & Black Hole)
+  // Dedicated Music Bus, Dynamic Ducking & Non-Recursive Early Reflections (isolated from SFX & Black Hole)
   private musicBus: GainNode | null = null;
   private musicSubSafeFilter: BiquadFilterNode | null = null;
   private musicDuckGain: GainNode | null = null;
@@ -178,6 +178,8 @@ class SpaceAudioEngine {
   private sfxDryBus: GainNode | null = null;
   private sfxReverbSend: GainNode | null = null;
   private sfxConvolver: ConvolverNode | null = null;
+  private sfxWetFilter: BiquadFilterNode | null = null;
+  private sfxWetReturn: GainNode | null = null;
 
   // Strictly Isolated Black Hole Bus -> Hard Limiter -> Master
   private bhBus: GainNode | null = null;
@@ -230,6 +232,41 @@ class SpaceAudioEngine {
   private activeOneShots = 0;
   private activeBhOneShots = 0;
   private cleanupTimers = new Set<number>();
+  private activeSources = new Set<StoppableAudioNode>();
+  private activeCleanupCallbacks = new Set<() => void>();
+  private pageHidden = false;
+  private lifecycleListenersAttached = false;
+
+  private readonly handlePageExit = (): void => {
+    this.shutdown();
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (typeof document === 'undefined') return;
+    this.pageHidden = Boolean(document.hidden);
+    if (this.pageHidden) {
+      this.stopLaserImmediate();
+      this.stopRocketLoopImmediate();
+      this.stopMeteorLoopImmediate();
+      this.stopBlackHoleLoopImmediate();
+      if (this.ctx && this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.ctx && this.musicStarted && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+  };
+
+  private ensureLifecycleListeners(): void {
+    if (this.lifecycleListenersAttached || typeof window === 'undefined') return;
+    this.lifecycleListenersAttached = true;
+    window.addEventListener?.('pagehide', this.handlePageExit);
+    window.addEventListener?.('beforeunload', this.handlePageExit);
+    if (typeof document !== 'undefined') {
+      this.pageHidden = Boolean(document.hidden);
+      document.addEventListener?.('visibilitychange', this.handleVisibilityChange);
+    }
+  }
 
   public getSettings(): SpaceAudioSettings {
     return this.settings;
@@ -317,13 +354,11 @@ class SpaceAudioEngine {
     if (typeof window === 'undefined') return null;
 
     if (this.ctx && this.ctx.state === 'closed') {
-      this.ctx = null;
-      this.musicStarted = false;
-      this.musicLayers = {};
-      this.bhBus = null;
+      this.resetAllGraphRefs();
     }
 
     if (!this.ctx) {
+      this.ensureLifecycleListeners();
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as {webkitAudioContext?: typeof AudioContext})
@@ -340,7 +375,12 @@ class SpaceAudioEngine {
         this.ctx = ctx;
 
         ctx.onstatechange = () => {
-          if (ctx.state === 'suspended' && this.musicStarted) {
+          if (
+            !this.pageHidden &&
+            this.ctx === ctx &&
+            ctx.state === 'suspended' &&
+            this.musicStarted
+          ) {
             void ctx.resume().catch((err) => {
               console.warn('[spaceAudio] AudioContext auto-resume deferred:', err);
             });
@@ -366,8 +406,8 @@ class SpaceAudioEngine {
         this.masterGain = masterGain;
         this.masterLimiter = masterLimiter;
 
-        // 1) DEDICATED MUSIC BUS WITH SUB-SONIC PROTECTION, FDN REVERB & SMOOTH DUCKING:
-        // musicDryTap + musicRevSend(FDN) -> musicBus -> musicSubSafeFilter -> musicDuckGain -> musicPauseGain -> masterGain
+        // 1) DEDICATED MUSIC BUS WITH SUB-SONIC PROTECTION, NON-RECURSIVE REFLECTIONS & DUCKING:
+        // musicDryTap + musicRevSend(feed-forward DAG) -> musicBus -> musicSubSafeFilter -> musicDuckGain -> musicPauseGain -> masterGain
         const musicPauseGain = ctx.createGain();
         musicPauseGain.gain.setValueAtTime(this.simPaused ? 0.16 : 1.0, ctx.currentTime);
         musicPauseGain.connect(masterGain);
@@ -394,18 +434,22 @@ class SpaceAudioEngine {
         this.musicBus = musicBus;
 
         const musicDryTap = ctx.createGain();
-        musicDryTap.gain.setValueAtTime(0.88, ctx.currentTime);
+        musicDryTap.gain.setValueAtTime(0.92, ctx.currentTime);
         musicDryTap.connect(musicBus);
         this.musicDryTap = musicDryTap;
 
         const musicRevSend = ctx.createGain();
-        musicRevSend.gain.setValueAtTime(0.28, ctx.currentTime);
+        musicRevSend.gain.setValueAtTime(0.32, ctx.currentTime);
         const musicWetReturn = ctx.createGain();
-        musicWetReturn.gain.setValueAtTime(0.92, ctx.currentTime);
+        musicWetReturn.gain.setValueAtTime(0.42, ctx.currentTime);
         musicWetReturn.connect(musicBus);
         this.musicRevSend = musicRevSend;
         this.musicWetReturn = musicWetReturn;
-        this.musicReverbNodes = this.buildMusicFdnReverb(ctx, musicRevSend, musicWetReturn);
+        this.musicReverbNodes = this.buildMusicEarlyReflections(
+          ctx,
+          musicRevSend,
+          musicWetReturn,
+        );
 
         // 2) DEDICATED REGULAR SFX BUS WITH OWN PEAK LIMITER (prevents explosions from pumping music):
         // sfxDryBus + sfxReverbSend -> sfxBus -> sfxLimiter -> masterGain
@@ -447,6 +491,8 @@ class SpaceAudioEngine {
         sfxWetFilter.connect(sfxWetReturn);
         sfxWetReturn.connect(sfxBus);
         this.sfxConvolver = sfxConvolver;
+        this.sfxWetFilter = sfxWetFilter;
+        this.sfxWetReturn = sfxWetReturn;
         this.sfxReverbSend = sfxReverbSend;
 
         // 3) STRICTLY ISOLATED BLACK HOLE BUS -> HARD LIMITER -> MASTER
@@ -760,38 +806,16 @@ class SpaceAudioEngine {
   }
 
   /**
-   * Lightweight 4-channel Stereo Hadamard Feedback Delay Network (FDN) for music reverb.
-   * Zero real-time FFT partitions and strictly bounded spectral radius (<= 0.76 < 1.0).
+   * Non-recursive (zero-feedback, strictly DAG) 4-tap stereo early-reflection diffuser.
+   * Zero cycles, zero feedback loops, finite <= 67 ms tail, and virtually zero CPU overhead.
    */
-  private buildMusicFdnReverb(
+  private buildMusicEarlyReflections(
     ctx: AudioContext,
     input: AudioNode,
     output: AudioNode,
   ): AudioNode[] {
     const now = ctx.currentTime;
     const created: AudioNode[] = [];
-    const delaySecs = [0.0371, 0.0537, 0.0793, 0.1099];
-    const fb = 0.76;
-    const hadamard = [
-      [1, 1, 1, 1],
-      [1, -1, 1, -1],
-      [1, 1, -1, -1],
-      [1, -1, -1, 1],
-    ];
-
-    const delays = delaySecs.map((sec) => {
-      const d = ctx.createDelay(0.25);
-      d.delayTime.setValueAtTime(sec, now);
-      return d;
-    });
-
-    const dampFilters = delays.map(() => {
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1550, now);
-      lp.Q.setValueAtTime(0.5, now);
-      return lp;
-    });
 
     const outHp = ctx.createBiquadFilter();
     outHp.type = 'highpass';
@@ -800,71 +824,33 @@ class SpaceAudioEngine {
 
     const outLp = ctx.createBiquadFilter();
     outLp.type = 'lowpass';
-    outLp.frequency.setValueAtTime(1750, now);
+    outLp.frequency.setValueAtTime(1450, now);
     outLp.Q.setValueAtTime(0.55, now);
-
-    const panL = ctx.createStereoPanner();
-    panL.pan.setValueAtTime(-0.68, now);
-    const panR = ctx.createStereoPanner();
-    panR.pan.setValueAtTime(0.68, now);
 
     outHp.connect(outLp);
     outLp.connect(output);
-    panL.connect(outHp);
-    panR.connect(outHp);
-    created.push(...delays, ...dampFilters, outHp, outLp, panL, panR);
+    created.push(outHp, outLp);
 
-    // Stereo input injection (falls back cleanly if ChannelSplitterNode is unavailable in mocks)
-    const createSplitter = (
-      ctx as unknown as {createChannelSplitter?: (n: number) => ChannelSplitterNode}
-    ).createChannelSplitter;
-    if (typeof createSplitter === 'function') {
-      const splitter = createSplitter.call(ctx, 2);
-      input.connect(splitter);
-      const inL0 = ctx.createGain();
-      const inR1 = ctx.createGain();
-      const inL2 = ctx.createGain();
-      const inR3 = ctx.createGain();
-      inL0.gain.setValueAtTime(0.5, now);
-      inR1.gain.setValueAtTime(-0.5, now);
-      inL2.gain.setValueAtTime(0.5, now);
-      inR3.gain.setValueAtTime(-0.5, now);
-      splitter.connect(inL0, 0);
-      splitter.connect(inR1, 1);
-      splitter.connect(inL2, 0);
-      splitter.connect(inR3, 1);
-      inL0.connect(delays[0]);
-      inR1.connect(delays[1]);
-      inL2.connect(delays[2]);
-      inR3.connect(delays[3]);
-      created.push(splitter, inL0, inR1, inL2, inR3);
-    } else {
-      delays.forEach((d, idx) => {
-        const tap = ctx.createGain();
-        tap.gain.setValueAtTime(idx % 2 === 0 ? 0.5 : -0.5, now);
-        input.connect(tap);
-        tap.connect(d);
-        created.push(tap);
-      });
-    }
+    const taps: Array<{delaySec: number; gain: number; pan: number}> = [
+      {delaySec: 0.019, gain: 0.28, pan: -0.62},
+      {delaySec: 0.031, gain: 0.23, pan: 0.62},
+      {delaySec: 0.047, gain: 0.18, pan: -0.45},
+      {delaySec: 0.067, gain: 0.14, pan: 0.45},
+    ];
 
-    // Wire delay -> passive damping -> orthogonal Hadamard feedback matrix & stereo output taps
-    for (let i = 0; i < 4; i++) {
-      delays[i].connect(dampFilters[i]);
+    for (const tap of taps) {
+      const delay = ctx.createDelay(0.15);
+      delay.delayTime.setValueAtTime(tap.delaySec, now);
+      const tapGain = ctx.createGain();
+      tapGain.gain.setValueAtTime(tap.gain, now);
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(tap.pan, now);
 
-      const wetTap = ctx.createGain();
-      wetTap.gain.setValueAtTime(0.45, now);
-      dampFilters[i].connect(wetTap);
-      wetTap.connect(i % 2 === 0 ? panL : panR);
-      created.push(wetTap);
-
-      for (let j = 0; j < 4; j++) {
-        const fbGain = ctx.createGain();
-        fbGain.gain.setValueAtTime(0.5 * fb * hadamard[i][j], now);
-        dampFilters[i].connect(fbGain);
-        fbGain.connect(delays[j]);
-        created.push(fbGain);
-      }
+      input.connect(delay);
+      delay.connect(tapGain);
+      tapGain.connect(panner);
+      panner.connect(outHp);
+      created.push(delay, tapGain, panner);
     }
 
     return created;
@@ -946,15 +932,32 @@ class SpaceAudioEngine {
     fallbackMs: number,
     onDone?: () => void,
   ): void {
+    const trackedSources: StoppableAudioNode[] = [];
+    if (primaryNode) {
+      this.activeSources.add(primaryNode);
+      trackedSources.push(primaryNode);
+    }
+    for (const n of nodesToDisconnect) {
+      if (n && typeof (n as unknown as StoppableAudioNode).stop === 'function') {
+        const s = n as unknown as StoppableAudioNode;
+        this.activeSources.add(s);
+        trackedSources.push(s);
+      }
+    }
+
     let cleaned = false;
     let timerId = 0;
 
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
+      this.activeCleanupCallbacks.delete(cleanup);
       if (timerId) {
         window.clearTimeout(timerId);
         this.cleanupTimers.delete(timerId);
+      }
+      for (const s of trackedSources) {
+        this.activeSources.delete(s);
       }
       for (const node of nodesToDisconnect) {
         if (!node) continue;
@@ -966,6 +969,8 @@ class SpaceAudioEngine {
       }
       onDone?.();
     };
+
+    this.activeCleanupCallbacks.add(cleanup);
 
     if (primaryNode) {
       primaryNode.onended = () => cleanup();
@@ -1032,21 +1037,55 @@ class SpaceAudioEngine {
     }
   }
 
+  private resetAllGraphRefs(): void {
+    this.ctx = null;
+    this.masterGain = null;
+    this.masterLimiter = null;
+    this.musicBus = null;
+    this.musicSubSafeFilter = null;
+    this.musicDuckGain = null;
+    this.musicPauseGain = null;
+    this.musicDryTap = null;
+    this.musicRevSend = null;
+    this.musicWetReturn = null;
+    this.musicReverbNodes = [];
+    this.sfxBus = null;
+    this.sfxLimiter = null;
+    this.sfxDryBus = null;
+    this.sfxReverbSend = null;
+    this.sfxConvolver = null;
+    this.sfxWetFilter = null;
+    this.sfxWetReturn = null;
+    this.bhBus = null;
+    this.bhLimiter = null;
+    this.bhOutGain = null;
+    this.bhDarkFilter = null;
+    this.whiteNoiseBuffer = null;
+    this.pinkNoiseBuffer = null;
+    this.warmAmbientBuffer = null;
+    this.crackleNoiseBuffer = null;
+    this.musicLayers = {};
+    this.musicStarted = false;
+  }
+
   public shutdown(): void {
+    this.musicStarted = false;
+    this.simPaused = false;
     this.stopLaserImmediate();
     this.stopRocketLoopImmediate();
     this.stopMeteorLoopImmediate();
     this.stopBlackHoleLoopImmediate();
-    this.simPaused = false;
+    if (this.laserWatchdogId !== null) {
+      window.clearInterval(this.laserWatchdogId);
+      this.laserWatchdogId = null;
+    }
+
     if (this.musicDuckTimer !== null) {
       window.clearTimeout(this.musicDuckTimer);
       this.musicDuckTimer = null;
     }
     this.musicDuckUntilMs = 0;
     this.musicDuckFloor = 1.0;
-    if (this.ctx && this.musicDuckGain) {
-      this.rampLinearSmooth(this.musicDuckGain.gain, 1.0, this.ctx.currentTime, 0.08, false);
-    }
 
     for (const tid of this.cleanupTimers) {
       window.clearTimeout(tid);
@@ -1055,15 +1094,86 @@ class SpaceAudioEngine {
     this.activeOneShots = 0;
     this.activeBhOneShots = 0;
 
-    const ctx = this.ctx;
+    // Synchronously stop & disconnect every music layer (no delayed timers surviving exit)
     const modes: SpaceAudioMode[] = ['select', 'milkyway', 'solar'];
     for (const m of modes) {
       const layer = this.musicLayers[m];
       if (!layer) continue;
-      this.disposeMusicLayer(layer, ctx ? 0.22 : 0);
+      this.disposeMusicLayer(layer, 0);
       delete this.musicLayers[m];
     }
-    this.musicStarted = false;
+
+    // Synchronously stop & disconnect any in-flight one-shot oscillators/noise sources and temporary nodes
+    for (const src of this.activeSources) {
+      try {
+        src.onended = null;
+        src.stop?.();
+      } catch {
+        // Ignore already-stopped source errors
+      }
+      try {
+        src.disconnect();
+      } catch {
+        // Ignore disconnect errors during teardown
+      }
+    }
+    this.activeSources.clear();
+
+    for (const cleanup of Array.from(this.activeCleanupCallbacks)) {
+      try {
+        cleanup();
+      } catch {
+        // Ignore cleanup callback warnings during teardown
+      }
+    }
+    this.activeCleanupCallbacks.clear();
+
+    // Disconnect every persistent processing node across music, SFX, BH, and master buses
+    const persistentNodes: Array<AudioNode | null | undefined> = [
+      ...this.musicReverbNodes,
+      this.musicDryTap,
+      this.musicRevSend,
+      this.musicWetReturn,
+      this.musicBus,
+      this.musicSubSafeFilter,
+      this.musicDuckGain,
+      this.musicPauseGain,
+      this.sfxDryBus,
+      this.sfxReverbSend,
+      this.sfxConvolver,
+      this.sfxWetFilter,
+      this.sfxWetReturn,
+      this.sfxBus,
+      this.sfxLimiter,
+      this.bhBus,
+      this.bhDarkFilter,
+      this.bhLimiter,
+      this.bhOutGain,
+      this.masterGain,
+      this.masterLimiter,
+    ];
+    for (const node of persistentNodes) {
+      if (!node) continue;
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore disconnect errors during teardown
+      }
+    }
+
+    const oldCtx = this.ctx;
+    this.resetAllGraphRefs();
+
+    if (oldCtx) {
+      try {
+        oldCtx.onstatechange = null;
+        if (oldCtx.state !== 'closed' && typeof oldCtx.close === 'function') {
+          void oldCtx.close().catch(() => {});
+        }
+      } catch {
+        // Ignore AudioContext close errors during teardown
+      }
+    }
   }
 
   /**
