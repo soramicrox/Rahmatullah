@@ -857,18 +857,23 @@ class SpaceAudioEngine {
   }
 
   private buildCrackleNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
-    return this.buildSeamlessLoopBuffer(ctx, seconds, 2048, 0.55, () => {
+    return this.buildSeamlessLoopBuffer(ctx, seconds, 2048, 0.5, () => {
+      let envTarget = 0;
       let env = 0;
-      let smooth = 0;
+      let lp1 = 0;
+      let lp2 = 0;
       return () => {
-        if (Math.random() < 0.025) {
-          env = (Math.random() * 2 - 1) * (0.28 + Math.random() * 0.36);
+        if (Math.random() < 0.0065) {
+          envTarget = (Math.random() * 2 - 1) * (0.22 + Math.random() * 0.28);
         } else {
-          env *= 0.94;
+          envTarget *= 0.9;
         }
-        const tex = (Math.random() * 2 - 1) * 0.12 + env;
-        smooth = smooth * 0.45 + tex * 0.55;
-        return smooth;
+        // Slew-limit impulse onset + 2-stage bandlimiting so debris/burn texture has no raw sample-step crackle
+        env += (envTarget - env) * 0.22;
+        const tex = (Math.random() * 2 - 1) * 0.1 + env;
+        lp1 = lp1 * 0.62 + tex * 0.38;
+        lp2 = lp2 * 0.52 + lp1 * 0.48;
+        return lp2;
       };
     });
   }
@@ -2025,6 +2030,25 @@ class SpaceAudioEngine {
   // UI & NAVIGATION SOUND EFFECTS (DISTINCT CATEGORY SIGNATURES)
   // =========================================================================
 
+  private scheduleSfxEnvelope(
+    gainParam: AudioParam,
+    startTime: number,
+    attackSec: number,
+    peakGain: number,
+    decayEndTime: number,
+    zeroPadSec = 0.018,
+  ): number {
+    const safeAttack = Math.max(0.008, attackSec);
+    const peakTime = startTime + safeAttack;
+    const safeEnd = Math.max(peakTime + 0.015, decayEndTime);
+    const zeroTime = safeEnd + zeroPadSec;
+    gainParam.setValueAtTime(0, startTime);
+    gainParam.linearRampToValueAtTime(safeGain(peakGain), peakTime);
+    gainParam.exponentialRampToValueAtTime(0.0001, safeEnd);
+    gainParam.linearRampToValueAtTime(0, zeroTime);
+    return zeroTime + 0.015;
+  }
+
   public playEnter(): void {
     const ctx = this.ensureContext(false);
     if (!ctx || !this.sfxDryBus) return;
@@ -2038,16 +2062,21 @@ class SpaceAudioEngine {
       osc.frequency.exponentialRampToValueAtTime(safeFreq(f), now + 0.55);
 
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(idx === 0 ? 0.13 : 0.055, now + 0.14 + idx * 0.05);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
+      const stopT = this.scheduleSfxEnvelope(
+        g.gain,
+        now,
+        0.14 + idx * 0.05,
+        idx === 0 ? 0.13 : 0.055,
+        now + 1.45,
+        0.025,
+      );
 
       osc.connect(g);
       g.connect(this.sfxDryBus!);
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
       osc.start(now);
-      osc.stop(now + 1.5);
-      this.cleanupOnEnded(osc, [osc, g], 1600);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
     });
   }
 
@@ -2066,15 +2095,13 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(1120, now + 0.042);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.062, now + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.062);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.009, 0.062, now + 0.062, 0.015);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.072);
-    this.cleanupOnEnded(osc, [osc, g], 120);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playUiTabSwitch(): void {
@@ -2087,20 +2114,19 @@ class SpaceAudioEngine {
     const now = ctx.currentTime;
 
     [620, 880].forEach((hz, idx) => {
+      const t0 = now + idx * 0.028;
       const osc = ctx.createOscillator();
       osc.type = 'triangle';
-      osc.frequency.setValueAtTime(hz, now + idx * 0.028);
+      osc.frequency.setValueAtTime(hz, t0);
 
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now + idx * 0.028);
-      g.gain.linearRampToValueAtTime(0.048, now + idx * 0.028 + 0.008);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.028 + 0.065);
+      const stopT = this.scheduleSfxEnvelope(g.gain, t0, 0.009, 0.048, t0 + 0.065, 0.015);
 
       osc.connect(g);
       g.connect(this.sfxDryBus!);
-      osc.start(now + idx * 0.028);
-      osc.stop(now + idx * 0.028 + 0.075);
-      this.cleanupOnEnded(osc, [osc, g], 150);
+      osc.start(t0);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
     });
   }
 
@@ -2119,15 +2145,13 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(open ? 640 : 370, now + 0.075);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.055, now + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.012, 0.055, now + 0.095, 0.016);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.11);
-    this.cleanupOnEnded(osc, [osc, g], 150);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playUiToggle(enabled: boolean): void {
@@ -2145,15 +2169,13 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(enabled ? 820 : 320, now + 0.08);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.06, now + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.01, 0.06, now + 0.105, 0.016);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.12);
-    this.cleanupOnEnded(osc, [osc, g], 160);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playToolSelect(tool: string): void {
@@ -2175,15 +2197,13 @@ class SpaceAudioEngine {
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.frequency.setValueAtTime(1900, now);
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.06, now + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+      const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.02, 0.06, now + 0.13, 0.018);
       osc.connect(lp);
       lp.connect(g);
       g.connect(this.sfxDryBus);
       osc.start(now);
-      osc.stop(now + 0.145);
-      this.cleanupOnEnded(osc, [osc, lp, g], 200);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, lp, g], (stopT - now) * 1000 + 220);
       return;
     }
 
@@ -2217,16 +2237,14 @@ class SpaceAudioEngine {
       osc.frequency.exponentialRampToValueAtTime(740, now + 0.06);
     }
 
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.065, now + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.015, 0.065, now + 0.14, 0.018);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
     osc.start(now);
-    osc.stop(now + 0.15);
-    this.cleanupOnEnded(osc, [osc, g], 220);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playPresetSelect(
@@ -2248,33 +2266,30 @@ class SpaceAudioEngine {
       osc.frequency.setValueAtTime(160, now);
       osc.frequency.exponentialRampToValueAtTime(72, now + 0.16);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.11, now + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.02, 0.11, now + 0.22, 0.018);
       osc.connect(g);
       g.connect(dest);
       osc.start(now);
-      osc.stop(now + 0.24);
-      this.cleanupOnEnded(osc, [osc, g], 300);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
       return;
     }
 
     if (!this.sfxDryBus) return;
     const notes = category === 'scenario' ? [440, 659.25] : [587.33, 783.99];
     notes.forEach((f, idx) => {
+      const t0 = now + idx * 0.035;
       const osc = ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, now + idx * 0.035);
+      osc.frequency.setValueAtTime(f, t0);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now + idx * 0.035);
-      g.gain.linearRampToValueAtTime(0.055, now + idx * 0.035 + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.035 + 0.13);
+      const stopT = this.scheduleSfxEnvelope(g.gain, t0, 0.01, 0.055, t0 + 0.13, 0.016);
       osc.connect(g);
       g.connect(this.sfxDryBus!);
       if (this.sfxReverbSend && category === 'scenario') g.connect(this.sfxReverbSend);
-      osc.start(now + idx * 0.035);
-      osc.stop(now + idx * 0.035 + 0.14);
-      this.cleanupOnEnded(osc, [osc, g], 240);
+      osc.start(t0);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
     });
   }
 
@@ -2293,15 +2308,13 @@ class SpaceAudioEngine {
     osc.frequency.setValueAtTime(safeFreq(380 + n * 380), now);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.028, now + 0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.035);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.008, 0.028, now + 0.036, 0.014);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.045);
-    this.cleanupOnEnded(osc, [osc, g], 90);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playBlockedAction(): void {
@@ -2315,15 +2328,13 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(145, now + 0.14);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.075, now + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.012, 0.075, now + 0.17, 0.018);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.19);
-    this.cleanupOnEnded(osc, [osc, g], 250);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playTogglePanel(open: boolean): void {
@@ -2337,16 +2348,14 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(open ? 740 : 390, now + 0.09);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.06, now + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.015, 0.06, now + 0.12, 0.018);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
     osc.start(now);
-    osc.stop(now + 0.13);
-    this.cleanupOnEnded(osc, [osc, g], 200);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playModeSwitch(): void {
@@ -2355,22 +2364,21 @@ class SpaceAudioEngine {
     const now = ctx.currentTime;
 
     [330, 495].forEach((f, idx) => {
+      const t0 = now + idx * 0.04;
       const osc = ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(safeFreq(f * 0.85), now + idx * 0.04);
+      osc.frequency.setValueAtTime(safeFreq(f * 0.85), t0);
       osc.frequency.exponentialRampToValueAtTime(safeFreq(f * 1.15), now + 0.28);
 
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now + idx * 0.04);
-      g.gain.linearRampToValueAtTime(0.07, now + 0.08 + idx * 0.04);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+      const stopT = this.scheduleSfxEnvelope(g.gain, t0, 0.08, 0.07, now + 0.42, 0.02);
 
       osc.connect(g);
       g.connect(this.sfxDryBus!);
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
-      osc.start(now + idx * 0.04);
-      osc.stop(now + 0.45);
-      this.cleanupOnEnded(osc, [osc, g], 520);
+      osc.start(t0);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
     });
   }
 
@@ -2388,16 +2396,14 @@ class SpaceAudioEngine {
       bp.frequency.exponentialRampToValueAtTime(2200, now + 0.85);
       bp.Q.setValueAtTime(1.8, now);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.16, now + 0.28);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
+      const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.28, 0.16, now + 1.05, 0.025);
       noise.connect(bp);
       bp.connect(g);
       g.connect(this.sfxDryBus);
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
       noise.start(now);
-      noise.stop(now + 1.1);
-      this.cleanupOnEnded(noise, [noise, bp, g], 1250);
+      noise.stop(stopT);
+      this.cleanupOnEnded(noise, [noise, bp, g], (stopT - now) * 1000 + 250);
     }
 
     [196, 293.66, 587.33].forEach((f, idx) => {
@@ -2406,15 +2412,20 @@ class SpaceAudioEngine {
       osc.frequency.setValueAtTime(safeFreq(f * 0.72), now);
       osc.frequency.exponentialRampToValueAtTime(safeFreq(f), now + 0.7);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.08 - idx * 0.018, now + 0.22);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
+      const stopT = this.scheduleSfxEnvelope(
+        g.gain,
+        now,
+        0.22,
+        0.08 - idx * 0.018,
+        now + 1.25,
+        0.025,
+      );
       osc.connect(g);
       g.connect(this.sfxDryBus!);
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
       osc.start(now);
-      osc.stop(now + 1.3);
-      this.cleanupOnEnded(osc, [osc, g], 1450);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 250);
     });
   }
 
@@ -2442,17 +2453,20 @@ class SpaceAudioEngine {
 
     const osc2 = ctx.createOscillator();
     osc2.type = 'triangle';
-    osc2.frequency.setValueAtTime(baseFreq * 1.5, now + 0.035);
+    osc2.frequency.setValueAtTime(safeFreq(baseFreq * 1.5), now + 0.035);
 
     const g1 = ctx.createGain();
-    g1.gain.setValueAtTime(0.0001, now);
-    g1.gain.linearRampToValueAtTime(0.07, now + 0.015);
-    g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    const stopT1 = this.scheduleSfxEnvelope(g1.gain, now, 0.015, 0.07, now + 0.24, 0.018);
 
     const g2 = ctx.createGain();
-    g2.gain.setValueAtTime(0.0001, now + 0.035);
-    g2.gain.linearRampToValueAtTime(0.05, now + 0.055);
-    g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    const stopT2 = this.scheduleSfxEnvelope(
+      g2.gain,
+      now + 0.035,
+      0.02,
+      0.05,
+      now + 0.34,
+      0.018,
+    );
 
     osc1.connect(g1);
     osc2.connect(g2);
@@ -2464,11 +2478,11 @@ class SpaceAudioEngine {
     }
 
     osc1.start(now);
-    osc1.stop(now + 0.26);
+    osc1.stop(stopT1);
     osc2.start(now + 0.035);
-    osc2.stop(now + 0.36);
-    this.cleanupOnEnded(osc1, [osc1, g1], 340);
-    this.cleanupOnEnded(osc2, [osc2, g2], 450);
+    osc2.stop(stopT2);
+    this.cleanupOnEnded(osc1, [osc1, g1], (stopT1 - now) * 1000 + 220);
+    this.cleanupOnEnded(osc2, [osc2, g2], (stopT2 - now) * 1000 + 220);
   }
 
   public playCameraTargetLock(): void {
@@ -2481,15 +2495,13 @@ class SpaceAudioEngine {
     osc.frequency.setValueAtTime(640, now);
     osc.frequency.exponentialRampToValueAtTime(980, now + 0.08);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.055, now + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.015, 0.055, now + 0.14, 0.018);
     osc.connect(g);
     g.connect(this.sfxDryBus);
     if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
     osc.start(now);
-    osc.stop(now + 0.15);
-    this.cleanupOnEnded(osc, [osc, g], 220);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playCameraUnfollow(): void {
@@ -2502,14 +2514,12 @@ class SpaceAudioEngine {
     osc.frequency.setValueAtTime(520, now);
     osc.frequency.exponentialRampToValueAtTime(310, now + 0.11);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.05, now + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.015, 0.05, now + 0.14, 0.018);
     osc.connect(g);
     g.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.16);
-    this.cleanupOnEnded(osc, [osc, g], 220);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playSurfaceView(entering: boolean): void {
@@ -2526,16 +2536,14 @@ class SpaceAudioEngine {
       bp.frequency.exponentialRampToValueAtTime(entering ? 240 : 1200, now + 0.42);
       bp.Q.setValueAtTime(1.4, now);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.11, now + 0.08);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+      const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.08, 0.11, now + 0.46, 0.02);
       n.connect(bp);
       bp.connect(g);
       g.connect(this.sfxDryBus);
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
       n.start(now);
-      n.stop(now + 0.48);
-      this.cleanupOnEnded(n, [n, bp, g], 560);
+      n.stop(stopT);
+      this.cleanupOnEnded(n, [n, bp, g], (stopT - now) * 1000 + 240);
     }
 
     const osc = ctx.createOscillator();
@@ -2543,14 +2551,12 @@ class SpaceAudioEngine {
     osc.frequency.setValueAtTime(entering ? 440 : 293.66, now);
     osc.frequency.exponentialRampToValueAtTime(entering ? 220 : 523.25, now + 0.36);
     const og = ctx.createGain();
-    og.gain.setValueAtTime(0.0001, now);
-    og.gain.linearRampToValueAtTime(0.06, now + 0.04);
-    og.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+    const stopT = this.scheduleSfxEnvelope(og.gain, now, 0.04, 0.06, now + 0.4, 0.02);
     osc.connect(og);
     og.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.42);
-    this.cleanupOnEnded(osc, [osc, og], 500);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, og], (stopT - now) * 1000 + 240);
   }
 
   public playZoom(direction: 'in' | 'out', throttleMs = 150): void {
@@ -2574,16 +2580,14 @@ class SpaceAudioEngine {
     );
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.042, now + 0.03);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.03, 0.042, now + 0.16, 0.018);
 
     src.connect(bp);
     bp.connect(g);
     g.connect(this.sfxDryBus);
     src.start(now);
-    src.stop(now + 0.18);
-    this.cleanupOnEnded(src, [src, bp, g], 260);
+    src.stop(stopT);
+    this.cleanupOnEnded(src, [src, bp, g], (stopT - now) * 1000 + 220);
   }
 
   public playReset(): void {
@@ -2592,19 +2596,18 @@ class SpaceAudioEngine {
     const now = ctx.currentTime;
 
     [587.33, 440.0, 293.66].forEach((f, idx) => {
+      const t0 = now + idx * 0.045;
       const osc = ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, now + idx * 0.045);
+      osc.frequency.setValueAtTime(f, t0);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now + idx * 0.045);
-      g.gain.linearRampToValueAtTime(0.06, now + idx * 0.045 + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.045 + 0.25);
+      const stopT = this.scheduleSfxEnvelope(g.gain, t0, 0.015, 0.06, t0 + 0.25, 0.018);
       osc.connect(g);
       g.connect(this.sfxDryBus!);
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
-      osc.start(now + idx * 0.045);
-      osc.stop(now + idx * 0.045 + 0.27);
-      this.cleanupOnEnded(osc, [osc, g], 420);
+      osc.start(t0);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
     });
   }
 
@@ -2619,16 +2622,14 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(540, now + 0.14);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.055, now + 0.02);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.02, 0.055, now + 0.22, 0.018);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
     osc.start(now);
-    osc.stop(now + 0.24);
-    this.cleanupOnEnded(osc, [osc, g], 320);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playPauseResume(isPlaying: boolean): void {
@@ -2642,15 +2643,13 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(isPlaying ? 510 : 300, now + 0.12);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.06, now + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.015, 0.06, now + 0.18, 0.018);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.2);
-    this.cleanupOnEnded(osc, [osc, g], 280);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playRewindStep(continuous = false): void {
@@ -2668,15 +2667,20 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(continuous ? 340 : 410, now + 0.065);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(continuous ? 0.03 : 0.045, now + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+    const stopT = this.scheduleSfxEnvelope(
+      g.gain,
+      now,
+      0.01,
+      continuous ? 0.03 : 0.045,
+      now + 0.075,
+      0.015,
+    );
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     osc.start(now);
-    osc.stop(now + 0.085);
-    this.cleanupOnEnded(osc, [osc, g], 140);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playSpawnObject(
@@ -2700,14 +2704,12 @@ class SpaceAudioEngine {
         sub.frequency.setValueAtTime(72, now);
         sub.frequency.exponentialRampToValueAtTime(38, now + 0.72);
         const sg = ctx.createGain();
-        sg.gain.setValueAtTime(0.0001, now);
-        sg.gain.linearRampToValueAtTime(0.24, now + 0.07);
-        sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+        const subStopT = this.scheduleSfxEnvelope(sg.gain, now, 0.07, 0.24, now + 0.95, 0.025);
         sub.connect(sg);
         sg.connect(out.input);
         sub.start(now);
-        sub.stop(now + 1.0);
-        this.cleanupOnEnded(sub, [sub, sg, ...out.nodes], 1100);
+        sub.stop(subStopT);
+        this.cleanupOnEnded(sub, [sub, sg, ...out.nodes], (subStopT - now) * 1000 + 250);
 
         if (this.pinkNoiseBuffer) {
           const vortex = ctx.createBufferSource();
@@ -2718,15 +2720,13 @@ class SpaceAudioEngine {
           bp.frequency.exponentialRampToValueAtTime(140, now + 0.8);
           bp.Q.setValueAtTime(2.0, now);
           const vg = ctx.createGain();
-          vg.gain.setValueAtTime(0.0001, now);
-          vg.gain.linearRampToValueAtTime(0.14, now + 0.09);
-          vg.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+          const vStopT = this.scheduleSfxEnvelope(vg.gain, now, 0.09, 0.14, now + 0.9, 0.02);
           vortex.connect(bp);
           bp.connect(vg);
           vg.connect(out.input);
           vortex.start(now);
-          vortex.stop(now + 0.95);
-          this.cleanupOnEnded(vortex, [vortex, bp, vg], 1050);
+          vortex.stop(vStopT);
+          this.cleanupOnEnded(vortex, [vortex, bp, vg], (vStopT - now) * 1000 + 240);
         }
       } catch (err) {
         console.warn('[spaceAudio] BH spawn audio recovered:', err);
@@ -2744,20 +2744,18 @@ class SpaceAudioEngine {
           : 392.0;
     const osc = ctx.createOscillator();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(baseHz * 0.78, now);
-    osc.frequency.exponentialRampToValueAtTime(baseHz, now + 0.14);
+    osc.frequency.setValueAtTime(safeFreq(baseHz * 0.78), now);
+    osc.frequency.exponentialRampToValueAtTime(safeFreq(baseHz), now + 0.14);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.085, now + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.025, 0.085, now + 0.34, 0.02);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
     osc.start(now);
-    osc.stop(now + 0.36);
-    this.cleanupOnEnded(osc, [osc, g], 440);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playAddMoon(): void {
@@ -2766,19 +2764,18 @@ class SpaceAudioEngine {
     const now = ctx.currentTime;
 
     [523.25, 783.99].forEach((hz, idx) => {
+      const t0 = now + idx * 0.06;
       const osc = ctx.createOscillator();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(hz, now + idx * 0.06);
+      osc.frequency.setValueAtTime(hz, t0);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now + idx * 0.06);
-      g.gain.linearRampToValueAtTime(0.065, now + idx * 0.06 + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.06 + 0.25);
+      const stopT = this.scheduleSfxEnvelope(g.gain, t0, 0.015, 0.065, t0 + 0.25, 0.018);
       osc.connect(g);
       g.connect(this.sfxDryBus!);
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
-      osc.start(now + idx * 0.06);
-      osc.stop(now + idx * 0.06 + 0.27);
-      this.cleanupOnEnded(osc, [osc, g], 380);
+      osc.start(t0);
+      osc.stop(stopT);
+      this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
     });
   }
 
@@ -2793,16 +2790,14 @@ class SpaceAudioEngine {
     osc.frequency.exponentialRampToValueAtTime(125, now + 0.2);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.08, now + 0.015);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.015, 0.08, now + 0.22, 0.018);
 
     osc.connect(g);
     g.connect(this.sfxDryBus);
     if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
     osc.start(now);
-    osc.stop(now + 0.24);
-    this.cleanupOnEnded(osc, [osc, g], 320);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g], (stopT - now) * 1000 + 220);
   }
 
   public playLaunchPlanetImpact(): void {
@@ -2815,15 +2810,13 @@ class SpaceAudioEngine {
     sub.frequency.setValueAtTime(88, now);
     sub.frequency.exponentialRampToValueAtTime(42, now + 0.38);
     const sg = ctx.createGain();
-    sg.gain.setValueAtTime(0.0001, now);
-    sg.gain.linearRampToValueAtTime(0.16, now + 0.035);
-    sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+    const subStopT = this.scheduleSfxEnvelope(sg.gain, now, 0.035, 0.16, now + 0.45, 0.02);
     sub.connect(sg);
     sg.connect(this.sfxDryBus);
     if (this.sfxReverbSend) sg.connect(this.sfxReverbSend);
     sub.start(now);
-    sub.stop(now + 0.48);
-    this.cleanupOnEnded(sub, [sub, sg], 560);
+    sub.stop(subStopT);
+    this.cleanupOnEnded(sub, [sub, sg], (subStopT - now) * 1000 + 240);
 
     if (this.pinkNoiseBuffer) {
       const rush = ctx.createBufferSource();
@@ -2834,16 +2827,14 @@ class SpaceAudioEngine {
       bp.frequency.exponentialRampToValueAtTime(520, now + 0.35);
       bp.Q.setValueAtTime(1.1, now);
       const rg = ctx.createGain();
-      rg.gain.setValueAtTime(0.0001, now);
-      rg.gain.linearRampToValueAtTime(0.14, now + 0.06);
-      rg.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+      const rushStopT = this.scheduleSfxEnvelope(rg.gain, now, 0.06, 0.14, now + 0.55, 0.022);
       rush.connect(bp);
       bp.connect(rg);
       rg.connect(this.sfxDryBus);
       if (this.sfxReverbSend) rg.connect(this.sfxReverbSend);
       rush.start(now);
-      rush.stop(now + 0.58);
-      this.cleanupOnEnded(rush, [rush, bp, rg], 680);
+      rush.stop(rushStopT);
+      this.cleanupOnEnded(rush, [rush, bp, rg], (rushStopT - now) * 1000 + 240);
     }
   }
 
@@ -2859,24 +2850,23 @@ class SpaceAudioEngine {
     if (!out) return;
 
     const now = ctx.currentTime;
-    const mult = clamp(Math.sqrt(powerMult), 0.7, 1.45);
+    const safePower = Number.isFinite(powerMult) && powerMult > 0 ? powerMult : 1.0;
+    const mult = clamp(Math.sqrt(safePower), 0.7, 1.45);
 
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(165, now);
-    osc.frequency.exponentialRampToValueAtTime(340 * mult, now + 0.14);
+    osc.frequency.exponentialRampToValueAtTime(safeFreq(340 * mult), now + 0.14);
     osc.frequency.exponentialRampToValueAtTime(95, now + 0.34);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.18 * mult, now + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.025, 0.18 * mult, now + 0.38, 0.02);
 
     osc.connect(g);
     g.connect(out.input);
     osc.start(now);
-    osc.stop(now + 0.4);
-    this.cleanupOnEnded(osc, [osc, g, ...out.nodes], 500);
+    osc.stop(stopT);
+    this.cleanupOnEnded(osc, [osc, g, ...out.nodes], (stopT - now) * 1000 + 240);
   }
 
   public playPlanetSplit(
@@ -2898,28 +2888,24 @@ class SpaceAudioEngine {
     sub.frequency.setValueAtTime(125, now);
     sub.frequency.exponentialRampToValueAtTime(30, now + 0.95);
     const sg = ctx.createGain();
-    sg.gain.setValueAtTime(0.0001, now);
-    sg.gain.linearRampToValueAtTime(0.46, now + 0.02);
-    sg.gain.exponentialRampToValueAtTime(0.0001, now + 1.2);
+    const subStopT = this.scheduleSfxEnvelope(sg.gain, now, 0.02, 0.38, now + 1.2, 0.025);
     sub.connect(sg);
     sg.connect(out.input);
     sub.start(now);
-    sub.stop(now + 1.25);
-    this.cleanupOnEnded(sub, [sub, sg, ...out.nodes], 1380);
+    sub.stop(subStopT);
+    this.cleanupOnEnded(sub, [sub, sg, ...out.nodes], (subStopT - now) * 1000 + 260);
 
     const crunch = ctx.createOscillator();
     crunch.type = 'triangle';
     crunch.frequency.setValueAtTime(220, now);
     crunch.frequency.exponentialRampToValueAtTime(52, now + 0.42);
     const cg2 = ctx.createGain();
-    cg2.gain.setValueAtTime(0.0001, now);
-    cg2.gain.linearRampToValueAtTime(0.28, now + 0.015);
-    cg2.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    const crunchStopT = this.scheduleSfxEnvelope(cg2.gain, now, 0.015, 0.24, now + 0.52, 0.02);
     crunch.connect(cg2);
     cg2.connect(out.input);
     crunch.start(now);
-    crunch.stop(now + 0.56);
-    this.cleanupOnEnded(crunch, [crunch, cg2], 660);
+    crunch.stop(crunchStopT);
+    this.cleanupOnEnded(crunch, [crunch, cg2], (crunchStopT - now) * 1000 + 240);
 
     if (this.crackleNoiseBuffer) {
       const crack = ctx.createBufferSource();
@@ -2930,15 +2916,13 @@ class SpaceAudioEngine {
       bp.frequency.exponentialRampToValueAtTime(310, now + 0.85);
       bp.Q.setValueAtTime(0.95, now);
       const cg = ctx.createGain();
-      cg.gain.setValueAtTime(0.0001, now);
-      cg.gain.linearRampToValueAtTime(0.36, now + 0.015);
-      cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.98);
+      const crackStopT = this.scheduleSfxEnvelope(cg.gain, now, 0.015, 0.28, now + 0.98, 0.025);
       crack.connect(bp);
       bp.connect(cg);
       cg.connect(out.input);
       crack.start(now);
-      crack.stop(now + 1.02);
-      this.cleanupOnEnded(crack, [crack, bp, cg], 1150);
+      crack.stop(crackStopT);
+      this.cleanupOnEnded(crack, [crack, bp, cg], (crackStopT - now) * 1000 + 250);
     }
   }
 
@@ -2969,8 +2953,8 @@ class SpaceAudioEngine {
     panner.pan.setValueAtTime(0, now);
 
     const outGain = ctx.createGain();
-    outGain.gain.setValueAtTime(0.0001, now);
-    outGain.gain.linearRampToValueAtTime(0.85, now + 0.05);
+    outGain.gain.setValueAtTime(0, now);
+    outGain.gain.setTargetAtTime(0.78, now, 0.018);
 
     spatialFilter.connect(panner);
     panner.connect(outGain);
@@ -3024,7 +3008,7 @@ class SpaceAudioEngine {
     burnFilter.Q.setValueAtTime(1.1, now);
 
     const burnGain = ctx.createGain();
-    burnGain.gain.setValueAtTime(0.0001, now);
+    burnGain.gain.setValueAtTime(0, now);
 
     burnNoise.connect(burnFilter);
     burnCrackle.connect(burnFilter);
@@ -3037,7 +3021,7 @@ class SpaceAudioEngine {
     sizzleOsc.type = 'triangle';
     sizzleOsc.frequency.setValueAtTime(color === 'blue' ? 620 : 390, now);
     const sizzleGain = ctx.createGain();
-    sizzleGain.gain.setValueAtTime(0.0001, now);
+    sizzleGain.gain.setValueAtTime(0, now);
     sizzleOsc.connect(sizzleGain);
     sizzleGain.connect(burnFilter);
     sizzleOsc.start(now);
@@ -3128,7 +3112,7 @@ class SpaceAudioEngine {
 
     const burnTarget = hitting
       ? (targetKind === 'sun' ? 0.21 : targetKind === 'blackhole' ? 0.13 : 0.17) * pScale
-      : 0.0001;
+      : 0;
     const burnFreq =
       color === 'blue'
         ? targetKind === 'ice'
@@ -3142,7 +3126,7 @@ class SpaceAudioEngine {
     this.setTargetSmooth(nodes.burnGain.gain, burnTarget, now, 0.035, false);
     this.setTargetSmooth(
       nodes.sizzleGain.gain,
-      hitting ? 0.048 * pScale : 0.0001,
+      hitting ? 0.048 * pScale : 0,
       now,
       0.04,
       false,
@@ -3170,11 +3154,11 @@ class SpaceAudioEngine {
       return;
     }
     this.laserNodes = null;
-    this.rampLinearSmooth(nodes.outGain.gain, 0.0001, ctx.currentTime, 0.065, false);
+    this.rampLinearSmooth(nodes.outGain.gain, 0, ctx.currentTime, 0.08, true);
     const tid = window.setTimeout(() => {
       this.cleanupTimers.delete(tid);
       this.disposeLaserNodes(nodes);
-    }, 90);
+    }, 240);
     this.cleanupTimers.add(tid);
   }
 
@@ -3241,17 +3225,15 @@ class SpaceAudioEngine {
     lp.frequency.setValueAtTime(1100, now);
 
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(0.14, now + 0.04);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+    const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.04, 0.14, now + 0.48, 0.02);
 
     sweep.connect(lp);
     lp.connect(g);
     g.connect(this.sfxDryBus);
     if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
     sweep.start(now);
-    sweep.stop(now + 0.52);
-    this.cleanupOnEnded(sweep, [sweep, lp, g], 620);
+    sweep.stop(stopT);
+    this.cleanupOnEnded(sweep, [sweep, lp, g], (stopT - now) * 1000 + 240);
 
     if (this.pinkNoiseBuffer) {
       const jet = ctx.createBufferSource();
@@ -3263,17 +3245,15 @@ class SpaceAudioEngine {
       bp.Q.setValueAtTime(1.1, now);
 
       const jg = ctx.createGain();
-      jg.gain.setValueAtTime(0.0001, now);
-      jg.gain.linearRampToValueAtTime(0.17, now + 0.03);
-      jg.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+      const jetStopT = this.scheduleSfxEnvelope(jg.gain, now, 0.03, 0.17, now + 0.55, 0.022);
 
       jet.connect(bp);
       bp.connect(jg);
       jg.connect(this.sfxDryBus);
       if (this.sfxReverbSend) jg.connect(this.sfxReverbSend);
       jet.start(now);
-      jet.stop(now + 0.58);
-      this.cleanupOnEnded(jet, [jet, bp, jg], 680);
+      jet.stop(jetStopT);
+      this.cleanupOnEnded(jet, [jet, bp, jg], (jetStopT - now) * 1000 + 240);
     }
   }
 
@@ -3345,17 +3325,22 @@ class SpaceAudioEngine {
       bp.Q.setValueAtTime(1.25, now);
 
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.16 * weight, now + 0.06);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.58);
+      const whooshStopT = this.scheduleSfxEnvelope(
+        g.gain,
+        now,
+        0.06,
+        0.16 * weight,
+        now + 0.58,
+        0.022,
+      );
 
       whoosh.connect(bp);
       bp.connect(g);
       g.connect(this.sfxDryBus);
       if (this.sfxReverbSend) g.connect(this.sfxReverbSend);
       whoosh.start(now);
-      whoosh.stop(now + 0.62);
-      this.cleanupOnEnded(whoosh, [whoosh, bp, g], 720);
+      whoosh.stop(whooshStopT);
+      this.cleanupOnEnded(whoosh, [whoosh, bp, g], (whooshStopT - now) * 1000 + 240);
     }
 
     if (kind === 'ice' || kind === 'comet') {
@@ -3364,14 +3349,12 @@ class SpaceAudioEngine {
       chime.frequency.setValueAtTime(920, now);
       chime.frequency.exponentialRampToValueAtTime(540, now + 0.28);
       const cg = ctx.createGain();
-      cg.gain.setValueAtTime(0.0001, now);
-      cg.gain.linearRampToValueAtTime(0.05, now + 0.02);
-      cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      const chimeStopT = this.scheduleSfxEnvelope(cg.gain, now, 0.02, 0.05, now + 0.34, 0.018);
       chime.connect(cg);
       cg.connect(this.sfxDryBus);
       chime.start(now);
-      chime.stop(now + 0.36);
-      this.cleanupOnEnded(chime, [chime, cg], 450);
+      chime.stop(chimeStopT);
+      this.cleanupOnEnded(chime, [chime, cg], (chimeStopT - now) * 1000 + 220);
     }
   }
 
@@ -3431,7 +3414,7 @@ class SpaceAudioEngine {
   ): ContinuousNoiseLoop {
     const now = ctx.currentTime;
     const outGain = ctx.createGain();
-    outGain.gain.setValueAtTime(0.0001, now);
+    outGain.gain.setValueAtTime(0, now);
 
     const panner = ctx.createStereoPanner();
     panner.pan.setValueAtTime(0, now);
@@ -3481,11 +3464,11 @@ class SpaceAudioEngine {
       this.disposeNoiseLoop(loop);
       return;
     }
-    this.rampLinearSmooth(loop.outGain.gain, 0.0001, ctx.currentTime, fadeSec, false);
+    this.rampLinearSmooth(loop.outGain.gain, 0, ctx.currentTime, fadeSec, true);
     const tid = window.setTimeout(() => {
       this.cleanupTimers.delete(tid);
       this.disposeNoiseLoop(loop);
-    }, Math.round(fadeSec * 1000) + 45);
+    }, Math.round(fadeSec * 1000) + 180);
     this.cleanupTimers.add(tid);
   }
 
@@ -3528,7 +3511,8 @@ class SpaceAudioEngine {
     const clampedTidal = clamp(tidalIntensity, 0, 1);
     const clampedHorizon = clamp(horizonProximity, 0, 1);
 
-    if (clampedTidal < 0.03 || this.simPaused) {
+    const stopThreshold = this.bhLoopActive || this.bhLoop ? 0.022 : 0.035;
+    if (clampedTidal < stopThreshold || this.simPaused) {
       if (this.bhLoopActive || this.bhLoop) this.stopBlackHoleLoop();
       return;
     }
@@ -3543,7 +3527,7 @@ class SpaceAudioEngine {
       if (!this.bhLoop) {
         const now = ctx.currentTime;
         const outGain = ctx.createGain();
-        outGain.gain.setValueAtTime(0.0001, now);
+        outGain.gain.setValueAtTime(0, now);
 
         const panner = ctx.createStereoPanner();
         panner.pan.setValueAtTime(0, now);
@@ -3632,7 +3616,7 @@ class SpaceAudioEngine {
       const spatial = this.computeSpatial(worldPos, camera, 150, 0.22);
       const totalLevel = clamp(
         spatial.gain * (0.24 * clampedTidal + 0.62 * clampedHorizon),
-        0.0001,
+        0,
         0.72,
       );
 
@@ -3650,8 +3634,8 @@ class SpaceAudioEngine {
       this.setTargetSmooth(loop.swirlFilter1.frequency, center1, now, 0.1, true);
       this.setTargetSmooth(loop.swirlFilter2.frequency, center2, now, 0.1, true);
       this.setTargetSmooth(loop.lfoOsc.frequency, 0.55 + clampedHorizon * 3.1, now, 0.1, true);
-      loop.lfoGain1.gain.setTargetAtTime(Math.max(10, depth1), now, 0.1);
-      loop.lfoGain2.gain.setTargetAtTime(Math.max(20, depth2), now, 0.1);
+      this.setTargetSmooth(loop.lfoGain1.gain, Math.max(10, depth1), now, 0.1, true);
+      this.setTargetSmooth(loop.lfoGain2.gain, Math.max(20, depth2), now, 0.1, true);
     } catch (err) {
       console.warn('[spaceAudio] Black Hole suction recovered:', err);
       this.resetBlackHoleBus();
@@ -3667,11 +3651,11 @@ class SpaceAudioEngine {
       return;
     }
     this.bhLoop = null;
-    this.rampLinearSmooth(loop.outGain.gain, 0.0001, ctx.currentTime, 0.18, false);
+    this.rampLinearSmooth(loop.outGain.gain, 0, ctx.currentTime, 0.18, true);
     const tid = window.setTimeout(() => {
       this.cleanupTimers.delete(tid);
       this.disposeBlackHoleLoopNodes(loop);
-    }, 220);
+    }, 360);
     this.cleanupTimers.add(tid);
   }
 
@@ -3746,15 +3730,20 @@ class SpaceAudioEngine {
       warpLp.frequency.setValueAtTime(980, now);
       warpLp.frequency.exponentialRampToValueAtTime(140, now + 0.38);
       const warpGain = ctx.createGain();
-      warpGain.gain.setValueAtTime(0.0001, now);
-      warpGain.gain.linearRampToValueAtTime(0.32 * sizeBoost, now + 0.035);
-      warpGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+      const warpStopT = this.scheduleSfxEnvelope(
+        warpGain.gain,
+        now,
+        0.035,
+        0.26 * sizeBoost,
+        now + 0.48,
+        0.02,
+      );
       warp.connect(warpLp);
       warpLp.connect(warpGain);
       warpGain.connect(out.input);
       warp.start(now);
-      warp.stop(now + 0.5);
-      this.cleanupOnEnded(warp, [warp, warpLp, warpGain], 580);
+      warp.stop(warpStopT);
+      this.cleanupOnEnded(warp, [warp, warpLp, warpGain], (warpStopT - now) * 1000 + 240);
 
       // Deep horizon implosion boom + warm 2nd harmonic punch
       const boom = ctx.createOscillator();
@@ -3762,14 +3751,23 @@ class SpaceAudioEngine {
       boom.frequency.setValueAtTime(84, now + 0.045);
       boom.frequency.exponentialRampToValueAtTime(30, now + 1.35);
       const boomGain = ctx.createGain();
-      boomGain.gain.setValueAtTime(0.0001, now + 0.045);
-      boomGain.gain.linearRampToValueAtTime(0.56 * sizeBoost, now + 0.09);
-      boomGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.58);
+      const boomStopT = this.scheduleSfxEnvelope(
+        boomGain.gain,
+        now + 0.045,
+        0.045,
+        0.44 * sizeBoost,
+        now + 1.58,
+        0.025,
+      );
       boom.connect(boomGain);
       boomGain.connect(out.input);
       boom.start(now + 0.045);
-      boom.stop(now + 1.62);
-      this.cleanupOnEnded(boom, [boom, boomGain, ...out.nodes], 1740);
+      boom.stop(boomStopT);
+      this.cleanupOnEnded(
+        boom,
+        [boom, boomGain, ...(this.pinkNoiseBuffer ? [] : out.nodes)],
+        (boomStopT - now) * 1000 + 260,
+      );
 
       const punch = ctx.createOscillator();
       punch.type = 'triangle';
@@ -3779,15 +3777,20 @@ class SpaceAudioEngine {
       punchLp.type = 'lowpass';
       punchLp.frequency.setValueAtTime(520, now + 0.045);
       const punchGain = ctx.createGain();
-      punchGain.gain.setValueAtTime(0.0001, now + 0.045);
-      punchGain.gain.linearRampToValueAtTime(0.28 * sizeBoost, now + 0.08);
-      punchGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.92);
+      const punchStopT = this.scheduleSfxEnvelope(
+        punchGain.gain,
+        now + 0.045,
+        0.035,
+        0.22 * sizeBoost,
+        now + 0.92,
+        0.02,
+      );
       punch.connect(punchLp);
       punchLp.connect(punchGain);
       punchGain.connect(out.input);
       punch.start(now + 0.045);
-      punch.stop(now + 0.96);
-      this.cleanupOnEnded(punch, [punch, punchLp, punchGain], 1060);
+      punch.stop(punchStopT);
+      this.cleanupOnEnded(punch, [punch, punchLp, punchGain], (punchStopT - now) * 1000 + 240);
 
       if (this.pinkNoiseBuffer) {
         const tail = ctx.createBufferSource();
@@ -3798,15 +3801,20 @@ class SpaceAudioEngine {
         bp.frequency.exponentialRampToValueAtTime(115, now + 1.45);
         bp.Q.setValueAtTime(1.35, now);
         const tg = ctx.createGain();
-        tg.gain.setValueAtTime(0.0001, now + 0.04);
-        tg.gain.linearRampToValueAtTime(0.34 * sizeBoost, now + 0.11);
-        tg.gain.exponentialRampToValueAtTime(0.0001, now + 1.62);
+        const tailStopT = this.scheduleSfxEnvelope(
+          tg.gain,
+          now + 0.04,
+          0.07,
+          0.27 * sizeBoost,
+          now + 1.64,
+          0.025,
+        );
         tail.connect(bp);
         bp.connect(tg);
         tg.connect(out.input);
         tail.start(now + 0.04);
-        tail.stop(now + 1.68);
-        this.cleanupOnEnded(tail, [tail, bp, tg], 1780);
+        tail.stop(tailStopT);
+        this.cleanupOnEnded(tail, [tail, bp, tg, ...out.nodes], (tailStopT - now) * 1000 + 260);
       }
     } catch (err) {
       console.warn('[spaceAudio] BH absorption audio recovered:', err);
@@ -3854,22 +3862,23 @@ class SpaceAudioEngine {
       wubDepth.connect(chirpGain.gain);
 
       const chirpEnv = ctx.createGain();
-      chirpEnv.gain.setValueAtTime(0.0001, now);
-      chirpEnv.gain.linearRampToValueAtTime(0.42 * scale, now + 0.16);
-      chirpEnv.gain.linearRampToValueAtTime(0.56 * scale, now + 0.54);
+      chirpEnv.gain.setValueAtTime(0, now);
+      chirpEnv.gain.linearRampToValueAtTime(0.36 * scale, now + 0.16);
+      chirpEnv.gain.linearRampToValueAtTime(0.48 * scale, now + 0.54);
       chirpEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+      chirpEnv.gain.linearRampToValueAtTime(0, now + 0.67);
 
       chirp.connect(chirpGain);
       chirpGain.connect(chirpEnv);
       chirpEnv.connect(out.input);
       chirp.start(now);
       wubMod.start(now);
-      chirp.stop(now + 0.67);
-      wubMod.stop(now + 0.67);
+      chirp.stop(now + 0.685);
+      wubMod.stop(now + 0.685);
       this.cleanupOnEnded(
         chirp,
         [chirp, wubMod, wubDepth, chirpGain, chirpEnv],
-        800,
+        920,
       );
 
       // STAGE 2: Massive "DUUUM" merger shockwave + warm upper harmonic body
@@ -3880,15 +3889,24 @@ class SpaceAudioEngine {
       subDuuum.frequency.exponentialRampToValueAtTime(27, hitT + 2.2);
 
       const subGain = ctx.createGain();
-      subGain.gain.setValueAtTime(0.0001, hitT);
-      subGain.gain.linearRampToValueAtTime(0.62 * scale, hitT + 0.04);
-      subGain.gain.exponentialRampToValueAtTime(0.0001, hitT + 2.75);
+      const subStopT = this.scheduleSfxEnvelope(
+        subGain.gain,
+        hitT,
+        0.04,
+        0.5 * scale,
+        hitT + 2.75,
+        0.03,
+      );
 
       subDuuum.connect(subGain);
       subGain.connect(out.input);
       subDuuum.start(hitT);
-      subDuuum.stop(hitT + 2.8);
-      this.cleanupOnEnded(subDuuum, [subDuuum, subGain, ...out.nodes], 3550);
+      subDuuum.stop(subStopT);
+      this.cleanupOnEnded(
+        subDuuum,
+        [subDuuum, subGain, ...out.nodes],
+        (subStopT - now) * 1000 + 280,
+      );
 
       const body = ctx.createOscillator();
       body.type = 'triangle';
@@ -3899,15 +3917,20 @@ class SpaceAudioEngine {
       bodyLp.frequency.setValueAtTime(720, hitT);
       bodyLp.frequency.exponentialRampToValueAtTime(110, hitT + 1.45);
       const bodyGain = ctx.createGain();
-      bodyGain.gain.setValueAtTime(0.0001, hitT);
-      bodyGain.gain.linearRampToValueAtTime(0.38 * scale, hitT + 0.025);
-      bodyGain.gain.exponentialRampToValueAtTime(0.0001, hitT + 1.7);
+      const bodyStopT = this.scheduleSfxEnvelope(
+        bodyGain.gain,
+        hitT,
+        0.025,
+        0.3 * scale,
+        hitT + 1.7,
+        0.025,
+      );
       body.connect(bodyLp);
       bodyLp.connect(bodyGain);
       bodyGain.connect(out.input);
       body.start(hitT);
-      body.stop(hitT + 1.75);
-      this.cleanupOnEnded(body, [body, bodyLp, bodyGain], 2450);
+      body.stop(bodyStopT);
+      this.cleanupOnEnded(body, [body, bodyLp, bodyGain], (bodyStopT - now) * 1000 + 260);
 
       // STAGE 3: Gravitational-wave ringdown resonance + cosmic blast wash
       const ringTone = ctx.createOscillator();
@@ -3915,14 +3938,19 @@ class SpaceAudioEngine {
       ringTone.frequency.setValueAtTime(174.61, hitT + 0.04);
       ringTone.frequency.exponentialRampToValueAtTime(110, hitT + 2.4);
       const ringGain = ctx.createGain();
-      ringGain.gain.setValueAtTime(0.0001, hitT + 0.04);
-      ringGain.gain.linearRampToValueAtTime(0.16 * scale, hitT + 0.14);
-      ringGain.gain.exponentialRampToValueAtTime(0.0001, hitT + 2.55);
+      const ringStopT = this.scheduleSfxEnvelope(
+        ringGain.gain,
+        hitT + 0.04,
+        0.1,
+        0.13 * scale,
+        hitT + 2.55,
+        0.025,
+      );
       ringTone.connect(ringGain);
       ringGain.connect(out.input);
       ringTone.start(hitT + 0.04);
-      ringTone.stop(hitT + 2.6);
-      this.cleanupOnEnded(ringTone, [ringTone, ringGain], 3250);
+      ringTone.stop(ringStopT);
+      this.cleanupOnEnded(ringTone, [ringTone, ringGain], (ringStopT - now) * 1000 + 260);
 
       if (this.pinkNoiseBuffer) {
         const gwWave = ctx.createBufferSource();
@@ -3933,15 +3961,20 @@ class SpaceAudioEngine {
         bp.frequency.exponentialRampToValueAtTime(115, hitT + 2.5);
         bp.Q.setValueAtTime(1.25, hitT);
         const wg = ctx.createGain();
-        wg.gain.setValueAtTime(0.0001, hitT);
-        wg.gain.linearRampToValueAtTime(0.36 * scale, hitT + 0.06);
-        wg.gain.exponentialRampToValueAtTime(0.0001, hitT + 2.7);
+        const gwStopT = this.scheduleSfxEnvelope(
+          wg.gain,
+          hitT,
+          0.06,
+          0.29 * scale,
+          hitT + 2.7,
+          0.025,
+        );
         gwWave.connect(bp);
         bp.connect(wg);
         wg.connect(out.input);
         gwWave.start(hitT);
-        gwWave.stop(hitT + 2.75);
-        this.cleanupOnEnded(gwWave, [gwWave, bp, wg], 3450);
+        gwWave.stop(gwStopT);
+        this.cleanupOnEnded(gwWave, [gwWave, bp, wg], (gwStopT - now) * 1000 + 260);
       }
     } catch (err) {
       console.warn('[spaceAudio] BH merger audio recovered:', err);
@@ -4041,14 +4074,12 @@ class SpaceAudioEngine {
       chime.frequency.setValueAtTime(520, now);
       chime.frequency.exponentialRampToValueAtTime(780, now + 0.12);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, now);
-      g.gain.linearRampToValueAtTime(0.14, now + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      const stopT = this.scheduleSfxEnvelope(g.gain, now, 0.015, 0.14, now + 0.34, 0.018);
       chime.connect(g);
       g.connect(out.input);
       chime.start(now);
-      chime.stop(now + 0.36);
-      this.cleanupOnEnded(chime, [chime, g, ...out.nodes], 450);
+      chime.stop(stopT);
+      this.cleanupOnEnded(chime, [chime, g, ...out.nodes], (stopT - now) * 1000 + 220);
       return;
     }
 
@@ -4061,31 +4092,41 @@ class SpaceAudioEngine {
       snap.frequency.setValueAtTime(380, now);
       snap.frequency.exponentialRampToValueAtTime(86, now + 0.09);
       const snapG = ctx.createGain();
-      snapG.gain.setValueAtTime(0.0001, now);
-      snapG.gain.linearRampToValueAtTime(0.28 * mult, now + 0.006);
-      snapG.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      const snapStopT = this.scheduleSfxEnvelope(
+        snapG.gain,
+        now,
+        0.008,
+        0.24 * mult,
+        now + 0.14,
+        0.018,
+      );
       snap.connect(snapG);
       snapG.connect(out.input);
       snap.start(now);
-      snap.stop(now + 0.16);
-      this.cleanupOnEnded(snap, [snap, snapG], 240);
+      snap.stop(snapStopT);
+      this.cleanupOnEnded(snap, [snap, snapG], (snapStopT - now) * 1000 + 220);
 
       const punch = ctx.createOscillator();
       punch.type = 'sine';
       punch.frequency.setValueAtTime(145, now);
       punch.frequency.exponentialRampToValueAtTime(46, now + 0.24);
       const pg = ctx.createGain();
-      pg.gain.setValueAtTime(0.0001, now);
-      pg.gain.linearRampToValueAtTime(0.36 * mult, now + 0.01);
-      pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.36);
+      const punchStopT = this.scheduleSfxEnvelope(
+        pg.gain,
+        now,
+        0.01,
+        0.3 * mult,
+        now + 0.36,
+        0.02,
+      );
       punch.connect(pg);
       pg.connect(out.input);
       punch.start(now);
-      punch.stop(now + 0.38);
+      punch.stop(punchStopT);
       this.cleanupOnEnded(
         punch,
         [punch, pg, ...(this.crackleNoiseBuffer ? [] : out.nodes)],
-        480,
+        (punchStopT - now) * 1000 + 240,
       );
 
       if (this.crackleNoiseBuffer) {
@@ -4097,15 +4138,24 @@ class SpaceAudioEngine {
         bp.frequency.exponentialRampToValueAtTime(520, now + 0.42);
         bp.Q.setValueAtTime(0.9, now);
         const cg = ctx.createGain();
-        cg.gain.setValueAtTime(0.0001, now);
-        cg.gain.linearRampToValueAtTime(0.34 * mult, now + 0.012);
-        cg.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+        const crunchStopT = this.scheduleSfxEnvelope(
+          cg.gain,
+          now,
+          0.012,
+          0.26 * mult,
+          now + 0.5,
+          0.022,
+        );
         crunch.connect(bp);
         bp.connect(cg);
         cg.connect(out.input);
         crunch.start(now);
-        crunch.stop(now + 0.54);
-        this.cleanupOnEnded(crunch, [crunch, bp, cg, ...out.nodes], 640);
+        crunch.stop(crunchStopT);
+        this.cleanupOnEnded(
+          crunch,
+          [crunch, bp, cg, ...out.nodes],
+          (crunchStopT - now) * 1000 + 240,
+        );
       }
       return;
     }
@@ -4121,14 +4171,19 @@ class SpaceAudioEngine {
       transient.frequency.setValueAtTime(320, now);
       transient.frequency.exponentialRampToValueAtTime(68, now + 0.14);
       const tg = ctx.createGain();
-      tg.gain.setValueAtTime(0.0001, now);
-      tg.gain.linearRampToValueAtTime(0.38 * mult, now + 0.008);
-      tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      const transStopT = this.scheduleSfxEnvelope(
+        tg.gain,
+        now,
+        0.009,
+        0.28 * mult,
+        now + 0.22,
+        0.018,
+      );
       transient.connect(tg);
       tg.connect(out.input);
       transient.start(now);
-      transient.stop(now + 0.25);
-      this.cleanupOnEnded(transient, [transient, tg], 340);
+      transient.stop(transStopT);
+      this.cleanupOnEnded(transient, [transient, tg], (transStopT - now) * 1000 + 220);
 
       // Deep sub boom + warm mid-bass punch
       const boom = ctx.createOscillator();
@@ -4136,17 +4191,22 @@ class SpaceAudioEngine {
       boom.frequency.setValueAtTime(102, now);
       boom.frequency.exponentialRampToValueAtTime(30, now + 0.95);
       const bg = ctx.createGain();
-      bg.gain.setValueAtTime(0.0001, now);
-      bg.gain.linearRampToValueAtTime(0.56 * mult, now + 0.018);
-      bg.gain.exponentialRampToValueAtTime(0.0001, now + 1.25);
+      const boomStopT = this.scheduleSfxEnvelope(
+        bg.gain,
+        now,
+        0.018,
+        0.42 * mult,
+        now + 1.25,
+        0.025,
+      );
       boom.connect(bg);
       bg.connect(out.input);
       boom.start(now);
-      boom.stop(now + 1.3);
+      boom.stop(boomStopT);
       this.cleanupOnEnded(
         boom,
-        [boom, bg, ...(this.pinkNoiseBuffer || this.crackleNoiseBuffer ? [] : out.nodes)],
-        1420,
+        [boom, bg, ...(this.pinkNoiseBuffer ? [] : out.nodes)],
+        (boomStopT - now) * 1000 + 260,
       );
 
       if (this.pinkNoiseBuffer) {
@@ -4157,18 +4217,23 @@ class SpaceAudioEngine {
         lp.frequency.setValueAtTime(2800, now);
         lp.frequency.exponentialRampToValueAtTime(190, now + 1.2);
         const ng = ctx.createGain();
-        ng.gain.setValueAtTime(0.0001, now);
-        ng.gain.linearRampToValueAtTime(0.46 * mult, now + 0.02);
-        ng.gain.exponentialRampToValueAtTime(0.0001, now + 1.38);
+        const blastStopT = this.scheduleSfxEnvelope(
+          ng.gain,
+          now,
+          0.02,
+          0.35 * mult,
+          now + 1.38,
+          0.028,
+        );
         blast.connect(lp);
         lp.connect(ng);
         ng.connect(out.input);
         blast.start(now);
-        blast.stop(now + 1.44);
+        blast.stop(blastStopT);
         this.cleanupOnEnded(
           blast,
-          [blast, lp, ng, ...(this.crackleNoiseBuffer ? [] : out.nodes)],
-          1550,
+          [blast, lp, ng, ...out.nodes],
+          (blastStopT - now) * 1000 + 260,
         );
       }
 
@@ -4181,15 +4246,20 @@ class SpaceAudioEngine {
         bp.frequency.exponentialRampToValueAtTime(420, now + 0.95);
         bp.Q.setValueAtTime(0.85, now);
         const dg = ctx.createGain();
-        dg.gain.setValueAtTime(0.0001, now + 0.03);
-        dg.gain.linearRampToValueAtTime(0.32 * mult, now + 0.055);
-        dg.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
+        const debrisStopT = this.scheduleSfxEnvelope(
+          dg.gain,
+          now + 0.03,
+          0.025,
+          0.22 * mult,
+          now + 1.05,
+          0.022,
+        );
         debris.connect(bp);
         bp.connect(dg);
         dg.connect(out.input);
         debris.start(now + 0.03);
-        debris.stop(now + 1.1);
-        this.cleanupOnEnded(debris, [debris, bp, dg, ...out.nodes], 1220);
+        debris.stop(debrisStopT);
+        this.cleanupOnEnded(debris, [debris, bp, dg], (debrisStopT - now) * 1000 + 240);
       }
       return;
     }
@@ -4204,17 +4274,22 @@ class SpaceAudioEngine {
       sub.frequency.setValueAtTime(94, now);
       sub.frequency.exponentialRampToValueAtTime(26, now + 1.65);
       const sg = ctx.createGain();
-      sg.gain.setValueAtTime(0.0001, now);
-      sg.gain.linearRampToValueAtTime(0.64 * mult, now + 0.022);
-      sg.gain.exponentialRampToValueAtTime(0.0001, now + 2.05);
+      const subStopT = this.scheduleSfxEnvelope(
+        sg.gain,
+        now,
+        0.022,
+        0.48 * mult,
+        now + 2.05,
+        0.028,
+      );
       sub.connect(sg);
       sg.connect(out.input);
       sub.start(now);
-      sub.stop(now + 2.1);
+      sub.stop(subStopT);
       this.cleanupOnEnded(
         sub,
-        [sub, sg, ...(this.whiteNoiseBuffer || this.crackleNoiseBuffer ? [] : out.nodes)],
-        2240,
+        [sub, sg, ...(this.whiteNoiseBuffer ? [] : out.nodes)],
+        (subStopT - now) * 1000 + 260,
       );
 
       const crunchOsc = ctx.createOscillator();
@@ -4226,15 +4301,20 @@ class SpaceAudioEngine {
       clp.frequency.setValueAtTime(980, now);
       clp.frequency.exponentialRampToValueAtTime(135, now + 0.85);
       const cg = ctx.createGain();
-      cg.gain.setValueAtTime(0.0001, now);
-      cg.gain.linearRampToValueAtTime(0.4 * mult, now + 0.015);
-      cg.gain.exponentialRampToValueAtTime(0.0001, now + 1.05);
+      const crunchStopT = this.scheduleSfxEnvelope(
+        cg.gain,
+        now,
+        0.015,
+        0.3 * mult,
+        now + 1.05,
+        0.022,
+      );
       crunchOsc.connect(clp);
       clp.connect(cg);
       cg.connect(out.input);
       crunchOsc.start(now);
-      crunchOsc.stop(now + 1.1);
-      this.cleanupOnEnded(crunchOsc, [crunchOsc, clp, cg], 1200);
+      crunchOsc.stop(crunchStopT);
+      this.cleanupOnEnded(crunchOsc, [crunchOsc, clp, cg], (crunchStopT - now) * 1000 + 240);
 
       if (this.whiteNoiseBuffer) {
         const roar = ctx.createBufferSource();
@@ -4244,18 +4324,23 @@ class SpaceAudioEngine {
         lp.frequency.setValueAtTime(3800, now);
         lp.frequency.exponentialRampToValueAtTime(150, now + 1.9);
         const rg = ctx.createGain();
-        rg.gain.setValueAtTime(0.0001, now);
-        rg.gain.linearRampToValueAtTime(0.46 * mult, now + 0.024);
-        rg.gain.exponentialRampToValueAtTime(0.0001, now + 2.15);
+        const roarStopT = this.scheduleSfxEnvelope(
+          rg.gain,
+          now,
+          0.024,
+          0.34 * mult,
+          now + 2.15,
+          0.028,
+        );
         roar.connect(lp);
         lp.connect(rg);
         rg.connect(out.input);
         roar.start(now);
-        roar.stop(now + 2.2);
+        roar.stop(roarStopT);
         this.cleanupOnEnded(
           roar,
-          [roar, lp, rg, ...(this.crackleNoiseBuffer ? [] : out.nodes)],
-          2320,
+          [roar, lp, rg, ...out.nodes],
+          (roarStopT - now) * 1000 + 260,
         );
       }
 
@@ -4268,15 +4353,20 @@ class SpaceAudioEngine {
         bp.frequency.exponentialRampToValueAtTime(380, now + 1.5);
         bp.Q.setValueAtTime(0.85, now);
         const eg = ctx.createGain();
-        eg.gain.setValueAtTime(0.0001, now + 0.04);
-        eg.gain.linearRampToValueAtTime(0.32 * mult, now + 0.075);
-        eg.gain.exponentialRampToValueAtTime(0.0001, now + 1.65);
+        const ejectaStopT = this.scheduleSfxEnvelope(
+          eg.gain,
+          now + 0.04,
+          0.035,
+          0.22 * mult,
+          now + 1.65,
+          0.025,
+        );
         ejecta.connect(bp);
         bp.connect(eg);
         eg.connect(out.input);
         ejecta.start(now + 0.04);
-        ejecta.stop(now + 1.7);
-        this.cleanupOnEnded(ejecta, [ejecta, bp, eg, ...out.nodes], 1840);
+        ejecta.stop(ejectaStopT);
+        this.cleanupOnEnded(ejecta, [ejecta, bp, eg], (ejectaStopT - now) * 1000 + 260);
       }
       return;
     }
@@ -4296,15 +4386,20 @@ class SpaceAudioEngine {
     fLp.frequency.setValueAtTime(2400, now);
     fLp.frequency.exponentialRampToValueAtTime(160, now + 2.1);
     const fg = ctx.createGain();
-    fg.gain.setValueAtTime(0.0001, now);
-    fg.gain.linearRampToValueAtTime(0.42 * mult, now + 0.135);
-    fg.gain.exponentialRampToValueAtTime(0.0001, now + 2.45);
+    const flareStopT = this.scheduleSfxEnvelope(
+      fg.gain,
+      now,
+      0.135,
+      0.3 * mult,
+      now + 2.45,
+      0.028,
+    );
     flare.connect(fLp);
     fLp.connect(fg);
     fg.connect(out.input);
     flare.start(now);
-    flare.stop(now + 2.5);
-    this.cleanupOnEnded(flare, [flare, fLp, fg], 2620);
+    flare.stop(flareStopT);
+    this.cleanupOnEnded(flare, [flare, fLp, fg], (flareStopT - now) * 1000 + 260);
 
     // Stage 2: Deep mega-sub impact + upper octave harmonic punch
     const blastT = now + 0.12;
@@ -4313,17 +4408,22 @@ class SpaceAudioEngine {
     megaSub.frequency.setValueAtTime(92, blastT);
     megaSub.frequency.exponentialRampToValueAtTime(24, blastT + 2.55);
     const msg = ctx.createGain();
-    msg.gain.setValueAtTime(0.0001, blastT);
-    msg.gain.linearRampToValueAtTime(0.68 * mult, blastT + 0.04);
-    msg.gain.exponentialRampToValueAtTime(0.0001, blastT + 3.05);
+    const megaSubStopT = this.scheduleSfxEnvelope(
+      msg.gain,
+      blastT,
+      0.04,
+      0.48 * mult,
+      blastT + 3.05,
+      0.03,
+    );
     megaSub.connect(msg);
     msg.connect(out.input);
     megaSub.start(blastT);
-    megaSub.stop(blastT + 3.1);
+    megaSub.stop(megaSubStopT);
     this.cleanupOnEnded(
       megaSub,
       [megaSub, msg, ...(this.whiteNoiseBuffer || this.pinkNoiseBuffer ? [] : out.nodes)],
-      3320,
+      (megaSubStopT - now) * 1000 + 280,
     );
 
     const megaBody = ctx.createOscillator();
@@ -4335,31 +4435,42 @@ class SpaceAudioEngine {
     mblp.frequency.setValueAtTime(860, blastT);
     mblp.frequency.exponentialRampToValueAtTime(110, blastT + 1.5);
     const mbg = ctx.createGain();
-    mbg.gain.setValueAtTime(0.0001, blastT);
-    mbg.gain.linearRampToValueAtTime(0.36 * mult, blastT + 0.03);
-    mbg.gain.exponentialRampToValueAtTime(0.0001, blastT + 1.75);
+    const megaBodyStopT = this.scheduleSfxEnvelope(
+      mbg.gain,
+      blastT,
+      0.03,
+      0.26 * mult,
+      blastT + 1.75,
+      0.025,
+    );
     megaBody.connect(mblp);
     mblp.connect(mbg);
     mbg.connect(out.input);
     megaBody.start(blastT);
-    megaBody.stop(blastT + 1.8);
-    this.cleanupOnEnded(megaBody, [megaBody, mblp, mbg], 2020);
+    megaBody.stop(megaBodyStopT);
+    this.cleanupOnEnded(megaBody, [megaBody, mblp, mbg], (megaBodyStopT - now) * 1000 + 260);
 
     // Stage 3: Resonant stellar ringdown overtones
     [220.0, 329.63].forEach((hz, idx) => {
+      const t0 = blastT + 0.06;
       const ring = ctx.createOscillator();
       ring.type = 'sine';
-      ring.frequency.setValueAtTime(hz, blastT + 0.06);
-      ring.frequency.exponentialRampToValueAtTime(hz * 0.72, blastT + 2.8);
+      ring.frequency.setValueAtTime(hz, t0);
+      ring.frequency.exponentialRampToValueAtTime(safeFreq(hz * 0.72), blastT + 2.8);
       const rg = ctx.createGain();
-      rg.gain.setValueAtTime(0.0001, blastT + 0.06);
-      rg.gain.linearRampToValueAtTime((idx === 0 ? 0.14 : 0.09) * mult, blastT + 0.18);
-      rg.gain.exponentialRampToValueAtTime(0.0001, blastT + 2.95);
+      const ringStopT = this.scheduleSfxEnvelope(
+        rg.gain,
+        t0,
+        0.12,
+        (idx === 0 ? 0.11 : 0.07) * mult,
+        blastT + 2.95,
+        0.025,
+      );
       ring.connect(rg);
       rg.connect(out.input);
-      ring.start(blastT + 0.06);
-      ring.stop(blastT + 3.0);
-      this.cleanupOnEnded(ring, [ring, rg], 3220);
+      ring.start(t0);
+      ring.stop(ringStopT);
+      this.cleanupOnEnded(ring, [ring, rg], (ringStopT - now) * 1000 + 260);
     });
 
     if (this.whiteNoiseBuffer) {
@@ -4370,18 +4481,23 @@ class SpaceAudioEngine {
       lp.frequency.setValueAtTime(5200, blastT);
       lp.frequency.exponentialRampToValueAtTime(140, blastT + 2.75);
       const sg = ctx.createGain();
-      sg.gain.setValueAtTime(0.0001, blastT);
-      sg.gain.linearRampToValueAtTime(0.48 * mult, blastT + 0.035);
-      sg.gain.exponentialRampToValueAtTime(0.0001, blastT + 3.05);
+      const shockStopT = this.scheduleSfxEnvelope(
+        sg.gain,
+        blastT,
+        0.035,
+        0.34 * mult,
+        blastT + 3.05,
+        0.03,
+      );
       shock.connect(lp);
       lp.connect(sg);
       sg.connect(out.input);
       shock.start(blastT);
-      shock.stop(blastT + 3.1);
+      shock.stop(shockStopT);
       this.cleanupOnEnded(
         shock,
         [shock, lp, sg, ...(this.pinkNoiseBuffer ? [] : out.nodes)],
-        3340,
+        (shockStopT - now) * 1000 + 280,
       );
     }
 
@@ -4394,15 +4510,24 @@ class SpaceAudioEngine {
       bp.frequency.exponentialRampToValueAtTime(175, blastT + 2.9);
       bp.Q.setValueAtTime(1.65, blastT);
       const pg = ctx.createGain();
-      pg.gain.setValueAtTime(0.0001, blastT + 0.12);
-      pg.gain.linearRampToValueAtTime(0.28 * mult, blastT + 0.35);
-      pg.gain.exponentialRampToValueAtTime(0.0001, blastT + 3.15);
+      const plasmaStopT = this.scheduleSfxEnvelope(
+        pg.gain,
+        blastT + 0.12,
+        0.23,
+        0.21 * mult,
+        blastT + 3.15,
+        0.03,
+      );
       plasma.connect(bp);
       bp.connect(pg);
       pg.connect(out.input);
       plasma.start(blastT + 0.12);
-      plasma.stop(blastT + 3.2);
-      this.cleanupOnEnded(plasma, [plasma, bp, pg, ...out.nodes], 3450);
+      plasma.stop(plasmaStopT);
+      this.cleanupOnEnded(
+        plasma,
+        [plasma, bp, pg, ...out.nodes],
+        (plasmaStopT - now) * 1000 + 280,
+      );
     }
   }
 
