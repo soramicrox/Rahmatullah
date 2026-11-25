@@ -1468,10 +1468,11 @@ class SpaceAudioEngine {
   }
 
   /**
-   * B. Galaxy Exploration — Deep, Vast, Cosmic (C# / G# nebula drone — warm triangle + sine, zero harsh sawtooth)
+   * B. Galaxy Exploration — Tranquil, Vast, Contemplative
+   * Slow-evolving wide cosmic pad (Cm9 -> Abmaj9#11 -> Ebmaj9 -> Bbsus4/9) with sparse celestial glass chimes & generous silence.
    */
   private buildMilkyWayMusicLayer(ctx: AudioContext): MusicLayerState {
-    const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.38);
+    const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.42);
 
     // Smooth k-rate breathing filter (540 +/- 180 Hz -> 360..720 Hz)
     const padFilter = ctx.createBiquadFilter();
@@ -1483,29 +1484,53 @@ class SpaceAudioEngine {
     const stopNodes: Array<{stop?: () => void; disconnect: () => void}> = [padFilter];
     const timers: number[] = [];
 
-    let nebulaPhase = 0;
-    const nebulaBreathTimer = window.setInterval(() => {
-      if (!this.ctx || this.activeMode !== 'milkyway') return;
-      nebulaPhase += 0.42;
-      const targetHz = 540 + Math.sin(nebulaPhase) * 180;
-      this.setTargetSmooth(padFilter.frequency, targetHz, this.ctx.currentTime, 1.8, true);
-    }, 1900);
-    timers.push(nebulaBreathTimer);
+    const layer: MusicLayerState = {
+      mode: 'milkyway',
+      gain: layerGain,
+      revSend,
+      stopNodes,
+      timers,
+      disposed: false,
+    };
 
-    const freqs = [69.3, 103.83, 138.59, 164.81, 246.94];
+    // Wide, spacious open-fifth / 9th cosmic voicing (C2, G2, Eb3, G3, D4)
+    const freqs = [65.41, 98.0, 155.56, 196.0, 293.66];
+    const voiceBaseGains = [0.21, 0.11, 0.048, 0.064, 0.036];
+    const voiceTypes: OscillatorType[] = ['sine', 'sine', 'triangle', 'sine', 'triangle'];
+    const voicePans = [0, -0.58, 0.58, -0.74, 0.74];
+    const voiceDetunes = [-3, 4, -6, 6, -5];
+
     const voices = freqs.map((f, idx) => {
       const v = this.createPadVoice(
         ctx,
         padFilter,
         f,
-        idx % 2 === 0 ? -5 : 5,
-        idx <= 1 ? 'sine' : 'triangle',
-        idx === 0 ? 0.22 : idx === 1 ? 0.11 : 0.055,
-        idx === 0 ? 0 : idx % 2 === 0 ? -0.48 : 0.48,
+        voiceDetunes[idx],
+        voiceTypes[idx],
+        voiceBaseGains[idx],
+        voicePans[idx],
       );
       stopNodes.push(v.osc, v.gain, v.panner);
       return v;
     });
+
+    let nebulaPhase = 0;
+    const nebulaBreathTimer = window.setInterval(() => {
+      if (!this.ctx || layer.disposed || this.activeMode !== 'milkyway') return;
+      nebulaPhase += 0.42;
+      const now = this.ctx.currentTime;
+      const targetHz = 540 + Math.sin(nebulaPhase) * 180;
+      this.setTargetSmooth(padFilter.frequency, targetHz, now, 1.8, true);
+
+      // Slow tidal swell across upper harmonic voices for vast evolving depth
+      const swell2 = 0.8 + 0.28 * Math.sin(nebulaPhase * 0.7);
+      const swell3 = 0.75 + 0.3 * Math.cos(nebulaPhase * 0.55);
+      const swell4 = 0.72 + 0.32 * Math.sin(nebulaPhase * 0.45 + 1.1);
+      this.setTargetSmooth(voices[2].gain.gain, voiceBaseGains[2] * swell2, now, 2.2, false);
+      this.setTargetSmooth(voices[3].gain.gain, voiceBaseGains[3] * swell3, now, 2.4, false);
+      this.setTargetSmooth(voices[4].gain.gain, voiceBaseGains[4] * swell4, now, 2.6, false);
+    }, 1900);
+    timers.push(nebulaBreathTimer);
 
     if (this.warmAmbientBuffer) {
       const nebula = ctx.createBufferSource();
@@ -1520,7 +1545,7 @@ class SpaceAudioEngine {
       lp2.frequency.setValueAtTime(260, ctx.currentTime);
       lp2.Q.setValueAtTime(0.55, ctx.currentTime);
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.018, ctx.currentTime);
+      nGain.gain.setValueAtTime(0.016, ctx.currentTime);
       nebula.connect(lp1);
       lp1.connect(lp2);
       lp2.connect(nGain);
@@ -1530,58 +1555,111 @@ class SpaceAudioEngine {
     }
 
     const galaxyChords = [
-      [69.3, 103.83, 138.59, 164.81, 246.94], // C#m7
-      [55.0, 110.0, 138.59, 164.81, 246.94], // Amaj9
-      [61.74, 92.5, 138.59, 185.0, 246.94], // Bsus4
-      [51.91, 103.83, 155.56, 185.0, 246.94], // G#m7
+      [65.41, 98.0, 155.56, 196.0, 293.66], // Cm9 (open cosmic)
+      [51.91, 103.83, 146.83, 196.0, 261.63], // Abmaj9(#11)
+      [77.78, 116.54, 155.56, 233.08, 349.23], // Ebmaj9
+      [58.27, 87.31, 130.81, 174.61, 261.63], // Bbsus4/9
     ];
     let gIdx = 0;
 
     const gTimer = window.setInterval(() => {
-      if (!this.ctx || this.activeMode !== 'milkyway') return;
+      if (!this.ctx || layer.disposed || this.activeMode !== 'milkyway') return;
       gIdx = (gIdx + 1) % galaxyChords.length;
       const c = galaxyChords[gIdx];
       const now = this.ctx.currentTime;
       voices.forEach((v, i) => {
-        this.setTargetSmooth(v.osc.frequency, c[i], now, 2.8, true);
+        this.setTargetSmooth(v.osc.frequency, c[i], now, 3.4, true);
       });
-    }, 12500);
+    }, 14500);
     timers.push(gTimer);
 
-    const glassNotes = [493.88, 622.25, 830.61, 987.77];
+    // Sparse, delicate high-register celestial glass chimes with generous silence between phrases
+    const chimePhrases: Array<Array<{freq: number; delayMs: number; pan: number; dur: number}>> = [
+      [
+        {freq: 932.33, delayMs: 0, pan: -0.64, dur: 5.8}, // Bb5
+        {freq: 783.99, delayMs: 1950, pan: 0.56, dur: 5.6}, // G5
+        {freq: 587.33, delayMs: 4100, pan: -0.26, dur: 6.2}, // D5
+      ],
+      [
+        {freq: 783.99, delayMs: 0, pan: 0.66, dur: 5.8}, // G5
+        {freq: 1046.5, delayMs: 2200, pan: -0.58, dur: 6.4}, // C6
+      ],
+      [
+        {freq: 1174.66, delayMs: 0, pan: -0.54, dur: 5.6}, // D6
+        {freq: 932.33, delayMs: 1800, pan: 0.68, dur: 5.8}, // Bb5
+        {freq: 698.46, delayMs: 3800, pan: 0.22, dur: 6.2}, // F5
+      ],
+      [
+        {freq: 698.46, delayMs: 0, pan: 0.58, dur: 5.6}, // F5
+        {freq: 1046.5, delayMs: 2300, pan: -0.66, dur: 6.4}, // C6
+      ],
+    ];
+    let chimeStep = 0;
+
+    const scheduleChimePhrase = (phraseIdx: number) => {
+      const phrase = chimePhrases[phraseIdx % chimePhrases.length];
+      for (const note of phrase) {
+        const triggerNote = () => {
+          if (
+            !this.ctx ||
+            layer.disposed ||
+            this.activeMode !== 'milkyway' ||
+            this.settings.muted ||
+            this.settings.musicVolume <= 0
+          ) {
+            return;
+          }
+          this.playAmbientShimmerNote(layerGain, note.freq, 0.026, note.dur, {
+            type: 'sine',
+            attackSec: 0.95,
+            pan: note.pan,
+          });
+        };
+        if (note.delayMs <= 0) {
+          triggerNote();
+        } else {
+          const tid = window.setTimeout(() => {
+            const idx = timers.indexOf(tid);
+            if (idx !== -1) timers.splice(idx, 1);
+            triggerNote();
+          }, note.delayMs);
+          timers.push(tid);
+        }
+      }
+    };
+
+    const openingChimeTid = window.setTimeout(() => {
+      const idx = timers.indexOf(openingChimeTid);
+      if (idx !== -1) timers.splice(idx, 1);
+      scheduleChimePhrase(0);
+      chimeStep = 1;
+    }, 1600);
+    timers.push(openingChimeTid);
+
     const glassTimer = window.setInterval(() => {
       if (
         !this.ctx ||
+        layer.disposed ||
         this.activeMode !== 'milkyway' ||
         this.settings.muted ||
         this.settings.musicVolume <= 0
       ) {
         return;
       }
-      this.playAmbientShimmerNote(
-        layerGain,
-        glassNotes[Math.floor(Math.random() * glassNotes.length)],
-        0.032,
-        5.2,
-      );
-    }, 5600);
+      scheduleChimePhrase(chimeStep);
+      chimeStep = (chimeStep + 1) % chimePhrases.length;
+    }, 10500);
     timers.push(glassTimer);
 
-    return {
-      mode: 'milkyway',
-      gain: layerGain,
-      revSend,
-      stopNodes,
-      timers,
-      disposed: false,
-    };
+    return layer;
   }
 
   /**
-   * C. Solar System Exploration — Calm, Warm, Peaceful (Fmaj9 / Cmaj9)
+   * C. Solar System Exploration — Warm, Intimate, Gentle, Curious
+   * Closer stereo cushion (Dmaj9 -> Bm11 -> Gmaj9 -> A6add9) supporting warm electric-piano / plucked melodic motifs.
    */
   private buildSolarMusicLayer(ctx: AudioContext): MusicLayerState {
-    const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.3);
+    const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.18);
 
     // Smooth k-rate breathing filter (580 +/- 150 Hz -> 430..730 Hz)
     const padFilter = ctx.createBiquadFilter();
@@ -1593,70 +1671,7 @@ class SpaceAudioEngine {
     const stopNodes: Array<{stop?: () => void; disconnect: () => void}> = [padFilter];
     const timers: number[] = [];
 
-    let solarBreathPhase = 0;
-    const solarBreathTimer = window.setInterval(() => {
-      if (!this.ctx || this.activeMode !== 'solar' || this.simPaused) return;
-      solarBreathPhase += 0.85;
-      const targetHz = 580 + Math.sin(solarBreathPhase) * 150;
-      this.setTargetSmooth(padFilter.frequency, targetHz, this.ctx.currentTime, 1.35, true);
-    }, 1800);
-    timers.push(solarBreathTimer);
-
-    const freqs = [87.31, 130.81, 196.0, 220.0, 329.63];
-    const voices = freqs.map((f, idx) => {
-      const v = this.createPadVoice(
-        ctx,
-        padFilter,
-        f,
-        idx % 2 === 0 ? -4 : 4,
-        idx < 2 ? 'sine' : 'triangle',
-        idx === 0 ? 0.18 : 0.068,
-        idx === 0 ? 0 : idx % 2 === 0 ? -0.34 : 0.34,
-      );
-      stopNodes.push(v.osc, v.gain, v.panner);
-      return v;
-    });
-
-    const solarChords = [
-      [87.31, 130.81, 196.0, 220.0, 329.63], // Fmaj9
-      [65.41, 130.81, 196.0, 246.94, 293.66], // Cmaj9
-      [73.42, 146.83, 174.61, 220.0, 329.63], // Dm9
-      [77.78, 130.81, 196.0, 233.08, 293.66], // Gm11/C
-    ];
-    let sIdx = 0;
-
-    const sTimer = window.setInterval(() => {
-      if (!this.ctx || this.activeMode !== 'solar' || this.simPaused) return;
-      sIdx = (sIdx + 1) % solarChords.length;
-      const c = solarChords[sIdx];
-      const now = this.ctx.currentTime;
-      voices.forEach((v, i) => {
-        this.setTargetSmooth(v.osc.frequency, c[i], now, 2.5, true);
-      });
-    }, 11500);
-    timers.push(sTimer);
-
-    const warmNotes = [392.0, 440.0, 523.25, 659.25];
-    const warmTimer = window.setInterval(() => {
-      if (
-        !this.ctx ||
-        this.activeMode !== 'solar' ||
-        this.simPaused ||
-        this.settings.muted ||
-        this.settings.musicVolume <= 0
-      ) {
-        return;
-      }
-      this.playAmbientShimmerNote(
-        layerGain,
-        warmNotes[Math.floor(Math.random() * warmNotes.length)],
-        0.028,
-        4.6,
-      );
-    }, 6200);
-    timers.push(warmTimer);
-
-    return {
+    const layer: MusicLayerState = {
       mode: 'solar',
       gain: layerGain,
       revSend,
@@ -1664,6 +1679,187 @@ class SpaceAudioEngine {
       timers,
       disposed: false,
     };
+
+    let solarBreathPhase = 0;
+    const solarBreathTimer = window.setInterval(() => {
+      if (!this.ctx || layer.disposed || this.activeMode !== 'solar' || this.simPaused) return;
+      solarBreathPhase += 0.85;
+      const targetHz = 580 + Math.sin(solarBreathPhase) * 150;
+      this.setTargetSmooth(padFilter.frequency, targetHz, this.ctx.currentTime, 1.35, true);
+    }, 1800);
+    timers.push(solarBreathTimer);
+
+    // Softer, closer-panned warm foundation (D2, A2, D3, F#3, A3)
+    const freqs = [73.42, 110.0, 146.83, 185.0, 220.0];
+    const voiceBaseGains = [0.13, 0.052, 0.044, 0.028, 0.032];
+    const voiceTypes: OscillatorType[] = ['sine', 'sine', 'sine', 'triangle', 'sine'];
+    const voicePans = [0, -0.18, 0.18, -0.28, 0.28];
+    const voiceDetunes = [-2, 2, -3, 3, -2];
+
+    const voices = freqs.map((f, idx) => {
+      const v = this.createPadVoice(
+        ctx,
+        padFilter,
+        f,
+        voiceDetunes[idx],
+        voiceTypes[idx],
+        voiceBaseGains[idx],
+        voicePans[idx],
+      );
+      stopNodes.push(v.osc, v.gain, v.panner);
+      return v;
+    });
+
+    const solarChords = [
+      [73.42, 110.0, 146.83, 185.0, 220.0], // Dmaj9
+      [61.74, 123.47, 146.83, 164.81, 220.0], // Bm11
+      [98.0, 146.83, 185.0, 220.0, 246.94], // Gmaj9
+      [55.0, 110.0, 164.81, 220.0, 277.18], // A6add9
+    ];
+
+    interface SolarMotifNote {
+      freq: number;
+      delayMs: number;
+      gain: number;
+      dur: number;
+      type: OscillatorType;
+      attackSec: number;
+      pan: number;
+    }
+
+    // 8-step exploratory melodic story (2 complementary phrases per chord, synchronized every 4.2s)
+    const solarPhrases: SolarMotifNote[][] = [
+      // Step 0: Dmaj9 A — Curious Dawn
+      [
+        {freq: 146.83, delayMs: 0, gain: 0.035, dur: 2.2, type: 'sine', attackSec: 0.025, pan: -0.08},
+        {freq: 293.66, delayMs: 0, gain: 0.032, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: -0.14},
+        {freq: 369.99, delayMs: 560, gain: 0.034, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.06},
+        {freq: 440.0, delayMs: 1120, gain: 0.036, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.16},
+        {freq: 659.25, delayMs: 1820, gain: 0.03, dur: 1.9, type: 'triangle', attackSec: 0.024, pan: -0.06},
+        {freq: 587.33, delayMs: 2650, gain: 0.028, dur: 2.0, type: 'triangle', attackSec: 0.024, pan: 0.12},
+      ],
+      // Step 1: Dmaj9 B — Gentle Echo
+      [
+        {freq: 185.0, delayMs: 0, gain: 0.03, dur: 2.1, type: 'sine', attackSec: 0.025, pan: 0.1},
+        {freq: 440.0, delayMs: 420, gain: 0.031, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.12},
+        {freq: 369.99, delayMs: 1080, gain: 0.03, dur: 1.7, type: 'triangle', attackSec: 0.022, pan: 0.14},
+        {freq: 329.63, delayMs: 1780, gain: 0.028, dur: 2.1, type: 'triangle', attackSec: 0.024, pan: -0.04},
+      ],
+      // Step 2: Bm11 A — Orbital Wonder
+      [
+        {freq: 123.47, delayMs: 0, gain: 0.034, dur: 2.2, type: 'sine', attackSec: 0.025, pan: -0.1},
+        {freq: 293.66, delayMs: 0, gain: 0.031, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: 0.12},
+        {freq: 329.63, delayMs: 560, gain: 0.033, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: -0.14},
+        {freq: 369.99, delayMs: 1120, gain: 0.035, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.08},
+        {freq: 440.0, delayMs: 1760, gain: 0.033, dur: 1.85, type: 'triangle', attackSec: 0.024, pan: -0.08},
+        {freq: 369.99, delayMs: 2560, gain: 0.028, dur: 2.0, type: 'triangle', attackSec: 0.024, pan: 0.16},
+      ],
+      // Step 3: Bm11 B — Soft Reflection
+      [
+        {freq: 164.81, delayMs: 0, gain: 0.029, dur: 2.0, type: 'sine', attackSec: 0.025, pan: 0.12},
+        {freq: 293.66, delayMs: 520, gain: 0.03, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.14},
+        {freq: 329.63, delayMs: 1180, gain: 0.031, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.1},
+        {freq: 293.66, delayMs: 1960, gain: 0.027, dur: 2.1, type: 'triangle', attackSec: 0.024, pan: -0.06},
+      ],
+      // Step 4: Gmaj9 A — Sunlit Horizon
+      [
+        {freq: 196.0, delayMs: 0, gain: 0.034, dur: 2.2, type: 'sine', attackSec: 0.025, pan: -0.08},
+        {freq: 392.0, delayMs: 0, gain: 0.032, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: -0.14},
+        {freq: 440.0, delayMs: 540, gain: 0.034, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.12},
+        {freq: 493.88, delayMs: 1080, gain: 0.035, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: -0.08},
+        {freq: 587.33, delayMs: 1760, gain: 0.032, dur: 1.9, type: 'triangle', attackSec: 0.024, pan: 0.14},
+        {freq: 493.88, delayMs: 2560, gain: 0.028, dur: 2.0, type: 'triangle', attackSec: 0.024, pan: -0.12},
+      ],
+      // Step 5: Gmaj9 B — Floating Moon
+      [
+        {freq: 146.83, delayMs: 0, gain: 0.029, dur: 2.0, type: 'sine', attackSec: 0.025, pan: 0.08},
+        {freq: 440.0, delayMs: 460, gain: 0.031, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.12},
+        {freq: 392.0, delayMs: 1120, gain: 0.03, dur: 1.7, type: 'triangle', attackSec: 0.022, pan: 0.14},
+        {freq: 369.99, delayMs: 1850, gain: 0.028, dur: 2.1, type: 'triangle', attackSec: 0.024, pan: -0.04},
+      ],
+      // Step 6: A6add9 A — Homecoming
+      [
+        {freq: 164.81, delayMs: 0, gain: 0.034, dur: 2.2, type: 'sine', attackSec: 0.025, pan: -0.1},
+        {freq: 329.63, delayMs: 0, gain: 0.031, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: 0.12},
+        {freq: 369.99, delayMs: 560, gain: 0.033, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: -0.12},
+        {freq: 440.0, delayMs: 1120, gain: 0.035, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.1},
+        {freq: 554.37, delayMs: 1820, gain: 0.031, dur: 1.85, type: 'triangle', attackSec: 0.024, pan: -0.06},
+        {freq: 493.88, delayMs: 2620, gain: 0.028, dur: 2.0, type: 'triangle', attackSec: 0.024, pan: 0.14},
+      ],
+      // Step 7: A6add9 B — Gentle Cadence
+      [
+        {freq: 110.0, delayMs: 0, gain: 0.031, dur: 2.1, type: 'sine', attackSec: 0.025, pan: 0.1},
+        {freq: 440.0, delayMs: 480, gain: 0.03, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.12},
+        {freq: 369.99, delayMs: 1180, gain: 0.029, dur: 1.7, type: 'triangle', attackSec: 0.022, pan: 0.12},
+        {freq: 329.63, delayMs: 1980, gain: 0.027, dur: 2.1, type: 'triangle', attackSec: 0.024, pan: -0.04},
+      ],
+    ];
+
+    let stepIdx = 0;
+
+    const scheduleSolarStep = (step: number) => {
+      if (!this.ctx || layer.disposed || this.activeMode !== 'solar' || this.simPaused) return;
+      const now = this.ctx.currentTime;
+
+      // Advance warm intimate chord every 2 steps (8,400 ms)
+      if (step % 2 === 0) {
+        const chordIdx = Math.floor(step / 2) % solarChords.length;
+        const c = solarChords[chordIdx];
+        voices.forEach((v, i) => {
+          this.setTargetSmooth(v.osc.frequency, c[i], now, 1.35, true);
+        });
+      }
+
+      if (this.settings.muted || this.settings.musicVolume <= 0) return;
+
+      const phrase = solarPhrases[step % solarPhrases.length];
+      for (const note of phrase) {
+        const triggerNote = () => {
+          if (
+            !this.ctx ||
+            layer.disposed ||
+            this.activeMode !== 'solar' ||
+            this.simPaused ||
+            this.settings.muted ||
+            this.settings.musicVolume <= 0
+          ) {
+            return;
+          }
+          this.playAmbientShimmerNote(layerGain, note.freq, note.gain, note.dur, {
+            type: note.type,
+            attackSec: note.attackSec,
+            pan: note.pan,
+          });
+        };
+        if (note.delayMs <= 0) {
+          triggerNote();
+        } else {
+          const tid = window.setTimeout(() => {
+            const idx = timers.indexOf(tid);
+            if (idx !== -1) timers.splice(idx, 1);
+            triggerNote();
+          }, note.delayMs);
+          timers.push(tid);
+        }
+      }
+    };
+
+    const openingMotifTid = window.setTimeout(() => {
+      const idx = timers.indexOf(openingMotifTid);
+      if (idx !== -1) timers.splice(idx, 1);
+      scheduleSolarStep(0);
+      stepIdx = 1;
+    }, 850);
+    timers.push(openingMotifTid);
+
+    const solarStepTimer = window.setInterval(() => {
+      if (!this.ctx || layer.disposed || this.activeMode !== 'solar' || this.simPaused) return;
+      scheduleSolarStep(stepIdx);
+      stepIdx = (stepIdx + 1) % solarPhrases.length;
+    }, 4200);
+    timers.push(solarStepTimer);
+
+    return layer;
   }
 
   private playAmbientShimmerNote(
@@ -1671,29 +1867,37 @@ class SpaceAudioEngine {
     freq: number,
     peakGain: number,
     durationSec: number,
+    options?: {
+      type?: OscillatorType;
+      attackSec?: number;
+      pan?: number;
+    },
   ): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
-    osc.type = 'sine';
+    osc.type = options?.type ?? 'sine';
     osc.frequency.setValueAtTime(safeFreq(freq), now);
+
+    const dur = Math.max(0.25, Number.isFinite(durationSec) ? durationSec : 2.0);
+    const attackDur = clamp(options?.attackSec ?? dur * 0.28, 0.018, dur * 0.45);
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(safeGain(peakGain), now + durationSec * 0.28);
-    g.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-    g.gain.linearRampToValueAtTime(0, now + durationSec + 0.03);
+    g.gain.linearRampToValueAtTime(safeGain(peakGain), now + attackDur);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    g.gain.linearRampToValueAtTime(0, now + dur + 0.03);
 
     const pan = ctx.createStereoPanner();
-    pan.pan.setValueAtTime(safePan((Math.random() - 0.5) * 1.1), now);
+    pan.pan.setValueAtTime(safePan(options?.pan ?? (Math.random() - 0.5) * 1.1), now);
 
     osc.connect(g);
     g.connect(pan);
     pan.connect(dest);
     osc.start(now);
-    osc.stop(now + durationSec + 0.05);
-    this.cleanupOnEnded(osc, [osc, g, pan], (durationSec + 0.15) * 1000);
+    osc.stop(now + dur + 0.05);
+    this.cleanupOnEnded(osc, [osc, g, pan], (dur + 0.15) * 1000);
   }
 
   // =========================================================================
