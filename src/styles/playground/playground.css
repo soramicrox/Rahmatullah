@@ -1,0 +1,33 @@
+.playground-lab-root {
+  position: relative;
+  overflow-x: clip;
+  isolation: isolate;
+}
+
+.playground-lab-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 36, 71, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 36, 71, 0.04) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 78% 58% at 50% 18%, rgba(0, 0, 0, 0.85) 0%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse 78% 58% at 50% 18%, rgba(0, 0, 0, 0.85) 0%, transparent 80%);
+}
+
+.playground-lab-glow {
+  background:
+    radial-gradient(circle at 82% 14%, rgba(40, 1, 138, 0.055) 0%, rgba(40, 1, 138, 0) 46%),
+    radial-gradient(circle at 14% 56%, rgba(15, 36, 71, 0.035) 0%, rgba(15, 36, 71, 0) 42%);
+}
+
+.playground-stage-grid {
+  background-image:
+    linear-gradient(to right, rgba(15, 36, 71, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 36, 71, 0.045) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playground-lab-root * {
+    scroll-behavior: auto;
+  }
+}
