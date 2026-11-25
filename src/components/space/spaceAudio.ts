@@ -159,20 +159,22 @@ class SpaceAudioEngine {
   private masterGain: GainNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
 
-  // Dedicated Music Bus, Dynamic Ducking & Music Convolver (isolated from SFX & Black Hole)
+  // Dedicated Music Bus, Dynamic Ducking & Stereo FDN Reverb (isolated from SFX & Black Hole)
   private musicBus: GainNode | null = null;
+  private musicSubSafeFilter: BiquadFilterNode | null = null;
   private musicDuckGain: GainNode | null = null;
   private musicPauseGain: GainNode | null = null;
   private musicDryTap: GainNode | null = null;
   private musicRevSend: GainNode | null = null;
-  private musicConvolver: ConvolverNode | null = null;
   private musicWetReturn: GainNode | null = null;
+  private musicReverbNodes: AudioNode[] = [];
   private musicDuckTimer: number | null = null;
   private musicDuckUntilMs = 0;
   private musicDuckFloor = 1.0;
 
-  // Dedicated Regular SFX Bus & SFX Convolver
+  // Dedicated Regular SFX Bus, SFX Peak Limiter & SFX Convolver
   private sfxBus: GainNode | null = null;
+  private sfxLimiter: DynamicsCompressorNode | null = null;
   private sfxDryBus: GainNode | null = null;
   private sfxReverbSend: GainNode | null = null;
   private sfxConvolver: ConvolverNode | null = null;
@@ -329,7 +331,12 @@ class SpaceAudioEngine {
       if (!AudioCtx) return null;
 
       try {
-        const ctx = new AudioCtx();
+        let ctx: AudioContext;
+        try {
+          ctx = new AudioCtx({latencyHint: 'playback'});
+        } catch {
+          ctx = new AudioCtx();
+        }
         this.ctx = ctx;
 
         ctx.onstatechange = () => {
@@ -340,13 +347,13 @@ class SpaceAudioEngine {
           }
         };
 
-        // Transparent protective peak limiter only (NO WaveShaper harmonic distortion)
+        // High-headroom final master safety limiter only (normal music sits far below threshold)
         const masterLimiter = ctx.createDynamicsCompressor();
-        masterLimiter.threshold.setValueAtTime(-2.0, ctx.currentTime);
-        masterLimiter.knee.setValueAtTime(8, ctx.currentTime);
-        masterLimiter.ratio.setValueAtTime(6, ctx.currentTime);
-        masterLimiter.attack.setValueAtTime(0.003, ctx.currentTime);
-        masterLimiter.release.setValueAtTime(0.22, ctx.currentTime);
+        masterLimiter.threshold.setValueAtTime(-0.8, ctx.currentTime);
+        masterLimiter.knee.setValueAtTime(6, ctx.currentTime);
+        masterLimiter.ratio.setValueAtTime(10, ctx.currentTime);
+        masterLimiter.attack.setValueAtTime(0.005, ctx.currentTime);
+        masterLimiter.release.setValueAtTime(0.25, ctx.currentTime);
 
         const masterGain = ctx.createGain();
         masterGain.gain.setValueAtTime(
@@ -359,8 +366,8 @@ class SpaceAudioEngine {
         this.masterGain = masterGain;
         this.masterLimiter = masterLimiter;
 
-        // 1) DEDICATED MUSIC BUS WITH SMOOTH DYNAMIC DUCKING:
-        // musicDryTap + musicRevSend -> musicBus -> musicDuckGain -> musicPauseGain -> masterGain
+        // 1) DEDICATED MUSIC BUS WITH SUB-SONIC PROTECTION, FDN REVERB & SMOOTH DUCKING:
+        // musicDryTap + musicRevSend(FDN) -> musicBus -> musicSubSafeFilter -> musicDuckGain -> musicPauseGain -> masterGain
         const musicPauseGain = ctx.createGain();
         musicPauseGain.gain.setValueAtTime(this.simPaused ? 0.16 : 1.0, ctx.currentTime);
         musicPauseGain.connect(masterGain);
@@ -371,12 +378,19 @@ class SpaceAudioEngine {
         musicDuckGain.connect(musicPauseGain);
         this.musicDuckGain = musicDuckGain;
 
+        const musicSubSafeFilter = ctx.createBiquadFilter();
+        musicSubSafeFilter.type = 'highpass';
+        musicSubSafeFilter.frequency.setValueAtTime(40, ctx.currentTime);
+        musicSubSafeFilter.Q.setValueAtTime(0.707, ctx.currentTime);
+        musicSubSafeFilter.connect(musicDuckGain);
+        this.musicSubSafeFilter = musicSubSafeFilter;
+
         const musicBus = ctx.createGain();
         musicBus.gain.setValueAtTime(
           (this.settings.musicVolume / 100) * MUSIC_HEADROOM,
           ctx.currentTime,
         );
-        musicBus.connect(musicDuckGain);
+        musicBus.connect(musicSubSafeFilter);
         this.musicBus = musicBus;
 
         const musicDryTap = ctx.createGain();
@@ -385,32 +399,31 @@ class SpaceAudioEngine {
         this.musicDryTap = musicDryTap;
 
         const musicRevSend = ctx.createGain();
-        musicRevSend.gain.setValueAtTime(0.24, ctx.currentTime);
-        const musicConvolver = ctx.createConvolver();
-        musicConvolver.normalize = false;
-        musicConvolver.buffer = this.buildSpaceImpulseResponse(ctx, 2.6, 0.085);
-        const musicWetLp = ctx.createBiquadFilter();
-        musicWetLp.type = 'lowpass';
-        musicWetLp.frequency.setValueAtTime(1750, ctx.currentTime);
-        musicWetLp.Q.setValueAtTime(0.55, ctx.currentTime);
+        musicRevSend.gain.setValueAtTime(0.28, ctx.currentTime);
         const musicWetReturn = ctx.createGain();
-        musicWetReturn.gain.setValueAtTime(0.46, ctx.currentTime);
-        musicRevSend.connect(musicConvolver);
-        musicConvolver.connect(musicWetLp);
-        musicWetLp.connect(musicWetReturn);
+        musicWetReturn.gain.setValueAtTime(0.92, ctx.currentTime);
         musicWetReturn.connect(musicBus);
         this.musicRevSend = musicRevSend;
-        this.musicConvolver = musicConvolver;
         this.musicWetReturn = musicWetReturn;
+        this.musicReverbNodes = this.buildMusicFdnReverb(ctx, musicRevSend, musicWetReturn);
 
-        // 2) DEDICATED REGULAR SFX BUS:
-        // sfxDryBus + sfxReverbSend -> sfxBus -> masterGain
+        // 2) DEDICATED REGULAR SFX BUS WITH OWN PEAK LIMITER (prevents explosions from pumping music):
+        // sfxDryBus + sfxReverbSend -> sfxBus -> sfxLimiter -> masterGain
+        const sfxLimiter = ctx.createDynamicsCompressor();
+        sfxLimiter.threshold.setValueAtTime(-2.0, ctx.currentTime);
+        sfxLimiter.knee.setValueAtTime(8, ctx.currentTime);
+        sfxLimiter.ratio.setValueAtTime(6, ctx.currentTime);
+        sfxLimiter.attack.setValueAtTime(0.004, ctx.currentTime);
+        sfxLimiter.release.setValueAtTime(0.22, ctx.currentTime);
+        sfxLimiter.connect(masterGain);
+        this.sfxLimiter = sfxLimiter;
+
         const sfxBus = ctx.createGain();
         sfxBus.gain.setValueAtTime(
           (this.settings.sfxVolume / 100) * SFX_HEADROOM,
           ctx.currentTime,
         );
-        sfxBus.connect(masterGain);
+        sfxBus.connect(sfxLimiter);
         this.sfxBus = sfxBus;
 
         const sfxDryBus = ctx.createGain();
@@ -698,6 +711,8 @@ class SpaceAudioEngine {
       let b3 = 0;
       let lp1 = 0;
       let lp2 = 0;
+      let dcPrev = 0;
+      let dcOut = 0;
       return () => {
         const w = Math.random() * 2 - 1;
         b0 = 0.999 * b0 + w * 0.045;
@@ -705,10 +720,13 @@ class SpaceAudioEngine {
         b2 = 0.972 * b2 + w * 0.12;
         b3 = 0.88 * b3 + w * 0.22;
         const raw = (b0 + b1 + b2 + b3) * 0.11;
-        // Cascaded heavy smoothing (~350 Hz rolloff) -> pure cosmic breath
+        // Cascaded heavy smoothing (~350 Hz rolloff) + 22 Hz DC block -> pure cosmic breath
         lp1 = lp1 * 0.945 + raw * 0.055;
         lp2 = lp2 * 0.945 + lp1 * 0.055;
-        return lp2 * 1.45;
+        const s = lp2 * 1.45;
+        dcOut = s - dcPrev + 0.997 * dcOut;
+        dcPrev = s;
+        return dcOut;
       };
     };
 
@@ -739,6 +757,117 @@ class SpaceAudioEngine {
       }
     }
     return buf;
+  }
+
+  /**
+   * Lightweight 4-channel Stereo Hadamard Feedback Delay Network (FDN) for music reverb.
+   * Zero real-time FFT partitions and strictly bounded spectral radius (<= 0.76 < 1.0).
+   */
+  private buildMusicFdnReverb(
+    ctx: AudioContext,
+    input: AudioNode,
+    output: AudioNode,
+  ): AudioNode[] {
+    const now = ctx.currentTime;
+    const created: AudioNode[] = [];
+    const delaySecs = [0.0371, 0.0537, 0.0793, 0.1099];
+    const fb = 0.76;
+    const hadamard = [
+      [1, 1, 1, 1],
+      [1, -1, 1, -1],
+      [1, 1, -1, -1],
+      [1, -1, -1, 1],
+    ];
+
+    const delays = delaySecs.map((sec) => {
+      const d = ctx.createDelay(0.25);
+      d.delayTime.setValueAtTime(sec, now);
+      return d;
+    });
+
+    const dampFilters = delays.map(() => {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1550, now);
+      lp.Q.setValueAtTime(0.5, now);
+      return lp;
+    });
+
+    const outHp = ctx.createBiquadFilter();
+    outHp.type = 'highpass';
+    outHp.frequency.setValueAtTime(58, now);
+    outHp.Q.setValueAtTime(0.55, now);
+
+    const outLp = ctx.createBiquadFilter();
+    outLp.type = 'lowpass';
+    outLp.frequency.setValueAtTime(1750, now);
+    outLp.Q.setValueAtTime(0.55, now);
+
+    const panL = ctx.createStereoPanner();
+    panL.pan.setValueAtTime(-0.68, now);
+    const panR = ctx.createStereoPanner();
+    panR.pan.setValueAtTime(0.68, now);
+
+    outHp.connect(outLp);
+    outLp.connect(output);
+    panL.connect(outHp);
+    panR.connect(outHp);
+    created.push(...delays, ...dampFilters, outHp, outLp, panL, panR);
+
+    // Stereo input injection (falls back cleanly if ChannelSplitterNode is unavailable in mocks)
+    const createSplitter = (
+      ctx as unknown as {createChannelSplitter?: (n: number) => ChannelSplitterNode}
+    ).createChannelSplitter;
+    if (typeof createSplitter === 'function') {
+      const splitter = createSplitter.call(ctx, 2);
+      input.connect(splitter);
+      const inL0 = ctx.createGain();
+      const inR1 = ctx.createGain();
+      const inL2 = ctx.createGain();
+      const inR3 = ctx.createGain();
+      inL0.gain.setValueAtTime(0.5, now);
+      inR1.gain.setValueAtTime(-0.5, now);
+      inL2.gain.setValueAtTime(0.5, now);
+      inR3.gain.setValueAtTime(-0.5, now);
+      splitter.connect(inL0, 0);
+      splitter.connect(inR1, 1);
+      splitter.connect(inL2, 0);
+      splitter.connect(inR3, 1);
+      inL0.connect(delays[0]);
+      inR1.connect(delays[1]);
+      inL2.connect(delays[2]);
+      inR3.connect(delays[3]);
+      created.push(splitter, inL0, inR1, inL2, inR3);
+    } else {
+      delays.forEach((d, idx) => {
+        const tap = ctx.createGain();
+        tap.gain.setValueAtTime(idx % 2 === 0 ? 0.5 : -0.5, now);
+        input.connect(tap);
+        tap.connect(d);
+        created.push(tap);
+      });
+    }
+
+    // Wire delay -> passive damping -> orthogonal Hadamard feedback matrix & stereo output taps
+    for (let i = 0; i < 4; i++) {
+      delays[i].connect(dampFilters[i]);
+
+      const wetTap = ctx.createGain();
+      wetTap.gain.setValueAtTime(0.45, now);
+      dampFilters[i].connect(wetTap);
+      wetTap.connect(i % 2 === 0 ? panL : panR);
+      created.push(wetTap);
+
+      for (let j = 0; j < 4; j++) {
+        const fbGain = ctx.createGain();
+        fbGain.gain.setValueAtTime(0.5 * fb * hadamard[i][j], now);
+        dampFilters[i].connect(fbGain);
+        fbGain.connect(delays[j]);
+        created.push(fbGain);
+      }
+    }
+
+    return created;
   }
 
   private buildCrackleNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
@@ -856,12 +985,15 @@ class SpaceAudioEngine {
   public initAndEnter(): void {
     this.activeMode = 'select';
     this.simPaused = false;
+    const wasStarted = this.musicStarted;
     const ctx = this.ensureContext(true);
     if (!ctx) return;
 
     this.applyBusGains(0.05);
     this.playEnter();
-    this.crossfadeMusicTo('select', 1.8);
+    if (wasStarted) {
+      this.crossfadeMusicTo('select', 1.6);
+    }
   }
 
   public setMode(mode: SpaceAudioMode): void {
@@ -1053,6 +1185,7 @@ class SpaceAudioEngine {
 
     // Build target layer on demand if not active yet
     let targetLayer = this.musicLayers[targetMode];
+    const isNewLayer = !targetLayer || targetLayer.disposed;
     if (!targetLayer || targetLayer.disposed) {
       targetLayer =
         targetMode === 'select'
@@ -1063,7 +1196,9 @@ class SpaceAudioEngine {
       this.musicLayers[targetMode] = targetLayer;
     }
 
-    this.rampLinearSmooth(targetLayer.gain.gain, 1.0, now, fadeSec, false);
+    if (isNewLayer) {
+      this.rampLinearSmooth(targetLayer.gain.gain, 1.0, now, fadeSec, false);
+    }
   }
 
   private createMusicLayerRouting(
@@ -1118,7 +1253,7 @@ class SpaceAudioEngine {
   private buildSelectMusicLayer(ctx: AudioContext): MusicLayerState {
     const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.34);
 
-    // Filter cutoff (640 Hz) stays strictly >= 430 Hz even at minimum LFO swing (-210 Hz)
+    // Smooth k-rate breathing filter (640 +/- 210 Hz -> 430..850 Hz) without per-sample trig overhead
     const padFilter = ctx.createBiquadFilter();
     padFilter.type = 'lowpass';
     padFilter.frequency.setValueAtTime(640, ctx.currentTime);
@@ -1128,15 +1263,14 @@ class SpaceAudioEngine {
     const stopNodes: Array<{stop?: () => void; disconnect: () => void}> = [padFilter];
     const timers: number[] = [];
 
-    const filterLfo = ctx.createOscillator();
-    filterLfo.type = 'sine';
-    filterLfo.frequency.setValueAtTime(0.055, ctx.currentTime);
-    const filterLfoGain = ctx.createGain();
-    filterLfoGain.gain.setValueAtTime(210, ctx.currentTime);
-    filterLfo.connect(filterLfoGain);
-    filterLfoGain.connect(padFilter.frequency);
-    filterLfo.start();
-    stopNodes.push(filterLfo, filterLfoGain);
+    let breathPhase = 0;
+    const filterBreathTimer = window.setInterval(() => {
+      if (!this.ctx || this.activeMode !== 'select') return;
+      breathPhase += 0.62;
+      const targetHz = 640 + Math.sin(breathPhase) * 210;
+      this.setTargetSmooth(padFilter.frequency, targetHz, this.ctx.currentTime, 1.4, true);
+    }, 1800);
+    timers.push(filterBreathTimer);
 
     const freqs = [73.42, 110.0, 164.81, 220.0, 293.66];
     const voices = freqs.map((f, idx) => {
@@ -1196,7 +1330,14 @@ class SpaceAudioEngine {
 
     const bellNotes = [587.33, 659.25, 739.99, 880.0, 1174.66];
     const bellTimer = window.setInterval(() => {
-      if (!this.ctx || this.activeMode !== 'select' || this.settings.muted) return;
+      if (
+        !this.ctx ||
+        this.activeMode !== 'select' ||
+        this.settings.muted ||
+        this.settings.musicVolume <= 0
+      ) {
+        return;
+      }
       this.playAmbientShimmerNote(
         layerGain,
         bellNotes[Math.floor(Math.random() * bellNotes.length)],
@@ -1222,25 +1363,24 @@ class SpaceAudioEngine {
   private buildMilkyWayMusicLayer(ctx: AudioContext): MusicLayerState {
     const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.38);
 
-    // Filter base 540 Hz - LFO max 180 Hz = 360 Hz min (never close to 0)
+    // Smooth k-rate breathing filter (540 +/- 180 Hz -> 360..720 Hz)
     const padFilter = ctx.createBiquadFilter();
     padFilter.type = 'lowpass';
     padFilter.frequency.setValueAtTime(540, ctx.currentTime);
-    padFilter.Q.setValueAtTime(1.0, ctx.currentTime);
+    padFilter.Q.setValueAtTime(0.95, ctx.currentTime);
     padFilter.connect(layerGain);
 
     const stopNodes: Array<{stop?: () => void; disconnect: () => void}> = [padFilter];
     const timers: number[] = [];
 
-    const lfo = ctx.createOscillator();
-    lfo.type = 'sine';
-    lfo.frequency.setValueAtTime(0.035, ctx.currentTime);
-    const lfoGain = ctx.createGain();
-    lfoGain.gain.setValueAtTime(180, ctx.currentTime);
-    lfo.connect(lfoGain);
-    lfoGain.connect(padFilter.frequency);
-    lfo.start();
-    stopNodes.push(lfo, lfoGain);
+    let nebulaPhase = 0;
+    const nebulaBreathTimer = window.setInterval(() => {
+      if (!this.ctx || this.activeMode !== 'milkyway') return;
+      nebulaPhase += 0.42;
+      const targetHz = 540 + Math.sin(nebulaPhase) * 180;
+      this.setTargetSmooth(padFilter.frequency, targetHz, this.ctx.currentTime, 1.8, true);
+    }, 1900);
+    timers.push(nebulaBreathTimer);
 
     const freqs = [69.3, 103.83, 138.59, 164.81, 246.94];
     const voices = freqs.map((f, idx) => {
@@ -1300,7 +1440,14 @@ class SpaceAudioEngine {
 
     const glassNotes = [493.88, 622.25, 830.61, 987.77];
     const glassTimer = window.setInterval(() => {
-      if (!this.ctx || this.activeMode !== 'milkyway' || this.settings.muted) return;
+      if (
+        !this.ctx ||
+        this.activeMode !== 'milkyway' ||
+        this.settings.muted ||
+        this.settings.musicVolume <= 0
+      ) {
+        return;
+      }
       this.playAmbientShimmerNote(
         layerGain,
         glassNotes[Math.floor(Math.random() * glassNotes.length)],
@@ -1326,7 +1473,7 @@ class SpaceAudioEngine {
   private buildSolarMusicLayer(ctx: AudioContext): MusicLayerState {
     const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.3);
 
-    // Filter base 580 Hz - LFO max 150 Hz = 430 Hz min
+    // Smooth k-rate breathing filter (580 +/- 150 Hz -> 430..730 Hz)
     const padFilter = ctx.createBiquadFilter();
     padFilter.type = 'lowpass';
     padFilter.frequency.setValueAtTime(580, ctx.currentTime);
@@ -1336,15 +1483,14 @@ class SpaceAudioEngine {
     const stopNodes: Array<{stop?: () => void; disconnect: () => void}> = [padFilter];
     const timers: number[] = [];
 
-    const breathLfo = ctx.createOscillator();
-    breathLfo.type = 'sine';
-    breathLfo.frequency.setValueAtTime(0.075, ctx.currentTime);
-    const breathGain = ctx.createGain();
-    breathGain.gain.setValueAtTime(150, ctx.currentTime);
-    breathLfo.connect(breathGain);
-    breathGain.connect(padFilter.frequency);
-    breathLfo.start();
-    stopNodes.push(breathLfo, breathGain);
+    let solarBreathPhase = 0;
+    const solarBreathTimer = window.setInterval(() => {
+      if (!this.ctx || this.activeMode !== 'solar' || this.simPaused) return;
+      solarBreathPhase += 0.85;
+      const targetHz = 580 + Math.sin(solarBreathPhase) * 150;
+      this.setTargetSmooth(padFilter.frequency, targetHz, this.ctx.currentTime, 1.35, true);
+    }, 1800);
+    timers.push(solarBreathTimer);
 
     const freqs = [87.31, 130.81, 196.0, 220.0, 329.63];
     const voices = freqs.map((f, idx) => {
@@ -1386,7 +1532,8 @@ class SpaceAudioEngine {
         !this.ctx ||
         this.activeMode !== 'solar' ||
         this.simPaused ||
-        this.settings.muted
+        this.settings.muted ||
+        this.settings.musicVolume <= 0
       ) {
         return;
       }
@@ -1426,6 +1573,7 @@ class SpaceAudioEngine {
     g.gain.setValueAtTime(0.0001, now);
     g.gain.linearRampToValueAtTime(safeGain(peakGain), now + durationSec * 0.28);
     g.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+    g.gain.linearRampToValueAtTime(0, now + durationSec + 0.03);
 
     const pan = ctx.createStereoPanner();
     pan.pan.setValueAtTime(safePan((Math.random() - 0.5) * 1.1), now);
