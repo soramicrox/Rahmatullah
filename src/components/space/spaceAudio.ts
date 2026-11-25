@@ -1468,11 +1468,11 @@ class SpaceAudioEngine {
   }
 
   /**
-   * B. Galaxy Exploration — Tranquil, Vast, Contemplative
-   * Slow-evolving wide cosmic pad (Cm9 -> Abmaj9#11 -> Ebmaj9 -> Bbsus4/9) with sparse celestial glass chimes & generous silence.
+   * B. Galaxy Exploration — Peaceful Cosmic Beauty
+   * Luminous, serene major/add9 pad (Cmaj9 -> G6/9 -> Fmaj9 -> Cmaj7/G) with soft felt-piano/mallet phrases & generous breathing space.
    */
   private buildMilkyWayMusicLayer(ctx: AudioContext): MusicLayerState {
-    const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.42);
+    const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.38);
 
     // Smooth k-rate breathing filter (540 +/- 180 Hz -> 360..720 Hz)
     const padFilter = ctx.createBiquadFilter();
@@ -1493,12 +1493,12 @@ class SpaceAudioEngine {
       disposed: false,
     };
 
-    // Wide, spacious open-fifth / 9th cosmic voicing (C2, G2, Eb3, G3, D4)
-    const freqs = [65.41, 98.0, 155.56, 196.0, 293.66];
-    const voiceBaseGains = [0.21, 0.11, 0.048, 0.064, 0.036];
-    const voiceTypes: OscillatorType[] = ['sine', 'sine', 'triangle', 'sine', 'triangle'];
-    const voicePans = [0, -0.58, 0.58, -0.74, 0.74];
-    const voiceDetunes = [-3, 4, -6, 6, -5];
+    // Open, consonant, luminous Cmaj9 voicing (C2, C3, G3, D4, E4) — pure warmth, zero dark clusters
+    const freqs = [65.41, 130.81, 196.0, 293.66, 329.63];
+    const voiceBaseGains = [0.13, 0.075, 0.042, 0.046, 0.032];
+    const voiceTypes: OscillatorType[] = ['sine', 'sine', 'sine', 'sine', 'triangle'];
+    const voicePans = [0, -0.46, 0.46, -0.64, 0.64];
+    const voiceDetunes = [-1.5, 1.5, -2, 2, -1.5];
 
     const voices = freqs.map((f, idx) => {
       const v = this.createPadVoice(
@@ -1522,10 +1522,10 @@ class SpaceAudioEngine {
       const targetHz = 540 + Math.sin(nebulaPhase) * 180;
       this.setTargetSmooth(padFilter.frequency, targetHz, now, 1.8, true);
 
-      // Slow tidal swell across upper harmonic voices for vast evolving depth
-      const swell2 = 0.8 + 0.28 * Math.sin(nebulaPhase * 0.7);
-      const swell3 = 0.75 + 0.3 * Math.cos(nebulaPhase * 0.55);
-      const swell4 = 0.72 + 0.32 * Math.sin(nebulaPhase * 0.45 + 1.1);
+      // Gentle, relaxing harmonic swell across upper consonant voices
+      const swell2 = 0.85 + 0.18 * Math.sin(nebulaPhase * 0.65);
+      const swell3 = 0.84 + 0.2 * Math.cos(nebulaPhase * 0.5);
+      const swell4 = 0.8 + 0.22 * Math.sin(nebulaPhase * 0.4 + 0.9);
       this.setTargetSmooth(voices[2].gain.gain, voiceBaseGains[2] * swell2, now, 2.2, false);
       this.setTargetSmooth(voices[3].gain.gain, voiceBaseGains[3] * swell3, now, 2.4, false);
       this.setTargetSmooth(voices[4].gain.gain, voiceBaseGains[4] * swell4, now, 2.6, false);
@@ -1545,7 +1545,7 @@ class SpaceAudioEngine {
       lp2.frequency.setValueAtTime(260, ctx.currentTime);
       lp2.Q.setValueAtTime(0.55, ctx.currentTime);
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(0.016, ctx.currentTime);
+      nGain.gain.setValueAtTime(0.004, ctx.currentTime);
       nebula.connect(lp1);
       lp1.connect(lp2);
       lp2.connect(nGain);
@@ -1554,11 +1554,12 @@ class SpaceAudioEngine {
       stopNodes.push(nebula, lp1, lp2, nGain);
     }
 
+    // Smooth stepwise voice-leading across warm, luminous major voicings
     const galaxyChords = [
-      [65.41, 98.0, 155.56, 196.0, 293.66], // Cm9 (open cosmic)
-      [51.91, 103.83, 146.83, 196.0, 261.63], // Abmaj9(#11)
-      [77.78, 116.54, 155.56, 233.08, 349.23], // Ebmaj9
-      [58.27, 87.31, 130.81, 174.61, 261.63], // Bbsus4/9
+      [65.41, 130.81, 196.0, 293.66, 329.63], // Cmaj9
+      [98.0, 146.83, 246.94, 293.66, 329.63], // G6/9
+      [87.31, 130.81, 220.0, 261.63, 329.63], // Fmaj9
+      [98.0, 130.81, 196.0, 246.94, 329.63], // Cmaj7/G (gentle uplifting suspension)
     ];
     let gIdx = 0;
 
@@ -1568,36 +1569,43 @@ class SpaceAudioEngine {
       const c = galaxyChords[gIdx];
       const now = this.ctx.currentTime;
       voices.forEach((v, i) => {
-        this.setTargetSmooth(v.osc.frequency, c[i], now, 3.4, true);
+        this.setTargetSmooth(v.osc.frequency, c[i], now, 1.9, true);
       });
-    }, 14500);
+    }, 12800);
     timers.push(gTimer);
 
-    // Sparse, delicate high-register celestial glass chimes with generous silence between phrases
-    const chimePhrases: Array<Array<{freq: number; delayMs: number; pan: number; dur: number}>> = [
+    // Warm, gentle felt-piano / rounded mallet phrases in the singing mid register (C4..D5)
+    // Generous peaceful silence between phrases; no eerie high sine whistles
+    const peacefulPhrases: Array<
+      Array<{freq: number; delayMs: number; pan: number; dur: number; gain: number; type: OscillatorType}>
+    > = [
       [
-        {freq: 932.33, delayMs: 0, pan: -0.64, dur: 5.8}, // Bb5
-        {freq: 783.99, delayMs: 1950, pan: 0.56, dur: 5.6}, // G5
-        {freq: 587.33, delayMs: 4100, pan: -0.26, dur: 6.2}, // D5
+        {freq: 329.63, delayMs: 0, pan: -0.38, dur: 3.4, gain: 0.026, type: 'triangle'}, // E4
+        {freq: 392.0, delayMs: 1250, pan: 0.24, dur: 3.5, gain: 0.027, type: 'triangle'}, // G4
+        {freq: 587.33, delayMs: 2600, pan: -0.18, dur: 3.8, gain: 0.025, type: 'triangle'}, // D5
+        {freq: 523.25, delayMs: 4100, pan: 0.34, dur: 4.2, gain: 0.024, type: 'sine'}, // C5
       ],
       [
-        {freq: 783.99, delayMs: 0, pan: 0.66, dur: 5.8}, // G5
-        {freq: 1046.5, delayMs: 2200, pan: -0.58, dur: 6.4}, // C6
+        {freq: 493.88, delayMs: 0, pan: 0.42, dur: 3.5, gain: 0.025, type: 'triangle'}, // B4
+        {freq: 440.0, delayMs: 1350, pan: -0.26, dur: 3.4, gain: 0.026, type: 'triangle'}, // A4
+        {freq: 392.0, delayMs: 2700, pan: 0.16, dur: 4.0, gain: 0.026, type: 'sine'}, // G4
       ],
       [
-        {freq: 1174.66, delayMs: 0, pan: -0.54, dur: 5.6}, // D6
-        {freq: 932.33, delayMs: 1800, pan: 0.68, dur: 5.8}, // Bb5
-        {freq: 698.46, delayMs: 3800, pan: 0.22, dur: 6.2}, // F5
+        {freq: 261.63, delayMs: 0, pan: -0.32, dur: 3.5, gain: 0.027, type: 'triangle'}, // C4
+        {freq: 329.63, delayMs: 1200, pan: 0.3, dur: 3.4, gain: 0.026, type: 'triangle'}, // E4
+        {freq: 440.0, delayMs: 2500, pan: -0.22, dur: 3.8, gain: 0.026, type: 'triangle'}, // A4
+        {freq: 392.0, delayMs: 3950, pan: 0.28, dur: 4.2, gain: 0.024, type: 'sine'}, // G4
       ],
       [
-        {freq: 698.46, delayMs: 0, pan: 0.58, dur: 5.6}, // F5
-        {freq: 1046.5, delayMs: 2300, pan: -0.66, dur: 6.4}, // C6
+        {freq: 329.63, delayMs: 0, pan: 0.36, dur: 3.4, gain: 0.026, type: 'triangle'}, // E4
+        {freq: 392.0, delayMs: 1300, pan: -0.3, dur: 3.5, gain: 0.026, type: 'triangle'}, // G4
+        {freq: 493.88, delayMs: 2650, pan: 0.22, dur: 4.1, gain: 0.024, type: 'sine'}, // B4
       ],
     ];
-    let chimeStep = 0;
+    let phraseStep = 0;
 
-    const scheduleChimePhrase = (phraseIdx: number) => {
-      const phrase = chimePhrases[phraseIdx % chimePhrases.length];
+    const schedulePeacefulPhrase = (phraseIdx: number) => {
+      const phrase = peacefulPhrases[phraseIdx % peacefulPhrases.length];
       for (const note of phrase) {
         const triggerNote = () => {
           if (
@@ -1609,9 +1617,9 @@ class SpaceAudioEngine {
           ) {
             return;
           }
-          this.playAmbientShimmerNote(layerGain, note.freq, 0.026, note.dur, {
-            type: 'sine',
-            attackSec: 0.95,
+          this.playAmbientShimmerNote(layerGain, note.freq, note.gain, note.dur, {
+            type: note.type,
+            attackSec: 0.065,
             pan: note.pan,
           });
         };
@@ -1628,13 +1636,13 @@ class SpaceAudioEngine {
       }
     };
 
-    const openingChimeTid = window.setTimeout(() => {
-      const idx = timers.indexOf(openingChimeTid);
+    const openingPhraseTid = window.setTimeout(() => {
+      const idx = timers.indexOf(openingPhraseTid);
       if (idx !== -1) timers.splice(idx, 1);
-      scheduleChimePhrase(0);
-      chimeStep = 1;
-    }, 1600);
-    timers.push(openingChimeTid);
+      schedulePeacefulPhrase(0);
+      phraseStep = 1;
+    }, 1300);
+    timers.push(openingPhraseTid);
 
     const glassTimer = window.setInterval(() => {
       if (
@@ -1646,20 +1654,20 @@ class SpaceAudioEngine {
       ) {
         return;
       }
-      scheduleChimePhrase(chimeStep);
-      chimeStep = (chimeStep + 1) % chimePhrases.length;
-    }, 10500);
+      schedulePeacefulPhrase(phraseStep);
+      phraseStep = (phraseStep + 1) % peacefulPhrases.length;
+    }, 11000);
     timers.push(glassTimer);
 
     return layer;
   }
 
   /**
-   * C. Solar System Exploration — Warm, Intimate, Gentle, Curious
-   * Closer stereo cushion (Dmaj9 -> Bm11 -> Gmaj9 -> A6add9) supporting warm electric-piano / plucked melodic motifs.
+   * C. Solar System Exploration — Warm, Gentle, Melodic Space Adventure
+   * Bright, optimistic major progression (Dadd9 -> Aadd9 -> Gmaj9 -> Dmaj9/A) with rhythmic bass, warm accompaniment & exploratory call-and-response motifs.
    */
   private buildSolarMusicLayer(ctx: AudioContext): MusicLayerState {
-    const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.18);
+    const {layerGain, revSend} = this.createMusicLayerRouting(ctx, 0.22);
 
     // Smooth k-rate breathing filter (580 +/- 150 Hz -> 430..730 Hz)
     const padFilter = ctx.createBiquadFilter();
@@ -1689,12 +1697,12 @@ class SpaceAudioEngine {
     }, 1800);
     timers.push(solarBreathTimer);
 
-    // Softer, closer-panned warm foundation (D2, A2, D3, F#3, A3)
-    const freqs = [73.42, 110.0, 146.83, 185.0, 220.0];
-    const voiceBaseGains = [0.13, 0.052, 0.044, 0.028, 0.032];
-    const voiceTypes: OscillatorType[] = ['sine', 'sine', 'sine', 'triangle', 'sine'];
-    const voicePans = [0, -0.18, 0.18, -0.28, 0.28];
-    const voiceDetunes = [-2, 2, -3, 3, -2];
+    // Light, sunny, supportive pad cushion (D2, D3, A3, D4, F#4)
+    const freqs = [73.42, 146.83, 220.0, 293.66, 369.99];
+    const voiceBaseGains = [0.095, 0.042, 0.034, 0.024, 0.026];
+    const voiceTypes: OscillatorType[] = ['sine', 'sine', 'sine', 'sine', 'triangle'];
+    const voicePans = [0, -0.16, 0.16, -0.24, 0.24];
+    const voiceDetunes = [-1.5, 1.5, -1.5, 1.5, -1];
 
     const voices = freqs.map((f, idx) => {
       const v = this.createPadVoice(
@@ -1710,11 +1718,12 @@ class SpaceAudioEngine {
       return v;
     });
 
+    // Bright, optimistic major chord progression (zero minor chords or dark low clusters)
     const solarChords = [
-      [73.42, 110.0, 146.83, 185.0, 220.0], // Dmaj9
-      [61.74, 123.47, 146.83, 164.81, 220.0], // Bm11
-      [98.0, 146.83, 185.0, 220.0, 246.94], // Gmaj9
-      [55.0, 110.0, 164.81, 220.0, 277.18], // A6add9
+      [73.42, 146.83, 220.0, 293.66, 369.99], // Dadd9
+      [110.0, 164.81, 220.0, 277.18, 329.63], // Aadd9
+      [98.0, 146.83, 246.94, 293.66, 369.99], // Gmaj9
+      [110.0, 164.81, 246.94, 293.66, 369.99], // Dmaj9/A
     ];
 
     interface SolarMotifNote {
@@ -1727,71 +1736,90 @@ class SpaceAudioEngine {
       pan: number;
     }
 
-    // 8-step exploratory melodic story (2 complementary phrases per chord, synchronized every 4.2s)
+    // 8-bar (3.6s/bar) gentle space-adventure story:
+    // Soft rhythmic bass (beats 1 & 3), warm harmonic accompaniment (beats 2 & 4), and curious electric-piano melody
     const solarPhrases: SolarMotifNote[][] = [
-      // Step 0: Dmaj9 A — Curious Dawn
+      // Bar 1: Dadd9 — Departure & Curiosity
       [
-        {freq: 146.83, delayMs: 0, gain: 0.035, dur: 2.2, type: 'sine', attackSec: 0.025, pan: -0.08},
-        {freq: 293.66, delayMs: 0, gain: 0.032, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: -0.14},
-        {freq: 369.99, delayMs: 560, gain: 0.034, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.06},
-        {freq: 440.0, delayMs: 1120, gain: 0.036, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.16},
-        {freq: 659.25, delayMs: 1820, gain: 0.03, dur: 1.9, type: 'triangle', attackSec: 0.024, pan: -0.06},
-        {freq: 587.33, delayMs: 2650, gain: 0.028, dur: 2.0, type: 'triangle', attackSec: 0.024, pan: 0.12},
+        {freq: 146.83, delayMs: 0, gain: 0.028, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 293.66, delayMs: 0, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // D4
+        {freq: 440.0, delayMs: 450, gain: 0.027, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.08}, // A4
+        {freq: 369.99, delayMs: 900, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.06}, // F#4
+        {freq: 440.0, delayMs: 1350, gain: 0.026, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
+        {freq: 110.0, delayMs: 1800, gain: 0.026, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 587.33, delayMs: 1800, gain: 0.027, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: 0.04}, // D5
       ],
-      // Step 1: Dmaj9 B — Gentle Echo
+      // Bar 2: Dadd9 — Gentle Answer
       [
-        {freq: 185.0, delayMs: 0, gain: 0.03, dur: 2.1, type: 'sine', attackSec: 0.025, pan: 0.1},
-        {freq: 440.0, delayMs: 420, gain: 0.031, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.12},
-        {freq: 369.99, delayMs: 1080, gain: 0.03, dur: 1.7, type: 'triangle', attackSec: 0.022, pan: 0.14},
-        {freq: 329.63, delayMs: 1780, gain: 0.028, dur: 2.1, type: 'triangle', attackSec: 0.024, pan: -0.04},
+        {freq: 146.83, delayMs: 0, gain: 0.027, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 659.25, delayMs: 450, gain: 0.025, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: -0.12}, // E5
+        {freq: 220.0, delayMs: 900, gain: 0.02, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp A3
+        {freq: 587.33, delayMs: 900, gain: 0.026, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: 0.1}, // D5
+        {freq: 493.88, delayMs: 1350, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.08}, // B4
+        {freq: 185.0, delayMs: 1800, gain: 0.025, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass F#3
+        {freq: 440.0, delayMs: 1800, gain: 0.026, dur: 1.85, type: 'triangle', attackSec: 0.022, pan: 0.06}, // A4
+        {freq: 329.63, delayMs: 2700, gain: 0.02, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp E4
       ],
-      // Step 2: Bm11 A — Orbital Wonder
+      // Bar 3: Aadd9 — Crossing Orbit
       [
-        {freq: 123.47, delayMs: 0, gain: 0.034, dur: 2.2, type: 'sine', attackSec: 0.025, pan: -0.1},
-        {freq: 293.66, delayMs: 0, gain: 0.031, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: 0.12},
-        {freq: 329.63, delayMs: 560, gain: 0.033, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: -0.14},
-        {freq: 369.99, delayMs: 1120, gain: 0.035, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.08},
-        {freq: 440.0, delayMs: 1760, gain: 0.033, dur: 1.85, type: 'triangle', attackSec: 0.024, pan: -0.08},
-        {freq: 369.99, delayMs: 2560, gain: 0.028, dur: 2.0, type: 'triangle', attackSec: 0.024, pan: 0.16},
+        {freq: 110.0, delayMs: 0, gain: 0.028, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 554.37, delayMs: 0, gain: 0.026, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: 0.1}, // C#5
+        {freq: 493.88, delayMs: 450, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // B4
+        {freq: 440.0, delayMs: 900, gain: 0.026, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.06}, // A4
+        {freq: 329.63, delayMs: 1350, gain: 0.024, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.12}, // E4
+        {freq: 164.81, delayMs: 1800, gain: 0.026, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
+        {freq: 440.0, delayMs: 1800, gain: 0.026, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
       ],
-      // Step 3: Bm11 B — Soft Reflection
+      // Bar 4: Aadd9 — Starlight Call
       [
-        {freq: 164.81, delayMs: 0, gain: 0.029, dur: 2.0, type: 'sine', attackSec: 0.025, pan: 0.12},
-        {freq: 293.66, delayMs: 520, gain: 0.03, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.14},
-        {freq: 329.63, delayMs: 1180, gain: 0.031, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.1},
-        {freq: 293.66, delayMs: 1960, gain: 0.027, dur: 2.1, type: 'triangle', attackSec: 0.024, pan: -0.06},
+        {freq: 110.0, delayMs: 0, gain: 0.027, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 493.88, delayMs: 450, gain: 0.025, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: -0.12}, // B4
+        {freq: 277.18, delayMs: 900, gain: 0.02, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp C#4
+        {freq: 554.37, delayMs: 1350, gain: 0.026, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.12}, // C#5
+        {freq: 164.81, delayMs: 1800, gain: 0.025, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
+        {freq: 659.25, delayMs: 2250, gain: 0.026, dur: 1.75, type: 'triangle', attackSec: 0.022, pan: -0.04}, // E5
+        {freq: 329.63, delayMs: 2700, gain: 0.02, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp E4
       ],
-      // Step 4: Gmaj9 A — Sunlit Horizon
+      // Bar 5: Gmaj9 — Sunlit Horizon
       [
-        {freq: 196.0, delayMs: 0, gain: 0.034, dur: 2.2, type: 'sine', attackSec: 0.025, pan: -0.08},
-        {freq: 392.0, delayMs: 0, gain: 0.032, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: -0.14},
-        {freq: 440.0, delayMs: 540, gain: 0.034, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.12},
-        {freq: 493.88, delayMs: 1080, gain: 0.035, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: -0.08},
-        {freq: 587.33, delayMs: 1760, gain: 0.032, dur: 1.9, type: 'triangle', attackSec: 0.024, pan: 0.14},
-        {freq: 493.88, delayMs: 2560, gain: 0.028, dur: 2.0, type: 'triangle', attackSec: 0.024, pan: -0.12},
+        {freq: 98.0, delayMs: 0, gain: 0.028, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass G2
+        {freq: 587.33, delayMs: 0, gain: 0.027, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: -0.1}, // D5
+        {freq: 493.88, delayMs: 450, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.1}, // B4
+        {freq: 392.0, delayMs: 900, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.06}, // G4
+        {freq: 440.0, delayMs: 1350, gain: 0.026, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.12}, // A4
+        {freq: 146.83, delayMs: 1800, gain: 0.026, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 493.88, delayMs: 1800, gain: 0.026, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.08}, // B4
+        {freq: 659.25, delayMs: 2700, gain: 0.025, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.12}, // E5
       ],
-      // Step 5: Gmaj9 B — Floating Moon
+      // Bar 6: Gmaj9 — Gliding Past Moons
       [
-        {freq: 146.83, delayMs: 0, gain: 0.029, dur: 2.0, type: 'sine', attackSec: 0.025, pan: 0.08},
-        {freq: 440.0, delayMs: 460, gain: 0.031, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.12},
-        {freq: 392.0, delayMs: 1120, gain: 0.03, dur: 1.7, type: 'triangle', attackSec: 0.022, pan: 0.14},
-        {freq: 369.99, delayMs: 1850, gain: 0.028, dur: 2.1, type: 'triangle', attackSec: 0.024, pan: -0.04},
+        {freq: 98.0, delayMs: 0, gain: 0.027, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass G2
+        {freq: 659.25, delayMs: 450, gain: 0.025, dur: 1.4, type: 'triangle', attackSec: 0.022, pan: -0.1}, // E5
+        {freq: 246.94, delayMs: 900, gain: 0.02, dur: 1.15, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp B3
+        {freq: 587.33, delayMs: 900, gain: 0.026, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.08}, // D5
+        {freq: 146.83, delayMs: 1800, gain: 0.025, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 493.88, delayMs: 1800, gain: 0.026, dur: 1.8, type: 'triangle', attackSec: 0.022, pan: -0.06}, // B4
+        {freq: 293.66, delayMs: 2700, gain: 0.02, dur: 1.2, type: 'sine', attackSec: 0.028, pan: -0.2}, // Accomp D4
       ],
-      // Step 6: A6add9 A — Homecoming
+      // Bar 7: Dmaj9/A — Homecoming Lift
       [
-        {freq: 164.81, delayMs: 0, gain: 0.034, dur: 2.2, type: 'sine', attackSec: 0.025, pan: -0.1},
-        {freq: 329.63, delayMs: 0, gain: 0.031, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: 0.12},
-        {freq: 369.99, delayMs: 560, gain: 0.033, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: -0.12},
-        {freq: 440.0, delayMs: 1120, gain: 0.035, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: 0.1},
-        {freq: 554.37, delayMs: 1820, gain: 0.031, dur: 1.85, type: 'triangle', attackSec: 0.024, pan: -0.06},
-        {freq: 493.88, delayMs: 2620, gain: 0.028, dur: 2.0, type: 'triangle', attackSec: 0.024, pan: 0.14},
+        {freq: 110.0, delayMs: 0, gain: 0.028, dur: 1.15, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 440.0, delayMs: 0, gain: 0.025, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: 0.1}, // A4
+        {freq: 493.88, delayMs: 450, gain: 0.026, dur: 1.35, type: 'triangle', attackSec: 0.022, pan: -0.1}, // B4
+        {freq: 587.33, delayMs: 900, gain: 0.027, dur: 1.45, type: 'triangle', attackSec: 0.022, pan: 0.08}, // D5
+        {freq: 164.81, delayMs: 1800, gain: 0.026, dur: 1.1, type: 'sine', attackSec: 0.024, pan: 0}, // Bass E3
+        {freq: 659.25, delayMs: 1800, gain: 0.026, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: -0.08}, // E5
+        {freq: 554.37, delayMs: 2700, gain: 0.025, dur: 1.5, type: 'triangle', attackSec: 0.022, pan: 0.12}, // C#5
       ],
-      // Step 7: A6add9 B — Gentle Cadence
+      // Bar 8: Dmaj9/A -> Resolve Home
       [
-        {freq: 110.0, delayMs: 0, gain: 0.031, dur: 2.1, type: 'sine', attackSec: 0.025, pan: 0.1},
-        {freq: 440.0, delayMs: 480, gain: 0.03, dur: 1.6, type: 'triangle', attackSec: 0.022, pan: -0.12},
-        {freq: 369.99, delayMs: 1180, gain: 0.029, dur: 1.7, type: 'triangle', attackSec: 0.022, pan: 0.12},
-        {freq: 329.63, delayMs: 1980, gain: 0.027, dur: 2.1, type: 'triangle', attackSec: 0.024, pan: -0.04},
+        {freq: 146.83, delayMs: 0, gain: 0.028, dur: 1.25, type: 'sine', attackSec: 0.024, pan: 0}, // Bass D3
+        {freq: 587.33, delayMs: 0, gain: 0.027, dur: 1.65, type: 'triangle', attackSec: 0.022, pan: -0.06}, // D5
+        {freq: 369.99, delayMs: 900, gain: 0.02, dur: 1.25, type: 'sine', attackSec: 0.028, pan: 0.2}, // Accomp F#4
+        {freq: 440.0, delayMs: 900, gain: 0.025, dur: 1.55, type: 'triangle', attackSec: 0.022, pan: 0.08}, // A4
+        {freq: 110.0, delayMs: 1800, gain: 0.025, dur: 1.2, type: 'sine', attackSec: 0.024, pan: 0}, // Bass A2
+        {freq: 369.99, delayMs: 1800, gain: 0.025, dur: 1.9, type: 'triangle', attackSec: 0.022, pan: -0.04}, // F#4
+        {freq: 293.66, delayMs: 2250, gain: 0.02, dur: 1.4, type: 'sine', attackSec: 0.028, pan: -0.18}, // Accomp D4
       ],
     ];
 
@@ -1801,12 +1829,12 @@ class SpaceAudioEngine {
       if (!this.ctx || layer.disposed || this.activeMode !== 'solar' || this.simPaused) return;
       const now = this.ctx.currentTime;
 
-      // Advance warm intimate chord every 2 steps (8,400 ms)
+      // Advance sunny major chord every 2 bars (7,200 ms) with crisp, smooth 0.75s voice-leading
       if (step % 2 === 0) {
         const chordIdx = Math.floor(step / 2) % solarChords.length;
         const c = solarChords[chordIdx];
         voices.forEach((v, i) => {
-          this.setTargetSmooth(v.osc.frequency, c[i], now, 1.35, true);
+          this.setTargetSmooth(v.osc.frequency, c[i], now, 0.75, true);
         });
       }
 
@@ -1849,14 +1877,14 @@ class SpaceAudioEngine {
       if (idx !== -1) timers.splice(idx, 1);
       scheduleSolarStep(0);
       stepIdx = 1;
-    }, 850);
+    }, 750);
     timers.push(openingMotifTid);
 
     const solarStepTimer = window.setInterval(() => {
       if (!this.ctx || layer.disposed || this.activeMode !== 'solar' || this.simPaused) return;
       scheduleSolarStep(stepIdx);
       stepIdx = (stepIdx + 1) % solarPhrases.length;
-    }, 4200);
+    }, 3600);
     timers.push(solarStepTimer);
 
     return layer;
