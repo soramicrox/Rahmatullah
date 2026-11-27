@@ -5775,16 +5775,36 @@ export function SolarSystemSim({
 
     const tmpForceDir = new THREE.Vector3();
     const activeTouchMap = new Map<number, {x: number; y: number}>();
-    let prevPinchDist = 0;
     let isPanGesture = false;
     let hadMultiTouch = false;
+
+    const syncControlsForMode = () => {
+      const isTwoFingerTouch = activeTouchMap.size >= 2;
+      if (surfaceViewIdRef.current) {
+        controls.zoomToCursor = false;
+        controls.enablePan = false;
+        return;
+      }
+      if (cameraFollowIdRef.current) {
+        const followTarget =
+          bodiesRef.current.find((b) => b.id === cameraFollowIdRef.current) ??
+          cometsRef.current.find((c) => c.id === cameraFollowIdRef.current);
+        if (followTarget) {
+          controls.zoomToCursor = false;
+          controls.enablePan = false;
+          controls.minDistance = Math.max(1.2, followTarget.radius * 1.18 + 0.85);
+          return;
+        }
+      }
+      controls.zoomToCursor = !isTwoFingerTouch;
+      controls.enablePan = !isTwoFingerTouch;
+      controls.minDistance = 1.6;
+    };
 
     const lockControlsToFollowTarget = (): boolean => {
       const followId = cameraFollowIdRef.current;
       if (!followId) {
-        controls.zoomToCursor = true;
-        controls.enablePan = true;
-        controls.minDistance = 1.6;
+        syncControlsForMode();
         return false;
       }
       const followTarget =
@@ -5793,9 +5813,7 @@ export function SolarSystemSim({
       if (!followTarget) {
         cameraFollowIdRef.current = null;
         lastFollowBodyId = null;
-        controls.zoomToCursor = true;
-        controls.enablePan = true;
-        controls.minDistance = 1.6;
+        syncControlsForMode();
         sceneCallbacksRef.current.onFollowChange(null);
         return false;
       }
@@ -5905,6 +5923,60 @@ export function SolarSystemSim({
       }
     };
 
+    const stopLaserSafely = () => {
+      if (laserActive) {
+        if (laserTargetId) {
+          const prevEntry = bodyMeshes.get(laserTargetId);
+          if (prevEntry?.damageOverlay) prevEntry.damageOverlay.lastLaserDir = null;
+        }
+        laserActive = false;
+        laserTargetId = null;
+        pointerActionRef.current = null;
+        hasPrevLaserLocalDir = false;
+        hasPrevLaserWorldPos = false;
+        laserBeamMesh.visible = false;
+        laserMuzzleSprite.visible = false;
+        laserHotspotSprite.visible = false;
+        setActionCameraLocked(false);
+        controls.enabled = true;
+        sceneCallbacksRef.current.onAimPanelCollapse(false);
+        setActionHiddenInspector(false);
+      }
+      spaceAudio.stopLaser();
+    };
+
+    const cancelForceDragSafely = () => {
+      if (forceDragBodyId) {
+        forceDragBodyId = null;
+        pointerActionRef.current = null;
+        forceArrow.visible = false;
+        setActionCameraLocked(false);
+        setActionHiddenInspector(false);
+        sceneCallbacksRef.current.onAimPanelCollapse(false);
+        controls.enabled = true;
+      }
+    };
+
+    const cleanupTouchPointer = (pointerId: number): boolean => {
+      const removed = activeTouchMap.delete(pointerId);
+      if (activeTouchMap.size === 0) {
+        hadMultiTouch = false;
+      }
+      if (removed) {
+        syncControlsForMode();
+      }
+      return removed;
+    };
+
+    const clearAllTouchState = () => {
+      if (activeTouchMap.size > 0 || hadMultiTouch || isPanGesture) {
+        activeTouchMap.clear();
+        hadMultiTouch = false;
+        isPanGesture = false;
+        syncControlsForMode();
+      }
+    };
+
     const onPointerDown = (e: globalThis.PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
@@ -5912,10 +5984,8 @@ export function SolarSystemSim({
         activeTouchMap.set(e.pointerId, {x: e.clientX, y: e.clientY});
         if (activeTouchMap.size >= 2) {
           hadMultiTouch = true;
-        }
-        if (activeTouchMap.size === 2) {
-          const pts = Array.from(activeTouchMap.values());
-          prevPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          stopLaserSafely();
+          cancelForceDragSafely();
         }
       }
       isPanGesture =
@@ -5923,6 +5993,10 @@ export function SolarSystemSim({
         (e.button === 2 ||
           (e.button === 0 && (e.shiftKey || e.ctrlKey || e.metaKey)));
       lockControlsToFollowTarget();
+      if (e.pointerType === 'touch' && activeTouchMap.size >= 2) {
+        controls.enabled = true;
+        return;
+      }
       const state = simStateRef.current;
 
       if (
@@ -5961,11 +6035,19 @@ export function SolarSystemSim({
             };
           }
         }
-        controls.enabled = false;
+        if (e.pointerType === 'touch') {
+          queueMicrotask(() => {
+            if (laserActive && activeTouchMap.size <= 1) {
+              controls.enabled = false;
+            }
+          });
+        } else {
+          controls.enabled = false;
+        }
         return;
       }
 
-      if (state.activeTool === 'force') {
+      if (state.activeTool === 'force' && activeTouchMap.size <= 1) {
         getNdcFromPointer(e);
         raycaster.setFromCamera(tmpNdc, camera);
         const surfHits = raycaster.intersectObjects(currentSurfacePickTargets, false);
@@ -6000,7 +6082,15 @@ export function SolarSystemSim({
             sceneCallbacksRef.current.onFollowChange(hitId);
           }
           forceDragBodyId = hitId;
-          controls.enabled = false;
+          if (e.pointerType === 'touch') {
+            queueMicrotask(() => {
+              if (forceDragBodyId && activeTouchMap.size <= 1) {
+                controls.enabled = false;
+              }
+            });
+          } else {
+            controls.enabled = false;
+          }
         }
       }
     };
@@ -6008,16 +6098,9 @@ export function SolarSystemSim({
     const onPointerMove = (e: globalThis.PointerEvent) => {
       if (e.pointerType === 'touch' && activeTouchMap.has(e.pointerId)) {
         activeTouchMap.set(e.pointerId, {x: e.clientX, y: e.clientY});
-        if (activeTouchMap.size === 2) {
-          const pts = Array.from(activeTouchMap.values());
-          const midX = (pts[0].x + pts[1].x) * 0.5;
-          const midY = (pts[0].y + pts[1].y) * 0.5;
-          const pinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-          const isZoomIn = prevPinchDist > 0 ? pinchDist >= prevPinchDist : true;
-          prevPinchDist = pinchDist;
-          if (!lockControlsToFollowTarget()) {
-            anchorZoomAtClientPoint(midX, midY, isZoomIn);
-          }
+        if (activeTouchMap.size >= 2) {
+          syncControlsForMode();
+          return;
         }
       }
       if (
@@ -6067,42 +6150,35 @@ export function SolarSystemSim({
       }
     };
 
-    const stopLaserSafely = () => {
-      if (laserActive) {
-        laserActive = false;
-        laserTargetId = null;
-        hasPrevLaserLocalDir = false;
-        hasPrevLaserWorldPos = false;
-        laserBeamMesh.visible = false;
-        laserMuzzleSprite.visible = false;
-        laserHotspotSprite.visible = false;
-        setActionCameraLocked(false);
-        controls.enabled = true;
-        sceneCallbacksRef.current.onAimPanelCollapse(false);
-        setActionHiddenInspector(false);
-      }
-      spaceAudio.stopLaser();
+    const onWindowBlur = () => {
+      clearAllTouchState();
+      stopLaserSafely();
+      cancelForceDragSafely();
     };
 
     const onWindowVisibilityOrBlur = () => {
       if (document.hidden || !document.hasFocus()) {
-        stopLaserSafely();
+        onWindowBlur();
       }
     };
 
-    const onPointerCancel = (e: globalThis.PointerEvent) => {
-      activeTouchMap.delete(e.pointerId);
-      if (activeTouchMap.size < 2) prevPinchDist = 0;
-      if (activeTouchMap.size === 0) hadMultiTouch = false;
+    const onWindowPointerEnd = (e: globalThis.PointerEvent) => {
+      cleanupTouchPointer(e.pointerId);
       isPanGesture = false;
       stopLaserSafely();
+      cancelForceDragSafely();
+    };
+
+    const onPointerCancel = (e: globalThis.PointerEvent) => {
+      cleanupTouchPointer(e.pointerId);
+      isPanGesture = false;
+      stopLaserSafely();
+      cancelForceDragSafely();
     };
 
     const onPointerUp = (e: globalThis.PointerEvent) => {
       const wasMultiTouch = hadMultiTouch;
-      activeTouchMap.delete(e.pointerId);
-      if (activeTouchMap.size < 2) prevPinchDist = 0;
-      if (activeTouchMap.size === 0) hadMultiTouch = false;
+      cleanupTouchPointer(e.pointerId);
       isPanGesture = false;
 
       if (laserActive) {
@@ -6555,8 +6631,9 @@ export function SolarSystemSim({
     renderer.domElement.addEventListener('pointermove', onPointerMove, {capture: true});
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerCancel);
-    window.addEventListener('pointerup', stopLaserSafely);
-    window.addEventListener('blur', stopLaserSafely);
+    window.addEventListener('pointerup', onWindowPointerEnd);
+    window.addEventListener('pointercancel', onWindowPointerEnd);
+    window.addEventListener('blur', onWindowBlur);
     document.addEventListener('visibilitychange', onWindowVisibilityOrBlur);
 
     const handleResize = () => {
@@ -7856,16 +7933,12 @@ export function SolarSystemSim({
         } else {
           cameraFollowIdRef.current = null;
           lastFollowBodyId = null;
-          controls.zoomToCursor = true;
-          controls.enablePan = true;
-          controls.minDistance = 1.6;
+          syncControlsForMode();
           sceneCallbacksRef.current.onFollowChange(null);
         }
       } else {
         lastFollowBodyId = null;
-        controls.zoomToCursor = true;
-        controls.enablePan = true;
-        controls.minDistance = 1.6;
+        syncControlsForMode();
       }
 
       if (shakeIntensityRef.current > 0.02) {
@@ -8203,8 +8276,9 @@ export function SolarSystemSim({
       if (timerId !== null) window.clearTimeout(timerId);
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
-      window.removeEventListener('pointerup', stopLaserSafely);
-      window.removeEventListener('blur', stopLaserSafely);
+      window.removeEventListener('pointerup', onWindowPointerEnd);
+      window.removeEventListener('pointercancel', onWindowPointerEnd);
+      window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('visibilitychange', onWindowVisibilityOrBlur);
       renderer.domElement.removeEventListener('wheel', onWheelCapture, {
         capture: true,
