@@ -12269,30 +12269,28 @@ export function SolarSystemSim({
         )}
 
       {/* Optional Guided Astronomy Lab Layer */}
-      {labTelemetry && (
-        <GuidedAstronomyLab
-          isCatalogOpen={labCatalogOpen}
-          hasActiveMission={labMissionActive}
-          hudVisible={hudVisible && !(isMobileUi && mobileMenuOpen)}
-          isMobileUi={isMobileUi}
-          isMobileLandscape={isMobileLandscape}
-          hasLeftActionPanel={
-            !isMobileUi &&
-            (rocketPanelOpen || activeTool !== 'select' || showChart)
-          }
-          telemetry={labTelemetry}
-          onOpenCatalog={() => setLabCatalogOpen(true)}
-          onCloseCatalogOnly={() => setLabCatalogOpen(false)}
-          onStartActiveMission={() => setLabMissionActive(true)}
-          onExitLab={() => {
-            setLabCatalogOpen(false);
-            setLabMissionActive(false);
-          }}
-          onLoadScenario={(presetId, isReset) => {
-            loadPresetScenario(presetId, undefined, Boolean(isReset));
-          }}
-        />
-      )}
+      <GuidedAstronomyLab
+        isCatalogOpen={labCatalogOpen}
+        hasActiveMission={labMissionActive}
+        hudVisible={hudVisible && !(isMobileUi && mobileMenuOpen)}
+        isMobileUi={isMobileUi}
+        isMobileLandscape={isMobileLandscape}
+        hasLeftActionPanel={
+          !isMobileUi &&
+          (rocketPanelOpen || activeTool !== 'select' || showChart)
+        }
+        telemetry={labTelemetry}
+        onOpenCatalog={() => setLabCatalogOpen(true)}
+        onCloseCatalogOnly={() => setLabCatalogOpen(false)}
+        onStartActiveMission={() => setLabMissionActive(true)}
+        onExitLab={() => {
+          setLabCatalogOpen(false);
+          setLabMissionActive(false);
+        }}
+        onLoadScenario={(presetId, isReset) => {
+          loadPresetScenario(presetId, undefined, Boolean(isReset));
+        }}
+      />
     </div>
   );
 }

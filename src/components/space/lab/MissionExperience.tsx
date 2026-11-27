@@ -80,6 +80,9 @@ export function MissionExperience({
     return (
       <aside
         aria-label={`Guided Lab Compact Bar: Mission ${mission.number}`}
+        onPointerDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onWheel={(e) => e.stopPropagation()}
         className={containerClass}
       >
         <div className="flex items-center justify-between gap-2 rounded-xl border border-white/25 bg-[#09152b]/96 px-3 py-2 text-white shadow-xl">
@@ -132,6 +135,9 @@ export function MissionExperience({
   return (
     <aside
       aria-label={`Mission ${mission.number}: ${mission.title}`}
+      onPointerDown={(e) => e.stopPropagation()}
+      onTouchStart={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
       className={`${containerClass} flex flex-col overflow-hidden rounded-2xl border border-white/25 bg-[#09152b]/96 text-white shadow-2xl ${
         isMobileUi
           ? isMobileLandscape
@@ -141,7 +147,7 @@ export function MissionExperience({
       }`}
     >
       {/* Header Bar */}
-      <div className="flex items-start justify-between gap-2 border-b border-white/15 bg-[#0f2447] px-3.5 py-2.5">
+      <div className="shrink-0 flex items-start justify-between gap-2 border-b border-white/15 bg-[#0f2447] px-3.5 py-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
             <FlaskConical className="h-3.5 w-3.5 shrink-0 text-white" />
@@ -177,17 +183,18 @@ export function MissionExperience({
           <button
             type="button"
             onClick={onExitToSandbox}
-            title="Return to Free Sandbox (keeps simulation intact)"
-            aria-label="Exit to Free Sandbox"
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white hover:bg-white hover:text-[#0f2447]"
+            title="Tutup Astronomy Lab & kembali ke Free Sandbox"
+            aria-label="Tutup Astronomy Lab"
+            className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg bg-white px-2 text-[10.5px] font-bold text-[#0f2447] hover:bg-slate-200"
           >
             <X className="h-3.5 w-3.5" />
+            <span className="hidden min-[380px]:inline">Tutup</span>
           </button>
         </div>
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y p-3.5">
         {presetMismatch && (
           <div className="rounded-xl border border-white/25 bg-[#0f2447] p-2.5 text-[11px]">
             <div className="flex items-start gap-2">
@@ -321,7 +328,7 @@ export function MissionExperience({
 
       {/* Footer Quick Exit / Restart */}
       {phase !== 'results' && (
-        <div className="flex items-center justify-between gap-2 border-t border-white/15 bg-[#060f20] px-3.5 py-2">
+        <div className="shrink-0 flex items-center justify-between gap-2 border-t border-white/15 bg-[#060f20] px-3.5 py-2">
           <button
             type="button"
             onClick={onRestartMission}

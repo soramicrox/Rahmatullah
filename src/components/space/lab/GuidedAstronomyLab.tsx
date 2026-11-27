@@ -16,7 +16,7 @@ export interface GuidedAstronomyLabProps {
   isMobileUi: boolean;
   isMobileLandscape: boolean;
   hasLeftActionPanel: boolean;
-  telemetry: LabSimulatorTelemetry;
+  telemetry: LabSimulatorTelemetry | null;
   onOpenCatalog: () => void;
   onCloseCatalogOnly: () => void;
   onStartActiveMission: () => void;
@@ -96,11 +96,12 @@ export function GuidedAstronomyLab({
 
   const handleRecordReading = useCallback(
     (label: string, detail: string) => {
+      const years = telemetry?.simYearsDisplay ?? 0;
       const entry: LabRecordedReading = {
         id: `reading-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         label,
         detail,
-        timestampLabel: `Yr ${telemetry.simYearsDisplay.toFixed(2)}`,
+        timestampLabel: `Yr ${years.toFixed(2)}`,
       };
       setSessionByMission((prev) => {
         const cur = prev[activeMission.id];
@@ -113,7 +114,7 @@ export function GuidedAstronomyLab({
         };
       });
     },
-    [activeMission.id, telemetry.simYearsDisplay],
+    [activeMission.id, telemetry?.simYearsDisplay],
   );
 
   const handleConfirmStep = useCallback(
@@ -157,6 +158,10 @@ export function GuidedAstronomyLab({
     {} as Record<MissionId, {stepIndex: number; completed: boolean}>,
   );
 
+  if (!telemetry || (!isCatalogOpen && !hasActiveMission)) {
+    return null;
+  }
+
   return (
     <>
       {isCatalogOpen && (
@@ -164,6 +169,7 @@ export function GuidedAstronomyLab({
           activePreset={telemetry.activePreset}
           progressByMission={progressSummary}
           isMobileUi={isMobileUi}
+          isMobileLandscape={isMobileLandscape}
           onStartMissionWithLoad={handleStartMissionWithLoad}
           onCloseLab={onExitLab}
         />
