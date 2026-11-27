@@ -42,9 +42,9 @@ export function HomeView() {
         >
           <div className="flex items-center gap-2.5">
             <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-[#28018a]" />
-            <span className="tracking-[0.02em] text-[#0f2447]">Personal Portfolio</span>
-            <span aria-hidden="true" className="text-[#94a3b8]">/</span>
-            <span>Introduction</span>
+            <span className="font-mono tracking-[0.06em] text-[#0f2447]">
+              INTRODUCTION / 001
+            </span>
           </div>
 
           <button

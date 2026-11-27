@@ -49,7 +49,7 @@ export function AboutView({onSelectSection}: AboutViewProps) {
           <div className="flex items-center gap-2.5">
             <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-[#28018a]" />
             <span className="font-mono tracking-[0.06em] text-[#0f2447]">
-              PERSONAL PROFILE / 004
+              PERSONAL PROFILE / 005
             </span>
           </div>
 

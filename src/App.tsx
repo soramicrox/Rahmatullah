@@ -18,16 +18,19 @@ function getSectionFromHash(): NavSection {
 
 export default function App() {
   const [activeSection, setActiveSection] = useState<NavSection>(() => getSectionFromHash());
+  const [isEmulatorOpen, setIsEmulatorOpen] = useState(false);
 
   useEffect(() => {
     const handleHashChange = () => {
       setActiveSection(getSectionFromHash());
+      setIsEmulatorOpen(false);
     };
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, []);
 
   const handleSelectSection = (section: NavSection) => {
+    setIsEmulatorOpen(false);
     setActiveSection(section);
     const nextHash = `#${section.toLowerCase()}`;
     if (window.location.hash !== nextHash) {
@@ -36,16 +39,12 @@ export default function App() {
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
-  const isSpaceProjects = activeSection === 'Projects';
-
   return (
     <MotionConfig reducedMotion="user">
-      <div
-        className={`flex min-h-screen flex-col ${
-          isSpaceProjects ? 'bg-[#040610] text-white' : 'bg-[#f7f8fa] text-[#1e2430]'
-        }`}
-      >
-        <TopNav activeSection={activeSection} onSelectSection={handleSelectSection} />
+      <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-[#1e2430]">
+        {!isEmulatorOpen && (
+          <TopNav activeSection={activeSection} onSelectSection={handleSelectSection} />
+        )}
 
         <main className="flex flex-1 flex-col">
           {activeSection === 'Home' ? (
@@ -53,7 +52,7 @@ export default function App() {
           ) : activeSection === 'Playground' ? (
             <PlaygroundView />
           ) : activeSection === 'Projects' ? (
-            <ProjectsView />
+            <ProjectsView onEmulatorOpenChange={setIsEmulatorOpen} />
           ) : activeSection === 'Skills' ? (
             <SkillsView onSelectSection={handleSelectSection} />
           ) : activeSection === 'About' ? (
@@ -66,7 +65,7 @@ export default function App() {
           )}
         </main>
 
-        <Footer dark={isSpaceProjects} />
+        <Footer />
       </div>
     </MotionConfig>
   );
