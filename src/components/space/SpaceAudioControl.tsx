@@ -6,12 +6,14 @@ interface SpaceAudioControlProps {
   mode: 'select' | 'milkyway' | 'solar';
   hudVisible: boolean;
   isMobileUi: boolean;
+  inline?: boolean;
 }
 
 export function SpaceAudioControl({
   mode,
   hudVisible,
   isMobileUi,
+  inline = false,
 }: SpaceAudioControlProps) {
   const [settings, setSettings] = useState<SpaceAudioSettings>(() =>
     spaceAudio.getSettings(),
@@ -49,17 +51,19 @@ export function SpaceAudioControl({
     };
   }, [open]);
 
-  const positionClass = isMobileUi
-    ? mode === 'select'
-      ? 'top-2 right-[82px]'
-      : hudVisible
-        ? 'max-[419px]:top-11 max-[419px]:right-2 min-[420px]:top-2 min-[420px]:right-[138px]'
-        : 'top-2 right-[130px]'
-    : mode === 'select'
-      ? 'top-3 right-[108px] sm:top-4 sm:right-[116px]'
-      : hudVisible
-        ? 'top-3 right-[170px] sm:top-4 sm:right-[286px]'
-        : 'top-3 right-[170px] sm:top-4 sm:right-[180px]';
+  const positionClass = inline
+    ? 'relative z-[90] pointer-events-auto'
+    : isMobileUi
+      ? mode === 'select'
+        ? 'fixed z-[90] top-2 right-[82px]'
+        : hudVisible
+          ? 'fixed z-[90] max-[419px]:top-11 max-[419px]:right-2 min-[420px]:top-2 min-[420px]:right-[138px]'
+          : 'fixed z-[90] top-2 right-[130px]'
+      : mode === 'select'
+        ? 'fixed z-[90] top-3 right-[108px] sm:top-4 sm:right-[116px]'
+        : hudVisible
+          ? 'fixed z-[90] top-3 right-[170px] sm:top-4 sm:right-[286px]'
+          : 'fixed z-[90] top-3 right-[170px] sm:top-4 sm:right-[180px]';
 
   const isAudible =
     !settings.muted && (settings.musicVolume > 0 || settings.sfxVolume > 0);
@@ -69,7 +73,7 @@ export function SpaceAudioControl({
       ref={containerRef}
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
-      className={`fixed z-[79] ${positionClass}`}
+      className={positionClass}
     >
       <button
         type="button"
@@ -120,7 +124,11 @@ export function SpaceAudioControl({
         <div
           role="dialog"
           aria-label="Kontrol Volume Audio"
-          className="absolute top-[calc(100%+8px)] right-0 z-[88] w-[248px] rounded-2xl border border-white/15 bg-[#0a0f22]/96 p-3.5 text-left text-white shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+          className={
+            isMobileUi
+              ? 'fixed top-[max(3rem,calc(env(safe-area-inset-top)+2.75rem))] right-[max(0.5rem,env(safe-area-inset-right))] z-[95] w-[min(248px,calc(100vw-1rem))] rounded-2xl border border-white/15 bg-[#0a0f22]/96 p-3.5 text-left text-white shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl'
+              : 'absolute top-[calc(100%+8px)] right-0 z-[95] w-[248px] rounded-2xl border border-white/15 bg-[#0a0f22]/96 p-3.5 text-left text-white shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-xl'
+          }
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <span className="text-xs font-bold tracking-wide text-violet-200 uppercase">

@@ -93,6 +93,7 @@ interface PlanetInspectorPanelProps {
   ) => void;
   isMobileLayout?: boolean;
   isMobileLandscapeLayout?: boolean;
+  bottomDockMode?: 'none' | 'collapsed' | 'expanded';
   onCollapsedChange?: (collapsed: boolean) => void;
   isTextureLoading?: boolean;
   isFollowingCamera?: boolean;
@@ -130,6 +131,7 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
   onQuickAction,
   isMobileLayout,
   isMobileLandscapeLayout,
+  bottomDockMode = 'none',
   onCollapsedChange,
   isTextureLoading = false,
   isFollowingCamera = false,
@@ -193,13 +195,24 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
     data.hasCutaway ||
     (!isSun && !isBlackHole && !isRocket && data.massEarth <= 12);
 
-  const mobilePanelClass = collapsed
-    ? `pointer-events-auto fixed top-12 right-2 z-[85] flex flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
-        isMobileLandscape ? 'w-[46vw] max-w-[320px]' : 'w-[min(82vw,300px)]'
-      }`
-    : `pointer-events-auto fixed top-0 right-0 bottom-14 z-[85] flex flex-col overflow-hidden rounded-bl-2xl border-b border-l border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
-        isMobileLandscape ? 'w-[48vw]' : 'w-[84vw]'
-      }`;
+  const portraitBottomClass =
+    bottomDockMode === 'expanded'
+      ? 'bottom-[54px]'
+      : bottomDockMode === 'collapsed'
+        ? 'bottom-[46px]'
+        : 'bottom-[max(0.5rem,env(safe-area-inset-bottom))]';
+  const portraitMaxHClass =
+    bottomDockMode === 'expanded' ? 'max-h-[38dvh]' : 'max-h-[42dvh]';
+
+  const mobilePanelClass = isMobileLandscape
+    ? collapsed
+      ? 'pointer-events-auto fixed top-12 right-2 z-[60] flex w-[min(42vw,300px)] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
+      : `pointer-events-auto fixed top-12 right-2 ${
+          bottomDockMode === 'expanded' ? 'bottom-[54px]' : 'bottom-2'
+        } z-[60] flex w-[min(42vw,320px)] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl`
+    : collapsed
+      ? `pointer-events-auto fixed inset-x-2 ${portraitBottomClass} z-[60] mx-auto flex max-w-[340px] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl`
+      : `pointer-events-auto fixed inset-x-2 ${portraitBottomClass} ${portraitMaxHClass} z-[60] flex flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl`;
 
   return (
     <aside
@@ -284,7 +297,9 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                 onClick={onUnfollowCamera}
                 title="Lepas kamera follow (kamera bebas)"
                 aria-label="Lepas Follow"
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/25 px-2 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-400/50 hover:bg-emerald-500/40"
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/25 px-2 text-[10px] font-bold text-emerald-200 ring-1 ring-emerald-400/50 hover:bg-emerald-500/40 ${
+                  isMobile ? 'h-8' : 'h-7'
+                }`}
               >
                 <Focus className="h-3 w-3" />
                 <span>Lepas</span>
@@ -295,7 +310,9 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                 onClick={onFocusCamera}
                 title="Fokus & kunci kamera follow"
                 aria-label="Fokus kamera"
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-violet-200 hover:bg-[#28018a] hover:text-white"
+                className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-violet-200 hover:bg-[#28018a] hover:text-white ${
+                  isMobile ? 'h-8 w-8' : 'h-7 w-7'
+                }`}
               >
                 <Focus className="h-3.5 w-3.5" />
               </button>
@@ -305,9 +322,17 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
               onClick={toggleCollapsed}
               title={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
               aria-label={collapsed ? 'Buka Panel' : 'Perkecil Panel'}
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+              className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20 ${
+                isMobile ? 'h-8 w-8' : 'h-7 w-7'
+              }`}
             >
-              {collapsed ? (
+              {isMobile && !isMobileLandscape ? (
+                collapsed ? (
+                  <ChevronUp className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                )
+              ) : collapsed ? (
                 <ChevronDown className="h-3.5 w-3.5" />
               ) : (
                 <ChevronUp className="h-3.5 w-3.5" />
@@ -320,7 +345,9 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                 onClose();
               }}
               aria-label="Tutup panel objek"
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+              className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white ${
+                isMobile ? 'h-8 w-8' : 'h-7 w-7'
+              }`}
             >
               <X className="h-3.5 w-3.5" />
             </button>

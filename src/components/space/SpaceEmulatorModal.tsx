@@ -39,6 +39,10 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
   });
   const [portraitDismissed, setPortraitDismissed] = useState(false);
   const [isMobileUi, setIsMobileUi] = useState<boolean>(() => detectMobileSpaceLayout());
+  const [isMobileLandscape, setIsMobileLandscape] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return detectMobileSpaceLayout() && window.innerWidth > window.innerHeight;
+  });
 
   useEffect(() => {
     preloadPrioritySpaceTextures(detectLikelyMobile() ? 2 : 4);
@@ -122,7 +126,9 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       setIsPortraitMobile(
         isLikelyMobileDevice() && window.innerHeight > window.innerWidth,
       );
-      setIsMobileUi(detectMobileSpaceLayout());
+      const mobileLayout = detectMobileSpaceLayout();
+      setIsMobileUi(mobileLayout);
+      setIsMobileLandscape(mobileLayout && window.innerWidth > window.innerHeight);
     };
 
     checkOrientation();
@@ -165,69 +171,84 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       aria-label="SPACE EMULATOR - Jelajahi Bima Sakti"
       className="fixed inset-0 z-50 overflow-hidden bg-[#04060e] text-white"
     >
-      <SpaceAudioControl
-        mode={mode}
-        hudVisible={hudVisible}
-        isMobileUi={isMobileUi}
-      />
+      {/* Reserved Top-Right Shell Control Cluster (Audio, Hide/Show HUD, Keluar) */}
+      <div
+        className={`pointer-events-none fixed z-[90] flex items-center ${
+          isMobileUi
+            ? 'top-[max(0.5rem,env(safe-area-inset-top))] right-[max(0.5rem,env(safe-area-inset-right))] gap-1'
+            : 'top-3 right-3 gap-2 sm:top-4 sm:right-4'
+        }`}
+      >
+        <SpaceAudioControl
+          mode={mode}
+          hudVisible={hudVisible}
+          isMobileUi={isMobileUi}
+          inline
+        />
 
-      {/* Top-Right Hide/Show Menu Toggle (available whenever inside a 3D simulation) */}
-      {mode !== 'select' && (
-        <button
-          type="button"
-          onClick={() => {
-            spaceAudio.playTogglePanel(!hudVisible);
-            setHudVisible((v) => !v);
-          }}
-          title="Sembunyikan / Tampilkan Semua Menu (H / Tab)"
-          aria-label={hudVisible ? 'Sembunyikan semua menu' : 'Tampilkan semua menu'}
-          className={`fixed z-[80] inline-flex cursor-pointer items-center gap-1.5 rounded-xl border text-white shadow-lg transition-colors hover:border-violet-400 hover:bg-[#28018a] ${
-            isMobileUi
-              ? hudVisible
-                ? 'top-2 right-[78px] h-8 border-white/20 bg-[#0b1022]/95 px-2.5 text-[11px] font-semibold'
-                : 'top-2 right-2 h-8 border-white/15 bg-[#0b1022]/45 px-2.5 text-[11px] font-semibold'
-              : `top-3 min-h-[42px] border-white/20 px-3 py-2 text-xs font-semibold sm:top-4 sm:text-sm ${
-                  hudVisible
-                    ? 'right-[96px] bg-[#0b1022]/95 sm:right-[112px]'
-                    : 'right-3 bg-[#0b1022]/60 sm:right-4'
-                }`
-          }`}
-        >
-          {hudVisible ? (
-            <>
-              <EyeOff className={isMobileUi ? 'h-3.5 w-3.5 text-violet-300' : 'h-4 w-4 text-violet-300'} strokeWidth={2.1} />
-              <span className="hidden sm:inline">Sembunyikan Menu</span>
-              <span className="sm:hidden">Hide</span>
-            </>
-          ) : (
-            <>
-              <Eye className={isMobileUi ? 'h-3.5 w-3.5 text-violet-300' : 'h-4 w-4 text-violet-300'} strokeWidth={2.1} />
-              <span>Tampilkan Menu</span>
-            </>
-          )}
-        </button>
-      )}
+        {mode !== 'select' && (
+          <button
+            type="button"
+            onClick={() => {
+              spaceAudio.playTogglePanel(!hudVisible);
+              setHudVisible((v) => !v);
+            }}
+            title="Sembunyikan / Tampilkan Semua Menu (H / Tab)"
+            aria-label={hudVisible ? 'Sembunyikan semua menu' : 'Tampilkan semua menu'}
+            className={`pointer-events-auto inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border text-white shadow-lg transition-colors hover:border-violet-400 hover:bg-[#28018a] ${
+              isMobileUi
+                ? hudVisible
+                  ? 'h-8 border-white/20 bg-[#0b1022]/95 px-2 min-[420px]:px-2.5 text-[11px] font-semibold'
+                  : 'h-8 border-white/15 bg-[#0b1022]/55 px-2.5 text-[11px] font-semibold'
+                : `min-h-[42px] border-white/20 px-3 py-2 text-xs font-semibold sm:text-sm ${
+                    hudVisible ? 'bg-[#0b1022]/95' : 'bg-[#0b1022]/60'
+                  }`
+            }`}
+          >
+            {hudVisible ? (
+              <>
+                <EyeOff
+                  className={isMobileUi ? 'h-3.5 w-3.5 text-violet-300' : 'h-4 w-4 text-violet-300'}
+                  strokeWidth={2.1}
+                />
+                {isMobileUi ? (
+                  <span className="hidden min-[420px]:inline">Hide</span>
+                ) : (
+                  <span>Sembunyikan Menu</span>
+                )}
+              </>
+            ) : (
+              <>
+                <Eye
+                  className={isMobileUi ? 'h-3.5 w-3.5 text-violet-300' : 'h-4 w-4 text-violet-300'}
+                  strokeWidth={2.1}
+                />
+                <span>{isMobileUi ? 'Menu' : 'Tampilkan Menu'}</span>
+              </>
+            )}
+          </button>
+        )}
 
-      {/* Top-Right Close / Keluar Button (hidden during clean Hide UI mode) */}
-      {(mode === 'select' || hudVisible) && (
-        <button
-          type="button"
-          onClick={() => void restoreOrientationAndExit()}
-          aria-label="Keluar dari Space Emulator"
-          className={`fixed z-[80] inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/95 font-semibold text-white shadow-lg transition-colors hover:border-rose-400 hover:bg-rose-600 ${
-            isMobileUi
-              ? 'top-2 right-2 h-8 px-2.5 text-[11px]'
-              : 'top-3 right-3 min-h-[42px] px-3.5 py-2 text-xs sm:top-4 sm:right-4 sm:text-sm'
-          }`}
-        >
-          <X className={isMobileUi ? 'h-3.5 w-3.5' : 'h-4 w-4'} strokeWidth={2.2} />
-          <span>Keluar</span>
-        </button>
-      )}
+        {(mode === 'select' || hudVisible) && (
+          <button
+            type="button"
+            onClick={() => void restoreOrientationAndExit()}
+            aria-label="Keluar dari Space Emulator"
+            className={`pointer-events-auto inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/20 bg-[#0b1022]/95 font-semibold text-white shadow-lg transition-colors hover:border-rose-400 hover:bg-rose-600 ${
+              isMobileUi
+                ? 'h-8 px-2 text-[11px]'
+                : 'min-h-[42px] px-3.5 py-2 text-xs sm:text-sm'
+            }`}
+          >
+            <X className={isMobileUi ? 'h-3.5 w-3.5' : 'h-4 w-4'} strokeWidth={2.2} />
+            <span>Keluar</span>
+          </button>
+        )}
+      </div>
 
       {/* Mobile Portrait Guidance Overlay (dismissible so portrait mode also works) */}
       {isPortraitMobile && !portraitDismissed && (
-        <div className="fixed inset-0 z-[75] flex flex-col items-center justify-center bg-black/95 p-6 text-center">
+        <div className="fixed inset-0 z-[85] flex flex-col items-center justify-center bg-black/95 p-6 text-center">
           <div className="relative flex h-24 w-24 items-center justify-center rounded-3xl border border-violet-500/40 bg-violet-950/30">
             <Smartphone
               className="h-12 w-12 animate-[spin_2.8s_ease-in-out_infinite] text-violet-300"
@@ -261,7 +282,11 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
       {mode === 'select' && (
         <div
           className={`relative flex h-full w-full flex-col items-center justify-center overflow-y-auto ${
-            isMobileUi ? 'px-4 py-4' : 'px-6 py-10'
+            isMobileUi
+              ? isMobileLandscape
+                ? 'px-4 pt-12 pb-3'
+                : 'px-3.5 pt-14 pb-5'
+              : 'px-6 py-10'
           }`}
         >
           {/* Ambient Space Glow & Stars */}
@@ -288,8 +313,8 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
               Pilih Mode Penjelajahan
             </h1>
             <p
-              className={`text-slate-300 ${
-                isMobileUi ? 'mt-1 text-[11px]' : 'mt-2 text-xs sm:text-base'
+              className={`mx-auto max-w-xl text-slate-300 ${
+                isMobileUi ? 'mt-1 text-[11px] leading-snug' : 'mt-2 text-xs sm:text-base'
               }`}
             >
               Pilih simulasi Galaksi Bima Sakti 3D atau Tata Surya dengan fisika gravitasi
@@ -297,8 +322,12 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
             </p>
 
             <div
-              className={`grid grid-cols-2 ${
-                isMobileUi ? 'mt-3 gap-3' : 'mt-6 gap-4 sm:mt-8 sm:gap-6'
+              className={`grid ${
+                isMobileUi && !isMobileLandscape
+                  ? 'mt-4 grid-cols-1 gap-3'
+                  : isMobileUi
+                    ? 'mt-3 grid-cols-2 gap-3'
+                    : 'mt-6 grid-cols-2 gap-4 sm:mt-8 sm:gap-6'
               }`}
             >
               <button
@@ -308,23 +337,25 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
                   setEnteredFromGalaxy(false);
                   setMode('milkyway');
                 }}
-                className={`group flex cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 text-left transition-all duration-200 hover:border-violet-400 hover:bg-[#16103a] hover:shadow-[0_0_32px_rgba(124,58,237,0.28)] ${
-                  isMobileUi
-                    ? 'min-h-[116px] p-3.5'
-                    : 'min-h-[160px] p-5 sm:min-h-[210px] sm:p-7'
+                className={`group flex cursor-pointer items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 text-left transition-all duration-200 hover:border-violet-400 hover:bg-[#16103a] hover:shadow-[0_0_32px_rgba(124,58,237,0.28)] ${
+                  isMobileUi && !isMobileLandscape
+                    ? 'min-h-[96px] flex-row items-center gap-3.5 p-3.5'
+                    : isMobileUi
+                      ? 'min-h-[112px] flex-col p-3.5'
+                      : 'min-h-[160px] flex-col p-5 sm:min-h-[210px] sm:p-7'
                 }`}
               >
                 <span
-                  className={`inline-flex items-center justify-center rounded-xl bg-violet-500/20 text-violet-300 transition-colors group-hover:bg-[#28018a] group-hover:text-white ${
-                    isMobileUi ? 'h-9 w-9' : 'h-12 w-12'
+                  className={`inline-flex shrink-0 items-center justify-center rounded-xl bg-violet-500/20 text-violet-300 transition-colors group-hover:bg-[#28018a] group-hover:text-white ${
+                    isMobileUi ? 'h-10 w-10' : 'h-12 w-12'
                   }`}
                 >
                   <Orbit className={isMobileUi ? 'h-5 w-5' : 'h-6 w-6'} strokeWidth={1.75} />
                 </span>
-                <div className={isMobileUi ? 'mt-2.5' : 'mt-4'}>
+                <div className={isMobileUi && !isMobileLandscape ? 'min-w-0 flex-1' : isMobileUi ? 'mt-2.5' : 'mt-4'}>
                   <h2
                     className={`font-[var(--font-display)] font-bold text-white ${
-                      isMobileUi ? 'text-sm' : 'text-base sm:text-xl'
+                      isMobileUi ? 'text-sm leading-tight' : 'text-base sm:text-xl'
                     }`}
                   >
                     Jelajahi Galaksi Bima Sakti
@@ -347,23 +378,25 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
                   setEnteredFromGalaxy(false);
                   setMode('solar');
                 }}
-                className={`group flex cursor-pointer flex-col items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 text-left transition-all duration-200 hover:border-amber-400 hover:bg-[#1b1530] hover:shadow-[0_0_32px_rgba(245,158,11,0.22)] ${
-                  isMobileUi
-                    ? 'min-h-[116px] p-3.5'
-                    : 'min-h-[160px] p-5 sm:min-h-[210px] sm:p-7'
+                className={`group flex cursor-pointer items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 text-left transition-all duration-200 hover:border-amber-400 hover:bg-[#1b1530] hover:shadow-[0_0_32px_rgba(245,158,11,0.22)] ${
+                  isMobileUi && !isMobileLandscape
+                    ? 'min-h-[96px] flex-row items-center gap-3.5 p-3.5'
+                    : isMobileUi
+                      ? 'min-h-[112px] flex-col p-3.5'
+                      : 'min-h-[160px] flex-col p-5 sm:min-h-[210px] sm:p-7'
                 }`}
               >
                 <span
-                  className={`inline-flex items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 transition-colors group-hover:bg-amber-500 group-hover:text-slate-950 ${
-                    isMobileUi ? 'h-9 w-9' : 'h-12 w-12'
+                  className={`inline-flex shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 transition-colors group-hover:bg-amber-500 group-hover:text-slate-950 ${
+                    isMobileUi ? 'h-10 w-10' : 'h-12 w-12'
                   }`}
                 >
                   <Sun className={isMobileUi ? 'h-5 w-5' : 'h-6 w-6'} strokeWidth={1.75} />
                 </span>
-                <div className={isMobileUi ? 'mt-2.5' : 'mt-4'}>
+                <div className={isMobileUi && !isMobileLandscape ? 'min-w-0 flex-1' : isMobileUi ? 'mt-2.5' : 'mt-4'}>
                   <h2
                     className={`font-[var(--font-display)] font-bold text-white ${
-                      isMobileUi ? 'text-sm' : 'text-base sm:text-xl'
+                      isMobileUi ? 'text-sm leading-tight' : 'text-base sm:text-xl'
                     }`}
                   >
                     Jelajahi Tata Surya

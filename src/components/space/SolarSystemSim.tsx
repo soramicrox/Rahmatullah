@@ -704,6 +704,12 @@ export function SolarSystemSim({
   inspectorOpenRef.current = Boolean(inspectorData) && !actionHiddenInspector;
   const inspectorCollapsedRef = useRef(false);
   inspectorCollapsedRef.current = mobileInspectorCollapsed;
+  const mobileToolsOpenRef = useRef(mobileToolsOpen);
+  mobileToolsOpenRef.current = mobileToolsOpen;
+  const mobileMenuOpenRef = useRef(mobileMenuOpen);
+  mobileMenuOpenRef.current = mobileMenuOpen;
+  const showChartRef = useRef(showChart);
+  showChartRef.current = showChart;
   const cameraObjRef = useRef<THREE.Camera | null>(null);
 
   const simStateRef = useRef({
@@ -3045,16 +3051,45 @@ export function SolarSystemSim({
       initialScenario.initialCamPos[1],
       initialScenario.initialCamPos[2],
     );
-    let currentViewShiftPx = 0;
+    let currentViewShiftX = 0;
+    let currentViewShiftY = 0;
 
-    const getRightPanelWidthPx = (canvasW: number): number => {
-      if (!simStateRef.current.hudVisible) return 0;
-      if (!inspectorOpenRef.current || inspectorCollapsedRef.current) return 0;
-      if (surfaceViewIdRef.current) return 0;
-      if (isMobileUiRef.current) {
-        return isMobileLandscapeRef.current ? canvasW * 0.48 : canvasW * 0.84;
+    const getPanelInsets = (
+      canvasW: number,
+      canvasH: number,
+    ): {rightPx: number; bottomPx: number} => {
+      if (!simStateRef.current.hudVisible) return {rightPx: 0, bottomPx: 0};
+      if (!inspectorOpenRef.current || inspectorCollapsedRef.current) {
+        return {rightPx: 0, bottomPx: 0};
       }
-      return Math.min(canvasW * 0.45, canvasW >= 640 ? 348 : 300);
+      if (surfaceViewIdRef.current) return {rightPx: 0, bottomPx: 0};
+      if (isMobileUiRef.current) {
+        if (isMobileLandscapeRef.current) {
+          return {
+            rightPx: Math.min(canvasW * 0.42, 320) + 12,
+            bottomPx: 0,
+          };
+        }
+        const hasDockClearance =
+          !mobileMenuOpenRef.current && !showChartRef.current;
+        const dockOffset = hasDockClearance
+          ? mobileToolsOpenRef.current
+            ? 54
+            : 46
+          : 8;
+        const sheetHeight = Math.min(
+          canvasH * (hasDockClearance && mobileToolsOpenRef.current ? 0.38 : 0.42),
+          340,
+        );
+        return {
+          rightPx: 0,
+          bottomPx: sheetHeight + dockOffset,
+        };
+      }
+      return {
+        rightPx: Math.min(canvasW * 0.45, canvasW >= 640 ? 348 : 300),
+        bottomPx: 0,
+      };
     };
 
     const computeFramedDistance = (
@@ -3063,10 +3098,11 @@ export function SolarSystemSim({
     ): number => {
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
-      const panelPx = getRightPanelWidthPx(w);
-      const openW = Math.max(56, w - panelPx);
+      const insets = getPanelInsets(w, h);
+      const openW = Math.max(56, w - insets.rightPx);
+      const openH = Math.max(56, h - insets.bottomPx);
       const rEff = target.hasRings ? target.radius * 2.25 : target.radius;
-      const targetPxRadius = Math.min(openW * 0.41, h * 0.25);
+      const targetPxRadius = Math.min(openW * 0.41, openH * 0.28);
       const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
       const optimalDist =
         (rEff * (h * 0.5)) / (Math.max(12, targetPxRadius) * tanHalfFov);
@@ -6499,8 +6535,8 @@ export function SolarSystemSim({
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
-      if (Math.abs(currentViewShiftPx) > 0.15) {
-        camera.setViewOffset(w, h, currentViewShiftPx, 0, w, h);
+      if (Math.abs(currentViewShiftX) > 0.15 || Math.abs(currentViewShiftY) > 0.15) {
+        camera.setViewOffset(w, h, currentViewShiftX, currentViewShiftY, w, h);
       } else {
         camera.clearViewOffset();
       }
@@ -7651,27 +7687,41 @@ export function SolarSystemSim({
         }
       }
 
-      // Smooth left-offset camera frustum framing (shifts target left into open space beside right-side Info Panel)
+      // Smooth camera frustum framing (shifts target into open space beside right-side panel or above portrait bottom sheet)
       const cw = Math.max(1, container.clientWidth);
       const ch = Math.max(1, container.clientHeight);
-      const targetViewShiftPx = getRightPanelWidthPx(cw) * 0.5;
+      const panelInsets = getPanelInsets(cw, ch);
+      const targetViewShiftX = panelInsets.rightPx * 0.5;
+      const targetViewShiftY = -panelInsets.bottomPx * 0.5;
       if (
-        Math.abs(targetViewShiftPx - currentViewShiftPx) > 0.15 ||
-        Math.abs(currentViewShiftPx) > 0.15
+        Math.abs(targetViewShiftX - currentViewShiftX) > 0.15 ||
+        Math.abs(targetViewShiftY - currentViewShiftY) > 0.15 ||
+        Math.abs(currentViewShiftX) > 0.15 ||
+        Math.abs(currentViewShiftY) > 0.15
       ) {
-        currentViewShiftPx = THREE.MathUtils.damp(
-          currentViewShiftPx,
-          targetViewShiftPx,
+        currentViewShiftX = THREE.MathUtils.damp(
+          currentViewShiftX,
+          targetViewShiftX,
           8.5,
           realDt,
         );
-        if (Math.abs(targetViewShiftPx - currentViewShiftPx) < 0.2) {
-          currentViewShiftPx = targetViewShiftPx;
+        currentViewShiftY = THREE.MathUtils.damp(
+          currentViewShiftY,
+          targetViewShiftY,
+          8.5,
+          realDt,
+        );
+        if (Math.abs(targetViewShiftX - currentViewShiftX) < 0.2) {
+          currentViewShiftX = targetViewShiftX;
         }
-        if (Math.abs(currentViewShiftPx) > 0.15) {
-          camera.setViewOffset(cw, ch, currentViewShiftPx, 0, cw, ch);
+        if (Math.abs(targetViewShiftY - currentViewShiftY) < 0.2) {
+          currentViewShiftY = targetViewShiftY;
+        }
+        if (Math.abs(currentViewShiftX) > 0.15 || Math.abs(currentViewShiftY) > 0.15) {
+          camera.setViewOffset(cw, ch, currentViewShiftX, currentViewShiftY, cw, ch);
         } else {
-          currentViewShiftPx = 0;
+          currentViewShiftX = 0;
+          currentViewShiftY = 0;
           camera.clearViewOffset();
         }
         camera.updateProjectionMatrix();
@@ -8264,8 +8314,13 @@ export function SolarSystemSim({
       {/* Visible Texture Loading Indicator */}
       {hudVisible && loadingTextureName && (
         <div
-          className={`pointer-events-none fixed left-1/2 z-40 -translate-x-1/2 ${
-            isMobileUi ? 'top-11' : 'top-16'
+          className={`pointer-events-none fixed left-1/2 z-[70] -translate-x-1/2 ${
+            isMobileUi
+              ? (followingBodyName && !mobileMenuOpen) ||
+                ((rocketPanelOpen || activeTool !== 'select') && !mobileMenuOpen)
+                ? 'top-[88px]'
+                : 'top-12'
+              : 'top-16'
           }`}
         >
           <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/45 bg-[#0a0f22]/94 px-3 py-1 text-[11px] font-semibold text-sky-200 shadow-xl">
@@ -8292,24 +8347,18 @@ export function SolarSystemSim({
         </button>
       )}
 
-      {/* MOBILE HUD: Clean top quick bar (Hamburger + Reset + Play/Pause), mutual exclusion drawer */}
-      {hudVisible && isMobileUi && (!inspectorData || mobileInspectorCollapsed) && (
+      {/* MOBILE HUD: Clean top quick bar (Hamburger + Reset + Pusat + Play/Pause), non-destructive drawer */}
+      {hudVisible && isMobileUi && (
         <>
-          <div className="pointer-events-auto fixed top-2 left-2 z-35 flex items-center gap-1">
+          <div className="pointer-events-auto fixed top-[max(0.5rem,env(safe-area-inset-top))] left-[max(0.5rem,env(safe-area-inset-left))] z-35 flex items-center gap-1">
             <button
               type="button"
               onClick={() => {
-                const nextOpen = !mobileMenuOpen;
-                spaceAudio.playTogglePanel(nextOpen);
-                if (nextOpen) {
-                  setSelectedId(null);
-                  setInspectorData(null);
-                  setRocketPanelOpen(false);
-                  setShowChart(false);
-                  setViewMenuOpen(false);
-                  setMobileCollidePopoverOpen(false);
-                }
-                setMobileMenuOpen(nextOpen);
+                setMobileMenuOpen((prev) => {
+                  const nextOpen = !prev;
+                  spaceAudio.playTogglePanel(nextOpen);
+                  return nextOpen;
+                });
               }}
               aria-label={mobileMenuOpen ? 'Tutup menu simulasi' : 'Buka menu simulasi'}
               className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border shadow-xl transition-colors ${
@@ -8329,10 +8378,10 @@ export function SolarSystemSim({
               }}
               title="Reset Simulasi"
               aria-label="Reset Simulasi"
-              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0a0f22]/92 px-2 text-[11px] font-semibold whitespace-nowrap text-white shadow-xl active:bg-[#28018a]"
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/20 bg-[#0a0f22]/92 text-[11px] font-semibold whitespace-nowrap text-white shadow-xl active:bg-[#28018a] min-[430px]:w-auto min-[430px]:px-2"
             >
               <RotateCcw className="h-3.5 w-3.5 text-amber-300" />
-              <span>Reset</span>
+              <span className="hidden min-[430px]:inline">Reset</span>
             </button>
 
             <button
@@ -8348,10 +8397,10 @@ export function SolarSystemSim({
               }}
               title="Kembalikan kamera ke pusat"
               aria-label="Pusat kamera"
-              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0a0f22]/92 px-2 text-[11px] font-semibold whitespace-nowrap text-slate-100 shadow-xl active:bg-[#28018a]"
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/20 bg-[#0a0f22]/92 text-[11px] font-semibold whitespace-nowrap text-slate-100 shadow-xl active:bg-[#28018a] min-[430px]:w-auto min-[430px]:px-2"
             >
               <Crosshair className="h-3.5 w-3.5 text-sky-300" />
-              <span>Pusat</span>
+              <span className="hidden min-[430px]:inline">Pusat</span>
             </button>
 
             <button
@@ -8388,17 +8437,22 @@ export function SolarSystemSim({
                 toggleHud();
               }}
               aria-label="Sembunyikan semua menu"
-              className="pointer-events-auto fixed top-2 right-2 z-35 inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border border-white/15 bg-[#0a0f22]/90 px-2.5 text-[11px] font-semibold text-white shadow-xl"
+              className="pointer-events-auto fixed top-[max(0.5rem,env(safe-area-inset-top))] right-[max(0.5rem,env(safe-area-inset-right))] z-[90] inline-flex h-8 cursor-pointer items-center gap-1 rounded-xl border border-white/15 bg-[#0a0f22]/90 px-2 min-[420px]:px-2.5 text-[11px] font-semibold text-white shadow-xl"
             >
               <EyeOff className="h-3.5 w-3.5 text-violet-300" />
-              <span>Hide</span>
+              <span className="hidden min-[420px]:inline">Hide</span>
             </button>
           )}
 
           {followingBodyName &&
             !mobileMenuOpen &&
-            (!inspectorData || mobileInspectorCollapsed || actionHiddenInspector) && (
-              <div className="pointer-events-auto fixed top-11 right-2 z-30 inline-flex items-center gap-1 rounded-xl border border-sky-400/45 bg-[#08132b]/92 px-2 py-1 text-[10px] font-semibold text-sky-100 shadow-lg">
+            !(
+              isMobileLandscape &&
+              inspectorData &&
+              !mobileInspectorCollapsed &&
+              !actionHiddenInspector
+            ) && (
+              <div className="pointer-events-auto fixed top-12 right-2 z-30 inline-flex items-center gap-1 rounded-xl border border-sky-400/45 bg-[#08132b]/92 px-2 py-1 text-[10px] font-semibold text-sky-100 shadow-lg">
                 <Lock className="h-3 w-3 shrink-0 text-sky-300" />
                 <span className="max-w-[92px] truncate">{followingBodyName}</span>
                 <button
@@ -8414,7 +8468,11 @@ export function SolarSystemSim({
           {mobileMenuOpen && (
             <nav
               aria-label="Menu Kontrol Tata Surya"
-              className="pointer-events-auto fixed top-12 left-2 z-35 max-h-[68dvh] w-[min(86vw,300px)] space-y-2 overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#0a0f22]/96 p-2.5 text-xs shadow-2xl"
+              className={`pointer-events-auto fixed top-12 left-2 z-[75] space-y-2 overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#0a0f22]/96 p-2.5 text-xs shadow-2xl ${
+                isMobileLandscape
+                  ? 'max-h-[calc(100dvh-60px)] w-[min(46vw,310px)]'
+                  : 'max-h-[56dvh] w-[min(86vw,300px)]'
+              }`}
             >
               {/* Quick Action Bar */}
               <div className="flex flex-wrap items-center gap-1">
@@ -8743,7 +8801,7 @@ export function SolarSystemSim({
                   )}
                 </button>
                 {mobileSection === 'tools' && (
-                  <div className="space-y-2 border-t border-white/10 p-2">
+                  <div className="space-y-1.5 border-t border-white/10 p-2">
                     <div className="grid grid-cols-4 gap-1">
                       {(
                         [
@@ -8757,21 +8815,25 @@ export function SolarSystemSim({
                         ] as const
                       ).map((tool) => {
                         const Icon = tool.icon;
-                        const active = activeTool === tool.id;
+                        const active = activeTool === tool.id && !rocketPanelOpen;
                         return (
                           <button
                             key={tool.id}
                             type="button"
                             onClick={() => {
-                              spaceAudio.playToolSelect(tool.id);
-                              setCollideFirstId(null);
-                              setActiveTool(tool.id);
+                              const shouldLock =
+                                tool.id === 'laser' ||
+                                tool.id === 'force' ||
+                                (tool.id === 'collide' && collideSubMode !== 'manual');
+                              prepareToolActionForSelected(tool.id, shouldLock);
                               if (
-                                tool.id !== 'add' &&
-                                tool.id !== 'collide'
+                                tool.id !== 'select' &&
+                                tool.id !== 'explode' &&
+                                tool.id !== 'delete'
                               ) {
-                                setMobileMenuOpen(false);
+                                setActionSidePanelCollapsed(false);
                               }
+                              setMobileMenuOpen(false);
                             }}
                             className={`flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-semibold ${
                               active
@@ -8801,484 +8863,9 @@ export function SolarSystemSim({
                         <span>Roket</span>
                       </button>
                     </div>
-
-                    {(activeTool === 'laser' || activeTool === 'force') && (
-                      <div className="space-y-1.5 rounded-lg bg-white/5 p-1.5 text-[10px]">
-                        {activeTool === 'laser' && (
-                          <div className="space-y-1">
-                            <span className="font-semibold text-slate-300">
-                              Jenis Sinar Laser:
-                            </span>
-                            <div className="grid grid-cols-2 gap-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  spaceAudio.playPresetSelect('variant');
-                                  setLaserColor('red');
-                                }}
-                                className={`cursor-pointer rounded py-1 font-semibold ${
-                                  laserColor === 'red'
-                                    ? 'bg-rose-600 text-white ring-1 ring-rose-300'
-                                    : 'bg-white/10 text-slate-300'
-                                }`}
-                              >
-                                Laser Merah
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  spaceAudio.playPresetSelect('variant');
-                                  setLaserColor('blue');
-                                }}
-                                className={`cursor-pointer rounded py-1 font-semibold ${
-                                  laserColor === 'blue'
-                                    ? 'bg-sky-600 text-white ring-1 ring-sky-300'
-                                    : 'bg-white/10 text-slate-300'
-                                }`}
-                              >
-                                Laser Biru
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                        <span className="block font-semibold text-slate-300">
-                          {activeTool === 'laser' ? 'Daya Tembak Laser:' : 'Kekuatan Dorongan (Δv):'}
-                        </span>
-                        <div className="grid grid-cols-3 gap-1">
-                          {(['low', 'medium', 'high'] as const).map((lvl) => (
-                            <button
-                              key={lvl}
-                              type="button"
-                              onClick={() => {
-                                spaceAudio.playPresetSelect('variant');
-                                setToolPowerLevel(lvl);
-                              }}
-                              className={`cursor-pointer rounded py-1 font-semibold ${
-                                toolPowerLevel === lvl
-                                  ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
-                                  : 'bg-white/10 text-slate-300'
-                              }`}
-                            >
-                              {TOOL_POWER_LABELS[lvl].label} ({TOOL_POWER_LABELS[lvl].mult}×)
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {activeTool === 'add' && (
-                      <div className="space-y-1.5 rounded-lg bg-white/5 p-1.5">
-                        <div className="flex flex-wrap gap-1">
-                          {(
-                            [
-                              {id: 'rocky_planet', label: 'Planet Batu'},
-                              {id: 'gas_planet', label: 'Planet Gas'},
-                              {id: 'moon', label: 'Bulan'},
-                              {id: 'asteroid', label: 'Asteroid'},
-                              {id: 'star', label: 'Bintang'},
-                              {id: 'blackhole', label: 'Black Hole'},
-                            ] as const
-                          ).map((item) => (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => {
-                                spaceAudio.playPresetSelect(
-                                  item.id === 'blackhole' ? 'blackhole' : 'variant',
-                                );
-                                setAddSubType(item.id);
-                              }}
-                              className={`cursor-pointer rounded px-1.5 py-1 text-[10px] font-semibold ${
-                                addSubType === item.id
-                                  ? 'bg-[#28018a] text-white ring-1 ring-violet-300'
-                                  : 'bg-white/10 text-slate-200'
-                              }`}
-                            >
-                              + {item.label}
-                            </button>
-                          ))}
-                        </div>
-                        <div className="grid grid-cols-3 gap-1">
-                          {addSubType === 'rocky_planet' &&
-                            ROCKY_PLANET_PRESETS.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  spaceAudio.playPresetSelect('variant');
-                                  setRockyPresetId(p.id);
-                                  setMobileMenuOpen(false);
-                                }}
-                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
-                                  rockyPresetId === p.id
-                                    ? 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400'
-                                    : 'bg-white/10 text-slate-300'
-                                }`}
-                              >
-                                <div className="truncate font-bold">{p.shortLabel}</div>
-                                <div className="truncate opacity-80">{p.badge}</div>
-                              </button>
-                            ))}
-                          {addSubType === 'gas_planet' &&
-                            GAS_PLANET_PRESETS.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  spaceAudio.playPresetSelect('variant');
-                                  setGasPresetId(p.id);
-                                  setMobileMenuOpen(false);
-                                }}
-                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
-                                  gasPresetId === p.id
-                                    ? 'bg-amber-500/30 text-amber-100 ring-1 ring-amber-400'
-                                    : 'bg-white/10 text-slate-300'
-                                }`}
-                              >
-                                <div className="truncate font-bold">{p.shortLabel}</div>
-                                <div className="truncate opacity-80">{p.badge}</div>
-                              </button>
-                            ))}
-                          {addSubType === 'star' &&
-                            STAR_PRESETS.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  spaceAudio.playPresetSelect('variant');
-                                  setStarPresetId(p.id);
-                                  setMobileMenuOpen(false);
-                                }}
-                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
-                                  starPresetId === p.id
-                                    ? 'bg-orange-500/30 text-orange-100 ring-1 ring-orange-400'
-                                    : 'bg-white/10 text-slate-300'
-                                }`}
-                              >
-                                <div className="truncate font-bold">{p.shortLabel}</div>
-                                <div className="truncate opacity-80">{p.badge}</div>
-                              </button>
-                            ))}
-                          {addSubType === 'blackhole' &&
-                            BLACK_HOLE_PRESETS.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  spaceAudio.playPresetSelect('blackhole');
-                                  setBlackHolePresetId(p.id);
-                                  setMobileMenuOpen(false);
-                                }}
-                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
-                                  blackHolePresetId === p.id
-                                    ? 'bg-purple-500/35 text-purple-100 ring-1 ring-purple-400'
-                                    : 'bg-white/10 text-slate-300'
-                                }`}
-                              >
-                                <div className="truncate font-bold">{p.shortLabel}</div>
-                                <div className="truncate opacity-80">{p.badge}</div>
-                              </button>
-                            ))}
-                          {addSubType === 'moon' &&
-                            MOON_PRESETS.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  spaceAudio.playPresetSelect('variant');
-                                  setMoonPresetId(p.id);
-                                  setMobileMenuOpen(false);
-                                }}
-                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
-                                  moonPresetId === p.id
-                                    ? 'bg-slate-400/30 text-white ring-1 ring-slate-300'
-                                    : 'bg-white/10 text-slate-300'
-                                }`}
-                              >
-                                <div className="truncate font-bold">{p.shortLabel}</div>
-                                <div className="truncate opacity-80">{p.badge}</div>
-                              </button>
-                            ))}
-                          {addSubType === 'asteroid' &&
-                            ASTEROID_PRESETS.map((p) => (
-                              <button
-                                key={p.id}
-                                type="button"
-                                onClick={() => {
-                                  spaceAudio.playPresetSelect('variant');
-                                  setAsteroidPresetId(p.id);
-                                  setMobileMenuOpen(false);
-                                }}
-                                className={`cursor-pointer rounded px-1.5 py-1 text-left text-[9px] ${
-                                  asteroidPresetId === p.id
-                                    ? 'bg-slate-400/30 text-white ring-1 ring-slate-300'
-                                    : 'bg-white/10 text-slate-300'
-                                }`}
-                              >
-                                <div className="truncate font-bold">{p.shortLabel}</div>
-                                <div className="truncate opacity-80">{p.badge}</div>
-                              </button>
-                            ))}
-                        </div>
-                        {addSubType === 'blackhole' &&
-                          (() => {
-                            const selBh = BLACK_HOLE_PRESETS.find(
-                              (bh) => bh.id === blackHolePresetId,
-                            );
-                            return selBh ? (
-                              <div className="rounded bg-purple-950/50 px-1.5 py-1 text-[9px] text-purple-100">
-                                <div className="font-bold">
-                                  {selBh.label} · {selBh.realMassSolarLabel}
-                                </div>
-                                <div className="text-sky-200/90">
-                                  Rs: {selBh.schwarzschildLabel} · Jarak: {selBh.distanceEarthLabel}
-                                </div>
-                                <p className="mt-0.5 text-slate-300">{selBh.astronomicalDesc}</p>
-                              </div>
-                            ) : null;
-                          })()}
-                        <div className="grid grid-cols-2 gap-1 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              spaceAudio.playUiToggle(true);
-                              setSpawnVelocityMode('orbit');
-                            }}
-                            className={`cursor-pointer rounded py-1 text-[9px] font-semibold ${
-                              spawnVelocityMode === 'orbit'
-                                ? 'bg-sky-500/30 text-sky-100 ring-1 ring-sky-400'
-                                : 'bg-white/10 text-slate-300'
-                            }`}
-                          >
-                            Orbit Otomatis
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              spaceAudio.playUiToggle(false);
-                              setSpawnVelocityMode('zero');
-                            }}
-                            className={`cursor-pointer rounded py-1 text-[9px] font-semibold ${
-                              spawnVelocityMode === 'zero'
-                                ? 'bg-amber-500/30 text-amber-100 ring-1 ring-amber-400'
-                                : 'bg-white/10 text-slate-300'
-                            }`}
-                          >
-                            Diam (v = 0 · Tarik)
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {activeTool === 'collide' &&
-                      (() => {
-                        const selBody = simStateRef.current.selectedId
-                          ? bodiesRef.current.find(
-                              (b) =>
-                                b.id === simStateRef.current.selectedId &&
-                                b.kind !== 'rocket',
-                            )
-                          : undefined;
-                        return (
-                          <div className="space-y-1.5 rounded-lg border border-amber-400/30 bg-white/5 p-1.5 text-[10px]">
-                            <div className="grid grid-cols-3 gap-1">
-                              {(
-                                [
-                                  {id: 'meteor', label: 'Meteor'},
-                                  {id: 'planet', label: 'Planet'},
-                                  {id: 'manual', label: '2 Objek'},
-                                ] as const
-                              ).map((tab) => (
-                                <button
-                                  key={tab.id}
-                                  type="button"
-                                  onClick={() => {
-                                    spaceAudio.playUiTabSwitch();
-                                    setCollideFirstId(
-                                      tab.id === 'manual' ? simStateRef.current.selectedId : null,
-                                    );
-                                    setCollideSubMode(tab.id);
-                                  }}
-                                  className={`cursor-pointer rounded py-1 font-bold ${
-                                    collideSubMode === tab.id
-                                      ? 'bg-amber-500 text-slate-950'
-                                      : 'bg-white/10 text-slate-200'
-                                  }`}
-                                >
-                                  {tab.label}
-                                </button>
-                              ))}
-                            </div>
-
-                            {collideSubMode === 'meteor' && (
-                              <>
-                                <div className="grid grid-cols-4 gap-1">
-                                  {(
-                                    [
-                                      {id: 'stone', label: 'Batu'},
-                                      {id: 'iron', label: 'Besi'},
-                                      {id: 'ice', label: 'Es'},
-                                      {id: 'comet', label: 'Komet'},
-                                    ] as const
-                                  ).map((k) => (
-                                    <button
-                                      key={k.id}
-                                      type="button"
-                                      onClick={() => {
-                                        spaceAudio.playPresetSelect('variant');
-                                        setMeteorKind(k.id);
-                                      }}
-                                      className={`cursor-pointer rounded py-1 font-semibold ${
-                                        meteorKind === k.id
-                                          ? 'bg-[#28018a] text-white'
-                                          : 'bg-white/10 text-slate-300'
-                                      }`}
-                                    >
-                                      {k.label}
-                                    </button>
-                                  ))}
-                                </div>
-                                <div className="grid grid-cols-4 gap-1">
-                                  {(
-                                    [
-                                      {id: 'small', label: '~10m'},
-                                      {id: 'medium', label: '~100m'},
-                                      {id: 'large', label: '~1km'},
-                                      {id: 'giant', label: '~10km'},
-                                    ] as const
-                                  ).map((sz) => (
-                                    <button
-                                      key={sz.id}
-                                      type="button"
-                                      onClick={() => {
-                                        spaceAudio.playPresetSelect('variant');
-                                        setMeteorSize(sz.id);
-                                      }}
-                                      className={`cursor-pointer rounded py-1 font-semibold ${
-                                        meteorSize === sz.id
-                                          ? 'bg-amber-500/35 text-amber-200'
-                                          : 'bg-white/10 text-slate-300'
-                                      }`}
-                                    >
-                                      {sz.label}
-                                    </button>
-                                  ))}
-                                </div>
-                                {selBody ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleLaunchMeteorImpact(selBody.id)}
-                                    className="w-full cursor-pointer rounded-lg bg-amber-500 py-1.5 text-[11px] font-bold text-slate-950"
-                                  >
-                                    Tabrak Meteor ke {selBody.name}!
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      spaceAudio.playTogglePanel(false);
-                                      setMobileMenuOpen(false);
-                                    }}
-                                    className="w-full cursor-pointer rounded-lg bg-amber-500 py-1.5 text-[11px] font-bold text-slate-950"
-                                  >
-                                    Tap Planet / Layar 3D untuk Tabrak!
-                                  </button>
-                                )}
-                              </>
-                            )}
-
-                            {collideSubMode === 'planet' && (
-                              <>
-                                <select
-                                  value={collidePlanetChoice}
-                                  onChange={(e) => {
-                                    spaceAudio.playPresetSelect('variant');
-                                    setCollidePlanetChoice(e.target.value);
-                                  }}
-                                  className="w-full rounded-lg border border-white/15 bg-[#121936] px-2 py-1 text-[11px] text-white"
-                                >
-                                  {PLANET_ATTACK_TEMPLATES.map((p) => (
-                                    <option key={p.id} value={p.id}>
-                                      Penabrak: {p.name} ({p.mass} M⊕)
-                                    </option>
-                                  ))}
-                                  <option value="custom">Planet Kustom...</option>
-                                </select>
-                                <div className="grid grid-cols-2 gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      spaceAudio.playPresetSelect('variant');
-                                      setCollisionMode('merge');
-                                    }}
-                                    className={`cursor-pointer rounded py-1 font-bold ${
-                                      collisionMode === 'merge'
-                                        ? 'bg-rose-600 text-white'
-                                        : 'bg-white/10 text-slate-300'
-                                    }`}
-                                  >
-                                    Gabung
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      spaceAudio.playPresetSelect('variant');
-                                      setCollisionMode('bounce');
-                                    }}
-                                    className={`cursor-pointer rounded py-1 font-bold ${
-                                      collisionMode === 'bounce'
-                                        ? 'bg-sky-500 text-slate-950'
-                                        : 'bg-white/10 text-slate-300'
-                                    }`}
-                                  >
-                                    Mental
-                                  </button>
-                                </div>
-                                {selBody ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleLaunchPlanetImpact(selBody.id)}
-                                    className="w-full cursor-pointer rounded-lg bg-rose-600 py-1.5 text-[11px] font-bold text-white"
-                                  >
-                                    Tabrak Planet ke {selBody.name}!
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      spaceAudio.playTogglePanel(false);
-                                      setMobileMenuOpen(false);
-                                    }}
-                                    className="w-full cursor-pointer rounded-lg bg-rose-600 py-1.5 text-[11px] font-bold text-white"
-                                  >
-                                    Tap Planet / Layar 3D untuk Tabrak!
-                                  </button>
-                                )}
-                              </>
-                            )}
-
-                            {collideSubMode === 'manual' && (
-                              <div className="space-y-1">
-                                <p className="text-slate-300">
-                                  {selBody
-                                    ? `Penabrak: ${selBody.name} — tutup menu & tap objek kedua atau titik ruang!`
-                                    : 'Tutup menu lalu tap 2 objek / titik di layar 3D.'}
-                                </p>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    spaceAudio.playTogglePanel(false);
-                                    setMobileMenuOpen(false);
-                                  }}
-                                  className="w-full cursor-pointer rounded-lg bg-[#28018a] py-1 font-bold text-white"
-                                >
-                                  Bidik di Layar 3D
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
+                    <p className="text-center text-[10px] text-slate-400">
+                      Detail & opsi setiap alat terbuka otomatis di panel kiri.
+                    </p>
                   </div>
                 )}
               </div>
@@ -9776,8 +9363,13 @@ export function SolarSystemSim({
           surfaceViewActive ||
           lastCollisionEnergyJ !== null) && (
           <div
-            className={`pointer-events-none fixed left-1/2 z-25 -translate-x-1/2 ${
-              isMobileUi ? 'top-11 max-w-[68vw]' : 'top-16 max-w-[60vw]'
+            className={`pointer-events-none fixed left-1/2 z-[65] -translate-x-1/2 ${
+              isMobileUi
+                ? (followingBodyName && !mobileMenuOpen) ||
+                  ((rocketPanelOpen || activeTool !== 'select') && !mobileMenuOpen)
+                  ? 'top-[88px] max-w-[78vw]'
+                  : 'top-12 max-w-[78vw]'
+                : 'top-16 max-w-[60vw]'
             }`}
           >
             <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-violet-400/45 bg-[#12092e]/92 px-3 py-1 text-[11px] font-semibold text-white shadow-xl sm:text-xs">
@@ -9806,7 +9398,7 @@ export function SolarSystemSim({
           </div>
         )}
 
-      {/* B. RIGHT SIDE (Desktop & Mobile Right Drawer): 4-Tab Properties Panel */}
+      {/* B. RIGHT SIDE (Desktop Drawer & Mobile Bottom Sheet / Landscape Side Drawer): 4-Tab Properties Panel */}
       {hudVisible && inspectorData && !actionHiddenInspector && (
         <PlanetInspectorPanel
           data={inspectorData}
@@ -9814,6 +9406,13 @@ export function SolarSystemSim({
           onDismissActionSummary={() => setActionSummary(null)}
           isMobileLayout={isMobileUi}
           isMobileLandscapeLayout={isMobileLandscape}
+          bottomDockMode={
+            isMobileUi && !mobileMenuOpen && !showChart
+              ? mobileToolsOpen
+                ? 'expanded'
+                : 'collapsed'
+              : 'none'
+          }
           onCollapsedChange={setMobileInspectorCollapsed}
           isTextureLoading={Boolean(
             loadingTextureName && loadingTextureName === inspectorData.name,
@@ -9958,8 +9557,8 @@ export function SolarSystemSim({
                     setActionSidePanelCollapsed(false);
                   }
                 }}
-                className={`pointer-events-auto fixed z-35 flex flex-col items-start gap-1 ${
-                  isMobileUi ? 'top-11 left-1.5' : 'bottom-16 left-3'
+                className={`pointer-events-auto fixed z-[55] flex flex-col items-start gap-1 ${
+                  isMobileUi ? 'top-12 left-2' : 'bottom-16 left-3'
                 }`}
               >
                 <div className="flex items-center gap-1 rounded-xl border border-amber-400/45 bg-[#0a0f22]/94 p-1 shadow-2xl">
@@ -10045,9 +9644,13 @@ export function SolarSystemSim({
                   setActionSidePanelCollapsed(true);
                 }
               }}
-              className={`pointer-events-auto fixed z-35 overflow-y-auto overscroll-contain rounded-2xl border border-violet-400/35 bg-[#0a0f22]/94 shadow-2xl ${
+              className={`pointer-events-auto fixed z-[55] overflow-y-auto overscroll-contain rounded-2xl border border-violet-400/35 bg-[#0a0f22]/94 shadow-2xl ${
                 isMobileUi
-                  ? 'top-11 left-1.5 max-h-[calc(100dvh-106px)] w-[min(44vw,176px)] p-2 text-[10px]'
+                  ? `top-12 left-2 w-[min(46vw,184px)] p-2 text-[10px] ${
+                      inspectorData && !actionHiddenInspector && !isMobileLandscape
+                        ? 'max-h-[38dvh]'
+                        : 'max-h-[calc(100dvh-112px)]'
+                    }`
                   : 'bottom-16 left-3 max-h-[calc(100dvh-230px)] w-[238px] p-2.5 text-[11px]'
               }`}
             >

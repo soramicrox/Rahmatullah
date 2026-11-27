@@ -2858,13 +2858,17 @@ export function MilkyWaySim({
     } | null = null;
     let galaxyDriftScale = 1.0;
     let warpTriggered = false;
-    let currentViewShiftPx = 0;
+    let currentViewShiftX = 0;
+    let currentViewShiftY = 0;
     const prevLockedStarPos = new THREE.Vector3();
     const prevLockedOrdPos = new THREE.Vector3();
     const prevLockedLocalPos = new THREE.Vector3();
     const tmpLocalBodyWorldPos = new THREE.Vector3();
 
-    const getMwRightPanelWidthPx = (cw: number) => {
+    const getMwPanelInsets = (
+      cw: number,
+      ch: number,
+    ): {rightPx: number; bottomPx: number} => {
       if (
         !hudVisibleRef.current ||
         !hasInspectorOpenRef.current ||
@@ -2872,21 +2876,25 @@ export function MilkyWaySim({
         warpingToSolarRef.current ||
         flightMode === 'warp_to_solar'
       ) {
-        return 0;
+        return {rightPx: 0, bottomPx: 0};
       }
       if (isMobileUiRef.current) {
-        return isMobileLandscapeRef.current ? cw * 0.48 : cw * 0.84;
+        if (isMobileLandscapeRef.current) {
+          return {rightPx: Math.min(cw * 0.42, 320) + 12, bottomPx: 0};
+        }
+        return {rightPx: 0, bottomPx: Math.min(ch * 0.42, 340) + 8};
       }
-      return cw >= 640 ? 372 : 312;
+      return {rightPx: cw >= 640 ? 372 : 312, bottomPx: 0};
     };
 
     const computeMwStandOff = (worldRadius: number) => {
       const cw = Math.max(1, container.clientWidth);
       const ch = Math.max(1, container.clientHeight);
-      const panelPx = getMwRightPanelWidthPx(cw);
-      const openW = Math.max(48, cw - panelPx);
+      const insets = getMwPanelInsets(cw, ch);
+      const openW = Math.max(48, cw - insets.rightPx);
+      const openH = Math.max(48, ch - insets.bottomPx);
       const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(52 * 0.5));
-      const desiredHalfPx = Math.max(18, Math.min(openW * 0.36, ch * 0.25));
+      const desiredHalfPx = Math.max(18, Math.min(openW * 0.36, openH * 0.28));
       return (Math.max(0.08, worldRadius) * (ch * 0.5)) / (desiredHalfPx * tanHalfFov);
     };
 
@@ -3399,8 +3407,8 @@ export function MilkyWaySim({
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
-      if (Math.abs(currentViewShiftPx) > 0.15) {
-        camera.setViewOffset(w, h, currentViewShiftPx, 0, w, h);
+      if (Math.abs(currentViewShiftX) > 0.15 || Math.abs(currentViewShiftY) > 0.15) {
+        camera.setViewOffset(w, h, currentViewShiftX, currentViewShiftY, w, h);
       } else {
         camera.clearViewOffset();
       }
@@ -4160,17 +4168,30 @@ export function MilkyWaySim({
 
       const cw = Math.max(1, container.clientWidth);
       const ch = Math.max(1, container.clientHeight);
-      const targetViewShiftPx = getMwRightPanelWidthPx(cw) * 0.5;
-      currentViewShiftPx = THREE.MathUtils.damp(
-        currentViewShiftPx,
-        targetViewShiftPx,
+      const mwInsets = getMwPanelInsets(cw, ch);
+      const targetViewShiftX = mwInsets.rightPx * 0.5;
+      const targetViewShiftY = -mwInsets.bottomPx * 0.5;
+      currentViewShiftX = THREE.MathUtils.damp(
+        currentViewShiftX,
+        targetViewShiftX,
         8.5,
         Math.max(0.001, dt),
       );
-      if (Math.abs(currentViewShiftPx) > 0.15) {
-        camera.setViewOffset(cw, ch, currentViewShiftPx, 0, cw, ch);
-      } else if (targetViewShiftPx === 0 && currentViewShiftPx !== 0) {
-        currentViewShiftPx = 0;
+      currentViewShiftY = THREE.MathUtils.damp(
+        currentViewShiftY,
+        targetViewShiftY,
+        8.5,
+        Math.max(0.001, dt),
+      );
+      if (Math.abs(currentViewShiftX) > 0.15 || Math.abs(currentViewShiftY) > 0.15) {
+        camera.setViewOffset(cw, ch, currentViewShiftX, currentViewShiftY, cw, ch);
+      } else if (
+        targetViewShiftX === 0 &&
+        targetViewShiftY === 0 &&
+        (currentViewShiftX !== 0 || currentViewShiftY !== 0)
+      ) {
+        currentViewShiftX = 0;
+        currentViewShiftY = 0;
         camera.clearViewOffset();
       }
 
@@ -4383,8 +4404,8 @@ export function MilkyWaySim({
       {/* Visible Texture Loading Indicator */}
       {hudVisible && mwLoadingTextureName && (
         <div
-          className={`pointer-events-none fixed left-1/2 z-40 -translate-x-1/2 ${
-            isMobileUi ? 'top-11' : 'top-16'
+          className={`pointer-events-none fixed left-1/2 z-[70] -translate-x-1/2 ${
+            isMobileUi ? 'top-12' : 'top-16'
           }`}
         >
           <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-400/45 bg-[#0b1022]/94 px-3 py-1 text-[11px] font-semibold text-sky-200 shadow-xl">
@@ -4410,23 +4431,15 @@ export function MilkyWaySim({
         </button>
       )}
 
-      {/* MOBILE COMPACT HUD: Clean Screen + Top Quick Bar (Hamburger + Reset + Rotate) */}
-      {hudVisible &&
-        isMobileUi &&
-        ((!selectedLocalBody && !selectedStar) || mwInspectorCollapsed) && (
+      {/* MOBILE COMPACT HUD: Clean Screen + Top Quick Bar (Hamburger + Reset + Pusat + Rotate) */}
+      {hudVisible && isMobileUi && (
         <>
-          <div className="fixed top-2 left-2 z-35 flex items-center gap-1">
+          <div className="fixed top-[max(0.5rem,env(safe-area-inset-top))] left-[max(0.5rem,env(safe-area-inset-left))] z-35 flex items-center gap-1">
             <button
               type="button"
               onClick={() => {
                 spaceAudio.playMenuClick();
-                const nextOpen = !mobileMenuOpen;
-                setMobileMenuOpen(nextOpen);
-                if (nextOpen) {
-                  cameraApiRef.current?.clearStarLock();
-                  setSelectedStar(null);
-                  setSelectedLocalBody(null);
-                }
+                setMobileMenuOpen((prev) => !prev);
               }}
               aria-label={mobileMenuOpen ? 'Tutup menu galaksi' : 'Buka menu galaksi'}
               className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border shadow-lg transition-colors ${
@@ -4452,10 +4465,10 @@ export function MilkyWaySim({
               }}
               title="Reset Kamera Galaksi"
               aria-label="Reset Kamera Galaksi"
-              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/92 px-2 text-[11px] font-semibold whitespace-nowrap text-white shadow-lg active:bg-[#28018a]"
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/92 text-[11px] font-semibold whitespace-nowrap text-white shadow-lg active:bg-[#28018a] min-[430px]:w-auto min-[430px]:px-2"
             >
               <RotateCcw className="h-3.5 w-3.5 text-amber-300" />
-              <span>Reset</span>
+              <span className="hidden min-[430px]:inline">Reset</span>
             </button>
 
             <button
@@ -4467,10 +4480,10 @@ export function MilkyWaySim({
               }}
               title="Kembalikan kamera ke pusat galaksi"
               aria-label="Pusat kamera galaksi"
-              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/92 px-2 text-[11px] font-semibold whitespace-nowrap text-slate-100 shadow-lg active:bg-[#28018a]"
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/92 text-[11px] font-semibold whitespace-nowrap text-slate-100 shadow-lg active:bg-[#28018a] min-[430px]:w-auto min-[430px]:px-2"
             >
               <Crosshair className="h-3.5 w-3.5 text-sky-300" />
-              <span>Pusat</span>
+              <span className="hidden min-[430px]:inline">Pusat</span>
             </button>
 
             <button
@@ -4501,13 +4514,19 @@ export function MilkyWaySim({
                 className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0b1022]/90 px-2 text-[11px] font-semibold whitespace-nowrap text-white shadow-lg"
               >
                 <EyeOff className="h-3.5 w-3.5 text-violet-300" />
-                <span>Hide</span>
+                <span className="hidden min-[420px]:inline">Hide</span>
               </button>
             )}
           </div>
 
           {mobileMenuOpen && (
-            <div className="fixed top-12 left-2 z-35 max-h-[68dvh] w-[min(88vw,304px)] space-y-2 overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#0b1022]/96 p-2.5 text-xs shadow-2xl">
+            <div
+              className={`fixed top-12 left-2 z-[75] space-y-2 overflow-y-auto overscroll-contain rounded-2xl border border-white/15 bg-[#0b1022]/96 p-2.5 text-xs shadow-2xl ${
+                isMobileLandscape
+                  ? 'max-h-[calc(100dvh-60px)] w-[min(46vw,310px)]'
+                  : 'max-h-[56dvh] w-[min(86vw,300px)]'
+              }`}
+            >
               <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
                 <span className="text-[10px] font-bold tracking-wider text-violet-300 uppercase">
                   Navigasi Galaksi Bima Sakti
@@ -4889,13 +4908,13 @@ export function MilkyWaySim({
           aria-label="Informasi Objek Sistem"
           className={
             isMobileUi
-              ? mwInspectorCollapsed
-                ? `pointer-events-auto fixed top-12 right-2 z-[85] flex flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
-                    isMobileLandscape ? 'w-[46vw] max-w-[320px]' : 'w-[min(82vw,300px)]'
-                  }`
-                : `pointer-events-auto fixed top-0 right-0 bottom-0 z-[85] flex flex-col overflow-hidden border-l border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
-                    isMobileLandscape ? 'w-[48vw]' : 'w-[84vw]'
-                  }`
+              ? isMobileLandscape
+                ? mwInspectorCollapsed
+                  ? 'pointer-events-auto fixed top-12 right-2 z-[60] flex w-[min(42vw,300px)] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
+                  : 'pointer-events-auto fixed top-12 right-2 bottom-2 z-[60] flex w-[min(42vw,320px)] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
+                : mwInspectorCollapsed
+                  ? 'pointer-events-auto fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[60] mx-auto flex max-w-[340px] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
+                  : 'pointer-events-auto fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[60] flex max-h-[42dvh] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
               : 'pointer-events-auto fixed top-16 right-2 z-30 flex max-h-[calc(100dvh-165px)] w-[304px] flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0f22]/96 text-white shadow-2xl sm:top-16 sm:right-4 sm:w-[356px]'
           }
         >
@@ -4938,7 +4957,9 @@ export function MilkyWaySim({
                     }
                     title="Fokus kamera"
                     aria-label="Fokus kamera ke planet"
-                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-sky-200 hover:bg-[#28018a] hover:text-white"
+                    className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-sky-200 hover:bg-[#28018a] hover:text-white ${
+                      isMobileUi ? 'h-8 w-8' : 'h-7 w-7'
+                    }`}
                   >
                     <Focus className="h-3.5 w-3.5" />
                   </button>
@@ -4954,9 +4975,15 @@ export function MilkyWaySim({
                       }}
                       title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
-                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                      className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
                     >
-                      {mwInspectorCollapsed ? (
+                      {!isMobileLandscape ? (
+                        mwInspectorCollapsed ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )
+                      ) : mwInspectorCollapsed ? (
                         <ChevronDown className="h-3.5 w-3.5" />
                       ) : (
                         <ChevronUp className="h-3.5 w-3.5" />
@@ -4968,7 +4995,9 @@ export function MilkyWaySim({
                     onClick={() => cameraApiRef.current?.backToStarSystem()}
                     title="Kembali ke Bintang Induk"
                     aria-label="Tutup info planet"
-                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                    className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white ${
+                      isMobileUi ? 'h-8 w-8' : 'h-7 w-7'
+                    }`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -5367,9 +5396,15 @@ export function MilkyWaySim({
                       }}
                       title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
-                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                      className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
                     >
-                      {mwInspectorCollapsed ? (
+                      {!isMobileLandscape ? (
+                        mwInspectorCollapsed ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )
+                      ) : mwInspectorCollapsed ? (
                         <ChevronDown className="h-3.5 w-3.5" />
                       ) : (
                         <ChevronUp className="h-3.5 w-3.5" />
@@ -5380,7 +5415,9 @@ export function MilkyWaySim({
                     type="button"
                     onClick={() => cameraApiRef.current?.backToStarSystem()}
                     aria-label="Kembali ke sistem bintang"
-                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                    className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white ${
+                      isMobileUi ? 'h-8 w-8' : 'h-7 w-7'
+                    }`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -5476,9 +5513,15 @@ export function MilkyWaySim({
                       }}
                       title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
-                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                      className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
                     >
-                      {mwInspectorCollapsed ? (
+                      {!isMobileLandscape ? (
+                        mwInspectorCollapsed ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )
+                      ) : mwInspectorCollapsed ? (
                         <ChevronDown className="h-3.5 w-3.5" />
                       ) : (
                         <ChevronUp className="h-3.5 w-3.5" />
@@ -5489,7 +5532,9 @@ export function MilkyWaySim({
                     type="button"
                     onClick={() => cameraApiRef.current?.backToStarSystem()}
                     aria-label="Kembali ke sistem bintang"
-                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                    className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white ${
+                      isMobileUi ? 'h-8 w-8' : 'h-7 w-7'
+                    }`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -5566,9 +5611,15 @@ export function MilkyWaySim({
                       }}
                       title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                       aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
-                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                      className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
                     >
-                      {mwInspectorCollapsed ? (
+                      {!isMobileLandscape ? (
+                        mwInspectorCollapsed ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )
+                      ) : mwInspectorCollapsed ? (
                         <ChevronDown className="h-3.5 w-3.5" />
                       ) : (
                         <ChevronUp className="h-3.5 w-3.5" />
@@ -5579,7 +5630,9 @@ export function MilkyWaySim({
                     type="button"
                     onClick={() => cameraApiRef.current?.resetView()}
                     aria-label="Kembali ke galaksi"
-                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white"
+                    className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white ${
+                      isMobileUi ? 'h-8 w-8' : 'h-7 w-7'
+                    }`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -5631,13 +5684,13 @@ export function MilkyWaySim({
           aria-label="Informasi Bintang"
           className={
             isMobileUi
-              ? mwInspectorCollapsed
-                ? `pointer-events-auto fixed top-12 right-2 z-[85] flex flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
-                    isMobileLandscape ? 'w-[46vw] max-w-[320px]' : 'w-[min(82vw,300px)]'
-                  }`
-                : `pointer-events-auto fixed top-0 right-0 bottom-0 z-[85] flex flex-col overflow-hidden border-l border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl ${
-                    isMobileLandscape ? 'w-[48vw]' : 'w-[84vw]'
-                  }`
+              ? isMobileLandscape
+                ? mwInspectorCollapsed
+                  ? 'pointer-events-auto fixed top-12 right-2 z-[60] flex w-[min(42vw,300px)] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
+                  : 'pointer-events-auto fixed top-12 right-2 bottom-2 z-[60] flex w-[min(42vw,320px)] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
+                : mwInspectorCollapsed
+                  ? 'pointer-events-auto fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[60] mx-auto flex max-w-[340px] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
+                  : 'pointer-events-auto fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[60] flex max-h-[42dvh] flex-col overflow-hidden rounded-2xl border border-white/20 bg-[#0a0f22]/96 text-white shadow-2xl'
               : 'pointer-events-auto fixed top-16 right-2 z-30 max-h-[calc(100dvh-185px)] w-[300px] overflow-y-auto rounded-2xl border border-white/15 bg-[#0a0f22]/95 p-3.5 shadow-2xl sm:top-16 sm:right-4 sm:w-[350px]'
           }
         >
@@ -5673,9 +5726,15 @@ export function MilkyWaySim({
                   }}
                   title={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
                   aria-label={mwInspectorCollapsed ? 'Buka Panel' : 'Perkecil Panel'}
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-200 hover:bg-white/20"
                 >
-                  {mwInspectorCollapsed ? (
+                  {!isMobileLandscape ? (
+                    mwInspectorCollapsed ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )
+                  ) : mwInspectorCollapsed ? (
                     <ChevronDown className="h-3.5 w-3.5" />
                   ) : (
                     <ChevronUp className="h-3.5 w-3.5" />
@@ -5689,7 +5748,9 @@ export function MilkyWaySim({
                   cameraApiRef.current?.resetView();
                 }}
                 aria-label="Tutup info bintang"
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white sm:h-8 sm:w-8"
+                className={`inline-flex cursor-pointer items-center justify-center rounded-lg bg-white/10 text-slate-300 hover:bg-rose-600 hover:text-white ${
+                  isMobileUi ? 'h-8 w-8' : 'h-7 w-7 sm:h-8 sm:w-8'
+                }`}
               >
                 <X className="h-4 w-4" />
               </button>
