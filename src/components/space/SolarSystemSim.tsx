@@ -21,6 +21,7 @@ import {
   Eye,
   EyeOff,
   Flame,
+  FlaskConical,
   Loader2,
   Lock,
   Menu,
@@ -152,6 +153,11 @@ import {
   type ActionDeltaSummary,
   type PlanetInspectorData,
 } from './PlanetInspectorPanel';
+import {GuidedAstronomyLab} from './lab/GuidedAstronomyLab';
+import {
+  buildLabBodySnapshots,
+  type LabSimulatorTelemetry,
+} from './lab/labTelemetry';
 
 interface SolarSystemSimProps {
   onBackToModes: () => void;
@@ -706,6 +712,8 @@ export function SolarSystemSim({
   const [toast, setToast] = useState<string | null>(null);
   const [gravInteractionNotice, setGravInteractionNotice] =
     useState<GravitationalInteractionInfo | null>(null);
+  const [labCatalogOpen, setLabCatalogOpen] = useState(false);
+  const [labMissionActive, setLabMissionActive] = useState(false);
 
   const actionHiddenInspectorRef = useRef(false);
   actionHiddenInspectorRef.current = actionHiddenInspector;
@@ -8402,6 +8410,49 @@ export function SolarSystemSim({
     ? bodiesRef.current.find((b) => b.id === followingBodyId)?.name ?? null
     : null;
 
+  const labTelemetry = useMemo<LabSimulatorTelemetry | null>(() => {
+    if (!labCatalogOpen && !labMissionActive) return null;
+    const bodies = bodiesRef.current;
+    const {stars, planets} = buildLabBodySnapshots(
+      bodies,
+      auWorldUnitsRef.current,
+      gravityMultiplier,
+    );
+    return {
+      activePreset,
+      isPlaying,
+      isRewinding,
+      timeScale,
+      gravityMultiplier,
+      collisionsEnabled,
+      collisionMode,
+      activeTool,
+      simYearsDisplay,
+      lastCollisionEnergyJ,
+      inspectorData,
+      actionSummary,
+      starCount: stars.length,
+      stars,
+      planets,
+      allBodiesCount: bodies.filter((b) => !b.isIncomingImpactor).length,
+    };
+  }, [
+    labCatalogOpen,
+    labMissionActive,
+    activePreset,
+    isPlaying,
+    isRewinding,
+    timeScale,
+    gravityMultiplier,
+    collisionsEnabled,
+    collisionMode,
+    activeTool,
+    simYearsDisplay,
+    lastCollisionEnergyJ,
+    inspectorData,
+    actionSummary,
+  ]);
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#04060e] text-white select-none">
       {/* WebGL Canvas Mount */}
@@ -9318,6 +9369,25 @@ export function SolarSystemSim({
                   Pusat
                 </button>
               </div>
+
+              {/* Guided Astronomy Lab Entry (Desktop Top Bar) */}
+              <button
+                type="button"
+                onClick={() => {
+                  const opening = !labCatalogOpen;
+                  spaceAudio.playTogglePanel(opening);
+                  setViewMenuOpen(false);
+                  setLabCatalogOpen(opening);
+                }}
+                className={`pointer-events-auto inline-flex h-[38px] cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-lg transition-colors ${
+                  labCatalogOpen || labMissionActive
+                    ? 'border-white bg-white font-bold text-[#0f2447]'
+                    : 'border-white/25 bg-[#0f2447]/95 text-white hover:bg-white hover:text-[#0f2447]'
+                }`}
+              >
+                <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+                <span>Astronomy Lab</span>
+              </button>
 
               {followingBodyName && (
                 <div className="pointer-events-auto inline-flex h-[38px] items-center gap-1.5 rounded-xl border border-sky-400/50 bg-[#08132b]/95 px-2.5 text-xs font-semibold text-sky-100 shadow-lg">
@@ -12165,20 +12235,64 @@ export function SolarSystemSim({
                 </div>
               </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  spaceAudio.playTogglePanel(true);
-                  setMobileToolsOpen(true);
-                }}
-                className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-white/25 bg-[#09152b]/94 px-3.5 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md hover:bg-[#0f2447]"
-              >
-                <ChevronUp className="h-3.5 w-3.5 text-slate-200" />
-                <span>Alat Aksi</span>
-              </button>
+              <div className="pointer-events-none flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    spaceAudio.playTogglePanel(true);
+                    setMobileToolsOpen(true);
+                  }}
+                  className="pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-white/25 bg-[#09152b]/94 px-3.5 text-[11px] font-semibold text-white shadow-xl backdrop-blur-md hover:bg-[#0f2447]"
+                >
+                  <ChevronUp className="h-3.5 w-3.5 text-slate-200" />
+                  <span>Alat Aksi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    spaceAudio.playTogglePanel(true);
+                    setMobileMenuOpen(false);
+                    setLabCatalogOpen(true);
+                  }}
+                  className={`pointer-events-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-[11px] font-semibold shadow-xl backdrop-blur-md transition-colors ${
+                    labMissionActive || labCatalogOpen
+                      ? 'border-white bg-white font-bold text-[#0f2447]'
+                      : 'border-white/25 bg-[#0f2447]/94 text-white hover:bg-white hover:text-[#0f2447]'
+                  }`}
+                >
+                  <FlaskConical className="h-3.5 w-3.5 shrink-0" />
+                  <span>Astronomy Lab</span>
+                </button>
+              </div>
             )}
           </div>
         )}
+
+      {/* Optional Guided Astronomy Lab Layer */}
+      {labTelemetry && (
+        <GuidedAstronomyLab
+          isCatalogOpen={labCatalogOpen}
+          hasActiveMission={labMissionActive}
+          hudVisible={hudVisible && !(isMobileUi && mobileMenuOpen)}
+          isMobileUi={isMobileUi}
+          isMobileLandscape={isMobileLandscape}
+          hasLeftActionPanel={
+            !isMobileUi &&
+            (rocketPanelOpen || activeTool !== 'select' || showChart)
+          }
+          telemetry={labTelemetry}
+          onOpenCatalog={() => setLabCatalogOpen(true)}
+          onCloseCatalogOnly={() => setLabCatalogOpen(false)}
+          onStartActiveMission={() => setLabMissionActive(true)}
+          onExitLab={() => {
+            setLabCatalogOpen(false);
+            setLabMissionActive(false);
+          }}
+          onLoadScenario={(presetId, isReset) => {
+            loadPresetScenario(presetId, undefined, Boolean(isReset));
+          }}
+        />
+      )}
     </div>
   );
 }
