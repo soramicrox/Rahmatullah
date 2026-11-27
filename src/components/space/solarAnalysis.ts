@@ -24,6 +24,13 @@ import {
 export const SOLAR_EFFECTIVE_TEMP_K = 5778;
 export const MOON_KM_PER_WORLD_UNIT = 384400 / 42.0;
 export const SIM_SOFTENING_SQ = 0.04;
+export const MIN_STELLAR_TEMP_K = 1000;
+/**
+ * Conservative far-field circumbinary dynamical warning heuristic (~2.5× binary separation),
+ * inspired by Holman & Wiegert (1999). Used uniformly as a cautionary boundary across
+ * habitable-zone and osculating two-body approximations (not a universal instability law).
+ */
+export const CIRCUMBINARY_WARNING_SEP_MULTIPLIER = 2.5;
 
 // Kopparapu et al. (2013 / 2014 Erratum, 1 M_earth) parametric HZ coefficients (valid 2600K..7200K)
 const KOPPARAPU_T_MIN_K = 2600;
@@ -122,6 +129,7 @@ export interface HabitableZoneResult {
 export type OrbitRegime =
   | 'near_circular'
   | 'elliptical'
+  | 'radial_bound'
   | 'near_parabolic'
   | 'hyperbolic'
   | 'unbound_no_gravity'
@@ -296,6 +304,20 @@ export function computeStellarLuminosity(
     };
   }
 
+  if (baseStarTempK < MIN_STELLAR_TEMP_K) {
+    return {
+      starId: star.id,
+      starName: star.name,
+      effectiveTempK: 0,
+      effectiveRadiusSolar: 0,
+      luminositySolar: null,
+      massSolar: star.mass / SUN_MASS,
+      isValid: false,
+      isApproximate: tempApproximate,
+      statusNote: `Suhu efektif (${Math.round(baseStarTempK)} K) berada di bawah ambang fisik bintang (< ${MIN_STELLAR_TEMP_K} K).`,
+    };
+  }
+
   let baseStarRadiusSolar: number;
   let radiusApproximate = false;
   if (isFinitePositive(star.starRadiusSolar)) {
@@ -319,7 +341,15 @@ export function computeStellarLuminosity(
 
   const starMassRatio = Math.max(0.05, star.mass / star.baseMass);
   const effectiveRadiusSolar = baseStarRadiusSolar * Math.pow(starMassRatio, 0.75);
-  const effectiveTempK = Math.max(1800, baseStarTempK * Math.pow(starMassRatio, 0.45));
+  // Preserve explicit base temperatures without raising them to 1800 K; only apply the
+  // mass-shrinkage floor (1800 K) when an initially >=1800 K star loses mass dynamically.
+  const effectiveTempK =
+    Math.abs(starMassRatio - 1) <= 1e-6
+      ? baseStarTempK
+      : Math.max(
+          baseStarTempK >= 1800 ? 1800 : MIN_STELLAR_TEMP_K,
+          baseStarTempK * Math.pow(starMassRatio, 0.45),
+        );
   const tRatio = effectiveTempK / SOLAR_EFFECTIVE_TEMP_K;
   const luminositySolar =
     effectiveRadiusSolar * effectiveRadiusSolar * Math.pow(tRatio, 4);
@@ -459,11 +489,11 @@ export function computeHabitableZone(
     mode = 'circumbinary';
 
     const sepWorld = Math.hypot(sB.x - sA.x, sB.y - sA.y, sB.z - sA.z);
-    // Holman & Wiegert (1999) approximate inner circumbinary stability floor (~2.5x binary separation)
-    unstableInnerBoundaryWorld = sepWorld * 2.5;
+    // Conservative far-field circumbinary heuristic (~2.5x binary separation, inspired by Holman & Wiegert 1999)
+    unstableInnerBoundaryWorld = sepWorld * CIRCUMBINARY_WARNING_SEP_MULTIPLIER;
     unstableInnerBoundaryAu = unstableInnerBoundaryWorld / auWorldUnits;
     warnings.push(
-      `Estimasi sirkumbiner medan-jauh memakai jumlah luminositas ${sA.name} + ${sB.name} dari pusat massa bersama; fluks aktual berosilasi seiring orbit bintang ganda dan wilayah dalam (< ${unstableInnerBoundaryAu.toFixed(2)} AU) tidak stabil secara dinamis.`,
+      `Estimasi sirkumbiner medan-jauh memakai jumlah luminositas ${sA.name} + ${sB.name} dari pusat massa bersama; fluks aktual berosilasi seiring orbit bintang ganda dan wilayah dalam (< ${unstableInnerBoundaryAu.toFixed(2)} AU, batas heuristik ${CIRCUMBINARY_WARNING_SEP_MULTIPLIER}× separasi) berpotensi mengalami gangguan dinamis kuat.`,
     );
   }
 
@@ -582,11 +612,29 @@ interface AttractorResolution {
   relPos: Vec3;
   relVel: Vec3;
   muSim: number;
+  baseMuSim?: number;
   hostMassKgForPhysicalPeriod: number;
   isMoonBranch: boolean;
   isApproximate: boolean;
   warnings: string[];
   unsupportedReason: string | null;
+}
+
+function computeMoonSimToKmSScale(
+  rWorld: number,
+  baseMuMoonSim: number,
+  hostMassKg: number,
+  kmPerWorldUnit: number,
+): number {
+  if (!isFinitePositive(baseMuMoonSim) || !Number.isFinite(rWorld) || rWorld <= 0.05) {
+    return 0;
+  }
+  const vCircBaseSim = Math.sqrt(baseMuMoonSim / rWorld);
+  if (!isFinitePositive(vCircBaseSim)) return 0;
+  const rMeters = Math.max(1e6, rWorld * kmPerWorldUnit * 1000);
+  const vCircPhysicalKmS =
+    Math.sqrt((G_SI * Math.max(1e12, hostMassKg)) / rMeters) / 1000;
+  return vCircPhysicalKmS / vCircBaseSim;
 }
 
 function makeEmptyOrbitalResult(
@@ -602,14 +650,18 @@ function makeEmptyOrbitalResult(
   const center = attractor?.attractorCenterWorld ?? {x: 0, y: 0, z: 0};
   const r = attractor?.relPos ? normVec(attractor.relPos) : 0;
   const vSim = attractor?.relVel ? normVec(attractor.relVel) : 0;
+  const moonScale =
+    attractor?.isMoonBranch && isFinitePositive(attractor.baseMuSim ?? attractor.muSim)
+      ? computeMoonSimToKmSScale(
+          r,
+          (attractor.baseMuSim ?? attractor.muSim)!,
+          attractor.hostMassKgForPhysicalPeriod ?? M_EARTH_KG,
+          kmPerWorldUnit,
+        )
+      : null;
   const speedKmS =
-    attractor?.isMoonBranch && attractor.muSim && attractor.muSim > 0 && r > 0.05
-      ? (vSim / Math.sqrt(attractor.muSim / r)) *
-        (Math.sqrt(
-          (G_SI * Math.max(1e12, attractor.hostMassKgForPhysicalPeriod ?? M_EARTH_KG)) /
-            Math.max(1e6, r * kmPerWorldUnit * 1000),
-        ) /
-          1000)
+    moonScale !== null
+      ? vSim * moonScale
       : computeSimVelocityToKmS(vSim, auWorldUnits);
 
   const distKm = r * kmPerWorldUnit;
@@ -772,13 +824,15 @@ function solveTwoBodyElements(res: {
   let simToKmSScale: number;
 
   if (attractor.isMoonBranch) {
-    const rMeters = Math.max(1e6, distKm * 1000);
-    const gPhysical = G_SI * Math.max(0, gravityMultiplier);
-    const vCircPhysicalKmS =
-      Math.sqrt((gPhysical * attractor.hostMassKgForPhysicalPeriod) / rMeters) / 1000;
-    simToKmSScale = vCircSim > 1e-12 ? vCircPhysicalKmS / vCircSim : 0;
-    circularVelocityKmS = vCircPhysicalKmS;
+    const baseMu = attractor.baseMuSim ?? mu / Math.max(1e-12, gravityMultiplier);
+    simToKmSScale = computeMoonSimToKmSScale(
+      r,
+      baseMu,
+      attractor.hostMassKgForPhysicalPeriod,
+      kmPerWorldUnit,
+    );
     orbitalSpeedKmS = v * simToKmSScale;
+    circularVelocityKmS = vCircSim * simToKmSScale;
     orbitalEscapeVelocityKmS = vEscSim * simToKmSScale;
   } else {
     simToKmSScale = computeSimVelocityToKmS(1, auWorldUnits);
@@ -787,17 +841,36 @@ function solveTwoBodyElements(res: {
     orbitalEscapeVelocityKmS = vEscSim * simToKmSScale;
   }
 
-  // Numerical tolerances near e=0 and parabolic epsilon=0
+  // Numerical tolerances near e=0, radial h=0, and parabolic epsilon=0
   const charEnergyScale = mu / r;
   const energyEps = 1e-5 * charEnergyScale;
   const eccParabolicEps = 1e-4;
+  const hCircSim = Math.sqrt(mu * r);
+  const isDegenerateRadial = h <= 1e-4 * hCircSim;
+  const isRadialBound = isDegenerateRadial && specificEnergySim < -energyEps;
 
   let regime: OrbitRegime;
   let isBound = false;
-  if (specificEnergySim < -energyEps && e < 1 - eccParabolicEps) {
+  if (isRadialBound) {
+    regime = 'radial_bound';
+    isBound = true;
+    warnings.push(
+      'Lintasan radial terikat memiliki momentum sudut mendekati nol (h ≈ 0); orbit elips 2D terdegenerasi menjadi gerak jatuh bebas/osilasi garis lurus.',
+    );
+  } else if (isDegenerateRadial && specificEnergySim > energyEps) {
+    regime = 'hyperbolic';
+    isBound = false;
+    warnings.push(
+      'Lintasan lepas radial memiliki momentum sudut mendekati nol (h ≈ 0); kurva hiperbola 2D terdegenerasi menjadi lintasan lepas garis lurus.',
+    );
+  } else if (specificEnergySim < -energyEps && e < 1 - eccParabolicEps) {
     regime = e < 1e-3 ? 'near_circular' : 'elliptical';
     isBound = true;
-  } else if (Math.abs(specificEnergySim) <= energyEps || Math.abs(1 - e) <= eccParabolicEps) {
+  } else if (
+    Math.abs(specificEnergySim) <= energyEps ||
+    Math.abs(1 - e) <= eccParabolicEps ||
+    specificEnergySim <= energyEps
+  ) {
     regime = 'near_parabolic';
     isBound = false;
   } else {
@@ -806,17 +879,19 @@ function solveTwoBodyElements(res: {
   }
 
   const rHat = normalizeOrFallback(rVec, {x: 1, y: 0, z: 0});
-  const wHat =
-    h > 1e-9
-      ? normalizeOrFallback(hVec, {x: 0, y: 1, z: 0})
-      : orthogonalFallback(rHat);
+  const hasDefinedPlane = h > 1e-9 && !isDegenerateRadial;
+  const wHat = hasDefinedPlane
+    ? normalizeOrFallback(hVec, {x: 0, y: 1, z: 0})
+    : orthogonalFallback(rHat);
   const pHat =
     e > 1e-7 ? normalizeOrFallback(eVec, rHat) : rHat;
   const qHat = normalizeOrFallback(cross(wHat, pHat), orthogonalFallback(pHat));
 
-  // Inclination relative to ecliptic XZ plane (Y-up coordinate system in simulator)
-  const inclinationDeg =
-    (Math.acos(clamp(Math.abs(wHat.y), 0, 1)) * 180) / Math.PI;
+  // Signed inclination in [0°, 180°] relative to the simulator's prograde ecliptic normal (0, -1, 0)
+  // in Y-up coordinates (prograde motion in +X -> +Z gives h = r x v along -Y, retrograde along +Y).
+  const inclinationDeg = hasDefinedPlane
+    ? (Math.acos(clamp(-wHat.y, -1, 1)) * 180) / Math.PI
+    : null;
 
   const semiMajorAxisWorld =
     regime === 'near_parabolic' ? null : -mu / (2 * specificEnergySim);
@@ -1040,10 +1115,9 @@ export function computeOrbitalElements(
     const rvy = Number.isFinite(body.relVy) ? (body.relVy as number) : body.vy - parent.vy;
     const rvz = Number.isFinite(body.relVz) ? (body.relVz as number) : body.vz - parent.vz;
 
-    const muMoonSim =
-      body.localGm *
-      (parent.mass / Math.max(0.0001, parent.baseMass)) *
-      gravityMultiplier;
+    const baseMuMoonSim =
+      body.localGm * (parent.mass / Math.max(0.0001, parent.baseMass));
+    const muMoonSim = baseMuMoonSim * gravityMultiplier;
 
     const attractor: AttractorResolution = {
       status: gravityMultiplier <= 1e-6 ? 'no_gravity' : 'ok',
@@ -1054,6 +1128,7 @@ export function computeOrbitalElements(
       relPos: {x: rx, y: ry, z: rz},
       relVel: {x: rvx, y: rvy, z: rvz},
       muSim: muMoonSim,
+      baseMuSim: baseMuMoonSim,
       hostMassKgForPhysicalPeriod: parent.mass * M_EARTH_KG,
       isMoonBranch: true,
       isApproximate: false,
@@ -1150,7 +1225,7 @@ export function computeOrbitalElements(
 
     const binSep = Math.hypot(sB.x - sA.x, sB.y - sA.y, sB.z - sA.z);
     const bodyDistBary = Math.hypot(body.x - center.x, body.y - center.y, body.z - center.z);
-    if (bodyDistBary < binSep * 2.2) {
+    if (bodyDistBary < binSep * CIRCUMBINARY_WARNING_SEP_MULTIPLIER) {
       const attractor: AttractorResolution = {
         status: 'non_keplerian',
         attractorKind,
@@ -1165,7 +1240,7 @@ export function computeOrbitalElements(
         isApproximate: true,
         warnings: [],
         unsupportedReason:
-          'Objek terlalu dekat dengan pasangan bintang ganda; orbit bersifat tiga-benda terbatas (non-Keplerian).',
+          `Objek berada di dalam batas peringatan heuristik (${CIRCUMBINARY_WARNING_SEP_MULTIPLIER}× separasi bintang ganda); gangguan tiga-benda membuat aproksimasi dua-benda Keplerian tunggal tidak andal.`,
       };
       return makeEmptyOrbitalResult(
         body.id,
@@ -1450,16 +1525,23 @@ export function sampleOrbitalConic(
     maxDistanceWorld?: number;
   },
 ): OrbitalConicSample {
+  const minNonDegenerateP =
+    elements && isFinitePositive(elements.currentDistanceWorld)
+      ? Math.max(1e-6, elements.currentDistanceWorld * 1e-8)
+      : 1e-6;
+
   if (
     !elements ||
     !elements.isValid ||
+    elements.regime === 'radial_bound' ||
     elements.regime === 'unbound_no_gravity' ||
     elements.regime === 'non_keplerian' ||
     elements.regime === 'unsupported' ||
     elements.regime === 'invalid' ||
     elements.eccentricity === null ||
     elements.semiLatusRectumWorld === null ||
-    !isFinitePositive(elements.semiLatusRectumWorld)
+    !isFinitePositive(elements.semiLatusRectumWorld) ||
+    elements.semiLatusRectumWorld <= minNonDegenerateP
   ) {
     return {
       isValid: false,
@@ -1470,7 +1552,7 @@ export function sampleOrbitalConic(
       periapsisWorldPos: null,
       apoapsisWorldPos: null,
       semiMajorChordWorld: null,
-      warnings: elements?.warnings ? [...elements.warnings] : ['Elemen orbit tidak valid untuk sampling kurva.'],
+      warnings: elements?.warnings ? [...elements.warnings] : ['Elemen orbit tidak valid atau terdegenerasi (h ≈ 0) untuk sampling kurva 2D.'],
     };
   }
 
