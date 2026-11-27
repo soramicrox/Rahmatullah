@@ -982,7 +982,7 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                 )}
 
                 <div className="grid grid-cols-1 gap-1.5">
-                  {onQuickAction && !isRocket && (
+                  {!isMobile && onQuickAction && !isRocket && (
                     <div className="rounded-xl border border-violet-400/25 bg-violet-950/25 p-2">
                       <p className="mb-1.5 text-[10px] font-bold tracking-wider text-violet-300 uppercase">
                         Tembak &amp; Aksi ke {data.name}
@@ -1026,26 +1026,28 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                     </div>
                   )}
 
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={onFocusCamera}
-                      className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#28018a] px-3 py-2 text-xs font-semibold text-white hover:bg-[#3a05bd]"
-                    >
-                      <Focus className="h-3.5 w-3.5" />
-                      <span>{isFollowingCamera ? 'Fokus Ulang' : 'Fokus & Follow'}</span>
-                    </button>
-                    {isFollowingCamera && onUnfollowCamera && (
+                  {!isMobile && (
+                    <div className="flex gap-1.5">
                       <button
                         type="button"
-                        onClick={onUnfollowCamera}
-                        className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/45 hover:bg-emerald-500/35"
+                        onClick={onFocusCamera}
+                        className="inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#28018a] px-3 py-2 text-xs font-semibold text-white hover:bg-[#3a05bd]"
                       >
-                        <X className="h-3.5 w-3.5" />
-                        <span>Lepas</span>
+                        <Focus className="h-3.5 w-3.5" />
+                        <span>{isFollowingCamera ? 'Fokus Ulang' : 'Fokus & Follow'}</span>
                       </button>
-                    )}
-                  </div>
+                      {isFollowingCamera && onUnfollowCamera && (
+                        <button
+                          type="button"
+                          onClick={onUnfollowCamera}
+                          className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/45 hover:bg-emerald-500/35"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Lepas</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {!isRocket && (
                     <button
@@ -1088,28 +1090,30 @@ export const PlanetInspectorPanel = memo(function PlanetInspectorPanel({
                     </button>
                   )}
 
-                  <div className="grid grid-cols-2 gap-1.5 pt-1">
-                    {!isBlackHole && (
+                  {!isMobile && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      {!isBlackHole && (
+                        <button
+                          type="button"
+                          onClick={onExplodeThisPlanet}
+                          className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-rose-600/90 px-2.5 py-2 text-xs font-bold text-white hover:bg-rose-500"
+                        >
+                          <Flame className="h-3.5 w-3.5" />
+                          <span>Ledakkan</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={onExplodeThisPlanet}
-                        className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-rose-600/90 px-2.5 py-2 text-xs font-bold text-white hover:bg-rose-500"
+                        onClick={onDeleteBody}
+                        className={`inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-900/60 ${
+                          isBlackHole ? 'col-span-2' : ''
+                        }`}
                       >
-                        <Flame className="h-3.5 w-3.5" />
-                        <span>Ledakkan</span>
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Hapus</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={onDeleteBody}
-                      className={`inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-900/60 ${
-                        isBlackHole ? 'col-span-2' : ''
-                      }`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Hapus</span>
-                    </button>
-                  </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
