@@ -34,12 +34,12 @@ interface MissionSessionState {
 
 function createInitialMissionMap(): Record<MissionId, MissionSessionState> {
   return {
-    'mission-01': {phase: 'intro', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
-    'mission-02': {phase: 'intro', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
-    'mission-03': {phase: 'intro', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
-    'mission-04': {phase: 'intro', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
-    'mission-05': {phase: 'intro', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
-    'mission-06': {phase: 'intro', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
+    'mission-01': {phase: 'steps', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
+    'mission-02': {phase: 'steps', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
+    'mission-03': {phase: 'steps', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
+    'mission-04': {phase: 'steps', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
+    'mission-05': {phase: 'steps', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
+    'mission-06': {phase: 'steps', stepIndex: 0, confirmedStepIds: [], readings: [], completed: false},
   };
 }
 
@@ -78,7 +78,7 @@ export function GuidedAstronomyLab({
           return {
             ...prev,
             [mission.id]: {
-              phase: 'intro',
+              phase: 'steps',
               stepIndex: 0,
               confirmedStepIds: [],
               readings: [],
@@ -101,7 +101,7 @@ export function GuidedAstronomyLab({
         id: `reading-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         label,
         detail,
-        timestampLabel: `Yr ${years.toFixed(2)}`,
+        timestampLabel: `Thn ${years.toFixed(2)}`,
       };
       setSessionByMission((prev) => {
         const cur = prev[activeMission.id];
@@ -140,7 +140,7 @@ export function GuidedAstronomyLab({
     setSessionByMission((prev) => ({
       ...prev,
       [activeMission.id]: {
-        phase: 'intro',
+        phase: 'steps',
         stepIndex: 0,
         confirmedStepIds: [],
         readings: [],
@@ -186,12 +186,6 @@ export function GuidedAstronomyLab({
           isMobileUi={isMobileUi}
           isMobileLandscape={isMobileLandscape}
           hasLeftActionPanel={hasLeftActionPanel}
-          onStartSteps={() =>
-            setSessionByMission((prev) => ({
-              ...prev,
-              [activeMission.id]: {...prev[activeMission.id], phase: 'steps'},
-            }))
-          }
           onRecordReading={handleRecordReading}
           onConfirmStep={handleConfirmStep}
           onChangeStepIndex={(nextIndex) =>
@@ -205,14 +199,20 @@ export function GuidedAstronomyLab({
             }))
           }
           onShowResults={() =>
-            setSessionByMission((prev) => ({
-              ...prev,
-              [activeMission.id]: {
-                ...prev[activeMission.id],
-                phase: 'results',
-                completed: true,
-              },
-            }))
+            setSessionByMission((prev) => {
+              const cur = prev[activeMission.id];
+              const allStepsConfirmed = activeMission.steps.every((s) =>
+                cur.confirmedStepIds.includes(s.id),
+              );
+              return {
+                ...prev,
+                [activeMission.id]: {
+                  ...cur,
+                  phase: 'results',
+                  completed: allStepsConfirmed,
+                },
+              };
+            })
           }
           onRestartMission={handleRestartMission}
           onOpenCatalog={onOpenCatalog}

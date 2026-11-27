@@ -22,19 +22,19 @@ export function MissionCard({
     <article className="flex flex-col justify-between rounded-xl border border-[#dfe4ec] bg-white p-4 text-[#0f2447] shadow-sm transition-colors hover:border-[#0f2447]/45">
       <div>
         <div className="flex items-center justify-between gap-2 border-b border-[#e5eaf2] pb-2.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex h-6 items-center rounded bg-[#0f2447] px-2 font-mono text-[10px] font-bold tracking-wider text-white uppercase">
-              MISSION {mission.number}
+              MISI {mission.number}
             </span>
             {isCompleted && (
               <span className="inline-flex items-center gap-1 rounded border border-[#0f2447]/20 bg-[#eef2f8] px-1.5 py-0.5 text-[10px] font-semibold text-[#0f2447]">
                 <CheckCircle2 className="h-3 w-3 text-[#0f2447]" />
-                <span>Completed</span>
+                <span>Selesai</span>
               </span>
             )}
             {hasStarted && (
               <span className="inline-flex items-center rounded border border-[#0f2447]/20 bg-[#f4f6fa] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0f2447]">
-                Step {currentStepIndex + 1}/{mission.steps.length}
+                Langkah {currentStepIndex + 1}/{mission.steps.length}
               </span>
             )}
           </div>
@@ -61,10 +61,10 @@ export function MissionCard({
             <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#0f2447]" />
             <div className="min-w-0">
               <p className="text-[10px] font-bold tracking-wider text-[#394d70] uppercase">
-                Learning Objective
+                Tujuan Eksperimen
               </p>
               <p className="mt-0.5 text-[11.5px] leading-snug text-[#1e2430]">
-                {mission.learningObjective}
+                {mission.whatToInvestigate}
               </p>
             </div>
           </div>
@@ -74,11 +74,11 @@ export function MissionCard({
       <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-[#e5eaf2] pt-3">
         <div className="min-w-0">
           <span className="block text-[9.5px] font-semibold tracking-wider text-[#4b5565] uppercase">
-            Scenario Required
+            Skenario
           </span>
           <span className="block truncate text-[11px] font-bold text-[#0f2447]">
             {mission.requiredPresetLabel}
-            {isActivePresetMatch ? ' · Active' : ''}
+            {isActivePresetMatch ? ' · Aktif' : ''}
           </span>
         </div>
 
@@ -87,7 +87,13 @@ export function MissionCard({
           onClick={() => onSelectMission(mission)}
           className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#0f2447] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:bg-[#19386b]"
         >
-          <span>{isCompleted ? 'Review / Retry' : hasStarted ? 'Continue' : 'Start Mission'}</span>
+          <span>
+            {isCompleted
+              ? 'Ulas / Ulangi'
+              : hasStarted
+                ? 'Lanjutkan'
+                : 'Mulai Eksperimen'}
+          </span>
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>

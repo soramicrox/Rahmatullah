@@ -9386,7 +9386,7 @@ export function SolarSystemSim({
                 }`}
               >
                 <FlaskConical className="h-3.5 w-3.5 shrink-0" />
-                <span>Astronomy Lab</span>
+                <span>Lab Astronomi</span>
               </button>
 
               {followingBodyName && (
@@ -12261,7 +12261,7 @@ export function SolarSystemSim({
                   }`}
                 >
                   <FlaskConical className="h-3.5 w-3.5 shrink-0" />
-                  <span>Astronomy Lab</span>
+                  <span>Lab Astronomi</span>
                 </button>
               </div>
             )}
