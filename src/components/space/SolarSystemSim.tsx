@@ -158,6 +158,12 @@ import {
   buildLabBodySnapshots,
   type LabSimulatorTelemetry,
 } from './lab/labTelemetry';
+import {
+  createHabitableZoneOverlay,
+  formatHzAu,
+  formatSolarLuminosity,
+  type HabitableZoneStatusSummary,
+} from './habitableZoneOverlay';
 
 interface SolarSystemSimProps {
   onBackToModes: () => void;
@@ -573,6 +579,7 @@ export function SolarSystemSim({
     syncBodiesImmediately: () => void;
     rebuildOrbitGuides: () => void;
     rebuildCometVisuals: () => void;
+    syncHabitableZone: () => void;
     getScreenEdgeLaunchOrigin: (
       targetWorld: {x: number; y: number; z: number},
       targetRadius?: number,
@@ -663,6 +670,9 @@ export function SolarSystemSim({
   const [showTrails, setShowTrails] = useState(false);
   const [colorMode, setColorMode] = useState<BodyColorMode>('normal');
   const [showChart, setShowChart] = useState(false);
+  const [showHabitableZone, setShowHabitableZone] = useState(false);
+  const [hzStatusSummary, setHzStatusSummary] =
+    useState<HabitableZoneStatusSummary | null>(null);
 
   // Physics & Tools
   const [collisionsEnabled, setCollisionsEnabled] = useState(true);
@@ -769,6 +779,7 @@ export function SolarSystemSim({
     showOrbitLines,
     showLabels,
     showTrails,
+    showHabitableZone,
     colorMode,
     rocketPanelOpen,
     rocketVariant,
@@ -801,6 +812,7 @@ export function SolarSystemSim({
       showOrbitLines,
       showLabels,
       showTrails,
+      showHabitableZone,
       colorMode,
       rocketPanelOpen,
       rocketVariant,
@@ -829,10 +841,16 @@ export function SolarSystemSim({
     showOrbitLines,
     showLabels,
     showTrails,
+    showHabitableZone,
     colorMode,
     rocketPanelOpen,
     rocketVariant,
   ]);
+
+  useEffect(() => {
+    simStateRef.current.showHabitableZone = showHabitableZone;
+    threeApiRef.current?.syncHabitableZone();
+  }, [showHabitableZone]);
 
   useEffect(() => {
     simStateRef.current.selectedId = selectedId;
@@ -1042,6 +1060,7 @@ export function SolarSystemSim({
       threeApiRef.current?.rebuildOrbitGuides();
       threeApiRef.current?.rebuildCometVisuals();
       threeApiRef.current?.syncBodiesImmediately();
+      threeApiRef.current?.syncHabitableZone();
 
       let targetFocusBody: CelestialBody | undefined;
       if (focusBodyName) {
@@ -2950,6 +2969,8 @@ export function SolarSystemSim({
     handleLaunchRocket,
     onAimPanelCollapse: (collapsed: boolean) => setActionSidePanelCollapsed(collapsed),
     onFollowChange: (id: string | null) => setFollowingBodyId(id),
+    onHabitableZoneStatusChange: (status: HabitableZoneStatusSummary | null) =>
+      setHzStatusSummary(status),
     refreshInspector,
     scheduleInspectorSelect,
     showToast,
@@ -2963,6 +2984,8 @@ export function SolarSystemSim({
     handleLaunchRocket,
     onAimPanelCollapse: (collapsed: boolean) => setActionSidePanelCollapsed(collapsed),
     onFollowChange: (id: string | null) => setFollowingBodyId(id),
+    onHabitableZoneStatusChange: (status: HabitableZoneStatusSummary | null) =>
+      setHzStatusSummary(status),
     refreshInspector,
     scheduleInspectorSelect,
     showToast,
@@ -3433,6 +3456,20 @@ export function SolarSystemSim({
       });
     };
     rebuildOrbitGuides();
+
+    // Circumstellar Habitable Zone Overlay (built/synced strictly via computeHabitableZone)
+    const hzOverlay = createHabitableZoneOverlay(worldGroup);
+    const syncHabitableZoneNow = () => {
+      const syncRes = hzOverlay.sync(
+        simStateRef.current.showHabitableZone,
+        bodiesRef.current,
+        auWorldUnitsRef.current,
+      );
+      if (syncRes.statusChanged) {
+        sceneCallbacksRef.current.onHabitableZoneStatusChange(syncRes.status);
+      }
+    };
+    syncHabitableZoneNow();
 
     // InstancedMesh for Asteroid Belt & Kuiper Belt
     const MAX_AST_INSTANCES = 340 + 240;
@@ -5585,6 +5622,7 @@ export function SolarSystemSim({
         for (const m of shockwaveMeshes) {
           m.visible = false;
         }
+        hzOverlay.reset();
       },
       focusBody: (id: string, distScale?: number) => {
         const target = bodiesRef.current.find((b) => b.id === id);
@@ -5620,9 +5658,11 @@ export function SolarSystemSim({
       syncBodiesImmediately: () => {
         currentPickTargets = syncVisualsWithBodies(0);
         syncBeltInstancedMeshes();
+        syncHabitableZoneNow();
       },
       rebuildOrbitGuides,
       rebuildCometVisuals,
+      syncHabitableZone: syncHabitableZoneNow,
       getScreenEdgeLaunchOrigin: (
         targetWorld: {x: number; y: number; z: number},
         targetRadius = 2,
@@ -7603,6 +7643,7 @@ export function SolarSystemSim({
 
       // 2. Sync Meshes, Trails, Comets, Particles, & Crater Damage Cooling
       orbitGuideGroup.visible = state.showOrbitLines;
+      syncHabitableZoneNow();
       const visualRotDt = state.isPlaying && !state.isRewinding ? realDt : 0;
       currentPickTargets = syncVisualsWithBodies(visualRotDt, now * 0.001, realDt);
       if (beltDirty) {
@@ -8301,6 +8342,7 @@ export function SolarSystemSim({
       renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       controls.removeEventListener('start', cancelEntryGlide);
       controls.dispose();
+      hzOverlay.dispose();
       for (const g of guideGeos) g.dispose();
       for (const cv of cometVisuals) {
         cv.nucMat.dispose();
@@ -9126,6 +9168,18 @@ export function SolarSystemSim({
                             }),
                         },
                         {
+                          label: 'Zona Layak Huni (HZ)',
+                          desc: 'Rentang fluks radiatif Kopparapu konservatif & optimistis di sekitar bintang.',
+                          active: showHabitableZone,
+                          stateText: showHabitableZone ? 'Aktif' : 'Mati',
+                          onClick: () =>
+                            setShowHabitableZone((hz) => {
+                              const next = !hz;
+                              spaceAudio.playUiToggle(next);
+                              return next;
+                            }),
+                        },
+                        {
                           label: 'Grafik Lab Fisika',
                           desc: 'Membuka kurva real-time jarak (AU) dan kecepatan (km/s) planet terpilih.',
                           active: showChart,
@@ -9167,6 +9221,95 @@ export function SolarSystemSim({
                         </button>
                       ))}
                     </div>
+
+                    {showHabitableZone && (
+                      <div className="space-y-1.5 rounded-xl border border-white/15 bg-[#09152b]/85 p-2.5 text-[9.5px] leading-relaxed text-slate-200">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold tracking-wide text-white uppercase">
+                            Legenda Zona Layak Huni
+                          </span>
+                          <span
+                            className={`font-semibold ${
+                              !hzStatusSummary?.isValid
+                                ? 'text-rose-300'
+                                : hzStatusSummary.isApproximate
+                                  ? 'text-amber-300'
+                                  : 'text-sky-200'
+                            }`}
+                          >
+                            {!hzStatusSummary?.isValid
+                              ? 'Tidak Tersedia'
+                              : hzStatusSummary.mode === 'circumbinary'
+                                ? 'Sirkumbiner (Pendekatan)'
+                                : hzStatusSummary.validity === 'clamped_temp'
+                                  ? 'Pendekatan (Suhu Dijepit)'
+                                  : 'Kopparapu (Valid)'}
+                          </span>
+                        </div>
+
+                        {hzStatusSummary?.isValid ? (
+                          <>
+                            <p className="text-slate-300 tabular-nums">
+                              L = {formatSolarLuminosity(hzStatusSummary.totalLuminositySolar)} L☉ · Teff ={' '}
+                              {Math.round(hzStatusSummary.effectiveTempK)} K
+                              {Math.round(hzStatusSummary.rawEffectiveTempK) !==
+                              Math.round(hzStatusSummary.effectiveTempK)
+                                ? ` (asli ${Math.round(hzStatusSummary.rawEffectiveTempK)} K)`
+                                : ''}
+                            </p>
+                            <div className="space-y-1 border-t border-white/10 pt-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-white">
+                                  <span className="h-2.5 w-3.5 shrink-0 border border-[#d8e8fa] bg-[#60b6f7]/45" />
+                                  Konservatif (Runaway–Max GH)
+                                </span>
+                                <span className="font-semibold text-sky-100 tabular-nums">
+                                  {formatHzAu(hzStatusSummary.runawayGreenhouseAu)}–
+                                  {formatHzAu(hzStatusSummary.maximumGreenhouseAu)} AU
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-slate-200">
+                                  <span className="h-2.5 w-3.5 shrink-0 border border-dashed border-[#84a5cf] bg-[#5c83b8]/25" />
+                                  Optimistis (Venus–Mars Awal)
+                                </span>
+                                <span className="font-semibold text-slate-200 tabular-nums">
+                                  {formatHzAu(hzStatusSummary.recentVenusAu)}–
+                                  {formatHzAu(hzStatusSummary.earlyMarsAu)} AU
+                                </span>
+                              </div>
+                              {hzStatusSummary.mode === 'circumbinary' &&
+                                hzStatusSummary.unstableInnerBoundaryAu !== null && (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-1.5 text-amber-200">
+                                      <span className="h-0 w-3.5 shrink-0 border-t-2 border-dashed border-[#d99b38]" />
+                                      Batas Dinamis Dalam (Heuristik)
+                                    </span>
+                                    <span className="font-semibold text-amber-200 tabular-nums">
+                                      &lt; {formatHzAu(hzStatusSummary.unstableInnerBoundaryAu)} AU
+                                    </span>
+                                  </div>
+                                )}
+                            </div>
+                            {hzStatusSummary.warnings.length > 0 && (
+                              <div className="space-y-1 border-t border-white/10 pt-1.5 text-amber-200/95">
+                                {hzStatusSummary.warnings.map((w, idx) => (
+                                  <p key={idx}>{w}</p>
+                                ))}
+                              </div>
+                            )}
+                            <p className="border-t border-white/10 pt-1.5 text-[9px] text-slate-300">
+                              {hzStatusSummary.scientificNote}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="text-rose-200">
+                            {hzStatusSummary?.warnings[0] ??
+                              'Zona layak huni radiatif tidak dapat dihitung pada konfigurasi bintang saat ini. Tidak ada cincin HZ yang digambar.'}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     <div className="rounded-xl border border-white/15 bg-[#09152b]/75 p-2">
                       <p className="text-[10.5px] font-bold text-white">Mode Warna Objek</p>
@@ -11839,7 +11982,7 @@ export function SolarSystemSim({
           )}
 
           {viewMenuOpen && (
-            <div className="pointer-events-auto w-[248px] space-y-2 rounded-2xl border border-white/15 bg-[#0a0f22]/96 p-3 shadow-2xl">
+            <div className="pointer-events-auto max-h-[min(74vh,540px)] w-[276px] space-y-2 overflow-y-auto rounded-2xl border border-white/15 bg-[#0a0f22]/96 p-3 shadow-2xl">
               <p className="text-[10px] font-bold tracking-wider text-violet-300 uppercase">
                 Tampilan & Visualisasi
               </p>
@@ -11913,7 +12056,116 @@ export function SolarSystemSim({
                 >
                   Grafik Lab: {showChart ? 'ON' : 'OFF'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setShowHabitableZone((hz) => {
+                      const next = !hz;
+                      spaceAudio.playUiToggle(next);
+                      return next;
+                    })
+                  }
+                  className={`col-span-2 cursor-pointer rounded-lg px-2 py-1.5 font-semibold ${
+                    showHabitableZone
+                      ? 'bg-sky-500/25 text-white ring-1 ring-sky-300/60'
+                      : 'bg-white/10 text-slate-300'
+                  }`}
+                >
+                  Zona Layak Huni (HZ): {showHabitableZone ? 'ON' : 'OFF'}
+                </button>
               </div>
+
+              {showHabitableZone && (
+                <div className="space-y-1.5 rounded-xl border border-white/15 bg-[#0f2447]/45 p-2.5 text-[10px] leading-relaxed text-slate-200">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold tracking-wide text-white uppercase">
+                      Zona Radiatif Kopparapu
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        !hzStatusSummary?.isValid
+                          ? 'text-rose-300'
+                          : hzStatusSummary.isApproximate
+                            ? 'text-amber-300'
+                            : 'text-sky-200'
+                      }`}
+                    >
+                      {!hzStatusSummary?.isValid
+                        ? 'Tidak Tersedia'
+                        : hzStatusSummary.mode === 'circumbinary'
+                          ? 'Sirkumbiner (Pendekatan)'
+                          : hzStatusSummary.validity === 'clamped_temp'
+                            ? 'Pendekatan'
+                            : 'Valid'}
+                    </span>
+                  </div>
+
+                  {hzStatusSummary?.isValid ? (
+                    <>
+                      <p className="text-[9.5px] text-slate-300 tabular-nums">
+                        L = {formatSolarLuminosity(hzStatusSummary.totalLuminositySolar)} L☉ · Teff ={' '}
+                        {Math.round(hzStatusSummary.effectiveTempK)} K
+                        {Math.round(hzStatusSummary.rawEffectiveTempK) !==
+                        Math.round(hzStatusSummary.effectiveTempK)
+                          ? ` (asli ${Math.round(hzStatusSummary.rawEffectiveTempK)} K)`
+                          : ''}
+                      </p>
+
+                      <div className="space-y-1 border-t border-white/10 pt-1.5 text-[9.5px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-white">
+                            <span className="h-2.5 w-3.5 shrink-0 border border-[#d8e8fa] bg-[#60b6f7]/45" />
+                            Konservatif (Runaway–Max GH)
+                          </span>
+                          <span className="font-semibold text-sky-100 tabular-nums">
+                            {formatHzAu(hzStatusSummary.runawayGreenhouseAu)}–
+                            {formatHzAu(hzStatusSummary.maximumGreenhouseAu)} AU
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-slate-200">
+                            <span className="h-2.5 w-3.5 shrink-0 border border-dashed border-[#84a5cf] bg-[#5c83b8]/25" />
+                            Optimistis (Venus–Mars Awal)
+                          </span>
+                          <span className="font-semibold text-slate-200 tabular-nums">
+                            {formatHzAu(hzStatusSummary.recentVenusAu)}–
+                            {formatHzAu(hzStatusSummary.earlyMarsAu)} AU
+                          </span>
+                        </div>
+                        {hzStatusSummary.mode === 'circumbinary' &&
+                          hzStatusSummary.unstableInnerBoundaryAu !== null && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5 text-amber-200">
+                                <span className="h-0 w-3.5 shrink-0 border-t-2 border-dashed border-[#d99b38]" />
+                                Batas Dinamis (Heuristik)
+                              </span>
+                              <span className="font-semibold text-amber-200 tabular-nums">
+                                &lt; {formatHzAu(hzStatusSummary.unstableInnerBoundaryAu)} AU
+                              </span>
+                            </div>
+                          )}
+                      </div>
+
+                      {hzStatusSummary.warnings.length > 0 && (
+                        <div className="space-y-1 border-t border-white/10 pt-1.5 text-[9px] text-amber-200/95">
+                          {hzStatusSummary.warnings.map((w, idx) => (
+                            <p key={idx}>{w}</p>
+                          ))}
+                        </div>
+                      )}
+
+                      <p className="border-t border-white/10 pt-1.5 text-[9px] text-slate-300">
+                        {hzStatusSummary.scientificNote}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-[9.5px] text-rose-200">
+                      {hzStatusSummary?.warnings[0] ??
+                        'Zona layak huni radiatif tidak dapat dihitung pada konfigurasi bintang saat ini. Tidak ada cincin HZ yang digambar.'}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <p className="mb-1 text-[10px] font-semibold text-slate-400">
