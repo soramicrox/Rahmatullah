@@ -164,6 +164,11 @@ import {
   formatSolarLuminosity,
   type HabitableZoneStatusSummary,
 } from './habitableZoneOverlay';
+import {
+  computeAdaptiveVisualRadius,
+  isHybridVisualMappingActive,
+  type AdaptiveVisualRadiusParams,
+} from './hybridVisualScale';
 
 interface SolarSystemSimProps {
   onBackToModes: () => void;
@@ -232,6 +237,7 @@ interface BodyVisualEntry {
     uHasSecondaryStar: {value: number};
     uCityLightsEnabled: {value: number};
   } | null;
+  sunCoronaSprite: THREE.Sprite | null;
   sunFlareSprite: THREE.Sprite | null;
   sunFlareMat: THREE.SpriteMaterial | null;
   ringMesh: THREE.Mesh | null;
@@ -4713,6 +4719,7 @@ export function SolarSystemSim({
       let cloudMesh: THREE.Mesh | null = null;
       let atmoMat: THREE.ShaderMaterial | null = null;
       let earthNightUniforms: BodyVisualEntry['earthNightUniforms'] = null;
+      let sunCoronaSprite: THREE.Sprite | null = null;
       let sunFlareSprite: THREE.Sprite | null = null;
       let sunFlareMat: THREE.SpriteMaterial | null = null;
       let ringMesh: THREE.Mesh | null = null;
@@ -4753,6 +4760,7 @@ export function SolarSystemSim({
         });
         const corona = new THREE.Sprite(coronaMat);
         corona.scale.set(4.5, 4.5, 1);
+        sunCoronaSprite = corona;
         root.add(corona);
 
         sunFlareMat = new THREE.SpriteMaterial({
@@ -5104,6 +5112,7 @@ export function SolarSystemSim({
         cloudMesh,
         atmoMat,
         earthNightUniforms,
+        sunCoronaSprite,
         sunFlareSprite,
         sunFlareMat,
         ringMesh,
@@ -5155,6 +5164,12 @@ export function SolarSystemSim({
     const tmpWaveTint = new THREE.Color();
     const tmpWaveAccum = new THREE.Color();
     const tmpQuatInv = new THREE.Quaternion();
+    const adaptiveRadiusQuery: AdaptiveVisualRadiusParams = {
+      physicalRadius: 1,
+      cameraDistance: 1,
+      bodyKind: 'planet',
+      presetId: 'solar',
+    };
 
     const syncVisualsWithBodies = (
       rotDt: number,
@@ -5247,9 +5262,22 @@ export function SolarSystemSim({
         }
 
         entry.root.position.set(b.x, b.y, b.z);
+        const camDist = camera.position.distanceTo(entry.root.position);
+        const activePresetId = activePresetRef.current;
+        let visualRadius = b.radius;
 
         if (b.kind !== 'rocket') {
-          entry.root.scale.setScalar(b.radius);
+          if (isHybridVisualMappingActive(activePresetId)) {
+            adaptiveRadiusQuery.physicalRadius = b.radius;
+            adaptiveRadiusQuery.cameraDistance = camDist;
+            adaptiveRadiusQuery.bodyKind = b.kind;
+            adaptiveRadiusQuery.presetId = activePresetId;
+            const computedVisualRadius = computeAdaptiveVisualRadius(adaptiveRadiusQuery);
+            if (Number.isFinite(computedVisualRadius) && computedVisualRadius > 0) {
+              visualRadius = computedVisualRadius;
+            }
+          }
+          entry.root.scale.setScalar(visualRadius);
         } else {
           const velMag = Math.hypot(b.vx, b.vy, b.vz);
           if (velMag > 0.001) {
@@ -5371,11 +5399,10 @@ export function SolarSystemSim({
         let shouldRenderEntry = alwaysKeep;
         if (!shouldRenderEntry) {
           tmpCullSphere.center.set(b.x, b.y, b.z);
-          tmpCullSphere.radius = Math.max(1.2, b.radius * (b.hasRings ? 2.65 : 1.65));
+          tmpCullSphere.radius = Math.max(1.2, visualRadius * (b.hasRings ? 2.65 : 1.65));
           if (tmpFrustum.intersectsSphere(tmpCullSphere)) {
-            const camDist = camera.position.distanceTo(entry.root.position);
             const pixelDiam =
-              (b.radius * 2 * viewH) / (Math.max(0.5, camDist) * 2 * tanHalfFov);
+              (visualRadius * 2 * viewH) / (Math.max(0.5, camDist) * 2 * tanHalfFov);
             shouldRenderEntry = pixelDiam >= 0.45 || camDist < 1200;
           }
         }
@@ -5552,6 +5579,12 @@ export function SolarSystemSim({
               );
             }
 
+            const starScaleCompensator =
+              visualRadius > 0 && b.radius > 0 ? b.radius / visualRadius : 1;
+            if (entry.sunCoronaSprite) {
+              const coronaLocalScale = 4.5 * starScaleCompensator;
+              entry.sunCoronaSprite.scale.set(coronaLocalScale, coronaLocalScale, 1);
+            }
             if (entry.sunFlareSprite && entry.sunFlareMat) {
               camera.getWorldDirection(tmpCamDir);
               tmpToSunDir.set(b.x, b.y, b.z).sub(camera.position).normalize();
@@ -5560,7 +5593,8 @@ export function SolarSystemSim({
               entry.sunFlareMat.opacity =
                 0.24 + flareBoost * 0.55 + entry.sunHeatBoost * 0.18;
               const flareScale =
-                7.8 + flareBoost * 4.4 + entry.sunHeatBoost * 2.2;
+                (7.8 + flareBoost * 4.4 + entry.sunHeatBoost * 2.2) *
+                starScaleCompensator;
               entry.sunFlareSprite.scale.set(flareScale, flareScale, 1);
             }
           }
