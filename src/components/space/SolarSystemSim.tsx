@@ -2311,6 +2311,211 @@ export function applyValidatedLaserSplit(
 }
 
 /**
+ * Stage E1: Removes flattened back-hemisphere triangles and shifts any remaining
+ * rim-bridging vertices behind the molten split cross-section cap so the original
+ * uncut surface can never render in front of or z-fight with the cut plane.
+ */
+export function sanitizeSplitHemisphereGeometry(
+  geo: THREE.BufferGeometry,
+  side: 'pos' | 'neg',
+  normal: Vec3Point,
+): THREE.BufferGeometry {
+  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!posAttr) return geo;
+
+  const sign = side === 'pos' ? 1 : -1;
+  const nLen = Math.hypot(normal.x, normal.y, normal.z);
+  const nx = nLen > 1e-6 ? normal.x / nLen : 1;
+  const ny = nLen > 1e-6 ? normal.y / nLen : 0;
+  const nz = nLen > 1e-6 ? normal.z / nLen : 0;
+
+  const arr = posAttr.array as Float32Array;
+  const vertCount = posAttr.count;
+  const flattened = new Uint8Array(vertCount);
+  const FLATTENED_DOT_THRESHOLD = 0.01795;
+
+  for (let i = 0; i < vertCount; i++) {
+    const idx = i * 3;
+    const vx = arr[idx];
+    const vy = arr[idx + 1];
+    const vz = arr[idx + 2];
+    const signedDot = (vx * nx + vy * ny + vz * nz) * sign;
+    if (signedDot < FLATTENED_DOT_THRESHOLD) {
+      flattened[i] = 1;
+    }
+  }
+
+  const indexAttr = geo.getIndex();
+  if (indexAttr) {
+    const src = indexAttr.array;
+    const kept: number[] = [];
+    for (let i = 0; i + 2 < src.length; i += 3) {
+      const a = src[i];
+      const b = src[i + 1];
+      const c = src[i + 2];
+      if (flattened[a] && flattened[b] && flattened[c]) {
+        continue;
+      }
+      kept.push(a, b, c);
+    }
+    if (kept.length !== src.length) {
+      geo.setIndex(kept);
+    }
+  }
+
+  for (let i = 0; i < vertCount; i++) {
+    const idx = i * 3;
+    const vx = arr[idx];
+    const vy = arr[idx + 1];
+    const vz = arr[idx + 2];
+    const dot = vx * nx + vy * ny + vz * nz;
+    const signedDot = dot * sign;
+    const rx = vx - nx * dot;
+    const ry = vy - ny * dot;
+    const rz = vz - nz * dot;
+    const rLen = Math.hypot(rx, ry, rz);
+
+    if (flattened[i]) {
+      // Push any surviving rim-bridging flattened vertices safely behind splitCapMesh (0.018)
+      const safeDot = 0.024 * sign;
+      const targetR = rLen > 1e-5 ? 0.984 / rLen : 0;
+      arr[idx] = nx * safeDot + rx * targetR;
+      arr[idx + 1] = ny * safeDot + ry * targetR;
+      arr[idx + 2] = nz * safeDot + rz * targetR;
+    } else if (signedDot < 0.032) {
+      const clampedDot = (signedDot < 0.024 ? 0.024 : signedDot) * sign;
+      const targetR = rLen > 1e-5 && rLen < 0.991 ? 0.991 / rLen : 1;
+      arr[idx] = nx * clampedDot + rx * targetR;
+      arr[idx + 1] = ny * clampedDot + ry * targetR;
+      arr[idx + 2] = nz * clampedDot + rz * targetR;
+    }
+  }
+
+  posAttr.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Stage E2: Laser pointer hits must come from actual surface/cap/ring geometry,
+ * never from oversized spherical hitMesh padding (except rockets, which have no surfaceMesh).
+ */
+export function resolveLaserHitFallbackPolicy(
+  hitBodyKind: CelestialBody['kind'] | null | undefined,
+  hasSurfaceHit: boolean,
+): boolean {
+  if (hasSurfaceHit) return true;
+  return hitBodyKind === 'rocket';
+}
+
+export type CameraObservationMode = 'overview' | 'inspect' | 'follow_wide';
+
+export const OBSERVATION_MODE_TIME_SCALE_MULTIPLIER = 0.3;
+
+export function resolveObservationTimeMultiplier(
+  mode: CameraObservationMode,
+): number {
+  return mode === 'overview' ? 1.0 : OBSERVATION_MODE_TIME_SCALE_MULTIPLIER;
+}
+
+export function computeEffectiveObservationTimeScale(
+  userTimeScale: number,
+  mode: CameraObservationMode,
+): number {
+  return userTimeScale * resolveObservationTimeMultiplier(mode);
+}
+
+export interface WideFollowPoseInput {
+  bodyPos: Vec3Point;
+  sunPos: Vec3Point;
+  bodyVisualRadius: number;
+  hasRings?: boolean;
+  isSunTarget?: boolean;
+  inspectDistance: number;
+  aspect?: number;
+}
+
+export interface WideFollowPoseResult {
+  position: Vec3Point;
+  target: Vec3Point;
+  distance: number;
+}
+
+/**
+ * Stage E3: Computes a wider outer-system-side follow pose around the followed body
+ * looking inward so the object stays tracked and the host star remains framed.
+ */
+export function computeWideFollowObservationPose(
+  input: WideFollowPoseInput,
+): WideFollowPoseResult {
+  const {
+    bodyPos,
+    sunPos,
+    bodyVisualRadius,
+    hasRings = false,
+    isSunTarget = false,
+    inspectDistance,
+    aspect = 1.6,
+  } = input;
+
+  const rEff = hasRings
+    ? Math.max(1, bodyVisualRadius) * 2.25
+    : Math.max(1, bodyVisualRadius);
+  const minWide = Math.max(inspectDistance * 2.15, rEff * 8.5, 24);
+  const distance = Math.min(540, Math.max(24, minWide));
+
+  if (isSunTarget) {
+    const uLen = Math.hypot(0.32, 0.34, 0.88);
+    const ux = 0.32 / uLen;
+    const uy = 0.34 / uLen;
+    const uz = 0.88 / uLen;
+    return {
+      target: {x: bodyPos.x, y: bodyPos.y, z: bodyPos.z},
+      position: {
+        x: bodyPos.x + ux * distance,
+        y: bodyPos.y + uy * distance,
+        z: bodyPos.z + uz * distance,
+      },
+      distance,
+    };
+  }
+
+  const dx = bodyPos.x - sunPos.x;
+  const dz = bodyPos.z - sunPos.z;
+  const xzLen = Math.hypot(dx, dz);
+  const outX = xzLen > 1e-4 ? dx / xzLen : 0;
+  const outZ = xzLen > 1e-4 ? dz / xzLen : 1;
+  // Cross(toSunXZ, WORLD_UP) -> perpendicular horizontal tangent so Sun isn't occluded behind planet
+  const toSunX = -outX;
+  const toSunZ = -outZ;
+  const rightX = -toSunZ;
+  const rightZ = toSunX;
+
+  const elevRad = 0.22;
+  const latAngle = Math.min(0.3, Math.max(0.16, 0.22 * Math.min(1.25, aspect)));
+  const cosE = Math.cos(elevRad);
+  const sinE = Math.sin(elevRad);
+  const cosL = Math.cos(latAngle);
+  const sinL = Math.sin(latAngle);
+
+  const dirX = outX * cosE * cosL + rightX * cosE * sinL;
+  const dirY = sinE;
+  const dirZ = outZ * cosE * cosL + rightZ * cosE * sinL;
+  const dirLen = Math.max(1e-6, Math.hypot(dirX, dirY, dirZ));
+
+  return {
+    target: {x: bodyPos.x, y: bodyPos.y, z: bodyPos.z},
+    position: {
+      x: bodyPos.x + (dirX / dirLen) * distance,
+      y: bodyPos.y + (dirY / dirLen) * distance,
+      z: bodyPos.z + (dirZ / dirLen) * distance,
+    },
+    distance,
+  };
+}
+
+/**
  * Transitions Explorer rockets targeting empty space into quiet station-keeping cruise
  * upon arrival so protected solarPhysics.ts does not trigger an arrival explosion.
  */
@@ -3551,6 +3756,11 @@ interface BodyVisualEntry {
   ringRadialCleanup: (() => void) | null;
   blackHoleBundle: RealisticBlackHoleBundle | null;
   cloudDriftSpeed: number;
+  cloudDamageUniforms: {
+    uDamageAlphaMap: {value: THREE.Texture | null};
+    uCloudRotY: {value: number};
+  } | null;
+  atmoMesh: THREE.Mesh | null;
   damageOverlay: PlanetDamageOverlay | null;
   baseSpherePos: Float32Array | null;
   localSliceCapMesh: THREE.Mesh | null;
@@ -3895,6 +4105,7 @@ export function SolarSystemSim({
     clearTransientVfxPools: () => void;
     fullSceneReset: () => void;
     focusBody: (id: string, distScale?: number) => void;
+    followBodyWide: (id: string) => void;
     prioritizeBody: (id: string) => void;
     syncBodiesImmediately: () => void;
     rebuildOrbitGuides: () => void;
@@ -3977,6 +4188,14 @@ export function SolarSystemSim({
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileCollidePopoverOpen, setMobileCollidePopoverOpen] = useState(false);
   const [followingBodyId, setFollowingBodyId] = useState<string | null>(null);
+  const [observationMode, setObservationMode] =
+    useState<CameraObservationMode>('overview');
+  const observationModeRef = useRef<CameraObservationMode>('overview');
+  observationModeRef.current = observationMode;
+  const applyObservationMode = useCallback((nextMode: CameraObservationMode) => {
+    observationModeRef.current = nextMode;
+    setObservationMode((prev) => (prev === nextMode ? prev : nextMode));
+  }, []);
   const [actionSidePanelCollapsed, setActionSidePanelCollapsed] = useState(false);
   const actionPanelSwipeXRef = useRef<number | null>(null);
 
@@ -4293,7 +4512,10 @@ export function SolarSystemSim({
         });
       }
       if (autoFocus) {
+        applyObservationMode('inspect');
         threeApiRef.current?.focusBody(targetId);
+      } else {
+        applyObservationMode('inspect');
       }
       window.requestAnimationFrame(() => {
         if (seq !== clickSeqRef.current) return;
@@ -4317,7 +4539,7 @@ export function SolarSystemSim({
         });
       });
     },
-    [refreshInspector],
+    [applyObservationMode, refreshInspector],
   );
 
   // Switch between Universe Sandbox presets OR perform full reset
@@ -4344,6 +4566,7 @@ export function SolarSystemSim({
       historyCursorRef.current = 0;
       cameraFollowIdRef.current = null;
       setFollowingBodyId(null);
+      applyObservationMode('overview');
       surfaceViewIdRef.current = null;
       pendingActionRef.current = null;
       pointerActionRef.current = null;
@@ -4427,16 +4650,20 @@ export function SolarSystemSim({
         simStateRef.current.selectedId = targetFocusBody.id;
         refreshInspector(targetFocusBody.id);
         if (presetId === 'earth-mars-collision') {
+          applyObservationMode('overview');
           threeApiRef.current?.resetCamera(scenario.initialCamPos);
         } else if (focusBodyName) {
+          applyObservationMode('inspect');
           threeApiRef.current?.focusBody(targetFocusBody.id);
         } else {
+          applyObservationMode('overview');
           threeApiRef.current?.resetCamera(scenario.initialCamPos);
         }
       } else {
         setSelectedId(null);
         simStateRef.current.selectedId = null;
         setInspectorData(null);
+        applyObservationMode('overview');
         if (presetId === 'solar') {
           threeApiRef.current?.focusEarthFirst(false);
         } else {
@@ -4446,7 +4673,7 @@ export function SolarSystemSim({
 
       showToast(isFullReset ? 'Simulasi direset total ke kondisi awal!' : scenario.toast);
     },
-    [refreshInspector, showToast],
+    [applyObservationMode, refreshInspector, showToast],
   );
 
   // Initial deep search focus if mounted directly into a specific planet/system
@@ -4458,13 +4685,14 @@ export function SolarSystemSim({
     );
     if (match) {
       setSelectedId(match.id);
+      applyObservationMode('inspect');
       refreshInspector(match.id);
       const t = window.setTimeout(() => {
         threeApiRef.current?.focusBody(match.id);
       }, 120);
       return () => window.clearTimeout(t);
     }
-  }, [initialSearchFocusName, refreshInspector]);
+  }, [applyObservationMode, initialSearchFocusName, refreshInspector]);
 
   // Spawn helper on 3D orbital plane (y = 0)
   const spawnBodyAt3D = useCallback(
@@ -5060,6 +5288,7 @@ export function SolarSystemSim({
         setSurfaceViewActive(false);
         cameraFollowIdRef.current = rocket.id;
         setFollowingBodyId(rocket.id);
+        applyObservationMode('inspect');
         setActionSidePanelCollapsed(false);
         refreshInspector(rocket.id);
         threeApiRef.current?.syncBodiesImmediately();
@@ -5339,16 +5568,18 @@ export function SolarSystemSim({
         setActionCameraLocked(true);
         cameraFollowIdRef.current = resolvedBody.id;
         setFollowingBodyId(resolvedBody.id);
+        applyObservationMode('inspect');
         threeApiRef.current?.syncBodiesImmediately();
         showToast(`${rocket.name} meluncur ke ${resolvedBody.name}!`);
       } else {
         cameraFollowIdRef.current = rocket.id;
         setFollowingBodyId(rocket.id);
+        applyObservationMode('inspect');
         threeApiRef.current?.syncBodiesImmediately();
         showToast(`${rocket.name} meluncur ke titik sasaran!`);
       }
     },
-    [refreshInspector, rocketTargetId, rocketVariant, showToast],
+    [applyObservationMode, refreshInspector, rocketTargetId, rocketVariant, showToast],
   );
 
   const handleLaunchMeteorImpact = useCallback(
@@ -5523,6 +5754,7 @@ export function SolarSystemSim({
         setActionCameraLocked(true);
         cameraFollowIdRef.current = target.id;
         setFollowingBodyId(target.id);
+        applyObservationMode('inspect');
         threeApiRef.current?.syncBodiesImmediately();
         threeApiRef.current?.focusBody(
           target.id,
@@ -5551,7 +5783,7 @@ export function SolarSystemSim({
         showToast(`${meteor.name} meluncur menuju titik sasaran!`);
       }
     },
-    [collideSpeedPreset, collideTargetId, meteorKind, meteorSize, showToast],
+    [applyObservationMode, collideSpeedPreset, collideTargetId, meteorKind, meteorSize, showToast],
   );
 
   const handleLaunchPlanetImpact = useCallback(
@@ -5781,6 +6013,7 @@ export function SolarSystemSim({
         setActionCameraLocked(true);
         cameraFollowIdRef.current = target.id;
         setFollowingBodyId(target.id);
+        applyObservationMode('inspect');
         threeApiRef.current?.syncBodiesImmediately();
         threeApiRef.current?.focusBody(
           target.id,
@@ -5810,6 +6043,7 @@ export function SolarSystemSim({
       }
     },
     [
+      applyObservationMode,
       collidePlanetChoice,
       collideSpeedPreset,
       collideTargetId,
@@ -5867,6 +6101,10 @@ export function SolarSystemSim({
     setIsRewinding(false);
     setIsPlaying(true);
     threeApiRef.current?.syncBodiesImmediately();
+    const activeFollow = cameraFollowIdRef.current;
+    if (activeFollow && !bodiesRef.current.some((b) => b.id === activeFollow)) {
+      threeApiRef.current?.unfollowCamera();
+    }
     const curSelectedId = simStateRef.current.selectedId;
     if (curSelectedId) refreshInspector(curSelectedId);
     showToast(`SUPERNOVA! ${explodedName} meledak dahsyat!`);
@@ -6218,8 +6456,13 @@ export function SolarSystemSim({
   const handleCloseInspector = useCallback(() => {
     clickSeqRef.current++;
     spaceAudio.playTogglePanel(false);
-    cameraFollowIdRef.current = null;
-    setFollowingBodyId(null);
+    const prevFollowId =
+      cameraFollowIdRef.current ?? simStateRef.current.selectedId;
+    const prevTargetAlive = Boolean(
+      prevFollowId &&
+        (bodiesRef.current.some((b) => b.id === prevFollowId) ||
+          cometsRef.current.some((c) => c.id === prevFollowId)),
+    );
     surfaceViewIdRef.current = null;
     simStateRef.current.selectedId = null;
     pendingActionRef.current = null;
@@ -6231,8 +6474,18 @@ export function SolarSystemSim({
     setActionHiddenInspector(false);
     setActionCameraLocked(false);
     setActionSummary(null);
-    threeApiRef.current?.unfollowCamera();
-  }, []);
+    if (prevTargetAlive && prevFollowId) {
+      cameraFollowIdRef.current = prevFollowId;
+      setFollowingBodyId(prevFollowId);
+      applyObservationMode('follow_wide');
+      threeApiRef.current?.followBodyWide(prevFollowId);
+    } else {
+      cameraFollowIdRef.current = null;
+      setFollowingBodyId(null);
+      applyObservationMode('overview');
+      threeApiRef.current?.unfollowCamera();
+    }
+  }, [applyObservationMode]);
 
   const handleUnfollowCamera = useCallback(() => {
     spaceAudio.playCameraUnfollow();
@@ -6487,6 +6740,7 @@ export function SolarSystemSim({
     handleLaunchRocket,
     onAimPanelCollapse: (collapsed: boolean) => setActionSidePanelCollapsed(collapsed),
     onFollowChange: (id: string | null) => setFollowingBodyId(id),
+    onObservationModeChange: applyObservationMode,
     onHabitableZoneStatusChange: (status: HabitableZoneStatusSummary | null) =>
       setHzStatusSummary(status),
     refreshInspector,
@@ -6502,6 +6756,7 @@ export function SolarSystemSim({
     handleLaunchRocket,
     onAimPanelCollapse: (collapsed: boolean) => setActionSidePanelCollapsed(collapsed),
     onFollowChange: (id: string | null) => setFollowingBodyId(id),
+    onObservationModeChange: applyObservationMode,
     onHabitableZoneStatusChange: (status: HabitableZoneStatusSummary | null) =>
       setHzStatusSummary(status),
     refreshInspector,
@@ -9372,6 +9627,55 @@ export function SolarSystemSim({
       if (overlay) {
         entry.spinGroup.add(overlay.mesh);
         entry.damageOverlay = overlay;
+        if (entry.cloudMesh && !entry.cloudDamageUniforms) {
+          const cloudMat = entry.cloudMesh.material as THREE.MeshStandardMaterial;
+          const cloudUniforms = {
+            uDamageAlphaMap: {value: overlay.albedoTex as THREE.Texture | null},
+            uCloudRotY: {value: entry.cloudMesh.rotation.y},
+          };
+          entry.cloudDamageUniforms = cloudUniforms;
+          cloudMat.customProgramCacheKey = () => 'planet-cloud-damage-mask-v1';
+          cloudMat.onBeforeCompile = (shader) => {
+            shader.uniforms.uDamageAlphaMap = cloudUniforms.uDamageAlphaMap;
+            shader.uniforms.uCloudRotY = cloudUniforms.uCloudRotY;
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+                varying vec3 vCloudLocalPos;`,
+              )
+              .replace(
+                '#include <begin_vertex>',
+                `#include <begin_vertex>
+                vCloudLocalPos = position;`,
+              );
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+                uniform sampler2D uDamageAlphaMap;
+                uniform float uCloudRotY;
+                varying vec3 vCloudLocalPos;`,
+              )
+              .replace(
+                '#include <alphatest_fragment>',
+                `vec3 cloudSpinDir = normalize(vCloudLocalPos);
+                float cRot = cos(uCloudRotY);
+                float sRot = sin(uCloudRotY);
+                vec3 spinLocalDir = vec3(
+                  cloudSpinDir.x * cRot + cloudSpinDir.z * sRot,
+                  cloudSpinDir.y,
+                  -cloudSpinDir.x * sRot + cloudSpinDir.z * cRot
+                );
+                float dmgU = fract(0.5 - atan(spinLocalDir.z, spinLocalDir.x) / 6.28318530718);
+                float dmgV = 1.0 - acos(clamp(spinLocalDir.y, -1.0, 1.0)) / 3.14159265359;
+                float dmgAlpha = texture2D(uDamageAlphaMap, vec2(dmgU, dmgV)).a;
+                diffuseColor.a *= (1.0 - smoothstep(0.08, 0.52, dmgAlpha));
+                #include <alphatest_fragment>`,
+              );
+          };
+          cloudMat.needsUpdate = true;
+        }
       }
       return overlay;
     };
@@ -9392,6 +9696,7 @@ export function SolarSystemSim({
       let sunShaderMat: THREE.ShaderMaterial | null = null;
       let sunCoronaMat: THREE.ShaderMaterial | null = null;
       let cloudMesh: THREE.Mesh | null = null;
+      let atmoMesh: THREE.Mesh | null = null;
       let atmoMat: THREE.ShaderMaterial | null = null;
       let earthNightUniforms: BodyVisualEntry['earthNightUniforms'] = null;
       let sunCoronaSprite: THREE.Sprite | null = null;
@@ -9600,7 +9905,11 @@ export function SolarSystemSim({
 
         const isSplitHalf = Boolean(b.isSplit && b.splitHemisphere && b.splitNormal);
         const splitGeo = isSplitHalf
-          ? buildSplitHemisphereGeometry(b.splitHemisphere!, b.splitNormal!)
+          ? sanitizeSplitHemisphereGeometry(
+              buildSplitHemisphereGeometry(b.splitHemisphere!, b.splitNormal!),
+              b.splitHemisphere!,
+              b.splitNormal!,
+            )
           : null;
         const baseMeshGeo = splitGeo ?? (b.kind === 'asteroid' ? rockGeo : sphereGeo);
         if (splitGeo) {
@@ -9701,9 +10010,42 @@ export function SolarSystemSim({
             atmoSpec.intensity,
             atmoSpec.power,
           );
-          const atmoMesh = new THREE.Mesh(sphereGeo, atmoMat);
+          if (isSplitHalf && b.splitNormal && b.splitHemisphere) {
+            const splitNormVec = new THREE.Vector3(
+              b.splitNormal.x,
+              b.splitNormal.y,
+              b.splitNormal.z,
+            ).normalize();
+            const splitSign = b.splitHemisphere === 'pos' ? 1.0 : -1.0;
+            atmoMat.uniforms.uSplitNormal = {value: splitNormVec};
+            atmoMat.uniforms.uSplitSign = {value: splitSign};
+            atmoMat.vertexShader = atmoMat.vertexShader
+              .replace(
+                'varying vec3 vWorldPos;',
+                'varying vec3 vWorldPos;\n      varying vec3 vSplitLocalPos;',
+              )
+              .replace(
+                'vWorldPos = worldPos.xyz;',
+                'vWorldPos = worldPos.xyz;\n        vSplitLocalPos = position;',
+              );
+            atmoMat.fragmentShader = atmoMat.fragmentShader
+              .replace(
+                'varying vec3 vWorldPos;',
+                'varying vec3 vWorldPos;\n      varying vec3 vSplitLocalPos;\n      uniform vec3 uSplitNormal;\n      uniform float uSplitSign;',
+              )
+              .replace(
+                'float alpha = clamp(rim * uIntensity * sunWeight, 0.0, 0.92);',
+                'float splitSide = dot(normalize(vSplitLocalPos), uSplitNormal) * uSplitSign;\n        if (splitSide < 0.015) discard;\n        float splitFade = smoothstep(0.015, 0.18, splitSide);\n        float alpha = clamp(rim * uIntensity * sunWeight * splitFade, 0.0, 0.92);',
+              );
+            atmoMat.needsUpdate = true;
+          }
+          atmoMesh = new THREE.Mesh(sphereGeo, atmoMat);
           atmoMesh.scale.setScalar(atmoSpec.scale);
-          tidalGroup.add(atmoMesh);
+          if (isSplitHalf) {
+            spinGroup.add(atmoMesh);
+          } else {
+            tidalGroup.add(atmoMesh);
+          }
           disposables.push(atmoMat);
         }
       }
@@ -9756,8 +10098,12 @@ export function SolarSystemSim({
           b.textureKind !== 'neptune' &&
           b.textureKind !== 'ice';
         const capBundle = createMoltenCrossSectionCapMaterial(b.color, isRockyInterior);
-        const capGeo = new THREE.CircleGeometry(0.992, 40);
+        capBundle.material.polygonOffset = true;
+        capBundle.material.polygonOffsetFactor = -2;
+        capBundle.material.polygonOffsetUnits = -2;
+        const capGeo = new THREE.CircleGeometry(0.992, 48);
         splitCapMesh = new THREE.Mesh(capGeo, capBundle.material);
+        splitCapMesh.renderOrder = 2;
         const normVec = new THREE.Vector3(
           b.splitNormal.x,
           b.splitNormal.y,
@@ -9785,6 +10131,7 @@ export function SolarSystemSim({
         sunCoronaMat,
         sunHeatBoost: 0,
         cloudMesh,
+        atmoMesh,
         atmoMat,
         earthNightUniforms,
         sunCoronaSprite,
@@ -9796,6 +10143,7 @@ export function SolarSystemSim({
         ringRadialCleanup: null,
         blackHoleBundle,
         cloudDriftSpeed,
+        cloudDamageUniforms: null,
         damageOverlay: null,
         baseSpherePos: null,
         localSliceCapMesh: null,
@@ -10416,6 +10764,9 @@ export function SolarSystemSim({
             entry.spinGroup.rotation.y += rotDt * baseSpinSpeed * b.rotationRate * spinSign;
             if (entry.cloudMesh) {
               entry.cloudMesh.rotation.y += rotDt * entry.cloudDriftSpeed;
+              if (entry.cloudDamageUniforms) {
+                entry.cloudDamageUniforms.uCloudRotY.value = entry.cloudMesh.rotation.y;
+              }
             }
             if (entry.ringBundle) {
               entry.ringBundle.group.rotation.y += rotDt * 0.22;
@@ -10618,6 +10969,9 @@ export function SolarSystemSim({
         pickList.push(entry.hitMesh);
         if (entry.surfaceMesh) {
           surfacePickList.push(entry.surfaceMesh);
+        }
+        if (entry.splitCapMesh) {
+          surfacePickList.push(entry.splitCapMesh);
         }
         if (entry.ringRadialMesh) {
           surfacePickList.push(entry.ringRadialMesh);
@@ -10828,6 +11182,7 @@ export function SolarSystemSim({
         controls.minDistance = 1.6;
         syncResponsiveZoomBounds();
         sceneCallbacksRef.current.onFollowChange(null);
+        sceneCallbacksRef.current.onObservationModeChange('overview');
         const dst = pos ?? [0, 520, 960];
         const tgt = target ?? [0, 0, 0];
         if (immediate) {
@@ -10862,6 +11217,7 @@ export function SolarSystemSim({
         controls.minDistance = 1.6;
         syncResponsiveZoomBounds();
         sceneCallbacksRef.current.onFollowChange(null);
+        sceneCallbacksRef.current.onObservationModeChange('overview');
         const pose = computeBalancedEarthFirstPose();
         if (immediate) {
           camCenterFlightActive = false;
@@ -10898,6 +11254,7 @@ export function SolarSystemSim({
         controls.minDistance = 1.6;
         syncResponsiveZoomBounds();
         sceneCallbacksRef.current.onFollowChange(null);
+        sceneCallbacksRef.current.onObservationModeChange('overview');
         const pose = computeSystemOverviewPose();
         if (immediate) {
           camCenterFlightActive = false;
@@ -10930,6 +11287,7 @@ export function SolarSystemSim({
         controls.enablePan = true;
         controls.minDistance = 1.6;
         sceneCallbacksRef.current.onFollowChange(null);
+        sceneCallbacksRef.current.onObservationModeChange('overview');
       },
       clearTransientVfxPools: () => {
         meteorEntryGlowCursor = 0;
@@ -11133,6 +11491,7 @@ export function SolarSystemSim({
         controls.enablePan = false;
         controls.minDistance = Math.max(1.2, getBodyVisualRadius(target) * 1.18 + 0.85);
         sceneCallbacksRef.current.onFollowChange(id);
+        sceneCallbacksRef.current.onObservationModeChange('inspect');
         camFlightBodyId = id;
         camFlightDist = computeFramedDistance(target, distScale);
 
@@ -11146,6 +11505,77 @@ export function SolarSystemSim({
             camFlightUnitDir.normalize();
           }
         }
+        camFlightActive = true;
+      },
+      followBodyWide: (id: string) => {
+        const bodyTarget = bodiesRef.current.find((b) => b.id === id);
+        const cometTarget = !bodyTarget
+          ? cometsRef.current.find((c) => c.id === id)
+          : undefined;
+        const followTarget = bodyTarget ?? cometTarget;
+        if (!followTarget) return;
+        if (bodyTarget) prioritizeBodyVisual(id);
+        entryGlideActive = false;
+        camCenterFlightActive = false;
+        camCenterFlightMode = 'static';
+        releaseSoftEarthAnchor();
+        surfaceViewIdRef.current = null;
+        setSurfaceViewActive(false);
+        const sunBody = syncCamBodyCtx(Boolean(bodyTarget?.parentId));
+        resolveCameraFollowTargetVisualPosition(
+          followTarget,
+          tmpCamBodyPosCtx,
+          tmpCamTargetVisPos,
+        );
+        if (sunBody) {
+          resolveCameraFollowTargetVisualPosition(
+            sunBody,
+            tmpCamBodyPosCtx,
+            tmpCamSunVisPos,
+          );
+        } else {
+          tmpCamSunVisPos.x = 0;
+          tmpCamSunVisPos.y = 0;
+          tmpCamSunVisPos.z = 0;
+        }
+        const visR = bodyTarget
+          ? getBodyVisualRadius(bodyTarget)
+          : followTarget.radius;
+        const inspectDist = bodyTarget
+          ? computeFramedDistance(bodyTarget)
+          : Math.max(8, Math.min(36, followTarget.radius * 9));
+        const widePose = computeWideFollowObservationPose({
+          bodyPos: tmpCamTargetVisPos,
+          sunPos: tmpCamSunVisPos,
+          bodyVisualRadius: visR,
+          hasRings: Boolean(bodyTarget?.hasRings),
+          isSunTarget: bodyTarget?.kind === 'sun',
+          inspectDistance: inspectDist,
+          aspect: camera.aspect,
+        });
+
+        cameraFollowIdRef.current = id;
+        lastFollowBodyId = id;
+        lastFollowBodyPos.set(
+          tmpCamTargetVisPos.x,
+          tmpCamTargetVisPos.y,
+          tmpCamTargetVisPos.z,
+        );
+        controls.zoomToCursor = false;
+        controls.enablePan = false;
+        controls.minDistance = Math.max(1.2, visR * 1.18 + 0.85);
+        sceneCallbacksRef.current.onFollowChange(id);
+        sceneCallbacksRef.current.onObservationModeChange('follow_wide');
+
+        camFlightBodyId = id;
+        camFlightDist = widePose.distance;
+        camFlightUnitDir
+          .set(
+            widePose.position.x - widePose.target.x,
+            widePose.position.y - widePose.target.y,
+            widePose.position.z - widePose.target.z,
+          )
+          .normalize();
         camFlightActive = true;
       },
       prioritizeBody: prioritizeBodyVisual,
@@ -11205,6 +11635,11 @@ export function SolarSystemSim({
     let hasPrevLaserWorldPos = false;
     let lastLaserStampTime = 0;
     let lastLaserSparkTime = 0;
+    let hasLastLaserPointer = false;
+    let lastLaserClientX = 0;
+    let lastLaserClientY = 0;
+    let laserPointerLeftCanvas = false;
+    let lastLaserSpaceDepth = 80;
     const laserSweepState = createLaserSweepState();
     let lastSweepAcceptedStep = false;
     const tmpInertialHitDir = new THREE.Vector3();
@@ -11218,18 +11653,114 @@ export function SolarSystemSim({
     const tmpAimTarget = new THREE.Vector3();
     const tmpViewDepthPlane = new THREE.Plane();
 
-    const getNdcFromPointer = (e: globalThis.PointerEvent) => {
+    const getNdcFromClient = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
-      tmpNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      tmpNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      tmpNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      tmpNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       return rect;
     };
 
-    const updateLaserAimFromPointer = (
+    const getNdcFromPointer = (e: globalThis.PointerEvent) =>
+      getNdcFromClient(e.clientX, e.clientY);
+
+    const resolveAimPointAtClient = (
+      clientX: number,
+      clientY: number,
+      strictSurfaceForNonRocket = false,
+    ): boolean => {
+      getNdcFromClient(clientX, clientY);
+      raycaster.setFromCamera(tmpNdc, camera);
+      const surfHits = raycaster.intersectObjects(currentSurfacePickTargets, false);
+      if (surfHits.length > 0) {
+        const body = resolveBodyPickFromHits(surfHits, bodiesRef.current, false);
+        if (body && resolveLaserHitFallbackPolicy(body.kind, true)) {
+          aimHoverBodyId = body.id;
+          aimHoverWorld.copy(surfHits[0].point);
+          lastLaserSpaceDepth = THREE.MathUtils.clamp(
+            camera.position.distanceTo(aimHoverWorld),
+            12,
+            1800,
+          );
+          hasAimHover = true;
+          return true;
+        }
+      }
+
+      const fallbackHits = raycaster.intersectObjects(currentPickTargets, false);
+      if (fallbackHits.length > 0) {
+        const body = resolveBodyPickFromHits(fallbackHits, bodiesRef.current, false);
+        if (
+          body &&
+          (!strictSurfaceForNonRocket ||
+            resolveLaserHitFallbackPolicy(body.kind, false))
+        ) {
+          aimHoverBodyId = body.id;
+          getBodyVisualCenterForInteraction(body, tmpInteractionVisPt);
+          tmpAimTarget.set(
+            tmpInteractionVisPt.x,
+            tmpInteractionVisPt.y,
+            tmpInteractionVisPt.z,
+          );
+          const bodyVisR = getBodyVisualRadius(body);
+          aimHoverWorld
+            .copy(camera.position)
+            .sub(tmpAimTarget)
+            .normalize()
+            .multiplyScalar(bodyVisR)
+            .add(tmpAimTarget);
+          lastLaserSpaceDepth = THREE.MathUtils.clamp(
+            camera.position.distanceTo(aimHoverWorld),
+            12,
+            1800,
+          );
+          hasAimHover = true;
+          return true;
+        }
+      }
+
+      aimHoverBodyId = null;
+      if (!strictSurfaceForNonRocket) {
+        eclipticPlane.constant = 0;
+        if (raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) {
+          const camDist = camera.position.distanceTo(planeIntersectPt);
+          if (camDist < 3800) {
+            aimHoverWorld.copy(planeIntersectPt);
+            hasAimHover = true;
+            return true;
+          }
+        }
+      }
+
+      // View-depth plane perpendicular to camera forward so aiming off a body edge or into open sky strictly follows pointer direction
+      camera.getWorldDirection(tmpAimCamDir);
+      const depthDist = strictSurfaceForNonRocket
+        ? THREE.MathUtils.clamp(
+            lastLaserSpaceDepth || camera.position.distanceTo(controls.target),
+            18,
+            1400,
+          )
+        : Math.max(40, Math.min(1400, camera.position.distanceTo(controls.target)));
+      tmpAimTarget.copy(camera.position).addScaledVector(tmpAimCamDir, depthDist);
+      tmpViewDepthPlane.setFromNormalAndCoplanarPoint(tmpAimCamDir, tmpAimTarget);
+      if (raycaster.ray.intersectPlane(tmpViewDepthPlane, planeIntersectPt)) {
+        aimHoverWorld.copy(planeIntersectPt);
+        hasAimHover = true;
+        return true;
+      }
+      return false;
+    };
+
+    const resolveAimPointFromPointer = (
       e: globalThis.PointerEvent,
+      strictSurfaceForNonRocket = false,
+    ) => resolveAimPointAtClient(e.clientX, e.clientY, strictSurfaceForNonRocket);
+
+    const updateLaserAimAtClient = (
+      clientX: number,
+      clientY: number,
       isPointerMoveStep = false,
     ) => {
-      resolveAimPointFromPointer(e);
+      resolveAimPointAtClient(clientX, clientY, true);
       if (aimHoverBodyId) {
         const nextId = aimHoverBodyId;
         const entry = bodyMeshes.get(nextId);
@@ -11260,8 +11791,8 @@ export function SolarSystemSim({
             const sweepRes = recordLaserSweepSample(
               laserSweepState,
               nextId,
-              e.clientX,
-              e.clientY,
+              clientX,
+              clientY,
               {
                 x: inertialDirSample.x,
                 y: inertialDirSample.y,
@@ -11279,13 +11810,6 @@ export function SolarSystemSim({
           entry.spinGroup.worldToLocal(tmpHitLocal);
           if (tmpHitLocal.lengthSq() > 0.0001) {
             laserLocalDir.copy(tmpHitLocal).normalize();
-          } else {
-            tmpHitLocal.copy(camera.position).sub(entry.root.position).normalize();
-            tmpHitLocal.multiplyScalar(Math.max(1, targetVisR)).add(entry.root.position);
-            entry.spinGroup.worldToLocal(tmpHitLocal);
-            if (tmpHitLocal.lengthSq() > 0.0001) {
-              laserLocalDir.copy(tmpHitLocal).normalize();
-            }
           }
           return;
         }
@@ -11301,63 +11825,10 @@ export function SolarSystemSim({
       laserFreeWorldTarget.copy(aimHoverWorld);
     };
 
-    const resolveAimPointFromPointer = (e: globalThis.PointerEvent) => {
-      getNdcFromPointer(e);
-      raycaster.setFromCamera(tmpNdc, camera);
-      const surfHits = raycaster.intersectObjects(currentSurfacePickTargets, false);
-      const hits =
-        surfHits.length > 0
-          ? surfHits
-          : raycaster.intersectObjects(currentPickTargets, false);
-      if (hits.length > 0) {
-        const body = resolveBodyPickFromHits(hits, bodiesRef.current, false);
-        if (body) {
-          aimHoverBodyId = body.id;
-          if (surfHits.length > 0) {
-            aimHoverWorld.copy(surfHits[0].point);
-          } else {
-            getBodyVisualCenterForInteraction(body, tmpInteractionVisPt);
-            tmpAimTarget.set(
-              tmpInteractionVisPt.x,
-              tmpInteractionVisPt.y,
-              tmpInteractionVisPt.z,
-            );
-            const bodyVisR = getBodyVisualRadius(body);
-            aimHoverWorld
-              .copy(camera.position)
-              .sub(tmpAimTarget)
-              .normalize()
-              .multiplyScalar(bodyVisR)
-              .add(tmpAimTarget);
-          }
-          hasAimHover = true;
-          return true;
-        }
-      }
-
-      aimHoverBodyId = null;
-      eclipticPlane.constant = 0;
-      if (raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) {
-        const camDist = camera.position.distanceTo(planeIntersectPt);
-        if (camDist < 3800) {
-          aimHoverWorld.copy(planeIntersectPt);
-          hasAimHover = true;
-          return true;
-        }
-      }
-
-      // Fallback plane facing camera at target distance so tapping anywhere in open sky always works
-      camera.getWorldDirection(tmpAimCamDir);
-      const depthDist = Math.max(40, Math.min(1400, camera.position.distanceTo(controls.target)));
-      tmpAimTarget.copy(camera.position).addScaledVector(tmpAimCamDir, depthDist);
-      tmpViewDepthPlane.setFromNormalAndCoplanarPoint(tmpAimCamDir, tmpAimTarget);
-      if (raycaster.ray.intersectPlane(tmpViewDepthPlane, planeIntersectPt)) {
-        aimHoverWorld.copy(planeIntersectPt);
-        hasAimHover = true;
-        return true;
-      }
-      return false;
-    };
+    const updateLaserAimFromPointer = (
+      e: globalThis.PointerEvent,
+      isPointerMoveStep = false,
+    ) => updateLaserAimAtClient(e.clientX, e.clientY, isPointerMoveStep);
 
     const tmpForceDir = new THREE.Vector3();
     const activeTouchMap = new Map<number, {x: number; y: number}>();
@@ -11635,6 +12106,10 @@ export function SolarSystemSim({
       if (state.activeTool === 'laser' && activeTouchMap.size <= 1 && e.button === 0) {
         aimMarkerDismissedRef.current = false;
         laserActive = true;
+        hasLastLaserPointer = true;
+        lastLaserClientX = e.clientX;
+        lastLaserClientY = e.clientY;
+        laserPointerLeftCanvas = false;
         hasPrevLaserLocalDir = false;
         hasPrevLaserWorldPos = false;
         lastLaserStampTime = 0;
@@ -11730,6 +12205,10 @@ export function SolarSystemSim({
         lastFollowBodyId = null;
       }
       const state = simStateRef.current;
+      hasLastLaserPointer = true;
+      lastLaserClientX = e.clientX;
+      lastLaserClientY = e.clientY;
+      laserPointerLeftCanvas = false;
       if (
         state.rocketPanelOpen ||
         state.activeTool === 'collide' ||
@@ -11740,7 +12219,7 @@ export function SolarSystemSim({
         if (e.pointerType !== 'touch') {
           aimMarkerDismissedRef.current = false;
         }
-        resolveAimPointFromPointer(e);
+        resolveAimPointFromPointer(e, state.activeTool === 'laser');
       }
       if (laserActive) {
         updateLaserAimFromPointer(e, true);
@@ -11795,8 +12274,36 @@ export function SolarSystemSim({
     const onPointerCancel = (e: globalThis.PointerEvent) => {
       cleanupTouchPointer(e.pointerId);
       isPanGesture = false;
+      laserPointerLeftCanvas = false;
       stopLaserSafely();
       cancelForceDragSafely();
+    };
+
+    const onPointerLeave = (e: globalThis.PointerEvent) => {
+      if (laserActive) {
+        if ((e.buttons & 1) === 0) {
+          stopLaserSafely();
+        } else {
+          laserPointerLeftCanvas = true;
+        }
+      } else if (simStateRef.current.activeTool === 'laser') {
+        hasAimHover = false;
+        aimHoverBodyId = null;
+      }
+    };
+
+    const onPointerEnter = (e: globalThis.PointerEvent) => {
+      hasLastLaserPointer = true;
+      lastLaserClientX = e.clientX;
+      lastLaserClientY = e.clientY;
+      if (laserActive && laserPointerLeftCanvas) {
+        laserPointerLeftCanvas = false;
+        hasPrevLaserLocalDir = false;
+        hasPrevLaserWorldPos = false;
+        resetLaserSweepState(laserSweepState);
+        lastSweepAcceptedStep = false;
+        updateLaserAimAtClient(e.clientX, e.clientY, false);
+      }
     };
 
     const onPointerUp = (e: globalThis.PointerEvent) => {
@@ -11813,6 +12320,7 @@ export function SolarSystemSim({
           if (prevEntry?.damageOverlay) prevEntry.damageOverlay.lastLaserDir = null;
         }
         laserActive = false;
+        laserPointerLeftCanvas = false;
         laserTargetId = null;
         hasPrevLaserLocalDir = false;
         hasPrevLaserWorldPos = false;
@@ -11839,6 +12347,7 @@ export function SolarSystemSim({
           setActionSummary(summary);
           setSelectedId(body.id);
           simStateRef.current.selectedId = body.id;
+          sceneCallbacksRef.current.onObservationModeChange('inspect');
           setActionHiddenInspector(false);
           sceneCallbacksRef.current.refreshInspector(body.id);
         } else {
@@ -11923,6 +12432,7 @@ export function SolarSystemSim({
           setActionSummary(summary);
           setSelectedId(body.id);
           simStateRef.current.selectedId = body.id;
+          sceneCallbacksRef.current.onObservationModeChange('inspect');
           setActionHiddenInspector(false);
           sceneCallbacksRef.current.refreshInspector(body.id);
         } else {
@@ -12082,6 +12592,7 @@ export function SolarSystemSim({
             };
             setSelectedId(picked.id);
             simStateRef.current.selectedId = picked.id;
+            sceneCallbacksRef.current.onObservationModeChange('inspect');
             setActionHiddenInspector(true);
             setActionCameraLocked(true);
             cameraFollowIdRef.current = picked.id;
@@ -12271,6 +12782,7 @@ export function SolarSystemSim({
             camera.position.copy(controls.target).add(tmpOffset);
             controls.update();
             sceneCallbacksRef.current.onFollowChange(comet.id);
+            sceneCallbacksRef.current.onObservationModeChange('inspect');
             spaceAudio.playCameraTargetLock();
             sceneCallbacksRef.current.showToast(
               `Kamera mengunci & mengikuti ${comet.name}`,
@@ -12350,6 +12862,8 @@ export function SolarSystemSim({
     renderer.domElement.addEventListener('pointermove', onPointerMove, {capture: true});
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerCancel);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
+    renderer.domElement.addEventListener('pointerenter', onPointerEnter);
     window.addEventListener('pointerup', onWindowPointerEnd);
     window.addEventListener('pointercancel', onWindowPointerEnd);
     window.addEventListener('blur', onWindowBlur);
@@ -12437,6 +12951,9 @@ export function SolarSystemSim({
 
       // Active 3D Free-Aim Laser (Planet/Ring/Open Space) + Multi-Layer Core/Glow + Muzzle Flash + Sweep Trail + Slicing & Splitting
       if (laserActive && state.activeTool === 'laser') {
+        if (hasLastLaserPointer && !laserPointerLeftCanvas) {
+          updateLaserAimAtClient(lastLaserClientX, lastLaserClientY, false);
+        }
         const targetIdx = laserTargetId
           ? bodiesRef.current.findIndex((b) => b.id === laserTargetId)
           : -1;
@@ -12446,10 +12963,10 @@ export function SolarSystemSim({
         const targetVisR = target ? getBodyVisualRadius(target) : 2.8;
 
         if (target && entry && target.kind !== 'rocket') {
-          tmpLaserTo.copy(laserLocalDir);
-          if (aimHoverWorld && laserFreeWorldTarget.distanceTo(entry.root.position) > targetVisR * 1.12 && target.hasRings) {
+          if (!laserPointerLeftCanvas) {
             tmpLaserTo.copy(laserFreeWorldTarget);
           } else {
+            tmpLaserTo.copy(laserLocalDir);
             entry.spinGroup.localToWorld(tmpLaserTo);
           }
           tmpSurfaceNormal
@@ -12938,6 +13455,10 @@ export function SolarSystemSim({
               }
               if (cameraFollowIdRef.current === target.id) {
                 cameraFollowIdRef.current = null;
+                sceneCallbacksRef.current.onFollowChange(null);
+                sceneCallbacksRef.current.onObservationModeChange('overview');
+              } else if (state.selectedId === target.id) {
+                sceneCallbacksRef.current.onObservationModeChange('overview');
               }
               if (surfaceViewIdRef.current === target.id) {
                 surfaceViewIdRef.current = null;
@@ -13028,11 +13549,15 @@ export function SolarSystemSim({
           );
         }
 
+        const obsTimeMult = resolveObservationTimeMultiplier(
+          observationModeRef.current,
+        );
+        const effectiveTimeScale = state.timeScale * obsTimeMult;
         const sim1AuPeriod =
           2 *
           Math.PI *
           Math.sqrt(Math.pow(AU_IN_WORLD_UNITS, 3) / (G_CONST * SUN_MASS));
-        const yearsAdvance = (1 / 60) * state.timeScale * realDt;
+        const yearsAdvance = (1 / 60) * effectiveTimeScale * realDt;
         const totalSimDt = yearsAdvance * sim1AuPeriod;
         simYearsRef.current += yearsAdvance;
 
@@ -13569,7 +14094,7 @@ export function SolarSystemSim({
           state.gravityMultiplier,
         );
         interplanetaryDust.rotation.y +=
-          realDt * 0.014 * Math.min(25, state.timeScale);
+          realDt * 0.014 * Math.min(25, effectiveTimeScale);
 
         if (collisionIntensity > 0) {
           shakeIntensityRef.current = Math.min(
@@ -13601,6 +14126,7 @@ export function SolarSystemSim({
           if (cameraFollowIdRef.current && removedIds.has(cameraFollowIdRef.current)) {
             cameraFollowIdRef.current = null;
             sceneCallbacksRef.current.onFollowChange(null);
+            sceneCallbacksRef.current.onObservationModeChange('overview');
             if (!pendingActionRef.current) {
               setActionCameraLocked(false);
             }
@@ -13660,6 +14186,7 @@ export function SolarSystemSim({
             simStateRef.current.selectedId = targetAlive.id;
             if (!state.rocketPanelOpen) {
               setActionHiddenInspector(false);
+              sceneCallbacksRef.current.onObservationModeChange('inspect');
               sceneCallbacksRef.current.refreshInspector(targetAlive.id);
             } else {
               setHudTick((t) => (t + 1) % 10000);
@@ -14074,7 +14601,13 @@ export function SolarSystemSim({
       // 2. Sync Meshes, Trails, Comets, Particles, & Crater Damage Cooling
       orbitGuideGroup.visible = state.showOrbitLines;
       syncHabitableZoneNow();
-      const visualRotDt = state.isPlaying && !state.isRewinding ? realDt : 0;
+      const obsVisualTimeMult = resolveObservationTimeMultiplier(
+        observationModeRef.current,
+      );
+      const visualRotDt =
+        state.isPlaying && !state.isRewinding
+          ? realDt * obsVisualTimeMult
+          : 0;
       currentPickTargets = syncVisualsWithBodies(visualRotDt, now * 0.001, realDt);
       if (beltDirty) {
         syncBeltInstancedMeshes();
@@ -14637,14 +15170,16 @@ export function SolarSystemSim({
           );
         }
       } else if (camFlightActive && camFlightBodyId) {
-        const target = bodiesRef.current.find((b) => b.id === camFlightBodyId);
+        const target =
+          bodiesRef.current.find((b) => b.id === camFlightBodyId) ??
+          cometsRef.current.find((c) => c.id === camFlightBodyId);
         if (!target) {
           camFlightActive = false;
           camFlightBodyId = null;
         } else {
           entryGlideActive = false;
           releaseSoftEarthAnchor();
-          syncCamBodyCtx(Boolean(target.parentId));
+          syncCamBodyCtx('kind' in target && Boolean(target.parentId));
           resolveCameraFollowTargetVisualPosition(
             target,
             tmpCamBodyPosCtx,
@@ -14663,6 +15198,9 @@ export function SolarSystemSim({
             .multiplyScalar(camFlightDist)
             .add(tmpTargetVec);
           camera.position.lerp(tmpDesiredCamPos, dampAlpha);
+
+          lastFollowBodyId = target.id;
+          lastFollowBodyPos.copy(tmpTargetVec);
 
           if (
             controls.target.distanceTo(tmpTargetVec) < Math.max(0.08, camFlightDist * 0.008) &&
@@ -14749,6 +15287,7 @@ export function SolarSystemSim({
           lastFollowBodyId = null;
           syncControlsForMode();
           sceneCallbacksRef.current.onFollowChange(null);
+          sceneCallbacksRef.current.onObservationModeChange('overview');
         }
       } else {
         lastFollowBodyId = null;
@@ -15165,6 +15704,8 @@ export function SolarSystemSim({
       });
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
+      renderer.domElement.removeEventListener('pointerenter', onPointerEnter);
       controls.removeEventListener('start', cancelEntryGlide);
       controls.dispose();
       hzOverlay.dispose();
@@ -15210,19 +15751,25 @@ export function SolarSystemSim({
   };
   const speedToSlider = (spd: number): number => Math.log10(Math.max(0.1, spd));
 
-  // Real physical day readout per second for active AU scale
+  // Real physical day readout per second for active AU scale (incorporating 0.3x observation mode rate)
+  const effectiveObsTimeScale = computeEffectiveObservationTimeScale(
+    timeScale,
+    observationMode,
+  );
   const sim1AuPeriod =
     2 * Math.PI * Math.sqrt(Math.pow(AU_IN_WORLD_UNITS, 3) / (G_CONST * SUN_MASS));
-  const simDtPerRealSec = (1 / 60) * timeScale * sim1AuPeriod;
+  const simDtPerRealSec = (1 / 60) * effectiveObsTimeScale * sim1AuPeriod;
   const realDaysPerSec =
     simDtPerRealSec * computeSimToRealDaysFactor(auWorldUnitsRef.current);
 
+  const obsRateSuffix = observationMode !== 'overview' ? ' · 0,3× Observasi' : '';
   const realTimeEquationLabel =
-    realDaysPerSec >= 365.25
+    (realDaysPerSec >= 365.25
       ? `1 dtk nyata = ${(realDaysPerSec / 365.25).toFixed(1)} thn simulasi (${Math.round(realDaysPerSec).toLocaleString('id-ID')} hari)`
       : realDaysPerSec >= 1
         ? `1 dtk nyata = ${realDaysPerSec.toFixed(1)} hari simulasi`
-        : `1 dtk nyata = ${(realDaysPerSec * 24).toFixed(1)} jam (${realDaysPerSec.toFixed(2)} hari)`;
+        : `1 dtk nyata = ${(realDaysPerSec * 24).toFixed(1)} jam (${realDaysPerSec.toFixed(2)} hari)`) +
+    obsRateSuffix;
 
   const secondsBehindLive = Math.max(
     0,
@@ -15502,7 +16049,24 @@ export function SolarSystemSim({
             (!inspectorData || actionHiddenInspector) && (
               <div className="pointer-events-auto fixed top-[calc(2.5rem+max(0.5rem,env(safe-area-inset-top)))] right-[max(0.5rem,env(safe-area-inset-right))] z-30 inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-[#09152b]/94 px-2.5 py-1 text-[10px] font-semibold text-white shadow-lg backdrop-blur-md">
                 <Lock className="h-3 w-3 shrink-0 text-slate-300" />
-                <span className="max-w-[100px] truncate">{followingBodyName}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!followingBodyId) return;
+                    const b = bodiesRef.current.find((item) => item.id === followingBodyId);
+                    if (b) {
+                      scheduleInspectorSelect(
+                        b.id,
+                        b.kind !== 'rocket' && b.kind !== 'blackhole',
+                        true,
+                      );
+                    }
+                  }}
+                  title="Buka kembali panel properti objek"
+                  className="max-w-[100px] cursor-pointer truncate text-left hover:underline"
+                >
+                  {followingBodyName}
+                </button>
                 <button
                   type="button"
                   onClick={handleUnfollowCamera}
@@ -16373,7 +16937,12 @@ export function SolarSystemSim({
                 <button
                   type="button"
                   onClick={() => {
+                    setSelectedId(null);
+                    simStateRef.current.selectedId = null;
+                    setInspectorData(null);
+                    setActionHiddenInspector(false);
                     setActionCameraLocked(false);
+                    setActionSummary(null);
                     threeApiRef.current?.focusSystemOverview(false);
                   }}
                   title="Lihat keseluruhan tata surya"
@@ -16405,7 +16974,24 @@ export function SolarSystemSim({
               {followingBodyName && (
                 <div className="pointer-events-auto inline-flex h-[38px] items-center gap-1.5 rounded-xl border border-sky-400/50 bg-[#08132b]/95 px-2.5 text-xs font-semibold text-sky-100 shadow-lg">
                   <Lock className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                  <span className="max-w-[140px] truncate">Follow: {followingBodyName}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!followingBodyId) return;
+                      const b = bodiesRef.current.find((item) => item.id === followingBodyId);
+                      if (b) {
+                        scheduleInspectorSelect(
+                          b.id,
+                          b.kind !== 'rocket' && b.kind !== 'blackhole',
+                          true,
+                        );
+                      }
+                    }}
+                    title="Buka kembali panel inspeksi objek"
+                    className="max-w-[140px] cursor-pointer truncate text-left hover:underline"
+                  >
+                    Follow: {followingBodyName}
+                  </button>
                   <button
                     type="button"
                     onClick={handleUnfollowCamera}
