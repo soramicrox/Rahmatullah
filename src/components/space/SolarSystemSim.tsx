@@ -601,6 +601,7 @@ export function SolarSystemSim({
       y: number;
       z: number;
     };
+    getBodyVisualRadius: (body: CelestialBody) => number;
     clearAimHover: () => void;
     triggerBlastAt: (
       x: number,
@@ -1725,10 +1726,14 @@ export function SolarSystemSim({
         ? {x: resolvedBody.x, y: resolvedBody.y, z: resolvedBody.z}
         : {x: 0, y: 0, z: 0});
 
+      const resolvedVisR = resolvedBody
+        ? threeApiRef.current?.getBodyVisualRadius(resolvedBody) ?? resolvedBody.radius
+        : 2;
+
       const edgeOrigin =
         threeApiRef.current?.getScreenEdgeLaunchOrigin(
           rawDestPt,
-          resolvedBody?.radius ?? 2,
+          resolvedVisR,
         ) ?? {
           x: rawDestPt.x - 30,
           y: rawDestPt.y + 12,
@@ -1743,7 +1748,8 @@ export function SolarSystemSim({
         const offY = rawDestPt.y - resolvedBody.y;
         const offZ = rawDestPt.z - resolvedBody.z;
         const offLen = Math.hypot(offX, offY, offZ);
-        if (offLen < resolvedBody.radius * 0.25) {
+        const visToPhysRatio = resolvedVisR > 0 ? resolvedBody.radius / resolvedVisR : 1;
+        if (offLen < resolvedVisR * 0.25) {
           const toOriX = edgeOrigin.x - resolvedBody.x;
           const toOriY = edgeOrigin.y - resolvedBody.y;
           const toOriZ = edgeOrigin.z - resolvedBody.z;
@@ -1753,8 +1759,8 @@ export function SolarSystemSim({
             y: (toOriY / toOriLen) * resolvedBody.radius,
             z: (toOriZ / toOriLen) * resolvedBody.radius,
           };
-        } else if (resolvedBody.hasRings && offLen > resolvedBody.radius * 1.08) {
-          const clampR = Math.min(resolvedBody.radius * 2.5, offLen);
+        } else if (resolvedBody.hasRings && offLen > resolvedVisR * 1.08) {
+          const clampR = Math.min(resolvedBody.radius * 2.5, offLen * visToPhysRatio);
           localOffset = {
             x: (offX / offLen) * clampR,
             y: (offY / offLen) * clampR,
@@ -5170,6 +5176,25 @@ export function SolarSystemSim({
       bodyKind: 'planet',
       presetId: 'solar',
     };
+    const getBodyVisualRadius = (body: CelestialBody, distanceToCam?: number): number => {
+      if (body.kind === 'rocket') return body.radius;
+      const presetId = activePresetRef.current;
+      if (!isHybridVisualMappingActive(presetId)) return body.radius;
+      const dist =
+        distanceToCam !== undefined
+          ? distanceToCam
+          : Math.hypot(
+              camera.position.x - body.x,
+              camera.position.y - body.y,
+              camera.position.z - body.z,
+            );
+      adaptiveRadiusQuery.physicalRadius = body.radius;
+      adaptiveRadiusQuery.cameraDistance = dist;
+      adaptiveRadiusQuery.bodyKind = body.kind;
+      adaptiveRadiusQuery.presetId = presetId;
+      const computed = computeAdaptiveVisualRadius(adaptiveRadiusQuery);
+      return Number.isFinite(computed) && computed > 0 ? computed : body.radius;
+    };
 
     const syncVisualsWithBodies = (
       rotDt: number,
@@ -5263,21 +5288,26 @@ export function SolarSystemSim({
 
         entry.root.position.set(b.x, b.y, b.z);
         const camDist = camera.position.distanceTo(entry.root.position);
-        const activePresetId = activePresetRef.current;
-        let visualRadius = b.radius;
+        const visualRadius = getBodyVisualRadius(b, camDist);
 
         if (b.kind !== 'rocket') {
-          if (isHybridVisualMappingActive(activePresetId)) {
-            adaptiveRadiusQuery.physicalRadius = b.radius;
-            adaptiveRadiusQuery.cameraDistance = camDist;
-            adaptiveRadiusQuery.bodyKind = b.kind;
-            adaptiveRadiusQuery.presetId = activePresetId;
-            const computedVisualRadius = computeAdaptiveVisualRadius(adaptiveRadiusQuery);
-            if (Number.isFinite(computedVisualRadius) && computedVisualRadius > 0) {
-              visualRadius = computedVisualRadius;
-            }
-          }
           entry.root.scale.setScalar(visualRadius);
+          const baseHitScale =
+            b.kind === 'moon' || b.kind === 'dwarf' ? 1.45 : 1.55;
+          if (
+            visualRadius > b.radius &&
+            b.radius > 0 &&
+            b.kind !== 'moon' &&
+            b.kind !== 'dwarf' &&
+            b.kind !== 'asteroid'
+          ) {
+            const scaleRatio = visualRadius / b.radius;
+            entry.hitMesh.scale.setScalar(
+              Math.max(1.12, baseHitScale / Math.pow(scaleRatio, 0.72)),
+            );
+          } else {
+            entry.hitMesh.scale.setScalar(baseHitScale);
+          }
         } else {
           const velMag = Math.hypot(b.vx, b.vy, b.vz);
           if (velMag > 0.001) {
@@ -5411,7 +5441,7 @@ export function SolarSystemSim({
         if (shouldRenderEntry) {
           if (!entry.mapsLoaded && getRealSolarSystemBodyConfig(b.id)) {
             const dCam = camera.position.distanceTo(entry.root.position);
-            if (dCam < Math.max(120, b.radius * 45)) {
+            if (dCam < Math.max(120, visualRadius * 45)) {
               enqueueRealBodyBundleHydration(b, 420);
             }
           }
@@ -5661,8 +5691,9 @@ export function SolarSystemSim({
             shadowTargetBody.y - camera.position.y,
             shadowTargetBody.z - camera.position.z,
           );
+          const shadowVisR = getBodyVisualRadius(shadowTargetBody, camToShadowDist);
           const shadowNearEnough =
-            camToShadowDist < Math.max(135, shadowTargetBody.radius * 32);
+            camToShadowDist < Math.max(135, shadowVisR * 32);
           sunShadowLight.castShadow = shadowNearEnough;
           if (shadowNearEnough) {
             const distFromSun = Math.max(
@@ -5674,8 +5705,8 @@ export function SolarSystemSim({
               ),
             );
             const spanRadius = shadowTargetBody.hasRings
-              ? shadowTargetBody.radius * 3.1
-              : shadowTargetBody.radius * 2.2;
+              ? shadowVisR * 3.1
+              : shadowVisR * 2.2;
             sunShadowLight.target.position.set(
               shadowTargetBody.x,
               shadowTargetBody.y,
@@ -5756,7 +5787,11 @@ export function SolarSystemSim({
           if (followTarget) {
             controls.zoomToCursor = false;
             controls.enablePan = false;
-            controls.minDistance = Math.max(1.2, followTarget.radius * 1.18 + 0.85);
+            const followVisR =
+              'kind' in followTarget
+                ? getBodyVisualRadius(followTarget)
+                : followTarget.radius;
+            controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
             controls.target.set(followTarget.x, followTarget.y, followTarget.z);
             lastFollowBodyId = followTarget.id;
             lastFollowBodyPos.set(followTarget.x, followTarget.y, followTarget.z);
@@ -5969,7 +6004,7 @@ export function SolarSystemSim({
         lastFollowBodyPos.set(target.x, target.y, target.z);
         controls.zoomToCursor = false;
         controls.enablePan = false;
-        controls.minDistance = Math.max(1.2, target.radius * 1.18 + 0.85);
+        controls.minDistance = Math.max(1.2, getBodyVisualRadius(target) * 1.18 + 0.85);
         sceneCallbacksRef.current.onFollowChange(id);
         camFlightBodyId = id;
         camFlightDist = computeFramedDistance(target, distScale);
@@ -6020,6 +6055,7 @@ export function SolarSystemSim({
           .addScaledVector(tmpAimUp, -downOff);
         return {x: tmpAimOrigin.x, y: tmpAimOrigin.y, z: tmpAimOrigin.z};
       },
+      getBodyVisualRadius: (body: CelestialBody) => getBodyVisualRadius(body),
       clearAimHover: () => {
         hasAimHover = false;
         aimHoverBodyId = null;
@@ -6080,7 +6116,8 @@ export function SolarSystemSim({
             laserLocalDir.copy(tmpHitLocal).normalize();
           } else {
             tmpHitLocal.copy(camera.position).sub(entry.root.position).normalize();
-            tmpHitLocal.multiplyScalar(Math.max(1, targetBody.radius)).add(entry.root.position);
+            const targetVisR = getBodyVisualRadius(targetBody);
+            tmpHitLocal.multiplyScalar(Math.max(1, targetVisR)).add(entry.root.position);
             entry.spinGroup.worldToLocal(tmpHitLocal);
             if (tmpHitLocal.lengthSq() > 0.0001) {
               laserLocalDir.copy(tmpHitLocal).normalize();
@@ -6117,11 +6154,12 @@ export function SolarSystemSim({
             aimHoverWorld.copy(surfHits[0].point);
           } else {
             tmpAimTarget.set(body.x, body.y, body.z);
+            const bodyVisR = getBodyVisualRadius(body);
             aimHoverWorld
               .copy(camera.position)
               .sub(tmpAimTarget)
               .normalize()
-              .multiplyScalar(body.radius)
+              .multiplyScalar(bodyVisR)
               .add(tmpAimTarget);
           }
           hasAimHover = true;
@@ -6172,7 +6210,11 @@ export function SolarSystemSim({
         if (followTarget) {
           controls.zoomToCursor = false;
           controls.enablePan = false;
-          controls.minDistance = Math.max(1.2, followTarget.radius * 1.18 + 0.85);
+          const followVisR =
+            'kind' in followTarget
+              ? getBodyVisualRadius(followTarget)
+              : followTarget.radius;
+          controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
           return;
         }
       }
@@ -6199,7 +6241,11 @@ export function SolarSystemSim({
       }
       controls.zoomToCursor = false;
       controls.enablePan = false;
-      controls.minDistance = Math.max(1.2, followTarget.radius * 1.18 + 0.85);
+      const followVisR =
+        'kind' in followTarget
+          ? getBodyVisualRadius(followTarget)
+          : followTarget.radius;
+      controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
       if (camFlightActive) {
         camFlightActive = false;
         camFlightBodyId = null;
@@ -6256,7 +6302,10 @@ export function SolarSystemSim({
 
       if (hitBody && hitPoint) {
         const projDepth = tmpOffset.copy(hitPoint).sub(camera.position).dot(tmpAimCamDir);
-        const minSurfaceFloor = Math.max(controls.minDistance, hitBody.radius * 0.25 + 1.6);
+        const minSurfaceFloor = Math.max(
+          controls.minDistance,
+          getBodyVisualRadius(hitBody) * 0.25 + 1.6,
+        );
         const desiredDepth = THREE.MathUtils.clamp(
           projDepth,
           minSurfaceFloor,
@@ -7107,9 +7156,11 @@ export function SolarSystemSim({
         const target = targetIdx !== -1 ? bodiesRef.current[targetIdx] : undefined;
         const entry = target ? bodyMeshes.get(target.id) : undefined;
 
+        const targetVisR = target ? getBodyVisualRadius(target) : 2.8;
+
         if (target && entry && target.kind !== 'rocket') {
           tmpLaserTo.copy(laserLocalDir);
-          if (aimHoverWorld && laserFreeWorldTarget.distanceTo(entry.root.position) > target.radius * 1.12 && target.hasRings) {
+          if (aimHoverWorld && laserFreeWorldTarget.distanceTo(entry.root.position) > targetVisR * 1.12 && target.hasRings) {
             tmpLaserTo.copy(laserFreeWorldTarget);
           } else {
             entry.spinGroup.localToWorld(tmpLaserTo);
@@ -7172,7 +7223,7 @@ export function SolarSystemSim({
         laserMuzzleSprite.scale.set(muzScale, muzScale, 1);
 
         laserHotspotSprite.visible = true;
-        const targetRad = target ? target.radius : 2.8;
+        const targetRad = targetVisR;
         laserHotspotSprite.position
           .copy(tmpLaserTo)
           .addScaledVector(tmpSurfaceNormal, Math.max(0.18, targetRad * 0.04));
@@ -7281,7 +7332,7 @@ export function SolarSystemSim({
                 target.vy + tmpSurfaceNormal.y * 4.5,
                 target.vz + tmpSurfaceNormal.z * 4.5,
                 '#fef08a',
-                Math.max(2.5, target.radius * 0.22 * Math.sqrt(laserPowerMult)),
+                Math.max(2.5, targetVisR * 0.22 * Math.sqrt(laserPowerMult)),
                 18,
                 false,
               );
@@ -7306,7 +7357,7 @@ export function SolarSystemSim({
 
             const hittingRing =
               Boolean(target.hasRings) &&
-              tmpLaserTo.distanceTo(entry?.root.position ?? tmpLaserTo) > target.radius * 1.12;
+              tmpLaserTo.distanceTo(entry?.root.position ?? tmpLaserTo) > targetVisR * 1.12;
 
             if (entry && !hittingRing && now - lastLaserStampTime >= 45) {
               lastLaserStampTime = now;
@@ -8277,7 +8328,8 @@ export function SolarSystemSim({
         if (body) {
           entryGlideActive = false;
           releaseSoftEarthAnchor();
-          const surfHeight = body.radius * 1.16 + 0.65;
+          const surfVisR = getBodyVisualRadius(body, body.radius * 1.16 + 0.65);
+          const surfHeight = surfVisR * 1.16 + 0.65;
           const dirToStarX = sunBody ? sunBody.x - body.x : -body.x;
           const dirToStarZ = sunBody ? sunBody.z - body.z : -body.z;
           const dLen = Math.max(1, Math.hypot(dirToStarX, dirToStarZ));
@@ -8289,9 +8341,9 @@ export function SolarSystemSim({
             body.z - uz * surfHeight * 0.25,
           );
           controls.target.set(
-            body.x + ux * (body.radius * 8 + 45),
-            body.y + body.radius * 0.35,
-            body.z + uz * (body.radius * 8 + 45),
+            body.x + ux * (surfVisR * 8 + 45),
+            body.y + surfVisR * 0.35,
+            body.z + uz * (surfVisR * 8 + 45),
           );
         }
       } else if (camFlightActive && camFlightBodyId) {
@@ -8357,7 +8409,9 @@ export function SolarSystemSim({
           entryGlideActive = false;
           controls.zoomToCursor = false;
           controls.enablePan = false;
-          controls.minDistance = Math.max(1.2, target.radius * 1.18 + 0.85);
+          const followVisR =
+            'kind' in target ? getBodyVisualRadius(target) : target.radius;
+          controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
           if (lastFollowBodyId !== target.id) {
             lastFollowBodyId = target.id;
             lastFollowBodyPos.set(target.x, target.y, target.z);
@@ -8425,9 +8479,10 @@ export function SolarSystemSim({
 
         if (hasAimHover && !aimMarkerDismissedRef.current && !hasFlyingRocket) {
           const tgtPt = tmpAimTarget.copy(aimHoverWorld);
+          const aimVisR = aimBody ? getBodyVisualRadius(aimBody) : 2;
           const edgeOri = threeApiRef.current!.getScreenEdgeLaunchOrigin(
             {x: tgtPt.x, y: tgtPt.y, z: tgtPt.z},
-            aimBody?.radius ?? 2,
+            aimVisR,
           );
           const segs = 20;
           for (let i = 0; i <= segs; i++) {
@@ -8451,7 +8506,7 @@ export function SolarSystemSim({
           aimReticleGroup.visible = true;
           aimReticleGroup.position.copy(tgtPt);
           const dAimCam = Math.max(4, camera.position.distanceTo(tgtPt));
-          const maxRetR = aimBody ? Math.max(0.28, aimBody.radius * 0.14) : 0.68;
+          const maxRetR = aimBody ? Math.max(0.28, aimVisR * 0.14) : 0.68;
           const reticleScale = Math.min(maxRetR, Math.max(0.20, dAimCam * 0.0085));
           aimReticleGroup.scale.setScalar(reticleScale);
           aimReticleGroup.lookAt(camera.position);
@@ -8476,6 +8531,7 @@ export function SolarSystemSim({
           ? bodiesRef.current.find((b) => b.id === aimHoverBodyId && b.kind !== 'rocket')
           : undefined;
 
+        const aimVisR = aimBody ? getBodyVisualRadius(aimBody) : 2;
         if (state.collideSubMode === 'manual' && actorBody && hasAimHover) {
           const tgtPt = aimBody
             ? tmpAimTarget.set(aimBody.x, aimBody.y, aimBody.z)
@@ -8496,7 +8552,7 @@ export function SolarSystemSim({
           aimReticleGroup.position.copy(tgtPt);
           const dAimCam = Math.max(4, camera.position.distanceTo(tgtPt));
           aimReticleGroup.scale.setScalar(
-            Math.min(aimBody ? aimBody.radius * 0.22 : 1.0, Math.max(0.32, dAimCam * 0.01)),
+            Math.min(aimBody ? aimVisR * 0.22 : 1.0, Math.max(0.32, dAimCam * 0.01)),
           );
           aimReticleGroup.lookAt(camera.position);
           aimDotMat.color.set('#f59e0b');
@@ -8505,7 +8561,7 @@ export function SolarSystemSim({
           const tgtPt = tmpAimTarget.copy(aimHoverWorld);
           const edgeOri = threeApiRef.current!.getScreenEdgeLaunchOrigin(
             {x: tgtPt.x, y: tgtPt.y, z: tgtPt.z},
-            aimBody?.radius ?? 2,
+            aimVisR,
           );
           const segs = 20;
           for (let i = 0; i <= segs; i++) {
@@ -8523,7 +8579,7 @@ export function SolarSystemSim({
           aimReticleGroup.position.copy(tgtPt);
           const dAimCam = Math.max(4, camera.position.distanceTo(tgtPt));
           aimReticleGroup.scale.setScalar(
-            Math.min(aimBody ? Math.max(0.28, aimBody.radius * 0.16) : 0.72, Math.max(0.22, dAimCam * 0.009)),
+            Math.min(aimBody ? Math.max(0.28, aimVisR * 0.16) : 0.72, Math.max(0.22, dAimCam * 0.009)),
           );
           aimReticleGroup.lookAt(camera.position);
           aimDotMat.color.set('#f59e0b');
@@ -8543,10 +8599,11 @@ export function SolarSystemSim({
         const aimBody = aimHoverBodyId
           ? bodiesRef.current.find((b) => b.id === aimHoverBodyId && b.kind !== 'rocket')
           : undefined;
+        const aimVisR = aimBody ? getBodyVisualRadius(aimBody) : 2;
         const tgtPt = tmpAimTarget.copy(aimHoverWorld);
         const edgeOri = threeApiRef.current!.getScreenEdgeLaunchOrigin(
           {x: tgtPt.x, y: tgtPt.y, z: tgtPt.z},
-          aimBody?.radius ?? 2,
+          aimVisR,
         );
         const segs = 20;
         for (let i = 0; i <= segs; i++) {
@@ -8572,7 +8629,7 @@ export function SolarSystemSim({
         aimReticleGroup.position.copy(tgtPt);
         const dAimCam = Math.max(4, camera.position.distanceTo(tgtPt));
         aimReticleGroup.scale.setScalar(
-          Math.min(aimBody ? Math.max(0.28, aimBody.radius * 0.14) : 0.72, Math.max(0.20, dAimCam * 0.0085)),
+          Math.min(aimBody ? Math.max(0.28, aimVisR * 0.14) : 0.72, Math.max(0.20, dAimCam * 0.0085)),
         );
         aimReticleGroup.lookAt(camera.position);
         aimDotMat.color.set(aimCol);
@@ -8613,7 +8670,9 @@ export function SolarSystemSim({
               labelDomMap.set(b.id, el);
             }
             if (el.textContent !== b.name) el.textContent = b.name;
-            tmpProjVec.set(b.x, b.y + b.radius + 1.8, b.z).project(camera);
+            const visR = getBodyVisualRadius(b);
+            const labelPad = visR > b.radius ? Math.max(1.8, visR * 0.14) : 1.8;
+            tmpProjVec.set(b.x, b.y + visR + labelPad, b.z).project(camera);
             if (tmpProjVec.z >= 1 || tmpProjVec.z <= -1) {
               el.style.opacity = '0';
               continue;
@@ -8691,7 +8750,7 @@ export function SolarSystemSim({
       for (let i = 0; i < clampBodies.length; i++) {
         const cb = clampBodies[i];
         if (cb.kind === 'rocket' || cb.id === surfViewId) continue;
-        const minSafeR = cb.radius * 1.18 + 0.85;
+        const minSafeR = getBodyVisualRadius(cb) * 1.18 + 0.85;
         const dx = camera.position.x - cb.x;
         const dy = camera.position.y - cb.y;
         const dz = camera.position.z - cb.z;
