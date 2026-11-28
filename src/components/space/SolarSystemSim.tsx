@@ -7718,6 +7718,7 @@ export function SolarSystemSim({
     const tmpLaserTo = new THREE.Vector3();
     const tmpLaserDir = new THREE.Vector3();
     const tmpHitLocal = new THREE.Vector3();
+    const tmpImpactRestorePos = new THREE.Vector3();
     const tmpSurfaceNormal = new THREE.Vector3();
     let currentSurfacePickTargets: THREE.Object3D[] = [];
     let currentPickTargets: THREE.Object3D[] = syncVisualsWithBodies(0, 0, 0);
@@ -8803,6 +8804,7 @@ export function SolarSystemSim({
       }
 
       if (state.activeTool === 'add') {
+        eclipticPlane.constant = 0;
         if (raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) {
           syncInteractionCtx('visual');
           resolveVisualPointToPhysics(
@@ -8991,7 +8993,7 @@ export function SolarSystemSim({
           : raycaster.intersectObjects(currentPickTargets, false);
       if (hits.length > 0) {
         const topHit = hits[0];
-        let hitId = topHit.object.userData.bodyId as string | undefined;
+        let hitId = resolveBodyPickFromHits(hits, bodiesRef.current, true)?.id;
 
         if (
           !hitId &&
@@ -9817,6 +9819,7 @@ export function SolarSystemSim({
             if (!overlay) continue;
 
             // Ensure entry transform is synced with current body position before computing local surface UV
+            tmpImpactRestorePos.copy(entry.root.position);
             entry.root.position.set(b.x, b.y, b.z);
             entry.root.updateMatrixWorld(true);
 
@@ -9837,6 +9840,9 @@ export function SolarSystemSim({
                 tmpHitLocal.normalize();
               }
             }
+
+            entry.root.position.copy(tmpImpactRestorePos);
+            entry.root.updateMatrixWorld(true);
 
             if (tmpHitLocal.lengthSq() > 0.0001) {
               const region = describeSurfaceRegion(tmpHitLocal, b.id, b.textureKind);
