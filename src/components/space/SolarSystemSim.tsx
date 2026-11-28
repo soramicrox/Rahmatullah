@@ -99,6 +99,7 @@ import {
   type SimSnapshot,
   type StarPresetId,
   type ToolPowerLevel,
+  type TrailPoint,
 } from './solarPhysics';
 import {
   applyBodyColorModeAppearance,
@@ -168,6 +169,7 @@ import {
   computeAdaptiveVisualRadius,
   isHybridVisualMappingActive,
   mapPhysicsPosToVisual,
+  mapPhysicsRadiusToVisual,
   type AdaptiveVisualRadiusParams,
   type Vec3Point,
 } from './hybridVisualScale';
@@ -557,6 +559,490 @@ export function syncOortCloudPositions(
     targetPositions[i + 2] = mapped.z;
   }
   return true;
+}
+
+export interface StarVisualPositionsResult {
+  primary: Vec3Point;
+  secondary: Vec3Point;
+  hasPrimary: boolean;
+  hasSecondary: boolean;
+}
+
+/**
+ * Resolves primary and secondary star light/uniform positions in Visual World coordinates
+ * by delegating to resolveBodyVisualPosition().
+ */
+export function resolveStarLightVisualPositions(
+  primaryStar: CelestialBody | undefined,
+  secondaryStar: CelestialBody | undefined,
+  ctx: BodyVisualPositionContext,
+  out: StarVisualPositionsResult = {
+    primary: {x: 0, y: 0, z: 0},
+    secondary: {x: 0, y: 0, z: 0},
+    hasPrimary: false,
+    hasSecondary: false,
+  },
+): StarVisualPositionsResult {
+  out.hasPrimary = Boolean(primaryStar);
+  out.hasSecondary = Boolean(secondaryStar);
+  if (primaryStar) {
+    resolveBodyVisualPosition(primaryStar, ctx, out.primary);
+  }
+  if (secondaryStar) {
+    resolveBodyVisualPosition(secondaryStar, ctx, out.secondary);
+  }
+  return out;
+}
+
+export interface ShadowFrustumParams {
+  camToShadowDist: number;
+  shadowVisR: number;
+  shadowNearEnough: boolean;
+  distFromSun: number;
+  spanRadius: number;
+  angle: number;
+  near: number;
+  far: number;
+}
+
+/**
+ * Computes sunShadowLight SpotLight frustum and distance threshold in Visual World coordinates.
+ */
+export function computeShadowFrustumVisualParams(
+  targetBody: CelestialBody,
+  targetVisPos: Vec3Point,
+  primaryStarVisPos: Vec3Point,
+  camPos: Vec3Point,
+  getVisRadius: (body: CelestialBody, distanceToCam?: number) => number,
+  out: ShadowFrustumParams = {
+    camToShadowDist: 0,
+    shadowVisR: 0,
+    shadowNearEnough: false,
+    distFromSun: 0,
+    spanRadius: 0,
+    angle: 0,
+    near: 0,
+    far: 0,
+  },
+): ShadowFrustumParams {
+  const camToShadowDist = Math.hypot(
+    targetVisPos.x - camPos.x,
+    targetVisPos.y - camPos.y,
+    targetVisPos.z - camPos.z,
+  );
+  const shadowVisR = getVisRadius(targetBody, camToShadowDist);
+  const shadowNearEnough = camToShadowDist < Math.max(135, shadowVisR * 32);
+  const distFromSun = Math.max(
+    20,
+    Math.hypot(
+      targetVisPos.x - primaryStarVisPos.x,
+      targetVisPos.y - primaryStarVisPos.y,
+      targetVisPos.z - primaryStarVisPos.z,
+    ),
+  );
+  const spanRadius = targetBody.hasRings ? shadowVisR * 3.1 : shadowVisR * 2.2;
+  out.camToShadowDist = camToShadowDist;
+  out.shadowVisR = shadowVisR;
+  out.shadowNearEnough = shadowNearEnough;
+  out.distFromSun = distFromSun;
+  out.spanRadius = spanRadius;
+  out.angle = THREE.MathUtils.clamp(
+    Math.atan2(spanRadius, distFromSun),
+    0.015,
+    0.35,
+  );
+  out.near = Math.max(10, distFromSun - spanRadius * 3.5);
+  out.far = distFromSun + spanRadius * 3.5;
+  return out;
+}
+
+export interface OverviewLabelAnchorResult {
+  x: number;
+  y: number;
+  z: number;
+  visR: number;
+  labelPad: number;
+  camDist: number;
+}
+
+const tmpLabelRootPos: Vec3Point = {x: 0, y: 0, z: 0};
+
+/**
+ * Resolves the world-space 3D anchor above a body for overview screen-space labels,
+ * reusing syncedRootPos when available and passing visual camera distance to getVisRadius.
+ */
+export function resolveOverviewLabelAnchor(
+  body: CelestialBody,
+  syncedRootPos: Vec3Point | undefined,
+  ctx: BodyVisualPositionContext,
+  cameraPos: Vec3Point,
+  getVisRadius: (body: CelestialBody, distanceToCam?: number) => number,
+  out: OverviewLabelAnchorResult = {
+    x: 0,
+    y: 0,
+    z: 0,
+    visR: 0,
+    labelPad: 1.8,
+    camDist: 0,
+  },
+): OverviewLabelAnchorResult {
+  if (syncedRootPos) {
+    tmpLabelRootPos.x = syncedRootPos.x;
+    tmpLabelRootPos.y = syncedRootPos.y;
+    tmpLabelRootPos.z = syncedRootPos.z;
+  } else {
+    resolveBodyVisualPosition(body, ctx, tmpLabelRootPos);
+  }
+  const camDist = Math.hypot(
+    cameraPos.x - tmpLabelRootPos.x,
+    cameraPos.y - tmpLabelRootPos.y,
+    cameraPos.z - tmpLabelRootPos.z,
+  );
+  const visR = getVisRadius(body, camDist);
+  const labelPad = visR > body.radius ? Math.max(1.8, visR * 0.14) : 1.8;
+  out.x = tmpLabelRootPos.x;
+  out.y = tmpLabelRootPos.y + visR + labelPad;
+  out.z = tmpLabelRootPos.z;
+  out.visR = visR;
+  out.labelPad = labelPad;
+  out.camDist = camDist;
+  return out;
+}
+
+export interface TrailPointParentSnapshot {
+  parentId: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Side-table mapping physical TrailPoint objects of parented bodies (moons, docked rockets)
+ * to their root-ancestor physical coordinates at recording time. Leaves TrailPoint and SimSnapshot intact.
+ */
+export const trailPointParentCache = new WeakMap<
+  TrailPoint,
+  TrailPointParentSnapshot
+>();
+
+const tmpTrailVisPt: Vec3Point = {x: 0, y: 0, z: 0};
+const tmpTrailParentVisPt: Vec3Point = {x: 0, y: 0, z: 0};
+
+function mapPhysicsCoordsInto(
+  px: number,
+  py: number,
+  pz: number,
+  starX: number,
+  starY: number,
+  starZ: number,
+  presetId: PresetScenarioId,
+  out: Vec3Point,
+): void {
+  if (
+    !isHybridVisualMappingActive(presetId) ||
+    !Number.isFinite(px) ||
+    !Number.isFinite(py) ||
+    !Number.isFinite(pz) ||
+    !Number.isFinite(starX) ||
+    !Number.isFinite(starY) ||
+    !Number.isFinite(starZ)
+  ) {
+    out.x = px;
+    out.y = py;
+    out.z = pz;
+    return;
+  }
+  const dx = px - starX;
+  const dy = py - starY;
+  const dz = pz - starZ;
+  const rPhys = Math.hypot(dx, dy, dz);
+  if (rPhys === 0) {
+    out.x = px;
+    out.y = py;
+    out.z = pz;
+    return;
+  }
+  const rVis = mapPhysicsRadiusToVisual(rPhys, presetId);
+  if (rVis === rPhys) {
+    out.x = px;
+    out.y = py;
+    out.z = pz;
+    return;
+  }
+  const scale = rVis / rPhys;
+  out.x = starX + dx * scale;
+  out.y = starY + dy * scale;
+  out.z = starZ + dz * scale;
+}
+
+/**
+ * Records a physical TrailPoint onto body.trail and, for parented bodies, caches the
+ * root-ancestor physical coordinates in trailPointParentCache without mutating TrailPoint.
+ */
+export function recordTrailPointWithParentCache(
+  body: CelestialBody,
+  bodies: readonly CelestialBody[],
+  maxTrailPoints: number = 110,
+  parentCache: WeakMap<TrailPoint, TrailPointParentSnapshot> = trailPointParentCache,
+): TrailPoint {
+  const tp: TrailPoint = {x: body.x, y: body.y, z: body.z};
+  if (body.parentId) {
+    let rootAncestor: CelestialBody | undefined = body;
+    let depth = 0;
+    const maxHierarchyDepth = 4;
+    let valid = true;
+    while (rootAncestor.parentId) {
+      if (depth >= maxHierarchyDepth) {
+        valid = false;
+        break;
+      }
+      const nextId = rootAncestor.parentId;
+      let nextParent: CelestialBody | undefined;
+      for (let j = 0; j < bodies.length; j++) {
+        if (bodies[j].id === nextId) {
+          nextParent = bodies[j];
+          break;
+        }
+      }
+      if (
+        !nextParent ||
+        nextParent.id === rootAncestor.id ||
+        nextParent.id === body.id ||
+        !Number.isFinite(nextParent.x) ||
+        !Number.isFinite(nextParent.y) ||
+        !Number.isFinite(nextParent.z)
+      ) {
+        valid = false;
+        break;
+      }
+      rootAncestor = nextParent;
+      depth++;
+    }
+    if (valid && rootAncestor && rootAncestor.id !== body.id) {
+      parentCache.set(tp, {
+        parentId: rootAncestor.id,
+        x: rootAncestor.x,
+        y: rootAncestor.y,
+        z: rootAncestor.z,
+      });
+    }
+  }
+  body.trail.push(tp);
+  if (body.trail.length > maxTrailPoints) {
+    body.trail.shift();
+  }
+  return tp;
+}
+
+/**
+ * Writes visual-space trail vertices into the preallocated GPU trailPositions buffer
+ * with zero per-sample heap allocations. Unparented rockets stay strictly physical;
+ * parented moons reconstruct circular local offsets around their root ancestor's visual path.
+ */
+export function writeVisualTrailPositions(
+  body: CelestialBody,
+  trailPositions: Float32Array,
+  maxPoints: number,
+  ctx: BodyVisualPositionContext,
+  parentCache: WeakMap<TrailPoint, TrailPointParentSnapshot> = trailPointParentCache,
+): number {
+  const tLen = Math.min(body.trail.length, maxPoints);
+  if (tLen <= 0) return 0;
+
+  const startIdx = body.trail.length - tLen;
+  const radialEnabled =
+    ctx.enableRadialMapping ?? ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+  const star = ctx.primaryStar;
+  const mappingActive = Boolean(
+    radialEnabled &&
+      isHybridVisualMappingActive(ctx.presetId) &&
+      star &&
+      Number.isFinite(star.x) &&
+      Number.isFinite(star.y) &&
+      Number.isFinite(star.z),
+  );
+
+  // Unparented rockets stay physical until trajectory/interaction migration.
+  if (
+    !mappingActive ||
+    (body.kind === 'rocket' && !body.parentId) ||
+    (star && (body === star || body.id === star.id)) ||
+    (body.kind === 'moon' && !body.parentId)
+  ) {
+    for (let k = 0; k < tLen; k++) {
+      const pt = body.trail[startIdx + k];
+      trailPositions[k * 3] = pt.x;
+      trailPositions[k * 3 + 1] = pt.y;
+      trailPositions[k * 3 + 2] = pt.z;
+    }
+    return tLen;
+  }
+
+  const starX = star!.x;
+  const starY = star!.y;
+  const starZ = star!.z;
+
+  if (body.parentId) {
+    let rootAncestor: CelestialBody | undefined;
+    const bodyById = ctx.bodyById;
+    if (bodyById) {
+      let cur: CelestialBody = body;
+      let depth = 0;
+      const maxHierarchyDepth = 4;
+      let validHierarchy = true;
+      while (cur.parentId) {
+        if (depth >= maxHierarchyDepth) {
+          validHierarchy = false;
+          break;
+        }
+        const nextParent = bodyById.get(cur.parentId);
+        if (
+          !nextParent ||
+          nextParent.id === cur.id ||
+          nextParent.id === body.id ||
+          !Number.isFinite(nextParent.x) ||
+          !Number.isFinite(nextParent.y) ||
+          !Number.isFinite(nextParent.z)
+        ) {
+          validHierarchy = false;
+          break;
+        }
+        cur = nextParent;
+        depth++;
+      }
+      if (validHierarchy && cur !== body) {
+        rootAncestor = cur;
+      }
+    }
+
+    if (!rootAncestor || rootAncestor === star || rootAncestor.id === star!.id) {
+      for (let k = 0; k < tLen; k++) {
+        const pt = body.trail[startIdx + k];
+        trailPositions[k * 3] = pt.x;
+        trailPositions[k * 3 + 1] = pt.y;
+        trailPositions[k * 3 + 2] = pt.z;
+      }
+      return tLen;
+    }
+
+    const parentTrail = rootAncestor.trail;
+    const curRelDist = Math.hypot(
+      body.x - rootAncestor.x,
+      body.y - rootAncestor.y,
+      body.z - rootAncestor.z,
+    );
+    let parentTrailTailAligned = false;
+    if (parentTrail.length > 0 && body.trail.length > 0) {
+      const latestChildPt = body.trail[body.trail.length - 1];
+      const latestParentPt = parentTrail[parentTrail.length - 1];
+      const latestDist = Math.hypot(
+        latestChildPt.x - latestParentPt.x,
+        latestChildPt.y - latestParentPt.y,
+        latestChildPt.z - latestParentPt.z,
+      );
+      const maxTailErr = Math.max(
+        12,
+        curRelDist * 1.25 + rootAncestor.radius * 2,
+      );
+      if (
+        Number.isFinite(latestDist) &&
+        Math.abs(latestDist - curRelDist) <= maxTailErr
+      ) {
+        parentTrailTailAligned = true;
+      }
+    }
+    const maxSampleRelDist = Math.max(
+      24,
+      curRelDist * 2.5 + rootAncestor.radius * 4,
+    );
+
+    for (let k = 0; k < tLen; k++) {
+      const srcIdx = startIdx + k;
+      const pt = body.trail[srcIdx];
+      const cachedParent = parentCache.get(pt);
+      if (
+        cachedParent &&
+        cachedParent.parentId === rootAncestor.id &&
+        Number.isFinite(cachedParent.x) &&
+        Number.isFinite(cachedParent.y) &&
+        Number.isFinite(cachedParent.z)
+      ) {
+        mapPhysicsCoordsInto(
+          cachedParent.x,
+          cachedParent.y,
+          cachedParent.z,
+          starX,
+          starY,
+          starZ,
+          ctx.presetId,
+          tmpTrailParentVisPt,
+        );
+        trailPositions[k * 3] = tmpTrailParentVisPt.x + (pt.x - cachedParent.x);
+        trailPositions[k * 3 + 1] =
+          tmpTrailParentVisPt.y + (pt.y - cachedParent.y);
+        trailPositions[k * 3 + 2] =
+          tmpTrailParentVisPt.z + (pt.z - cachedParent.z);
+        continue;
+      }
+
+      if (parentTrailTailAligned) {
+        const parentIdx = parentTrail.length - (body.trail.length - srcIdx);
+        if (parentIdx >= 0 && parentIdx < parentTrail.length) {
+          const parentPt = parentTrail[parentIdx];
+          const sampleRelDist = Math.hypot(
+            pt.x - parentPt.x,
+            pt.y - parentPt.y,
+            pt.z - parentPt.z,
+          );
+          if (
+            Number.isFinite(sampleRelDist) &&
+            sampleRelDist <= maxSampleRelDist
+          ) {
+            mapPhysicsCoordsInto(
+              parentPt.x,
+              parentPt.y,
+              parentPt.z,
+              starX,
+              starY,
+              starZ,
+              ctx.presetId,
+              tmpTrailParentVisPt,
+            );
+            trailPositions[k * 3] =
+              tmpTrailParentVisPt.x + (pt.x - parentPt.x);
+            trailPositions[k * 3 + 1] =
+              tmpTrailParentVisPt.y + (pt.y - parentPt.y);
+            trailPositions[k * 3 + 2] =
+              tmpTrailParentVisPt.z + (pt.z - parentPt.z);
+            continue;
+          }
+        }
+      }
+
+      trailPositions[k * 3] = pt.x;
+      trailPositions[k * 3 + 1] = pt.y;
+      trailPositions[k * 3 + 2] = pt.z;
+    }
+    return tLen;
+  }
+
+  for (let k = 0; k < tLen; k++) {
+    const pt = body.trail[startIdx + k];
+    mapPhysicsCoordsInto(
+      pt.x,
+      pt.y,
+      pt.z,
+      starX,
+      starY,
+      starZ,
+      ctx.presetId,
+      tmpTrailVisPt,
+    );
+    trailPositions[k * 3] = tmpTrailVisPt.x;
+    trailPositions[k * 3 + 1] = tmpTrailVisPt.y;
+    trailPositions[k * 3 + 2] = tmpTrailVisPt.z;
+  }
+  return tLen;
 }
 
 interface SolarSystemSimProps {
@@ -5685,6 +6171,35 @@ export function SolarSystemSim({
       bodyById: tmpBodyById,
       enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
     };
+    const tmpStarVisualPositions: StarVisualPositionsResult = {
+      primary: {x: 0, y: 0, z: 0},
+      secondary: {x: 0, y: 0, z: 0},
+      hasPrimary: false,
+      hasSecondary: false,
+    };
+    const tmpShadowBodyVisPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpShadowTargetVisPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpShadowSunVisPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpShadowCamPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpShadowFrustumParams: ShadowFrustumParams = {
+      camToShadowDist: 0,
+      shadowVisR: 0,
+      shadowNearEnough: false,
+      distFromSun: 0,
+      spanRadius: 0,
+      angle: 0,
+      near: 0,
+      far: 0,
+    };
+    const tmpLabelCamPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpLabelAnchor: OverviewLabelAnchorResult = {
+      x: 0,
+      y: 0,
+      z: 0,
+      visR: 0,
+      labelPad: 1.8,
+      camDist: 0,
+    };
     const getBodyVisualRadius = (body: CelestialBody, distanceToCam?: number): number => {
       if (body.kind === 'rocket') return body.radius;
       const presetId = activePresetRef.current;
@@ -5739,34 +6254,6 @@ export function SolarSystemSim({
       const stars = bodies.filter((item) => item.kind === 'sun');
       const primaryStar = stars[0];
       const secondaryStar = stars.length > 1 ? stars[1] : undefined;
-      if (primaryStar) {
-        tmpSunWorldPos.set(primaryStar.x, primaryStar.y, primaryStar.z);
-        sunPointLight.position.set(primaryStar.x, primaryStar.y, primaryStar.z);
-        sunPointLight.intensity = 2.45;
-        sunShadowLight.position.set(primaryStar.x, primaryStar.y, primaryStar.z);
-      } else {
-        sunPointLight.intensity = 0;
-      }
-      if (secondaryStar) {
-        tmpSecondStarPos.set(secondaryStar.x, secondaryStar.y, secondaryStar.z);
-        secondaryStarLight.position.set(
-          secondaryStar.x,
-          secondaryStar.y,
-          secondaryStar.z,
-        );
-        secondaryStarLight.color.set(secondaryStar.color || '#fb923c');
-        secondaryStarLight.intensity = 1.65;
-      } else {
-        secondaryStarLight.intensity = 0;
-      }
-
-      camera.updateMatrixWorld();
-      tmpProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      tmpFrustum.setFromProjectionMatrix(tmpProjScreenMat);
-      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-      const viewH = Math.max(1, renderer.domElement.clientHeight);
-      const followId = cameraFollowIdRef.current;
-      const surfId = surfaceViewIdRef.current;
 
       const currentPresetId = activePresetRef.current;
       if (
@@ -5781,6 +6268,39 @@ export function SolarSystemSim({
       tmpBodyPosCtx.presetId = currentPresetId;
       tmpBodyPosCtx.primaryStar = primaryStar;
       tmpBodyPosCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+
+      resolveStarLightVisualPositions(
+        primaryStar,
+        secondaryStar,
+        tmpBodyPosCtx,
+        tmpStarVisualPositions,
+      );
+      if (tmpStarVisualPositions.hasPrimary) {
+        const pVis = tmpStarVisualPositions.primary;
+        tmpSunWorldPos.set(pVis.x, pVis.y, pVis.z);
+        sunPointLight.position.set(pVis.x, pVis.y, pVis.z);
+        sunPointLight.intensity = 2.45;
+        sunShadowLight.position.set(pVis.x, pVis.y, pVis.z);
+      } else {
+        sunPointLight.intensity = 0;
+      }
+      if (secondaryStar && tmpStarVisualPositions.hasSecondary) {
+        const sVis = tmpStarVisualPositions.secondary;
+        tmpSecondStarPos.set(sVis.x, sVis.y, sVis.z);
+        secondaryStarLight.position.set(sVis.x, sVis.y, sVis.z);
+        secondaryStarLight.color.set(secondaryStar.color || '#fb923c');
+        secondaryStarLight.intensity = 1.65;
+      } else {
+        secondaryStarLight.intensity = 0;
+      }
+
+      camera.updateMatrixWorld();
+      tmpProjScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      tmpFrustum.setFromProjectionMatrix(tmpProjScreenMat);
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+      const viewH = Math.max(1, renderer.domElement.clientHeight);
+      const followId = cameraFollowIdRef.current;
+      const surfId = surfaceViewIdRef.current;
 
       const pickList: THREE.Object3D[] = [];
       const surfacePickList: THREE.Object3D[] = [];
@@ -6167,13 +6687,13 @@ export function SolarSystemSim({
           b.kind === 'rocket' || Boolean(b.isIncomingImpactor) || state.showTrails;
         if (drawTrail && b.trail.length > 1) {
           entry.trailLine.visible = true;
-          const tLen = Math.min(b.trail.length, MAX_TRAIL_POINTS);
-          for (let k = 0; k < tLen; k++) {
-            const pt = b.trail[b.trail.length - tLen + k];
-            entry.trailPositions[k * 3] = pt.x;
-            entry.trailPositions[k * 3 + 1] = pt.y;
-            entry.trailPositions[k * 3 + 2] = pt.z;
-          }
+          const tLen = writeVisualTrailPositions(
+            b,
+            entry.trailPositions,
+            MAX_TRAIL_POINTS,
+            tmpBodyPosCtx,
+            trailPointParentCache,
+          );
           entry.trailGeo.setDrawRange(0, tLen);
           (entry.trailGeo.attributes.position as THREE.BufferAttribute).needsUpdate =
             true;
@@ -6205,10 +6725,28 @@ export function SolarSystemSim({
           for (let i = 0; i < bodies.length; i++) {
             const item = bodies[i];
             if (item.kind !== 'planet') continue;
+            const itemEntry = bodyMeshes.get(item.id);
+            let ix = item.x;
+            let iy = item.y;
+            let iz = item.z;
+            if (itemEntry) {
+              ix = itemEntry.root.position.x;
+              iy = itemEntry.root.position.y;
+              iz = itemEntry.root.position.z;
+            } else {
+              resolveBodyVisualPosition(
+                item,
+                tmpBodyPosCtx,
+                tmpShadowBodyVisPos,
+              );
+              ix = tmpShadowBodyVisPos.x;
+              iy = tmpShadowBodyVisPos.y;
+              iz = tmpShadowBodyVisPos.z;
+            }
             const dCam = Math.hypot(
-              item.x - camera.position.x,
-              item.y - camera.position.y,
-              item.z - camera.position.z,
+              ix - camera.position.x,
+              iy - camera.position.y,
+              iz - camera.position.z,
             );
             const weightedDist = item.hasRings ? dCam * 0.55 : dCam;
             if (weightedDist < bestDist) {
@@ -6218,42 +6756,42 @@ export function SolarSystemSim({
           }
         }
         if (shadowTargetBody) {
-          const camToShadowDist = Math.hypot(
-            shadowTargetBody.x - camera.position.x,
-            shadowTargetBody.y - camera.position.y,
-            shadowTargetBody.z - camera.position.z,
+          const targetEntry = bodyMeshes.get(shadowTargetBody.id);
+          if (targetEntry) {
+            tmpShadowTargetVisPos.x = targetEntry.root.position.x;
+            tmpShadowTargetVisPos.y = targetEntry.root.position.y;
+            tmpShadowTargetVisPos.z = targetEntry.root.position.z;
+          } else {
+            resolveBodyVisualPosition(
+              shadowTargetBody,
+              tmpBodyPosCtx,
+              tmpShadowTargetVisPos,
+            );
+          }
+          tmpShadowSunVisPos.x = tmpSunWorldPos.x;
+          tmpShadowSunVisPos.y = tmpSunWorldPos.y;
+          tmpShadowSunVisPos.z = tmpSunWorldPos.z;
+          tmpShadowCamPos.x = camera.position.x;
+          tmpShadowCamPos.y = camera.position.y;
+          tmpShadowCamPos.z = camera.position.z;
+          computeShadowFrustumVisualParams(
+            shadowTargetBody,
+            tmpShadowTargetVisPos,
+            tmpShadowSunVisPos,
+            tmpShadowCamPos,
+            getBodyVisualRadius,
+            tmpShadowFrustumParams,
           );
-          const shadowVisR = getBodyVisualRadius(shadowTargetBody, camToShadowDist);
-          const shadowNearEnough =
-            camToShadowDist < Math.max(135, shadowVisR * 32);
-          sunShadowLight.castShadow = shadowNearEnough;
-          if (shadowNearEnough) {
-            const distFromSun = Math.max(
-              20,
-              Math.hypot(
-                shadowTargetBody.x - primaryStar.x,
-                shadowTargetBody.y - primaryStar.y,
-                shadowTargetBody.z - primaryStar.z,
-              ),
-            );
-            const spanRadius = shadowTargetBody.hasRings
-              ? shadowVisR * 3.1
-              : shadowVisR * 2.2;
+          sunShadowLight.castShadow = tmpShadowFrustumParams.shadowNearEnough;
+          if (tmpShadowFrustumParams.shadowNearEnough) {
             sunShadowLight.target.position.set(
-              shadowTargetBody.x,
-              shadowTargetBody.y,
-              shadowTargetBody.z,
+              tmpShadowTargetVisPos.x,
+              tmpShadowTargetVisPos.y,
+              tmpShadowTargetVisPos.z,
             );
-            sunShadowLight.angle = THREE.MathUtils.clamp(
-              Math.atan2(spanRadius, distFromSun),
-              0.015,
-              0.35,
-            );
-            sunShadowLight.shadow.camera.near = Math.max(
-              10,
-              distFromSun - spanRadius * 3.5,
-            );
-            sunShadowLight.shadow.camera.far = distFromSun + spanRadius * 3.5;
+            sunShadowLight.angle = tmpShadowFrustumParams.angle;
+            sunShadowLight.shadow.camera.near = tmpShadowFrustumParams.near;
+            sunShadowLight.shadow.camera.far = tmpShadowFrustumParams.far;
             sunShadowLight.shadow.camera.updateProjectionMatrix();
           }
         } else {
@@ -8556,13 +9094,16 @@ export function SolarSystemSim({
 
         // Trails recording for rockets OR all bodies when showTrails ON
         if (frameCount % 2 === 0) {
-          for (let i = 0; i < bodiesRef.current.length; i++) {
-            const b = bodiesRef.current[i];
+          const bodiesForTrail = bodiesRef.current;
+          for (let i = 0; i < bodiesForTrail.length; i++) {
+            const b = bodiesForTrail[i];
             if (b.kind !== 'rocket' && !b.isIncomingImpactor && !state.showTrails) continue;
-            b.trail.push({x: b.x, y: b.y, z: b.z});
-            if (b.trail.length > MAX_TRAIL_POINTS) {
-              b.trail.shift();
-            }
+            recordTrailPointWithParentCache(
+              b,
+              bodiesForTrail,
+              MAX_TRAIL_POINTS,
+              trailPointParentCache,
+            );
           }
         }
 
@@ -9222,9 +9763,21 @@ export function SolarSystemSim({
               labelDomMap.set(b.id, el);
             }
             if (el.textContent !== b.name) el.textContent = b.name;
-            const visR = getBodyVisualRadius(b);
-            const labelPad = visR > b.radius ? Math.max(1.8, visR * 0.14) : 1.8;
-            tmpProjVec.set(b.x, b.y + visR + labelPad, b.z).project(camera);
+            tmpLabelCamPos.x = camera.position.x;
+            tmpLabelCamPos.y = camera.position.y;
+            tmpLabelCamPos.z = camera.position.z;
+            const labelEntry = bodyMeshes.get(b.id);
+            resolveOverviewLabelAnchor(
+              b,
+              labelEntry ? labelEntry.root.position : undefined,
+              tmpBodyPosCtx,
+              tmpLabelCamPos,
+              getBodyVisualRadius,
+              tmpLabelAnchor,
+            );
+            tmpProjVec
+              .set(tmpLabelAnchor.x, tmpLabelAnchor.y, tmpLabelAnchor.z)
+              .project(camera);
             if (tmpProjVec.z >= 1 || tmpProjVec.z <= -1) {
               el.style.opacity = '0';
               continue;
