@@ -1699,6 +1699,538 @@ export function resolveRocketPhysicalLaunchOrigin(
   return resolveVisualPointToPhysics(visualEdgeOrigin, tmpRocketOriginCtx, outPhysOrigin);
 }
 
+/**
+ * Stage D1 — Local single-frame action-event boundary for SolarSystemSim-initiated outcomes.
+ * Consumed once per frame in tick() and never stored inside SimSnapshot history.
+ */
+export type SimActionEvent =
+  | {
+      type: 'force_impulse';
+      bodyId: string;
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      dirX: number;
+      dirY: number;
+      dirZ: number;
+      bodyRadius: number;
+      powerMult: number;
+      parentId?: string;
+      isUnmappedRocket?: boolean;
+    }
+  | {
+      type: 'supernova_blast';
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+      color: string;
+      intensity: number;
+      explodedName: string;
+    }
+  | {
+      type: 'laser_split';
+      bodyId: string;
+      secondBodyId: string;
+      x: number;
+      y: number;
+      z: number;
+      vx: number;
+      vy: number;
+      vz: number;
+      radius: number;
+      color: string;
+      parentId?: string;
+    }
+  | {
+      type: 'laser_shatter';
+      bodyId: string;
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+      color: string;
+      parentId?: string;
+      isUnmappedRocket?: boolean;
+    }
+  | {
+      type: 'explorer_probe_arrival';
+      rocketId: string;
+      rocketName: string;
+      x: number;
+      y: number;
+      z: number;
+    };
+
+export function drainSimActionEventsOnce(
+  queue: SimActionEvent[],
+): SimActionEvent[] {
+  if (queue.length === 0) return [];
+  const drained = queue.slice();
+  queue.length = 0;
+  return drained;
+}
+
+export interface LaserBeamVisualMetrics {
+  emitterDepth: number;
+  beamWidthMul: number;
+  muzzleScale: number;
+  hotspotScale: number;
+  sparkSizeScale: number;
+}
+
+/**
+ * Computes distance- and target-proportional laser beam dimensions so close-up beams stay
+ * surgical and overview beams remain legible without inflating near-camera sprites.
+ */
+export function computeLaserBeamVisualMetrics(
+  camToImpactDist: number,
+  targetVisR: number,
+  hasTarget: boolean,
+  laserPowerMult: number,
+  pulse: number,
+): LaserBeamVisualMetrics {
+  const safeDist = Math.max(2, camToImpactDist);
+  const safeVisR = Math.max(0.25, targetVisR);
+  const powerVisualMul =
+    1 + Math.min(0.75, Math.log1p(Math.max(0, laserPowerMult - 0.5)) * 0.42);
+  const emitterDepth = Math.min(
+    8.5,
+    Math.max(2.4, Math.min(safeDist * 0.24, safeDist - (hasTarget ? safeVisR * 0.9 : 1.0))),
+  );
+  const targetCap = hasTarget ? Math.max(0.55, safeVisR * 0.72) : 4.2;
+  const distBase = Math.max(0.45, Math.min(targetCap, safeDist * 0.0055));
+  const beamWidthMul = Math.min(5.2, distBase * powerVisualMul) * pulse;
+  const muzzleScale =
+    emitterDepth *
+    (0.13 + 0.04 * powerVisualMul) *
+    (1 + (pulse - 1) * 0.85);
+  const hotspotScale =
+    Math.min(
+      Math.max(0.48, safeVisR * 0.38),
+      Math.max(0.28, safeVisR * (0.18 + 0.06 * powerVisualMul)),
+    ) *
+    (1 + (pulse - 1) * 0.75);
+  const sparkSizeScale = Math.min(1.5, Math.max(0.42, beamWidthMul * 0.55));
+  return {
+    emitterDepth,
+    beamWidthMul,
+    muzzleScale,
+    hotspotScale,
+    sparkSizeScale,
+  };
+}
+
+export interface LaserSweepSample {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface LaserSweepState {
+  targetId: string | null;
+  lastClientX: number;
+  lastClientY: number;
+  totalPointerTravelPx: number;
+  samples: LaserSweepSample[];
+  candidateNormal: LaserSweepSample | null;
+  signedSweepRad: number;
+  totalAbsSweepRad: number;
+  progressRatio: number;
+  splitAuthorized: boolean;
+  splitExecuted: boolean;
+}
+
+export const LASER_SWEEP_MIN_POINTER_STEP_PX = 3.5;
+export const LASER_SWEEP_MIN_TOTAL_POINTER_PX = 36;
+export const LASER_SWEEP_MIN_SAMPLE_ARC_RAD = 0.035;
+export const LASER_SWEEP_MIN_CHORD_RAD = 1.05;
+export const LASER_SWEEP_MIN_NET_ARC_RAD = 1.25;
+export const LASER_SWEEP_MAX_PLANE_DEV = 0.42;
+export const LASER_SWEEP_MIN_MONOTONICITY = 0.65;
+
+export function createLaserSweepState(): LaserSweepState {
+  return {
+    targetId: null,
+    lastClientX: 0,
+    lastClientY: 0,
+    totalPointerTravelPx: 0,
+    samples: [],
+    candidateNormal: null,
+    signedSweepRad: 0,
+    totalAbsSweepRad: 0,
+    progressRatio: 0,
+    splitAuthorized: false,
+    splitExecuted: false,
+  };
+}
+
+export function resetLaserSweepState(state: LaserSweepState): void {
+  state.targetId = null;
+  state.lastClientX = 0;
+  state.lastClientY = 0;
+  state.totalPointerTravelPx = 0;
+  state.samples.length = 0;
+  state.candidateNormal = null;
+  state.signedSweepRad = 0;
+  state.totalAbsSweepRad = 0;
+  state.progressRatio = 0;
+  state.splitAuthorized = false;
+  state.splitExecuted = false;
+}
+
+function crossVec3(
+  a: Readonly<LaserSweepSample>,
+  b: Readonly<LaserSweepSample>,
+): LaserSweepSample {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function dotVec3(
+  a: Readonly<LaserSweepSample>,
+  b: Readonly<LaserSweepSample>,
+): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function normalizeVec3(v: Readonly<LaserSweepSample>): LaserSweepSample | null {
+  const len = Math.hypot(v.x, v.y, v.z);
+  if (!Number.isFinite(len) || len < 1e-6) return null;
+  return {x: v.x / len, y: v.y / len, z: v.z / len};
+}
+
+/**
+ * Records pointer-driven inertial surface sweep samples for laser slicing.
+ * Rejects stationary holds, axial planet spin without pointer travel, camera jitter,
+ * non-coplanar scribbles, and small back-and-forth scrubbing.
+ */
+export function recordLaserSweepSample(
+  state: LaserSweepState,
+  targetId: string | null,
+  clientX: number,
+  clientY: number,
+  inertialDir: Readonly<LaserSweepSample> | null,
+  isHittingRing: boolean,
+  isPointerMoveStep: boolean,
+): {acceptedSample: boolean; stepArcRad: number} {
+  if (!targetId || !inertialDir || isHittingRing) {
+    if (state.targetId !== targetId) {
+      resetLaserSweepState(state);
+    }
+    return {acceptedSample: false, stepArcRad: 0};
+  }
+  if (state.splitExecuted && state.targetId === targetId) {
+    return {acceptedSample: false, stepArcRad: 0};
+  }
+  const unitDir = normalizeVec3(inertialDir);
+  if (!unitDir) {
+    return {acceptedSample: false, stepArcRad: 0};
+  }
+
+  if (state.targetId !== targetId || state.samples.length === 0) {
+    resetLaserSweepState(state);
+    state.targetId = targetId;
+    state.lastClientX = clientX;
+    state.lastClientY = clientY;
+    state.samples.push(unitDir);
+    return {acceptedSample: false, stepArcRad: 0};
+  }
+
+  if (!isPointerMoveStep) {
+    return {acceptedSample: false, stepArcRad: 0};
+  }
+
+  const stepPx = Math.hypot(clientX - state.lastClientX, clientY - state.lastClientY);
+  if (!Number.isFinite(stepPx) || stepPx < LASER_SWEEP_MIN_POINTER_STEP_PX) {
+    return {acceptedSample: false, stepArcRad: 0};
+  }
+  state.lastClientX = clientX;
+  state.lastClientY = clientY;
+  state.totalPointerTravelPx += stepPx;
+
+  const prev = state.samples[state.samples.length - 1];
+  const stepArcRad = Math.acos(Math.max(-1, Math.min(1, dotVec3(prev, unitDir))));
+  if (!Number.isFinite(stepArcRad) || stepArcRad < LASER_SWEEP_MIN_SAMPLE_ARC_RAD) {
+    return {acceptedSample: false, stepArcRad: 0};
+  }
+
+  if (state.samples.length >= 64) {
+    // Keep anchor first sample and thin odd interior points deterministically
+    const thinned: LaserSweepSample[] = [state.samples[0]];
+    for (let i = 2; i < state.samples.length; i += 2) {
+      thinned.push(state.samples[i]);
+    }
+    state.samples = thinned;
+  }
+  state.samples.push(unitDir);
+
+  if (state.samples.length < 3 || state.totalPointerTravelPx < 16) {
+    state.candidateNormal = null;
+    state.progressRatio = 0;
+    state.splitAuthorized = false;
+    return {acceptedSample: true, stepArcRad};
+  }
+
+  const first = state.samples[0];
+  const last = state.samples[state.samples.length - 1];
+  const mid = state.samples[Math.floor(state.samples.length * 0.5)];
+  const c1 = crossVec3(first, mid);
+  const c2 = crossVec3(mid, last);
+  const combined =
+    dotVec3(c1, c2) >= 0
+      ? {x: c1.x + c2.x, y: c1.y + c2.y, z: c1.z + c2.z}
+      : crossVec3(first, last);
+  const normalLen = Math.hypot(combined.x, combined.y, combined.z);
+  if (normalLen < 0.22) {
+    state.candidateNormal = null;
+    state.progressRatio = 0;
+    state.splitAuthorized = false;
+    return {acceptedSample: true, stepArcRad};
+  }
+  const normal = {
+    x: combined.x / normalLen,
+    y: combined.y / normalLen,
+    z: combined.z / normalLen,
+  };
+
+  let maxPlaneDev = 0;
+  for (let i = 0; i < state.samples.length; i++) {
+    const dev = Math.abs(dotVec3(state.samples[i], normal));
+    if (dev > maxPlaneDev) maxPlaneDev = dev;
+  }
+  if (maxPlaneDev > LASER_SWEEP_MAX_PLANE_DEV) {
+    state.candidateNormal = null;
+    state.progressRatio = 0;
+    state.splitAuthorized = false;
+    return {acceptedSample: true, stepArcRad};
+  }
+
+  let signedSum = 0;
+  let absSum = 0;
+  for (let i = 1; i < state.samples.length; i++) {
+    const a = state.samples[i - 1];
+    const b = state.samples[i];
+    const dA = dotVec3(a, normal);
+    const dB = dotVec3(b, normal);
+    const projA = normalizeVec3({
+      x: a.x - normal.x * dA,
+      y: a.y - normal.y * dA,
+      z: a.z - normal.z * dA,
+    });
+    const projB = normalizeVec3({
+      x: b.x - normal.x * dB,
+      y: b.y - normal.y * dB,
+      z: b.z - normal.z * dB,
+    });
+    if (!projA || !projB) continue;
+    const crossAB = crossVec3(projA, projB);
+    const stepSigned = Math.atan2(dotVec3(crossAB, normal), dotVec3(projA, projB));
+    signedSum += stepSigned;
+    absSum += Math.abs(stepSigned);
+  }
+
+  const netSweep = Math.abs(signedSum);
+  const chordRad = Math.acos(Math.max(-1, Math.min(1, dotVec3(first, last))));
+  const monotonicity = absSum > 1e-6 ? netSweep / absSum : 0;
+
+  state.candidateNormal = normal;
+  state.signedSweepRad = signedSum;
+  state.totalAbsSweepRad = absSum;
+
+  const arcProgress = Math.min(1, netSweep / LASER_SWEEP_MIN_NET_ARC_RAD);
+  const chordProgress = Math.min(1, chordRad / LASER_SWEEP_MIN_CHORD_RAD);
+  const pxProgress = Math.min(
+    1,
+    state.totalPointerTravelPx / LASER_SWEEP_MIN_TOTAL_POINTER_PX,
+  );
+  state.progressRatio =
+    monotonicity >= LASER_SWEEP_MIN_MONOTONICITY
+      ? Math.min(arcProgress, chordProgress, pxProgress)
+      : 0;
+
+  state.splitAuthorized =
+    state.samples.length >= 4 &&
+    state.totalPointerTravelPx >= LASER_SWEEP_MIN_TOTAL_POINTER_PX &&
+    netSweep >= LASER_SWEEP_MIN_NET_ARC_RAD &&
+    chordRad >= LASER_SWEEP_MIN_CHORD_RAD &&
+    monotonicity >= LASER_SWEEP_MIN_MONOTONICITY &&
+    maxPlaneDev <= LASER_SWEEP_MAX_PLANE_DEV;
+
+  return {acceptedSample: true, stepArcRad};
+}
+
+/**
+ * Applies a physically consistent hemisphere split to a validated target body.
+ * Fragments retain their hemisphere bounding cap radius (matching buildSplitHemisphereGeometry),
+ * conserve total mass (50/50), update surface gravity via computeSurfaceGravity, preserve parent
+ * moon orbits when applicable, and separate slightly beyond the sphere-collision proxy threshold
+ * so they do not immediately re-merge on the following physics step.
+ */
+export function applyValidatedLaserSplit(
+  target: CelestialBody,
+  worldCutNormal: Readonly<Vec3Point>,
+  localCutNormal: Readonly<Vec3Point>,
+  parentBody?: CelestialBody,
+  idTimestamp = Date.now(),
+): {half2: CelestialBody; sepDist: number; sepSpd: number} | null {
+  if (
+    target.isSplit ||
+    target.kind === 'asteroid' ||
+    target.kind === 'rocket' ||
+    target.kind === 'sun' ||
+    target.kind === 'blackhole'
+  ) {
+    return null;
+  }
+  const wLen = Math.hypot(worldCutNormal.x, worldCutNormal.y, worldCutNormal.z);
+  const lLen = Math.hypot(localCutNormal.x, localCutNormal.y, localCutNormal.z);
+  if (!Number.isFinite(wLen) || wLen < 1e-6 || !Number.isFinite(lLen) || lLen < 1e-6) {
+    return null;
+  }
+  const wnX = worldCutNormal.x / wLen;
+  const wnY = worldCutNormal.y / wLen;
+  const wnZ = worldCutNormal.z / wLen;
+  const lnX = localCutNormal.x / lLen;
+  const lnY = localCutNormal.y / lLen;
+  const lnZ = localCutNormal.z / lLen;
+
+  // Separate beyond (R + R) * 0.96 = 1.92R so solarPhysics.ts sphere collision proxy does not instantly re-merge the halves
+  const sepDist = Math.max(0.45, target.radius * 1.02);
+  const sepSpd = Math.max(1.2, target.radius * 0.42);
+  const halfMass = Math.max(0.0001, target.mass * 0.5);
+  const splitHp = Math.max(20, Math.round(target.hp ?? 35));
+
+  const preserveParent = Boolean(target.parentId && parentBody);
+  const baseRelX = preserveParent ? target.relX ?? target.x - parentBody!.x : undefined;
+  const baseRelY = preserveParent ? target.relY ?? target.y - parentBody!.y : undefined;
+  const baseRelZ = preserveParent ? target.relZ ?? target.z - parentBody!.z : undefined;
+  const baseRelVx = preserveParent ? target.relVx ?? target.vx - parentBody!.vx : undefined;
+  const baseRelVy = preserveParent ? target.relVy ?? target.vy - parentBody!.vy : undefined;
+  const baseRelVz = preserveParent ? target.relVz ?? target.vz - parentBody!.vz : undefined;
+
+  const half2: CelestialBody = {
+    ...target,
+    id: `${target.id}-split-${idTimestamp}`,
+    name: `${target.name} (Belahan 2)`,
+    mass: halfMass,
+    hp: splitHp,
+    trail: [],
+    parentId: preserveParent ? target.parentId : undefined,
+    localGm: preserveParent ? target.localGm : undefined,
+    relX: preserveParent && baseRelX !== undefined ? baseRelX - wnX * sepDist : undefined,
+    relY: preserveParent && baseRelY !== undefined ? baseRelY - wnY * sepDist : undefined,
+    relZ: preserveParent && baseRelZ !== undefined ? baseRelZ - wnZ * sepDist : undefined,
+    relVx: preserveParent && baseRelVx !== undefined ? baseRelVx - wnX * sepSpd : undefined,
+    relVy: preserveParent && baseRelVy !== undefined ? baseRelVy - wnY * sepSpd : undefined,
+    relVz: preserveParent && baseRelVz !== undefined ? baseRelVz - wnZ * sepSpd : undefined,
+    userPerturbed: true,
+    isSplit: true,
+    splitHemisphere: 'neg',
+    splitNormal: {x: lnX, y: lnY, z: lnZ},
+    x: target.x - wnX * sepDist,
+    y: target.y - wnY * sepDist,
+    z: target.z - wnZ * sepDist,
+    vx: target.vx - wnX * sepSpd,
+    vy: target.vy - wnY * sepSpd,
+    vz: target.vz - wnZ * sepSpd,
+    slicePct: 100,
+    damageSummaryText: `${target.name} (Belahan 2): Terbelah 100%`,
+  };
+  half2.gravityMs2 = computeSurfaceGravity(half2);
+
+  target.mass = halfMass;
+  target.hp = splitHp;
+  target.parentId = preserveParent ? target.parentId : undefined;
+  target.localGm = preserveParent ? target.localGm : undefined;
+  if (preserveParent && baseRelX !== undefined && baseRelY !== undefined && baseRelZ !== undefined) {
+    target.relX = baseRelX + wnX * sepDist;
+    target.relY = baseRelY + wnY * sepDist;
+    target.relZ = baseRelZ + wnZ * sepDist;
+    target.relVx = (baseRelVx ?? 0) + wnX * sepSpd;
+    target.relVy = (baseRelVy ?? 0) + wnY * sepSpd;
+    target.relVz = (baseRelVz ?? 0) + wnZ * sepSpd;
+  }
+  target.userPerturbed = true;
+  target.isSplit = true;
+  target.splitHemisphere = 'pos';
+  target.splitNormal = {x: lnX, y: lnY, z: lnZ};
+  target.x += wnX * sepDist;
+  target.y += wnY * sepDist;
+  target.z += wnZ * sepDist;
+  target.vx += wnX * sepSpd;
+  target.vy += wnY * sepSpd;
+  target.vz += wnZ * sepSpd;
+  target.gravityMs2 = computeSurfaceGravity(target);
+  target.slicePct = 100;
+  target.damageSummaryText = `${target.name}: Terbelah menjadi 2 bagian!`;
+
+  return {half2, sepDist, sepSpd};
+}
+
+/**
+ * Transitions Explorer rockets targeting empty space into quiet station-keeping cruise
+ * upon arrival so protected solarPhysics.ts does not trigger an arrival explosion.
+ */
+export function trySettleExplorerEmptySpaceArrival(
+  bodies: CelestialBody[],
+  rRealDt: number,
+): Array<{rocketId: string; rocketName: string; x: number; y: number; z: number}> {
+  const arrivals: Array<{
+    rocketId: string;
+    rocketName: string;
+    x: number;
+    y: number;
+    z: number;
+  }> = [];
+  for (let i = 0; i < bodies.length; i++) {
+    const rocket = bodies[i];
+    if (
+      rocket.kind !== 'rocket' ||
+      rocket.parentId ||
+      rocket.rocketVariant !== 'explorer' ||
+      rocket.rocketTargetBodyId ||
+      !rocket.rocketTargetPoint ||
+      !rocket.rocketFlightDurationSec
+    ) {
+      continue;
+    }
+    const tp = rocket.rocketTargetPoint;
+    const arriveR = Math.max(1.2, rocket.radius * 2.5);
+    const prevElapsed = rocket.rocketFlightElapsedSec ?? 0;
+    const totalDur = Math.max(1.5, rocket.rocketFlightDurationSec);
+    const dist = Math.hypot(tp.x - rocket.x, tp.y - rocket.y, tp.z - rocket.z);
+    if (dist <= arriveR * 1.65 || prevElapsed + rRealDt >= totalDur - rRealDt * 0.5) {
+      rocket.x = tp.x;
+      rocket.y = tp.y;
+      rocket.z = tp.z;
+      rocket.vx = 0;
+      rocket.vy = 0;
+      rocket.vz = 0;
+      rocket.rocketTargetPoint = undefined;
+      rocket.rocketFlightDurationSec = 1e9;
+      rocket.rocketFlightElapsedSec = 0;
+      rocket.rocketPrevTargetPos = undefined;
+      rocket.rocketSpeedSim = 0;
+      rocket.userPerturbed = true;
+      arrivals.push({
+        rocketId: rocket.id,
+        rocketName: rocket.name,
+        x: tp.x,
+        y: tp.y,
+        z: tp.z,
+      });
+    }
+  }
+  return arrivals;
+}
+
 interface SolarSystemSimProps {
   onBackToModes: () => void;
   onSwitchToGalaxy?: () => void;
@@ -2286,6 +2818,7 @@ export function SolarSystemSim({
     targetId: string;
     before: ActionBodySnapshot;
   } | null>(null);
+  const pendingActionEventsRef = useRef<SimActionEvent[]>([]);
 
   const inspectorOpenRef = useRef(false);
   inspectorOpenRef.current = Boolean(inspectorData) && !actionHiddenInspector;
@@ -2546,6 +3079,7 @@ export function SolarSystemSim({
       surfaceViewIdRef.current = null;
       pendingActionRef.current = null;
       pointerActionRef.current = null;
+      pendingActionEventsRef.current.length = 0;
       setSurfaceViewActive(false);
       shakeIntensityRef.current = 0;
       spawnCounterRef.current = {
@@ -3976,17 +4510,38 @@ export function SolarSystemSim({
     if (historyRef.current.length > MAX_SNAPSHOTS) historyRef.current.shift();
     historyCursorRef.current = historyRef.current.length - 1;
 
+    const starBefore = bodiesRef.current.find((b) => b.kind === 'sun');
     const {explodedName} = triggerStarExplosion3D(
       bodiesRef.current,
       particlesRef.current,
       shockwavesRef.current,
     );
+    const starAfter =
+      (starBefore
+        ? bodiesRef.current.find((b) => b.id === starBefore.id)
+        : undefined) ?? bodiesRef.current.find((b) => b.kind === 'sun');
+    const starX = starAfter?.x ?? starBefore?.x ?? 0;
+    const starY = starAfter?.y ?? starBefore?.y ?? 0;
+    const starZ = starAfter?.z ?? starBefore?.z ?? 0;
+    const starRadius = starAfter?.radius ?? starBefore?.radius ?? 26;
 
     shakeIntensityRef.current = 2.6;
-    threeApiRef.current?.triggerBlastAt(0, 0, 0, 38, '#fde047', 3.4, {
-      coordSpace: 'physics',
+    pendingActionEventsRef.current.push({
+      type: 'supernova_blast',
+      x: starX,
+      y: starY,
+      z: starZ,
+      radius: Math.max(24, starRadius * 1.45),
+      color: '#fde047',
+      intensity: 3.4,
+      explodedName,
     });
-    spaceAudio.playDestruction('supernova', {x: 0, y: 0, z: 0}, cameraObjRef.current, 1.4);
+    spaceAudio.playDestruction(
+      'supernova',
+      {x: starX, y: starY, z: starZ},
+      cameraObjRef.current,
+      1.4,
+    );
     setIsRewinding(false);
     setIsPlaying(true);
     threeApiRef.current?.syncBodiesImmediately();
@@ -4010,6 +4565,7 @@ export function SolarSystemSim({
       shockwavesRef.current = snap.shockwaves;
       simYearsRef.current = snap.simYears;
       historyCursorRef.current = clamped;
+      pendingActionEventsRef.current.length = 0;
 
       setIsPlaying(false);
       setIsRewinding(false);
@@ -5241,28 +5797,28 @@ export function SolarSystemSim({
     forceArrow.visible = false;
     worldGroup.add(forceArrow);
 
-    const laserCoreGeo = new THREE.CylinderGeometry(0.16, 0.22, 1, 12, 1, false);
+    const laserCoreGeo = new THREE.CylinderGeometry(0.032, 0.024, 1, 12, 1, false);
     laserCoreGeo.translate(0, 0.5, 0);
     const laserCoreMat = new THREE.MeshBasicMaterial({
       color: '#ffffff',
       transparent: false,
     });
-    const laserGeo = new THREE.CylinderGeometry(0.42, 0.58, 1, 14, 1, true);
+    const laserGeo = new THREE.CylinderGeometry(0.088, 0.064, 1, 14, 1, true);
     laserGeo.translate(0, 0.5, 0);
     const laserMat = new THREE.MeshBasicMaterial({
       color: '#ff3b1f',
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.86,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const laserOuterGeo = new THREE.CylinderGeometry(0.92, 1.38, 1, 14, 1, true);
+    const laserOuterGeo = new THREE.CylinderGeometry(0.19, 0.13, 1, 14, 1, true);
     laserOuterGeo.translate(0, 0.5, 0);
     const laserOuterMat = new THREE.MeshBasicMaterial({
       color: '#fb923c',
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.28,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -7250,6 +7806,10 @@ export function SolarSystemSim({
           }
         } else {
           const velMag = Math.hypot(b.vx, b.vy, b.vz);
+          const isThrusterActive =
+            Boolean(b.rocketTargetPoint || b.rocketTargetBodyId) ||
+            b.rocketVariant !== 'explorer' ||
+            velMag > 1.2;
           if (velMag > 0.001) {
             tmpTargetVec.set(
               tmpBodyVisPos.x + b.vx,
@@ -7260,15 +7820,22 @@ export function SolarSystemSim({
           }
           const plume = entry.spinGroup.getObjectByName('thrusterPlume');
           if (plume) {
-            const flicker = 0.85 + Math.sin(nowSec * 36 + b.x) * 0.25 + Math.random() * 0.18;
-            plume.scale.set(0.95 + Math.random() * 0.16, flicker, 0.95 + Math.random() * 0.16);
+            plume.visible = isThrusterActive;
+            if (isThrusterActive) {
+              const flicker = 0.85 + Math.sin(nowSec * 36 + b.x) * 0.25 + Math.random() * 0.18;
+              plume.scale.set(0.95 + Math.random() * 0.16, flicker, 0.95 + Math.random() * 0.16);
+            }
           }
           const tCore = entry.spinGroup.getObjectByName('thrusterCore');
           if (tCore) {
-            const cFlicker = 0.88 + Math.random() * 0.3;
-            tCore.scale.setScalar(cFlicker);
+            tCore.visible = isThrusterActive;
+            if (isThrusterActive) {
+              const cFlicker = 0.88 + Math.random() * 0.3;
+              tCore.scale.setScalar(cFlicker);
+            }
           }
           if (
+            isThrusterActive &&
             state.isPlaying &&
             !state.isRewinding &&
             !b.parentId &&
@@ -7928,6 +8495,9 @@ export function SolarSystemSim({
         laserTargetId = null;
         hasPrevLaserLocalDir = false;
         hasPrevLaserWorldPos = false;
+        resetLaserSweepState(laserSweepState);
+        lastSweepAcceptedStep = false;
+        pendingActionEventsRef.current.length = 0;
         forceDragBodyId = null;
         hasAimHover = false;
         aimHoverBodyId = null;
@@ -8073,6 +8643,9 @@ export function SolarSystemSim({
     let hasPrevLaserWorldPos = false;
     let lastLaserStampTime = 0;
     let lastLaserSparkTime = 0;
+    const laserSweepState = createLaserSweepState();
+    let lastSweepAcceptedStep = false;
+    const tmpInertialHitDir = new THREE.Vector3();
     let hasAimHover = false;
     let aimHoverBodyId: string | null = null;
     const aimHoverWorld = new THREE.Vector3();
@@ -8090,7 +8663,10 @@ export function SolarSystemSim({
       return rect;
     };
 
-    const updateLaserAimFromPointer = (e: globalThis.PointerEvent) => {
+    const updateLaserAimFromPointer = (
+      e: globalThis.PointerEvent,
+      isPointerMoveStep = false,
+    ) => {
       resolveAimPointFromPointer(e);
       if (aimHoverBodyId) {
         const nextId = aimHoverBodyId;
@@ -8104,15 +8680,45 @@ export function SolarSystemSim({
             }
             laserTargetId = nextId;
             hasPrevLaserLocalDir = false;
+            resetLaserSweepState(laserSweepState);
+            lastSweepAcceptedStep = false;
           }
           laserFreeWorldTarget.copy(aimHoverWorld);
+          const targetVisR = getBodyVisualRadius(targetBody);
+          const hittingRing =
+            Boolean(targetBody.hasRings) &&
+            aimHoverWorld.distanceTo(entry.root.position) > targetVisR * 1.12;
+
+          tmpInertialHitDir.subVectors(aimHoverWorld, entry.root.position);
+          const inertialDirSample =
+            tmpInertialHitDir.lengthSq() > 1e-6
+              ? tmpInertialHitDir.clone().normalize()
+              : null;
+          if (laserActive && inertialDirSample) {
+            const sweepRes = recordLaserSweepSample(
+              laserSweepState,
+              nextId,
+              e.clientX,
+              e.clientY,
+              {
+                x: inertialDirSample.x,
+                y: inertialDirSample.y,
+                z: inertialDirSample.z,
+              },
+              hittingRing,
+              isPointerMoveStep,
+            );
+            if (sweepRes.acceptedSample) {
+              lastSweepAcceptedStep = true;
+            }
+          }
+
           tmpHitLocal.copy(aimHoverWorld);
           entry.spinGroup.worldToLocal(tmpHitLocal);
           if (tmpHitLocal.lengthSq() > 0.0001) {
             laserLocalDir.copy(tmpHitLocal).normalize();
           } else {
             tmpHitLocal.copy(camera.position).sub(entry.root.position).normalize();
-            const targetVisR = getBodyVisualRadius(targetBody);
             tmpHitLocal.multiplyScalar(Math.max(1, targetVisR)).add(entry.root.position);
             entry.spinGroup.worldToLocal(tmpHitLocal);
             if (tmpHitLocal.lengthSq() > 0.0001) {
@@ -8128,6 +8734,8 @@ export function SolarSystemSim({
       }
       laserTargetId = null;
       hasPrevLaserLocalDir = false;
+      resetLaserSweepState(laserSweepState);
+      lastSweepAcceptedStep = false;
       laserFreeWorldTarget.copy(aimHoverWorld);
     };
 
@@ -8380,6 +8988,8 @@ export function SolarSystemSim({
         pointerActionRef.current = null;
         hasPrevLaserLocalDir = false;
         hasPrevLaserWorldPos = false;
+        resetLaserSweepState(laserSweepState);
+        lastSweepAcceptedStep = false;
         laserBeamMesh.visible = false;
         laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
@@ -8466,7 +9076,9 @@ export function SolarSystemSim({
         hasPrevLaserWorldPos = false;
         lastLaserStampTime = 0;
         lastLaserSparkTime = 0;
-        updateLaserAimFromPointer(e);
+        resetLaserSweepState(laserSweepState);
+        lastSweepAcceptedStep = false;
+        updateLaserAimFromPointer(e, false);
         spaceAudio.startLaser(
           state.laserColor,
           TOOL_POWER_LABELS[state.toolPowerLevel].mult,
@@ -8568,7 +9180,7 @@ export function SolarSystemSim({
         resolveAimPointFromPointer(e);
       }
       if (laserActive) {
-        updateLaserAimFromPointer(e);
+        updateLaserAimFromPointer(e, true);
         return;
       }
       if (forceDragBodyId) {
@@ -8641,6 +9253,8 @@ export function SolarSystemSim({
         laserTargetId = null;
         hasPrevLaserLocalDir = false;
         hasPrevLaserWorldPos = false;
+        resetLaserSweepState(laserSweepState);
+        lastSweepAcceptedStep = false;
         laserBeamMesh.visible = false;
         laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
@@ -8701,46 +9315,23 @@ export function SolarSystemSim({
               body.vz += dz * dvScale;
               body.userPerturbed = true;
               spaceAudio.playForcePush(pMult, body, camera);
-              const prevForceParticles = particlesRef.current.length;
-              const prevForceShockwaves = shockwavesRef.current.length;
-              spawnExplosion3D(
-                particlesRef.current,
-                shockwavesRef.current,
-                body.x,
-                body.y,
-                body.z,
-                body.vx,
-                body.vy,
-                body.vz,
-                '#38bdf8',
-                Math.max(2, body.radius * 0.65 * Math.sqrt(pMult)),
-                Math.round(26 * Math.min(2, Math.sqrt(pMult))),
-                false,
-              );
-              if (body.kind === 'rocket' && !body.parentId) {
-                markSpawnedParticlesVisualSource(
-                  particlesRef.current,
-                  prevForceParticles,
-                  PARTICLE_META_UNMAPPED_ROCKET,
-                );
-                markSpawnedShockwavesVisualSource(
-                  shockwavesRef.current,
-                  prevForceShockwaves,
-                  SHOCKWAVE_META_UNMAPPED_ROCKET,
-                );
-              } else if (body.parentId) {
-                const parentMeta = {coordSpace: 'physics' as const, parentId: body.parentId};
-                markSpawnedParticlesVisualSource(
-                  particlesRef.current,
-                  prevForceParticles,
-                  parentMeta,
-                );
-                markSpawnedShockwavesVisualSource(
-                  shockwavesRef.current,
-                  prevForceShockwaves,
-                  parentMeta,
-                );
-              }
+              pendingActionEventsRef.current.push({
+                type: 'force_impulse',
+                bodyId: body.id,
+                x: body.x,
+                y: body.y,
+                z: body.z,
+                vx: body.vx,
+                vy: body.vy,
+                vz: body.vz,
+                dirX: dx / dragLen,
+                dirY: 0,
+                dirZ: dz / dragLen,
+                bodyRadius: body.radius,
+                powerMult: pMult,
+                parentId: body.parentId,
+                isUnmappedRocket: body.kind === 'rocket' && !body.parentId,
+              });
               const dvKmS = computeSimVelocityToKmS(
                 dragLen * dvScale,
                 auWorldUnitsRef.current,
@@ -9312,15 +9903,28 @@ export function SolarSystemSim({
             .normalize();
         }
 
-        // Launch origin offset slightly below/right of camera viewport like a mounted high-energy beam emitter
+        // Launch origin anchored proportionally near lower-right camera frustum without saturating view
+        const laserPowerMult = TOOL_POWER_LABELS[state.toolPowerLevel].mult;
+        const pulse = 1 + Math.sin(now * 0.042) * 0.1;
+        const camToImpactDist = Math.max(2, camera.position.distanceTo(tmpLaserTo));
+        const beamMetrics = computeLaserBeamVisualMetrics(
+          camToImpactDist,
+          targetVisR,
+          Boolean(target),
+          laserPowerMult,
+          pulse,
+        );
         camera.getWorldDirection(tmpAimCamDir);
         tmpAimRight.crossVectors(tmpAimCamDir, camera.up).normalize();
         tmpAimUp.crossVectors(tmpAimRight, tmpAimCamDir).normalize();
+        const halfFovRad = THREE.MathUtils.degToRad(camera.fov * 0.5);
+        const halfHAtEmitter = Math.tan(halfFovRad) * beamMetrics.emitterDepth;
+        const halfWAtEmitter = halfHAtEmitter * Math.max(0.42, camera.aspect);
         tmpLaserFrom
           .copy(camera.position)
-          .addScaledVector(tmpAimCamDir, 6.2)
-          .addScaledVector(tmpAimRight, 2.2)
-          .addScaledVector(tmpAimUp, -2.1);
+          .addScaledVector(tmpAimCamDir, beamMetrics.emitterDepth)
+          .addScaledVector(tmpAimRight, halfWAtEmitter * 0.44)
+          .addScaledVector(tmpAimUp, -halfHAtEmitter * 0.52);
 
         const beamDist = Math.max(1, tmpLaserFrom.distanceTo(tmpLaserTo));
         tmpLaserDir.subVectors(tmpLaserTo, tmpLaserFrom).normalize();
@@ -9331,7 +9935,6 @@ export function SolarSystemSim({
         laserMuzzleMat.color.set(isBlueLaser ? '#e0f2fe' : '#fff7ed');
         laserHotspotMat.color.set(isBlueLaser ? '#bae6fd' : '#fff3c4');
 
-        const laserPowerMult = TOOL_POWER_LABELS[state.toolPowerLevel].mult;
         const audioHitKind =
           target?.textureKind === 'ice' ? 'ice' : target?.kind;
         spaceAudio.updateLaserFrame(
@@ -9342,27 +9945,33 @@ export function SolarSystemSim({
           tmpLaserTo,
           camera,
         );
-        const pulse = 1 + Math.sin(now * 0.042) * 0.16;
-        const beamWidthMul = (0.95 + laserPowerMult * 0.55) * pulse;
         laserBeamMesh.visible = true;
         laserBeamMesh.position.copy(tmpLaserFrom);
         laserBeamMesh.quaternion.setFromUnitVectors(tmpUpAxis, tmpLaserDir);
-        laserBeamMesh.scale.set(beamWidthMul, beamDist, beamWidthMul);
+        laserBeamMesh.scale.set(
+          beamMetrics.beamWidthMul,
+          beamDist,
+          beamMetrics.beamWidthMul,
+        );
 
         laserMuzzleSprite.visible = true;
         laserMuzzleSprite.position.copy(tmpLaserFrom);
-        const muzScale = (3.4 + laserPowerMult * 1.4) * (1 + Math.sin(now * 0.055) * 0.22);
-        laserMuzzleSprite.scale.set(muzScale, muzScale, 1);
+        laserMuzzleSprite.scale.set(
+          beamMetrics.muzzleScale,
+          beamMetrics.muzzleScale,
+          1,
+        );
 
         laserHotspotSprite.visible = true;
         const targetRad = targetVisR;
         laserHotspotSprite.position
           .copy(tmpLaserTo)
-          .addScaledVector(tmpSurfaceNormal, Math.max(0.18, targetRad * 0.04));
-        const hsScale =
-          Math.max(1.8, targetRad * (0.52 + laserPowerMult * 0.24)) *
-          (1 + Math.sin(now * 0.045) * 0.18);
-        laserHotspotSprite.scale.set(hsScale, hsScale, 1);
+          .addScaledVector(tmpSurfaceNormal, Math.max(0.14, targetRad * 0.035));
+        laserHotspotSprite.scale.set(
+          beamMetrics.hotspotScale,
+          beamMetrics.hotspotScale,
+          1,
+        );
 
         // Muzzle flash smoke & sweeping fire/light trail particles (works in open space AND on planets)
         if (now - lastLaserSparkTime >= 36) {
@@ -9371,19 +9980,20 @@ export function SolarSystemSim({
           const sparkPrimary = isBlueLaser ? '#7dd3fc' : '#fb923c';
           const sparkHot = isBlueLaser ? '#ffffff' : '#fffbeb';
           const sparkDeep = isBlueLaser ? '#38bdf8' : '#ef4444';
+          const spScale = beamMetrics.sparkSizeScale;
 
-          // Subtle muzzle smoke/ignition sparks at emitter origin
+          // Subtle muzzle ignition sparks at emitter origin
           if (particles.length < MAX_PARTICLES - 6) {
             const muzzleParticle: DebrisParticle = {
-              x: tmpLaserFrom.x + (Math.random() - 0.5) * 0.4,
-              y: tmpLaserFrom.y + (Math.random() - 0.5) * 0.4,
-              z: tmpLaserFrom.z + (Math.random() - 0.5) * 0.4,
-              vx: tmpLaserDir.x * 6 + (Math.random() - 0.5) * 1.6,
-              vy: tmpLaserDir.y * 6 + (Math.random() - 0.5) * 1.6,
-              vz: tmpLaserDir.z * 6 + (Math.random() - 0.5) * 1.6,
-              size: 0.75 + Math.random() * 0.9,
-              life: 0.28 + Math.random() * 0.22,
-              maxLife: 0.5,
+              x: tmpLaserFrom.x + (Math.random() - 0.5) * 0.16,
+              y: tmpLaserFrom.y + (Math.random() - 0.5) * 0.16,
+              z: tmpLaserFrom.z + (Math.random() - 0.5) * 0.16,
+              vx: tmpLaserDir.x * 6 + (Math.random() - 0.5) * 1.1,
+              vy: tmpLaserDir.y * 6 + (Math.random() - 0.5) * 1.1,
+              vz: tmpLaserDir.z * 6 + (Math.random() - 0.5) * 1.1,
+              size: (0.35 + Math.random() * 0.4) * spScale,
+              life: 0.24 + Math.random() * 0.18,
+              maxLife: 0.42,
               color: Math.random() < 0.35 ? '#cbd5e1' : sparkPrimary,
             };
             particleVisualMetadataMap.set(muzzleParticle, PARTICLE_META_VISUAL);
@@ -9401,13 +10011,13 @@ export function SolarSystemSim({
                   x: prevLaserWorldPos.x + (tmpLaserTo.x - prevLaserWorldPos.x) * f,
                   y: prevLaserWorldPos.y + (tmpLaserTo.y - prevLaserWorldPos.y) * f,
                   z: prevLaserWorldPos.z + (tmpLaserTo.z - prevLaserWorldPos.z) * f,
-                  vx: (Math.random() - 0.5) * 1.8,
-                  vy: (Math.random() - 0.5) * 1.8,
-                  vz: (Math.random() - 0.5) * 1.8,
-                  size: 1.05 + Math.random() * 1.25,
-                  life: 0.38 + Math.random() * 0.32,
-                  maxLife: 0.7,
-                  decayRate: 1.4,
+                  vx: (Math.random() - 0.5) * 1.5,
+                  vy: (Math.random() - 0.5) * 1.5,
+                  vz: (Math.random() - 0.5) * 1.5,
+                  size: (0.52 + Math.random() * 0.55) * spScale,
+                  life: 0.34 + Math.random() * 0.28,
+                  maxLife: 0.62,
+                  decayRate: 1.45,
                   color: tIdx % 2 === 0 ? sparkHot : sparkPrimary,
                 };
                 particleVisualMetadataMap.set(trailParticle, PARTICLE_META_VISUAL);
@@ -9419,17 +10029,17 @@ export function SolarSystemSim({
           hasPrevLaserWorldPos = true;
 
           // Impact burn sparks at laser tip
-          const sparkBurst = Math.round((target ? 6 : 3) * Math.min(2.2, laserPowerMult));
+          const sparkBurst = Math.round((target ? 5 : 3) * Math.min(2.0, laserPowerMult));
           const sparkMeta =
             target?.kind === 'rocket' && !target.parentId
               ? PARTICLE_META_UNMAPPED_ROCKET
               : PARTICLE_META_VISUAL;
           for (let s = 0; s < sparkBurst && particles.length < MAX_PARTICLES; s++) {
-            const spd = 2.6 + Math.random() * 5.6 * Math.sqrt(laserPowerMult);
+            const spd = 2.4 + Math.random() * 4.8 * Math.sqrt(laserPowerMult);
             const burnSpark: DebrisParticle = {
-              x: tmpLaserTo.x + tmpSurfaceNormal.x * 0.3,
-              y: tmpLaserTo.y + tmpSurfaceNormal.y * 0.3,
-              z: tmpLaserTo.z + tmpSurfaceNormal.z * 0.3,
+              x: tmpLaserTo.x + tmpSurfaceNormal.x * 0.22,
+              y: tmpLaserTo.y + tmpSurfaceNormal.y * 0.22,
+              z: tmpLaserTo.z + tmpSurfaceNormal.z * 0.22,
               vx:
                 (target?.vx ?? 0) +
                 (tmpSurfaceNormal.x + (Math.random() - 0.5) * 0.95) * spd,
@@ -9439,9 +10049,9 @@ export function SolarSystemSim({
               vz:
                 (target?.vz ?? 0) +
                 (tmpSurfaceNormal.z + (Math.random() - 0.5) * 0.95) * spd,
-              size: 0.78 + Math.random() * 1.2,
-              life: 0.45 + Math.random() * 0.45,
-              maxLife: 0.9,
+              size: (0.45 + Math.random() * 0.62) * spScale,
+              life: 0.4 + Math.random() * 0.38,
+              maxLife: 0.78,
               color: s % 3 === 0 ? sparkHot : s % 3 === 1 ? sparkPrimary : sparkDeep,
             };
             particleVisualMetadataMap.set(burnSpark, sparkMeta);
@@ -9450,7 +10060,6 @@ export function SolarSystemSim({
         }
 
         if (target) {
-
           if (target.kind === 'sun') {
             target.temperatureC = Math.min(
               28000,
@@ -9523,111 +10132,102 @@ export function SolarSystemSim({
                   target.textureKind,
                 );
                 const sliceWidth = Math.min(0.068, 0.03 + laserPowerMult * 0.014);
-                const fromDir = hasPrevLaserLocalDir ? prevLaserLocalDir : laserLocalDir;
-                stampLaserSliceSegment(
-                  overlay,
-                  fromDir,
-                  laserLocalDir,
-                  sliceWidth,
-                  state.laserColor,
-                  regionLabel,
-                );
+                if (lastSweepAcceptedStep && hasPrevLaserLocalDir) {
+                  stampLaserSliceSegment(
+                    overlay,
+                    prevLaserLocalDir,
+                    laserLocalDir,
+                    sliceWidth,
+                    state.laserColor,
+                    regionLabel,
+                  );
+                } else {
+                  const ablateRad = Math.min(0.075, 0.032 + laserPowerMult * 0.014);
+                  const heatIntensity = Math.min(1.8, 0.72 + laserPowerMult * 0.28);
+                  stampPlanetDamage(
+                    overlay,
+                    laserLocalDir,
+                    ablateRad,
+                    heatIntensity,
+                    true,
+                    target.hp ?? 100,
+                    regionLabel,
+                  );
+                }
+                lastSweepAcceptedStep = false;
                 prevLaserLocalDir.copy(laserLocalDir);
                 hasPrevLaserLocalDir = true;
 
+                overlay.slicePct = Math.min(
+                  100,
+                  Math.round(laserSweepState.progressRatio * 100),
+                );
                 target.crackPct = overlay.crackPct;
                 target.slicePct = overlay.slicePct;
                 target.holeCount = overlay.holeCount;
                 target.damagedRegions = [...overlay.damagedRegions];
                 target.damageSummaryText = formatPlanetDamageReport(target.name, overlay);
+              }
+            }
 
-                if (
-                  overlay.slicePct >= 88 &&
-                  !target.isSplit &&
-                  target.kind !== 'asteroid' &&
-                  target.kind !== 'rocket'
-                ) {
-                  const cutNormalLocal = overlay.cutPlaneNormal
-                    ? overlay.cutPlaneNormal.clone().normalize()
-                    : new THREE.Vector3(1, 0.25, 0).normalize();
-                  const worldCutNormal = cutNormalLocal
-                    .clone()
-                    .applyQuaternion(entry.spinGroup.getWorldQuaternion(tmpQuatInv))
-                    .normalize();
+            if (
+              entry &&
+              !hittingRing &&
+              laserSweepState.splitAuthorized &&
+              laserSweepState.candidateNormal !== null &&
+              !laserSweepState.splitExecuted &&
+              !target.isSplit &&
+              target.kind !== 'asteroid' &&
+              target.kind !== 'rocket'
+            ) {
+              const worldCutNormal = new THREE.Vector3(
+                laserSweepState.candidateNormal.x,
+                laserSweepState.candidateNormal.y,
+                laserSweepState.candidateNormal.z,
+              );
+              if (worldCutNormal.lengthSq() > 1e-6) {
+                worldCutNormal.normalize();
+                const spinInvQuat = entry.spinGroup.getWorldQuaternion(tmpQuatInv).invert();
+                const cutNormalLocal = worldCutNormal.clone().applyQuaternion(spinInvQuat).normalize();
+                const parentBody = target.parentId
+                  ? bodiesRef.current.find((p) => p.id === target.parentId)
+                  : undefined;
 
-                  const sepDist = Math.max(0.32, target.radius * 0.34);
-                  const sepSpd = Math.max(1.2, target.radius * 0.36);
-
-                  const half2: CelestialBody = {
-                    ...target,
-                    id: `${target.id}-split-${Date.now()}`,
-                    name: `${target.name} (Belahan 2)`,
-                    mass: Math.max(0.001, target.mass * 0.5),
-                    hp: Math.max(20, Math.round(target.hp ?? 35)),
-                    trail: [],
-                    parentId: undefined,
-                    userPerturbed: true,
-                    isSplit: true,
-                    splitHemisphere: 'neg',
-                    splitNormal: {
-                      x: cutNormalLocal.x,
-                      y: cutNormalLocal.y,
-                      z: cutNormalLocal.z,
-                    },
-                    x: target.x - worldCutNormal.x * sepDist,
-                    y: target.y - worldCutNormal.y * sepDist,
-                    z: target.z - worldCutNormal.z * sepDist,
-                    vx: target.vx - worldCutNormal.x * sepSpd,
-                    vy: target.vy - worldCutNormal.y * sepSpd,
-                    vz: target.vz - worldCutNormal.z * sepSpd,
-                    slicePct: 100,
-                    damageSummaryText: `${target.name} (Belahan 2): Terbelah 100%`,
-                  };
-
-                  target.mass = Math.max(0.001, target.mass * 0.5);
-                  target.hp = Math.max(20, Math.round(target.hp ?? 35));
-                  target.parentId = undefined;
-                  target.userPerturbed = true;
-                  target.isSplit = true;
-                  target.splitHemisphere = 'pos';
-                  target.splitNormal = {
-                    x: cutNormalLocal.x,
-                    y: cutNormalLocal.y,
-                    z: cutNormalLocal.z,
-                  };
-                  target.x += worldCutNormal.x * sepDist;
-                  target.y += worldCutNormal.y * sepDist;
-                  target.z += worldCutNormal.z * sepDist;
-                  target.vx += worldCutNormal.x * sepSpd;
-                  target.vy += worldCutNormal.y * sepSpd;
-                  target.vz += worldCutNormal.z * sepSpd;
-                  target.slicePct = 100;
-                  target.damageSummaryText = `${target.name}: Terbelah menjadi 2 bagian!`;
-
-                  bodiesRef.current.push(half2);
-                  spawnExplosion3D(
+                // Capture pre-split snapshot before mutating target/adding half2
+                historyRef.current.push(
+                  createSnapshot(
+                    bodiesRef.current,
                     particlesRef.current,
                     shockwavesRef.current,
-                    target.x,
-                    target.y,
-                    target.z,
-                    target.vx,
-                    target.vy,
-                    target.vz,
-                    isBlueLaser ? '#38bdf8' : '#fb923c',
-                    Math.max(5, target.radius * 1.4),
-                    48,
-                    false,
-                  );
-                  triggerVisualBlast(
-                    target.x,
-                    target.y,
-                    target.z,
-                    Math.max(6, target.radius * 1.6),
-                    isBlueLaser ? '#38bdf8' : '#fb923c',
-                    1.65,
-                    {coordSpace: 'physics', sourceBody: target},
-                  );
+                    simYearsRef.current,
+                  ),
+                );
+                if (historyRef.current.length > MAX_SNAPSHOTS) historyRef.current.shift();
+                historyCursorRef.current = historyRef.current.length - 1;
+
+                const splitRes = applyValidatedLaserSplit(
+                  target,
+                  worldCutNormal,
+                  cutNormalLocal,
+                  parentBody,
+                );
+                if (splitRes) {
+                  laserSweepState.splitExecuted = true;
+                  bodiesRef.current.push(splitRes.half2);
+                  pendingActionEventsRef.current.push({
+                    type: 'laser_split',
+                    bodyId: target.id,
+                    secondBodyId: splitRes.half2.id,
+                    x: target.x,
+                    y: target.y,
+                    z: target.z,
+                    vx: target.vx,
+                    vy: target.vy,
+                    vz: target.vz,
+                    radius: target.radius,
+                    color: isBlueLaser ? '#38bdf8' : '#fb923c',
+                    parentId: target.parentId,
+                  });
                   shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 1.35);
                   spaceAudio.playPlanetSplit(target, camera);
                   sceneCallbacksRef.current.showToast(
@@ -9635,11 +10235,12 @@ export function SolarSystemSim({
                   );
                   laserTargetId = null;
                   hasPrevLaserLocalDir = false;
+                  lastSweepAcceptedStep = false;
                 }
               }
             }
 
-            if (target.hp <= 0) {
+            if (target.hp <= 0 && !laserSweepState.splitExecuted) {
               const prevLaserShatterParticles = particlesRef.current.length;
               const prevLaserShatterShockwaves = shockwavesRef.current.length;
               shatterBodyIntoDebris(
@@ -9674,15 +10275,17 @@ export function SolarSystemSim({
                   parentMeta,
                 );
               }
-              triggerVisualBlast(
-                target.x,
-                target.y,
-                target.z,
-                Math.max(8, target.radius * 2.0),
-                '#fde047',
-                1.9,
-                {coordSpace: 'physics', sourceBody: target},
-              );
+              pendingActionEventsRef.current.push({
+                type: 'laser_shatter',
+                bodyId: target.id,
+                x: target.x,
+                y: target.y,
+                z: target.z,
+                radius: target.radius,
+                color: '#fde047',
+                parentId: target.parentId,
+                isUnmappedRocket: target.kind === 'rocket' && !target.parentId,
+              });
               beltDirty = true;
               bodiesRef.current.splice(targetIdx, 1);
               shakeIntensityRef.current = 1.65;
@@ -9698,7 +10301,7 @@ export function SolarSystemSim({
                 setSurfaceViewActive(false);
               }
               sceneCallbacksRef.current.showToast(
-                `${target.name} hancur terbelah oleh laser panas!`,
+                `${target.name} hancur oleh radiasi laser panas!`,
               );
               pointerActionRef.current = null;
               pendingActionRef.current = null;
@@ -9709,6 +10312,8 @@ export function SolarSystemSim({
               laserTargetId = null;
               hasPrevLaserLocalDir = false;
               hasPrevLaserWorldPos = false;
+              resetLaserSweepState(laserSweepState);
+              lastSweepAcceptedStep = false;
               laserBeamMesh.visible = false;
               laserMuzzleSprite.visible = false;
               laserHotspotSprite.visible = false;
@@ -9737,6 +10342,8 @@ export function SolarSystemSim({
         laserHotspotSprite.visible = false;
         if (laserActive) {
           laserActive = false;
+          resetLaserSweepState(laserSweepState);
+          lastSweepAcceptedStep = false;
           controls.enabled = true;
           spaceAudio.stopLaser();
         }
@@ -9784,6 +10391,22 @@ export function SolarSystemSim({
         const maxAllowedSubsteps = isSoftwareGl ? 360 : 1400;
         const neededSubsteps = Math.ceil(Math.abs(totalSimDt) / 0.25);
         const substeps = Math.max(1, Math.min(maxAllowedSubsteps, neededSubsteps));
+
+        const explorerArrivals = trySettleExplorerEmptySpaceArrival(
+          bodiesRef.current,
+          Math.min(0.05, Math.max(0.001, realDt)),
+        );
+        for (let aIdx = 0; aIdx < explorerArrivals.length; aIdx++) {
+          const arr = explorerArrivals[aIdx];
+          pendingActionEventsRef.current.push({
+            type: 'explorer_probe_arrival',
+            rocketId: arr.rocketId,
+            rocketName: arr.rocketName,
+            x: arr.x,
+            y: arr.y,
+            z: arr.z,
+          });
+        }
 
         const {
           removedIds,
@@ -9904,6 +10527,10 @@ export function SolarSystemSim({
         if (blastEvents.length > 0) {
           for (let k = 0; k < blastEvents.length; k++) {
             const bev = blastEvents[k];
+            // Defensively ignore any legacy explorer empty-space blast event
+            if (bev.kind === 'rocket' && !bev.audioCategory && bev.color === '#38bdf8') {
+              continue;
+            }
             triggerVisualBlast(
               bev.x,
               bev.y,
@@ -10002,7 +10629,12 @@ export function SolarSystemSim({
             const lb = liveBodies[i];
             if (lb.kind === 'blackhole') {
               bhs.push(lb);
-            } else if (lb.kind === 'rocket' && !lb.parentId && !removedIds.has(lb.id)) {
+            } else if (
+              lb.kind === 'rocket' &&
+              !lb.parentId &&
+              !removedIds.has(lb.id) &&
+              (Boolean(lb.rocketTargetPoint || lb.rocketTargetBodyId) || lb.rocketVariant !== 'explorer')
+            ) {
               const dSq =
                 (lb.x - camera.position.x) ** 2 +
                 (lb.y - camera.position.y) ** 2 +
@@ -10239,6 +10871,135 @@ export function SolarSystemSim({
             historyRef.current.shift();
           }
           historyCursorRef.current = historyRef.current.length - 1;
+        }
+      }
+
+      // 1b. Consume local single-frame action-event queue once (cleared on rewind so never replayed)
+      if (state.isRewinding) {
+        pendingActionEventsRef.current.length = 0;
+      } else if (pendingActionEventsRef.current.length > 0) {
+        const consumedEvents = drainSimActionEventsOnce(pendingActionEventsRef.current);
+        for (let eIdx = 0; eIdx < consumedEvents.length; eIdx++) {
+          const ev = consumedEvents[eIdx];
+          if (ev.type === 'force_impulse') {
+            const particles = particlesRef.current;
+            const wakeCount = Math.round(14 * Math.min(1.6, Math.sqrt(ev.powerMult)));
+            const wakeMeta: ParticleVisualMetadata = ev.isUnmappedRocket
+              ? PARTICLE_META_UNMAPPED_ROCKET
+              : ev.parentId
+                ? {coordSpace: 'physics', parentId: ev.parentId}
+                : {coordSpace: 'physics'};
+            const perpX = -ev.dirZ;
+            const perpZ = ev.dirX;
+            const wakeSpread = Math.max(0.45, ev.bodyRadius * 0.55);
+            for (let w = 0; w < wakeCount && particles.length < MAX_PARTICLES; w++) {
+              const lat = (Math.random() - 0.5) * 2 * wakeSpread;
+              const vert = (Math.random() - 0.5) * wakeSpread;
+              const trailBack = ev.bodyRadius * (0.6 + Math.random() * 0.5);
+              const wakeSpeed = 3.5 + Math.random() * 5.0 * Math.sqrt(ev.powerMult);
+              const p: DebrisParticle = {
+                x: ev.x - ev.dirX * trailBack + perpX * lat,
+                y: ev.y + vert,
+                z: ev.z - ev.dirZ * trailBack + perpZ * lat,
+                vx: ev.vx - ev.dirX * wakeSpeed + perpX * (Math.random() - 0.5) * 1.2,
+                vy: ev.vy + (Math.random() - 0.5) * 0.8,
+                vz: ev.vz - ev.dirZ * wakeSpeed + perpZ * (Math.random() - 0.5) * 1.2,
+                size: Math.max(0.42, Math.min(1.15, ev.bodyRadius * 0.28)),
+                life: 0.26 + Math.random() * 0.2,
+                maxLife: 0.46,
+                decayRate: 1.5,
+                color: w % 3 === 0 ? '#e0f2fe' : w % 3 === 1 ? '#38bdf8' : '#818cf8',
+              };
+              particleVisualMetadataMap.set(p, wakeMeta);
+              particles.push(p);
+            }
+          } else if (ev.type === 'supernova_blast') {
+            const starBody = bodiesRef.current.find((b) => b.kind === 'sun');
+            triggerVisualBlast(
+              ev.x,
+              ev.y,
+              ev.z,
+              ev.radius,
+              ev.color,
+              ev.intensity,
+              {coordSpace: 'physics', sourceBody: starBody},
+            );
+          } else if (ev.type === 'laser_split') {
+            const splitBody = bodiesRef.current.find((b) => b.id === ev.bodyId);
+            const prevSplitP = particlesRef.current.length;
+            const prevSplitS = shockwavesRef.current.length;
+            spawnExplosion3D(
+              particlesRef.current,
+              shockwavesRef.current,
+              ev.x,
+              ev.y,
+              ev.z,
+              ev.vx,
+              ev.vy,
+              ev.vz,
+              ev.color,
+              Math.max(4.5, ev.radius * 1.3),
+              44,
+              false,
+            );
+            const splitMeta: ParticleVisualMetadata = ev.parentId
+              ? {coordSpace: 'physics', parentId: ev.parentId}
+              : {coordSpace: 'physics'};
+            markSpawnedParticlesVisualSource(particlesRef.current, prevSplitP, splitMeta);
+            markSpawnedShockwavesVisualSource(shockwavesRef.current, prevSplitS, splitMeta);
+            triggerVisualBlast(
+              ev.x,
+              ev.y,
+              ev.z,
+              Math.max(6, ev.radius * 1.55),
+              ev.color,
+              1.6,
+              {coordSpace: 'physics', sourceBody: splitBody},
+            );
+          } else if (ev.type === 'laser_shatter') {
+            triggerVisualBlast(
+              ev.x,
+              ev.y,
+              ev.z,
+              Math.max(8, ev.radius * 2.0),
+              ev.color,
+              1.9,
+              {
+                coordSpace: ev.isUnmappedRocket ? 'unmapped-rocket' : 'physics',
+              },
+            );
+          } else if (ev.type === 'explorer_probe_arrival') {
+            const particles = particlesRef.current;
+            for (let bIdx = 0; bIdx < 8 && particles.length < MAX_PARTICLES; bIdx++) {
+              const ang = (bIdx / 8) * Math.PI * 2;
+              const beacon: DebrisParticle = {
+                x: ev.x + Math.cos(ang) * 0.45,
+                y: ev.y + ((bIdx % 2) - 0.5) * 0.35,
+                z: ev.z + Math.sin(ang) * 0.45,
+                vx: Math.cos(ang) * 1.1,
+                vy: ((bIdx % 2) - 0.5) * 0.6,
+                vz: Math.sin(ang) * 1.1,
+                size: 0.48,
+                life: 0.45,
+                maxLife: 0.45,
+                decayRate: 1.4,
+                color: bIdx % 2 === 0 ? '#bae6fd' : '#38bdf8',
+              };
+              particleVisualMetadataMap.set(beacon, PARTICLE_META_UNMAPPED_ROCKET);
+              particles.push(beacon);
+            }
+            try {
+              spaceAudio.playDestruction('rocket_explorer', ev, camera, 0.7);
+            } catch {
+              // ignore audio error
+            }
+            sceneCallbacksRef.current.showToast(
+              `${ev.rocketName} tiba di titik pengamatan luar angkasa!`,
+            );
+            if (!pendingActionRef.current && (state.rocketPanelOpen || state.activeTool !== 'select')) {
+              sceneCallbacksRef.current.onAimPanelCollapse(false);
+            }
+          }
         }
       }
 
