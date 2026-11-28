@@ -167,8 +167,140 @@ import {
 import {
   computeAdaptiveVisualRadius,
   isHybridVisualMappingActive,
+  mapPhysicsPosToVisual,
   type AdaptiveVisualRadiusParams,
+  type Vec3Point,
 } from './hybridVisualScale';
+
+/**
+ * STEP 2.2.4.1 Feature Gate — Primary Body Radial Visual Position Integration.
+ * Strictly defaults to false so live simulator rendering stays unchanged until
+ * orbit guides, trails, comets, camera targets, and interaction raycasts are migrated.
+ */
+export const ENABLE_HYBRID_RADIAL_VISUAL_POSITION = false;
+
+export interface BodyVisualPositionContext {
+  presetId: PresetScenarioId;
+  primaryStar?: CelestialBody;
+  bodyById?: ReadonlyMap<string, CelestialBody>;
+  enableRadialMapping?: boolean;
+}
+
+const tmpBoundaryPhysPoint: Vec3Point = {x: 0, y: 0, z: 0};
+const tmpBoundaryStarPoint: Vec3Point = {x: 0, y: 0, z: 0};
+
+/**
+ * Pure visual-coordinate boundary for primary celestial bodies (STEP 2.2.4.1).
+ * Reads physical coordinates without mutating them and delegates radial mapping
+ * to mapPhysicsPosToVisual(), keeping moons strictly relative to their parent planet.
+ */
+export function resolveBodyVisualPosition(
+  body: CelestialBody,
+  ctx: BodyVisualPositionContext,
+  out: Vec3Point = {x: 0, y: 0, z: 0},
+): Vec3Point {
+  out.x = body.x;
+  out.y = body.y;
+  out.z = body.z;
+
+  const radialEnabled =
+    ctx.enableRadialMapping ?? ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+  if (!radialEnabled || !isHybridVisualMappingActive(ctx.presetId)) {
+    return out;
+  }
+
+  const primaryStar = ctx.primaryStar;
+  if (
+    !primaryStar ||
+    !Number.isFinite(body.x) ||
+    !Number.isFinite(body.y) ||
+    !Number.isFinite(body.z) ||
+    !Number.isFinite(primaryStar.x) ||
+    !Number.isFinite(primaryStar.y) ||
+    !Number.isFinite(primaryStar.z)
+  ) {
+    return out;
+  }
+
+  // Primary star remains anchored at its physical visual coordinate.
+  if (body === primaryStar || body.id === primaryStar.id) {
+    return out;
+  }
+
+  // Moons without a parentId lack a reliable parent relationship — do not guess.
+  if (body.kind === 'moon' && !body.parentId) {
+    return out;
+  }
+
+  // Unparented in-flight rockets stay physical until trajectory/interaction migration.
+  if (body.kind === 'rocket' && !body.parentId) {
+    return out;
+  }
+
+  tmpBoundaryStarPoint.x = primaryStar.x;
+  tmpBoundaryStarPoint.y = primaryStar.y;
+  tmpBoundaryStarPoint.z = primaryStar.z;
+
+  // Parented bodies (moons, docked rockets) preserve exact local offset from parent's visual position.
+  if (body.parentId) {
+    const bodyById = ctx.bodyById;
+    if (!bodyById) {
+      return out;
+    }
+
+    let rootAncestor: CelestialBody = body;
+    let depth = 0;
+    const maxHierarchyDepth = 4;
+    while (rootAncestor.parentId) {
+      if (depth >= maxHierarchyDepth) {
+        return out;
+      }
+      const nextParent = bodyById.get(rootAncestor.parentId);
+      if (
+        !nextParent ||
+        nextParent.id === rootAncestor.id ||
+        nextParent.id === body.id ||
+        !Number.isFinite(nextParent.x) ||
+        !Number.isFinite(nextParent.y) ||
+        !Number.isFinite(nextParent.z)
+      ) {
+        return out;
+      }
+      rootAncestor = nextParent;
+      depth++;
+    }
+
+    if (rootAncestor === primaryStar || rootAncestor.id === primaryStar.id) {
+      return out;
+    }
+
+    tmpBoundaryPhysPoint.x = rootAncestor.x;
+    tmpBoundaryPhysPoint.y = rootAncestor.y;
+    tmpBoundaryPhysPoint.z = rootAncestor.z;
+    const ancestorVisual = mapPhysicsPosToVisual(
+      tmpBoundaryPhysPoint,
+      tmpBoundaryStarPoint,
+      ctx.presetId,
+    );
+    out.x = ancestorVisual.x + (body.x - rootAncestor.x);
+    out.y = ancestorVisual.y + (body.y - rootAncestor.y);
+    out.z = ancestorVisual.z + (body.z - rootAncestor.z);
+    return out;
+  }
+
+  tmpBoundaryPhysPoint.x = body.x;
+  tmpBoundaryPhysPoint.y = body.y;
+  tmpBoundaryPhysPoint.z = body.z;
+  const mapped = mapPhysicsPosToVisual(
+    tmpBoundaryPhysPoint,
+    tmpBoundaryStarPoint,
+    ctx.presetId,
+  );
+  out.x = mapped.x;
+  out.y = mapped.y;
+  out.z = mapped.z;
+  return out;
+}
 
 interface SolarSystemSimProps {
   onBackToModes: () => void;
@@ -5176,6 +5308,14 @@ export function SolarSystemSim({
       bodyKind: 'planet',
       presetId: 'solar',
     };
+    const tmpBodyById = new Map<string, CelestialBody>();
+    const tmpBodyVisPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpBodyPosCtx: BodyVisualPositionContext = {
+      presetId: 'solar',
+      primaryStar: undefined,
+      bodyById: tmpBodyById,
+      enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+    };
     const getBodyVisualRadius = (body: CelestialBody, distanceToCam?: number): number => {
       if (body.kind === 'rocket') return body.radius;
       const presetId = activePresetRef.current;
@@ -5259,6 +5399,20 @@ export function SolarSystemSim({
       const followId = cameraFollowIdRef.current;
       const surfId = surfaceViewIdRef.current;
 
+      const currentPresetId = activePresetRef.current;
+      if (
+        ENABLE_HYBRID_RADIAL_VISUAL_POSITION &&
+        isHybridVisualMappingActive(currentPresetId)
+      ) {
+        tmpBodyById.clear();
+        for (let i = 0; i < bodies.length; i++) {
+          tmpBodyById.set(bodies[i].id, bodies[i]);
+        }
+      }
+      tmpBodyPosCtx.presetId = currentPresetId;
+      tmpBodyPosCtx.primaryStar = primaryStar;
+      tmpBodyPosCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+
       const pickList: THREE.Object3D[] = [];
       const surfacePickList: THREE.Object3D[] = [];
       for (let i = 0; i < bodies.length; i++) {
@@ -5286,7 +5440,12 @@ export function SolarSystemSim({
           bodyMeshes.set(b.id, entry);
         }
 
-        entry.root.position.set(b.x, b.y, b.z);
+        resolveBodyVisualPosition(b, tmpBodyPosCtx, tmpBodyVisPos);
+        entry.root.position.set(
+          tmpBodyVisPos.x,
+          tmpBodyVisPos.y,
+          tmpBodyVisPos.z,
+        );
         const camDist = camera.position.distanceTo(entry.root.position);
         const visualRadius = getBodyVisualRadius(b, camDist);
 
@@ -5311,7 +5470,11 @@ export function SolarSystemSim({
         } else {
           const velMag = Math.hypot(b.vx, b.vy, b.vz);
           if (velMag > 0.001) {
-            tmpTargetVec.set(b.x + b.vx, b.y + b.vy, b.z + b.vz);
+            tmpTargetVec.set(
+              tmpBodyVisPos.x + b.vx,
+              tmpBodyVisPos.y + b.vy,
+              tmpBodyVisPos.z + b.vz,
+            );
             entry.spinGroup.lookAt(tmpTargetVec);
           }
           const plume = entry.spinGroup.getObjectByName('thrusterPlume');
@@ -5428,7 +5591,7 @@ export function SolarSystemSim({
 
         let shouldRenderEntry = alwaysKeep;
         if (!shouldRenderEntry) {
-          tmpCullSphere.center.set(b.x, b.y, b.z);
+          tmpCullSphere.center.copy(entry.root.position);
           tmpCullSphere.radius = Math.max(1.2, visualRadius * (b.hasRings ? 2.65 : 1.65));
           if (tmpFrustum.intersectsSphere(tmpCullSphere)) {
             const pixelDiam =
@@ -5617,7 +5780,7 @@ export function SolarSystemSim({
             }
             if (entry.sunFlareSprite && entry.sunFlareMat) {
               camera.getWorldDirection(tmpCamDir);
-              tmpToSunDir.set(b.x, b.y, b.z).sub(camera.position).normalize();
+              tmpToSunDir.copy(entry.root.position).sub(camera.position).normalize();
               const facing = Math.max(0, tmpCamDir.dot(tmpToSunDir));
               const flareBoost = Math.pow(facing, 2.2);
               entry.sunFlareMat.opacity =
