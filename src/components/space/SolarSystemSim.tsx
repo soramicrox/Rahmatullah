@@ -302,6 +302,263 @@ export function resolveBodyVisualPosition(
   return out;
 }
 
+export interface SecondaryVisualMappingContext {
+  presetId: PresetScenarioId;
+  primaryStar?: Pick<CelestialBody, 'x' | 'y' | 'z'>;
+  enableRadialMapping?: boolean;
+}
+
+export function isSecondaryRadialVisualMappingActive(
+  ctx: SecondaryVisualMappingContext,
+): boolean {
+  const radialEnabled =
+    ctx.enableRadialMapping ?? ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+  if (!radialEnabled || !isHybridVisualMappingActive(ctx.presetId)) {
+    return false;
+  }
+  const star = ctx.primaryStar;
+  return Boolean(
+    star &&
+      Number.isFinite(star.x) &&
+      Number.isFinite(star.y) &&
+      Number.isFinite(star.z),
+  );
+}
+
+/**
+ * Builds planetary orbit guide circle vertices centered on primaryStar (mapped radially
+ * via mapPhysicsPosToVisual when enabled) or unmapped at origin when disabled/non-solar.
+ */
+export function buildOrbitGuideVertices(
+  radius: number,
+  segs: number,
+  ctx: SecondaryVisualMappingContext,
+): Float32Array {
+  const out = new Float32Array((segs + 1) * 3);
+  const active = isSecondaryRadialVisualMappingActive(ctx);
+  const star = ctx.primaryStar;
+  if (active && star) {
+    tmpBoundaryStarPoint.x = star.x;
+    tmpBoundaryStarPoint.y = star.y;
+    tmpBoundaryStarPoint.z = star.z;
+  }
+  for (let k = 0; k <= segs; k++) {
+    const a = (k / segs) * Math.PI * 2;
+    const cosA = Math.cos(a) * radius;
+    const sinA = Math.sin(a) * radius;
+    const idx = k * 3;
+    if (active && star) {
+      tmpBoundaryPhysPoint.x = star.x + cosA;
+      tmpBoundaryPhysPoint.y = star.y;
+      tmpBoundaryPhysPoint.z = star.z + sinA;
+      const mapped = mapPhysicsPosToVisual(
+        tmpBoundaryPhysPoint,
+        tmpBoundaryStarPoint,
+        ctx.presetId,
+      );
+      out[idx] = mapped.x;
+      out[idx + 1] = mapped.y;
+      out[idx + 2] = mapped.z;
+    } else {
+      out[idx] = cosA;
+      out[idx + 1] = 0;
+      out[idx + 2] = sinA;
+    }
+  }
+  return out;
+}
+
+/**
+ * Pure visual-coordinate mapper for Asteroid & Kuiper Belt objects (Stage A).
+ * Leaves physical BeltObject coordinates untouched.
+ */
+export function resolveBeltObjectVisualPosition(
+  obj: Pick<BeltObject, 'x' | 'y' | 'z'>,
+  ctx: SecondaryVisualMappingContext,
+  out: Vec3Point = {x: 0, y: 0, z: 0},
+): Vec3Point {
+  out.x = obj.x;
+  out.y = obj.y;
+  out.z = obj.z;
+
+  if (!isSecondaryRadialVisualMappingActive(ctx)) {
+    return out;
+  }
+  const star = ctx.primaryStar!;
+  if (
+    !Number.isFinite(obj.x) ||
+    !Number.isFinite(obj.y) ||
+    !Number.isFinite(obj.z)
+  ) {
+    return out;
+  }
+
+  tmpBoundaryPhysPoint.x = obj.x;
+  tmpBoundaryPhysPoint.y = obj.y;
+  tmpBoundaryPhysPoint.z = obj.z;
+  tmpBoundaryStarPoint.x = star.x;
+  tmpBoundaryStarPoint.y = star.y;
+  tmpBoundaryStarPoint.z = star.z;
+
+  const mapped = mapPhysicsPosToVisual(
+    tmpBoundaryPhysPoint,
+    tmpBoundaryStarPoint,
+    ctx.presetId,
+  );
+  out.x = mapped.x;
+  out.y = mapped.y;
+  out.z = mapped.z;
+  return out;
+}
+
+export interface BeltVisualBoundsResult {
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  radius: number;
+  activeCount: number;
+}
+
+/**
+ * Computes conservative visual bounding sphere covering all non-detached instances
+ * (including collision-shattered outer debris) when radial mapping is active,
+ * and restores baseline fixed bounds when disabled/non-solar.
+ */
+export function computeBeltVisualBounds(
+  beltObjects: readonly BeltObject[],
+  beltKind: 'asteroid' | 'kuiper',
+  ctx: SecondaryVisualMappingContext,
+  maxInstances = beltKind === 'asteroid' ? 340 + 240 : 300,
+): BeltVisualBoundsResult {
+  const defaultRadius = beltKind === 'asteroid' ? 560 : 1580;
+  if (!isSecondaryRadialVisualMappingActive(ctx)) {
+    return {
+      centerX: 0,
+      centerY: 0,
+      centerZ: 0,
+      radius: defaultRadius,
+      activeCount: 0,
+    };
+  }
+  const star = ctx.primaryStar!;
+  let slotCount = 0;
+  let activeCount = 0;
+  let maxRadius = 0;
+  const tmpPt: Vec3Point = {x: 0, y: 0, z: 0};
+
+  for (let i = 0; i < beltObjects.length; i++) {
+    const obj = beltObjects[i];
+    if (!obj || obj.belt !== beltKind || slotCount >= maxInstances) continue;
+    slotCount++;
+    if (obj.detached) continue;
+    resolveBeltObjectVisualPosition(obj, ctx, tmpPt);
+    const dist = Math.hypot(
+      tmpPt.x - star.x,
+      tmpPt.y - star.y,
+      tmpPt.z - star.z,
+    );
+    const margin = Number.isFinite(obj.scale) ? Math.max(0, obj.scale) * 1.6 : 0;
+    const extent = dist + margin;
+    if (extent > maxRadius) {
+      maxRadius = extent;
+    }
+    activeCount++;
+  }
+
+  return {
+    centerX: star.x,
+    centerY: star.y,
+    centerZ: star.z,
+    radius: activeCount > 0 ? Math.max(1, maxRadius) : defaultRadius,
+    activeCount,
+  };
+}
+
+/**
+ * Pure visual-coordinate mapper for periodic comets (Stage A).
+ * Physical comet kinematics and tailActivateDist remain strictly physical.
+ */
+export function resolveCometVisualPosition(
+  comet: Pick<CometObject, 'x' | 'y' | 'z'>,
+  ctx: SecondaryVisualMappingContext,
+  out: Vec3Point = {x: 0, y: 0, z: 0},
+): Vec3Point {
+  out.x = comet.x;
+  out.y = comet.y;
+  out.z = comet.z;
+
+  if (!isSecondaryRadialVisualMappingActive(ctx)) {
+    return out;
+  }
+  const star = ctx.primaryStar!;
+  if (
+    !Number.isFinite(comet.x) ||
+    !Number.isFinite(comet.y) ||
+    !Number.isFinite(comet.z)
+  ) {
+    return out;
+  }
+
+  tmpBoundaryPhysPoint.x = comet.x;
+  tmpBoundaryPhysPoint.y = comet.y;
+  tmpBoundaryPhysPoint.z = comet.z;
+  tmpBoundaryStarPoint.x = star.x;
+  tmpBoundaryStarPoint.y = star.y;
+  tmpBoundaryStarPoint.z = star.z;
+
+  const mapped = mapPhysicsPosToVisual(
+    tmpBoundaryPhysPoint,
+    tmpBoundaryStarPoint,
+    ctx.presetId,
+  );
+  out.x = mapped.x;
+  out.y = mapped.y;
+  out.z = mapped.z;
+  return out;
+}
+
+/**
+ * Maps Oort Cloud shell vertices outward beyond mapped Kuiper/Pluto when active,
+ * or preserves/restores exact baseline shell coordinates when disabled/non-solar.
+ */
+export function syncOortCloudPositions(
+  basePositions: Float32Array,
+  targetPositions: Float32Array,
+  ctx: SecondaryVisualMappingContext,
+): boolean {
+  const len = Math.min(basePositions.length, targetPositions.length);
+  if (!isSecondaryRadialVisualMappingActive(ctx)) {
+    let changed = false;
+    for (let i = 0; i < len; i++) {
+      if (targetPositions[i] !== basePositions[i]) {
+        targetPositions[i] = basePositions[i];
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  const star = ctx.primaryStar!;
+  tmpBoundaryStarPoint.x = star.x;
+  tmpBoundaryStarPoint.y = star.y;
+  tmpBoundaryStarPoint.z = star.z;
+
+  for (let i = 0; i + 2 < len; i += 3) {
+    tmpBoundaryPhysPoint.x = star.x + basePositions[i];
+    tmpBoundaryPhysPoint.y = star.y + basePositions[i + 1];
+    tmpBoundaryPhysPoint.z = star.z + basePositions[i + 2];
+    const mapped = mapPhysicsPosToVisual(
+      tmpBoundaryPhysPoint,
+      tmpBoundaryStarPoint,
+      ctx.presetId,
+    );
+    targetPositions[i] = mapped.x;
+    targetPositions[i + 1] = mapped.y;
+    targetPositions[i + 2] = mapped.z;
+  }
+  return true;
+}
+
 interface SolarSystemSimProps {
   onBackToModes: () => void;
   onSwitchToGalaxy?: () => void;
@@ -3787,6 +4044,15 @@ export function SolarSystemSim({
     });
     disposables.push(orbitGuideMat);
     const guideGeos: THREE.BufferGeometry[] = [];
+    const tmpSecondaryCtx: SecondaryVisualMappingContext = {
+      presetId: activePresetRef.current,
+      primaryStar: undefined,
+      enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+    };
+    let orbitGuideAnchorX = 0;
+    let orbitGuideAnchorY = 0;
+    let orbitGuideAnchorZ = 0;
+    let syncOortCloudRef: (() => void) | null = null;
 
     const rebuildOrbitGuides = () => {
       while (orbitGuideGroup.children.length > 0) {
@@ -3795,17 +4061,30 @@ export function SolarSystemSim({
       while (guideGeos.length > 0) {
         guideGeos.pop()?.dispose();
       }
+      const primaryStar = bodiesRef.current.find((b) => b.kind === 'sun');
+      tmpSecondaryCtx.presetId = activePresetRef.current;
+      tmpSecondaryCtx.primaryStar = primaryStar;
+      tmpSecondaryCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      const radialActive = isSecondaryRadialVisualMappingActive(tmpSecondaryCtx);
+      orbitGuideAnchorX = radialActive && primaryStar ? primaryStar.x : 0;
+      orbitGuideAnchorY = radialActive && primaryStar ? primaryStar.y : 0;
+      orbitGuideAnchorZ = radialActive && primaryStar ? primaryStar.z : 0;
+      orbitGuideGroup.position.set(0, 0, 0);
+
+      const segs = 128;
       orbitGuideRadiiRef.current.forEach((r) => {
-        const pts: THREE.Vector3[] = [];
-        const segs = 128;
-        for (let k = 0; k <= segs; k++) {
-          const a = (k / segs) * Math.PI * 2;
-          pts.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
-        }
-        const g = new THREE.BufferGeometry().setFromPoints(pts);
+        const g = new THREE.BufferGeometry();
+        g.setAttribute(
+          'position',
+          new THREE.BufferAttribute(
+            buildOrbitGuideVertices(r, segs, tmpSecondaryCtx),
+            3,
+          ),
+        );
         guideGeos.push(g);
         orbitGuideGroup.add(new THREE.Line(g, orbitGuideMat));
       });
+      syncOortCloudRef?.();
     };
     rebuildOrbitGuides();
 
@@ -3855,6 +4134,7 @@ export function SolarSystemSim({
 
     const tmpBeltMatrix = new THREE.Matrix4();
     const tmpBeltPos = new THREE.Vector3();
+    const tmpBeltVisPt: Vec3Point = {x: 0, y: 0, z: 0};
     const tmpBeltQuat = new THREE.Quaternion();
     const tmpBeltEuler = new THREE.Euler();
     const tmpBeltScale = new THREE.Vector3();
@@ -3865,10 +4145,24 @@ export function SolarSystemSim({
     const syncBeltInstancedMeshes = () => {
       beltDirty = false;
       const belt = beltObjectsRef.current;
+      const primaryStar = bodiesRef.current.find((b) => b.kind === 'sun');
+      tmpSecondaryCtx.presetId = activePresetRef.current;
+      tmpSecondaryCtx.primaryStar = primaryStar;
+      tmpSecondaryCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      const radialActive = isSecondaryRadialVisualMappingActive(tmpSecondaryCtx);
+      const starX = radialActive && primaryStar ? primaryStar.x : 0;
+      const starY = radialActive && primaryStar ? primaryStar.y : 0;
+      const starZ = radialActive && primaryStar ? primaryStar.z : 0;
+
       astSlotToBeltIdx.length = 0;
       kuiperSlotToBeltIdx.length = 0;
       let astSlot = 0;
       let kupSlot = 0;
+      let astActiveCount = 0;
+      let kupActiveCount = 0;
+      let astMaxR = 0;
+      let kupMaxR = 0;
+
       for (let i = 0; i < belt.length; i++) {
         const obj = belt[i];
         if (!obj) continue;
@@ -3878,8 +4172,19 @@ export function SolarSystemSim({
             tmpBeltScale.setScalar(0);
             tmpBeltPos.set(0, -99999, 0);
           } else {
+            resolveBeltObjectVisualPosition(obj, tmpSecondaryCtx, tmpBeltVisPt);
             tmpBeltScale.setScalar(obj.scale);
-            tmpBeltPos.set(obj.x, obj.y, obj.z);
+            tmpBeltPos.set(tmpBeltVisPt.x, tmpBeltVisPt.y, tmpBeltVisPt.z);
+            if (radialActive) {
+              const dist = Math.hypot(
+                tmpBeltVisPt.x - starX,
+                tmpBeltVisPt.y - starY,
+                tmpBeltVisPt.z - starZ,
+              );
+              const extent = dist + Math.max(0, obj.scale) * 1.6;
+              if (extent > astMaxR) astMaxR = extent;
+              astActiveCount++;
+            }
           }
           tmpBeltEuler.set(obj.rotX, obj.rotY, 0);
           tmpBeltQuat.setFromEuler(tmpBeltEuler);
@@ -3891,8 +4196,19 @@ export function SolarSystemSim({
             tmpBeltScale.setScalar(0);
             tmpBeltPos.set(0, -99999, 0);
           } else {
+            resolveBeltObjectVisualPosition(obj, tmpSecondaryCtx, tmpBeltVisPt);
             tmpBeltScale.setScalar(obj.scale);
-            tmpBeltPos.set(obj.x, obj.y, obj.z);
+            tmpBeltPos.set(tmpBeltVisPt.x, tmpBeltVisPt.y, tmpBeltVisPt.z);
+            if (radialActive) {
+              const dist = Math.hypot(
+                tmpBeltVisPt.x - starX,
+                tmpBeltVisPt.y - starY,
+                tmpBeltVisPt.z - starZ,
+              );
+              const extent = dist + Math.max(0, obj.scale) * 1.6;
+              if (extent > kupMaxR) kupMaxR = extent;
+              kupActiveCount++;
+            }
           }
           tmpBeltEuler.set(obj.rotX, obj.rotY, 0);
           tmpBeltQuat.setFromEuler(tmpBeltEuler);
@@ -3904,6 +4220,26 @@ export function SolarSystemSim({
       asteroidInstanced.instanceMatrix.needsUpdate = true;
       kuiperInstanced.count = kupSlot;
       kuiperInstanced.instanceMatrix.needsUpdate = true;
+
+      if (!asteroidInstanced.boundingSphere) {
+        asteroidInstanced.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 560);
+      }
+      if (!kuiperInstanced.boundingSphere) {
+        kuiperInstanced.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), 1580);
+      }
+      if (radialActive) {
+        asteroidInstanced.boundingSphere.center.set(starX, starY, starZ);
+        asteroidInstanced.boundingSphere.radius =
+          astActiveCount > 0 ? Math.max(1, astMaxR) : 560;
+        kuiperInstanced.boundingSphere.center.set(starX, starY, starZ);
+        kuiperInstanced.boundingSphere.radius =
+          kupActiveCount > 0 ? Math.max(1, kupMaxR) : 1580;
+      } else {
+        asteroidInstanced.boundingSphere.center.set(0, 0, 0);
+        asteroidInstanced.boundingSphere.radius = 560;
+        kuiperInstanced.boundingSphere.center.set(0, 0, 0);
+        kuiperInstanced.boundingSphere.radius = 1580;
+      }
     };
     syncBeltInstancedMeshes();
 
@@ -4033,6 +4369,7 @@ export function SolarSystemSim({
 
     // 2. Oort Cloud
     const oortCount = 2400;
+    const oortBasePos = new Float32Array(oortCount * 3);
     const oortPos = new Float32Array(oortCount * 3);
     const oortCol = new Float32Array(oortCount * 3);
     for (let i = 0; i < oortCount; i++) {
@@ -4040,9 +4377,9 @@ export function SolarSystemSim({
       const r = 2150 + Math.random() * 1100;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      oortPos[idx] = r * Math.sin(phi) * Math.cos(theta);
-      oortPos[idx + 1] = r * Math.cos(phi);
-      oortPos[idx + 2] = r * Math.sin(phi) * Math.sin(theta);
+      oortBasePos[idx] = r * Math.sin(phi) * Math.cos(theta);
+      oortBasePos[idx + 1] = r * Math.cos(phi);
+      oortBasePos[idx + 2] = r * Math.sin(phi) * Math.sin(theta);
 
       cTemp.set(i % 3 === 0 ? '#bae6fd' : '#e2e8f0');
       const dim = 0.55 + Math.random() * 0.45;
@@ -4050,8 +4387,10 @@ export function SolarSystemSim({
       oortCol[idx + 1] = cTemp.g * dim;
       oortCol[idx + 2] = cTemp.b * dim;
     }
+    oortPos.set(oortBasePos);
     const oortGeo = new THREE.BufferGeometry();
-    oortGeo.setAttribute('position', new THREE.BufferAttribute(oortPos, 3));
+    const oortPosAttr = new THREE.BufferAttribute(oortPos, 3);
+    oortGeo.setAttribute('position', oortPosAttr);
     oortGeo.setAttribute('color', new THREE.BufferAttribute(oortCol, 3));
     const oortMat = new THREE.PointsMaterial({
       size: 2.3,
@@ -4066,6 +4405,27 @@ export function SolarSystemSim({
     const oortCloudPoints = new THREE.Points(oortGeo, oortMat);
     worldGroup.add(oortCloudPoints);
     disposables.push(oortGeo, oortMat);
+
+    let oortAnchorX = 0;
+    let oortAnchorY = 0;
+    let oortAnchorZ = 0;
+    const syncOortCloud = () => {
+      const primaryStar = bodiesRef.current.find((b) => b.kind === 'sun');
+      tmpSecondaryCtx.presetId = activePresetRef.current;
+      tmpSecondaryCtx.primaryStar = primaryStar;
+      tmpSecondaryCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      const radialActive = isSecondaryRadialVisualMappingActive(tmpSecondaryCtx);
+      oortAnchorX = radialActive && primaryStar ? primaryStar.x : 0;
+      oortAnchorY = radialActive && primaryStar ? primaryStar.y : 0;
+      oortAnchorZ = radialActive && primaryStar ? primaryStar.z : 0;
+      oortCloudPoints.position.set(0, 0, 0);
+      if (syncOortCloudPositions(oortBasePos, oortPos, tmpSecondaryCtx)) {
+        oortPosAttr.needsUpdate = true;
+        oortGeo.computeBoundingSphere();
+      }
+    };
+    syncOortCloudRef = syncOortCloud;
+    syncOortCloud();
 
     // 3. Zodiacal Light
     const zodiacalGeo = new THREE.PlaneGeometry(460, 460);
@@ -4126,6 +4486,7 @@ export function SolarSystemSim({
     disposables.push(cometHitMat);
     const cometVisuals: CometVisItem[] = [];
     let cometPickTargets: THREE.Object3D[] = [];
+    const tmpCometVisPos: Vec3Point = {x: 0, y: 0, z: 0};
     const rebuildCometVisuals = () => {
       cometPickTargets = [];
       while (cometVisuals.length > 0) {
@@ -4135,8 +4496,16 @@ export function SolarSystemSim({
         cv.comaMat.dispose();
         cv.tailMat.dispose();
       }
+      const primaryStar = bodiesRef.current.find((b) => b.kind === 'sun');
+      tmpSecondaryCtx.presetId = activePresetRef.current;
+      tmpSecondaryCtx.primaryStar = primaryStar;
+      tmpSecondaryCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+
       for (const c of cometsRef.current) {
         const grp = new THREE.Group();
+        resolveCometVisualPosition(c, tmpSecondaryCtx, tmpCometVisPos);
+        grp.position.set(tmpCometVisPos.x, tmpCometVisPos.y, tmpCometVisPos.z);
+
         const nucMat = new THREE.MeshBasicMaterial({color: c.color});
         const nucMesh = new THREE.Mesh(sphereGeo, nucMat);
         nucMesh.scale.setScalar(c.radius);
@@ -8271,6 +8640,25 @@ export function SolarSystemSim({
       zodiacalDisk.visible = Boolean(sunBody);
       interplanetaryDust.position.set(sx, sy, sz);
 
+      tmpSecondaryCtx.presetId = activePresetRef.current;
+      tmpSecondaryCtx.primaryStar = sunBody;
+      tmpSecondaryCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      if (isSecondaryRadialVisualMappingActive(tmpSecondaryCtx) && sunBody) {
+        orbitGuideGroup.position.set(
+          sunBody.x - orbitGuideAnchorX,
+          sunBody.y - orbitGuideAnchorY,
+          sunBody.z - orbitGuideAnchorZ,
+        );
+        oortCloudPoints.position.set(
+          sunBody.x - oortAnchorX,
+          sunBody.y - oortAnchorY,
+          sunBody.z - oortAnchorZ,
+        );
+      } else {
+        orbitGuideGroup.position.set(0, 0, 0);
+        oortCloudPoints.position.set(0, 0, 0);
+      }
+
       const camDist = camera.position.length();
       oortMat.opacity = THREE.MathUtils.clamp((camDist - 1250) / 1350, 0.015, 0.28);
 
@@ -8278,7 +8666,8 @@ export function SolarSystemSim({
       for (let i = 0; i < comets.length && i < cometVisuals.length; i++) {
         const c = comets[i];
         const vis = cometVisuals[i];
-        vis.grp.position.set(c.x, c.y, c.z);
+        resolveCometVisualPosition(c, tmpSecondaryCtx, tmpCometVisPos);
+        vis.grp.position.set(tmpCometVisPos.x, tmpCometVisPos.y, tmpCometVisPos.z);
 
         tmpCometAntiSun.set(c.x - sx, c.y - sy, c.z - sz);
         const distToSun = tmpCometAntiSun.length();
