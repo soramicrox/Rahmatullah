@@ -170,6 +170,8 @@ import {
   isHybridVisualMappingActive,
   mapPhysicsPosToVisual,
   mapPhysicsRadiusToVisual,
+  mapVisualPosToPhysics,
+  mapVisualRadiusToPhysics,
   type AdaptiveVisualRadiusParams,
   type Vec3Point,
 } from './hybridVisualScale';
@@ -1342,6 +1344,252 @@ export function resolveBlastVisualPosition(
   return out;
 }
 
+export type InteractionCoordSpace = 'physics' | 'visual';
+
+export interface InteractionVisualToPhysicsContext extends SecondaryVisualMappingContext {
+  bodyById?: ReadonlyMap<string, CelestialBody>;
+  sourceCoordSpace?: InteractionCoordSpace;
+}
+
+const tmpVisualToPhysInput: Vec3Point = {x: 0, y: 0, z: 0};
+const tmpForcePhysEndPt: Vec3Point = {x: 0, y: 0, z: 0};
+
+function mapVisualCoordsToPhysicsInto(
+  vx: number,
+  vy: number,
+  vz: number,
+  starX: number,
+  starY: number,
+  starZ: number,
+  presetId: PresetScenarioId,
+  out: Vec3Point,
+): void {
+  if (
+    !isHybridVisualMappingActive(presetId) ||
+    !Number.isFinite(vx) ||
+    !Number.isFinite(vy) ||
+    !Number.isFinite(vz) ||
+    !Number.isFinite(starX) ||
+    !Number.isFinite(starY) ||
+    !Number.isFinite(starZ)
+  ) {
+    out.x = vx;
+    out.y = vy;
+    out.z = vz;
+    return;
+  }
+  const dx = vx - starX;
+  const dy = vy - starY;
+  const dz = vz - starZ;
+  const rVis = Math.hypot(dx, dy, dz);
+  if (rVis === 0) {
+    out.x = vx;
+    out.y = vy;
+    out.z = vz;
+    return;
+  }
+  const rPhys = mapVisualRadiusToPhysics(rVis, presetId);
+  if (rPhys === rVis) {
+    out.x = vx;
+    out.y = vy;
+    out.z = vz;
+    return;
+  }
+  const scale = rPhys / rVis;
+  out.x = starX + dx * scale;
+  out.y = starY + dy * scale;
+  out.z = starZ + dz * scale;
+}
+
+/**
+ * Explicit visual-to-physics world coordinate boundary (STEP 2.2.4.4 — Stage C1).
+ * Preserves identity when the gate is off, on non-Solar presets, when primaryStar is invalid,
+ * or when sourceCoordSpace is already 'physics'.
+ */
+export function resolveVisualPointToPhysics(
+  visualPoint: Readonly<Vec3Point>,
+  ctx: InteractionVisualToPhysicsContext,
+  out: Vec3Point = {x: 0, y: 0, z: 0},
+): Vec3Point {
+  out.x = visualPoint.x;
+  out.y = visualPoint.y;
+  out.z = visualPoint.z;
+
+  if (ctx.sourceCoordSpace === 'physics') {
+    return out;
+  }
+
+  if (!isSecondaryRadialVisualMappingActive(ctx)) {
+    return out;
+  }
+
+  if (
+    !Number.isFinite(visualPoint.x) ||
+    !Number.isFinite(visualPoint.y) ||
+    !Number.isFinite(visualPoint.z)
+  ) {
+    return out;
+  }
+
+  const star = ctx.primaryStar!;
+  if (out !== tmpVisualToPhysInput) {
+    mapVisualCoordsToPhysicsInto(
+      visualPoint.x,
+      visualPoint.y,
+      visualPoint.z,
+      star.x,
+      star.y,
+      star.z,
+      ctx.presetId,
+      out,
+    );
+    return out;
+  }
+  tmpVisualToPhysInput.x = visualPoint.x;
+  tmpVisualToPhysInput.y = visualPoint.y;
+  tmpVisualToPhysInput.z = visualPoint.z;
+  const mapped = mapVisualPosToPhysics(tmpVisualToPhysInput, star, ctx.presetId);
+  out.x = mapped.x;
+  out.y = mapped.y;
+  out.z = mapped.z;
+  return out;
+}
+
+/**
+ * Resolves a visual sphere or ring surface hit point into a physical target coordinate
+ * and body-local physical offset without radially distorting the body-local direction vector.
+ */
+export function resolveSurfaceTargetToPhysics(
+  body: Readonly<CelestialBody>,
+  bodyVisualPos: Readonly<Vec3Point>,
+  visualHitPoint: Readonly<Vec3Point>,
+  bodyVisualRadius: number,
+  outPhysTarget: Vec3Point = {x: 0, y: 0, z: 0},
+  outLocalPhysOffset?: Vec3Point,
+  fallbackVisualOrigin?: Readonly<Vec3Point>,
+): Vec3Point {
+  const offX = visualHitPoint.x - bodyVisualPos.x;
+  const offY = visualHitPoint.y - bodyVisualPos.y;
+  const offZ = visualHitPoint.z - bodyVisualPos.z;
+  const offLen = Math.hypot(offX, offY, offZ);
+  const safeVisR =
+    Number.isFinite(bodyVisualRadius) && bodyVisualRadius > 0
+      ? bodyVisualRadius
+      : body.radius;
+  const visToPhysRatio = safeVisR > 0 ? body.radius / safeVisR : 1;
+
+  let localX = 0;
+  let localY = 0;
+  let localZ = 0;
+
+  if (
+    !Number.isFinite(offLen) ||
+    offLen < safeVisR * 0.25
+  ) {
+    if (fallbackVisualOrigin) {
+      const toOriX = fallbackVisualOrigin.x - bodyVisualPos.x;
+      const toOriY = fallbackVisualOrigin.y - bodyVisualPos.y;
+      const toOriZ = fallbackVisualOrigin.z - bodyVisualPos.z;
+      const toOriLen = Math.max(0.001, Math.hypot(toOriX, toOriY, toOriZ));
+      localX = (toOriX / toOriLen) * body.radius;
+      localY = (toOriY / toOriLen) * body.radius;
+      localZ = (toOriZ / toOriLen) * body.radius;
+    }
+  } else if (body.hasRings && offLen > safeVisR * 1.08) {
+    const clampR = Math.min(body.radius * 2.5, offLen * visToPhysRatio);
+    localX = (offX / offLen) * clampR;
+    localY = (offY / offLen) * clampR;
+    localZ = (offZ / offLen) * clampR;
+  } else {
+    localX = (offX / offLen) * body.radius;
+    localY = (offY / offLen) * body.radius;
+    localZ = (offZ / offLen) * body.radius;
+  }
+
+  if (outLocalPhysOffset) {
+    outLocalPhysOffset.x = localX;
+    outLocalPhysOffset.y = localY;
+    outLocalPhysOffset.z = localZ;
+  }
+  outPhysTarget.x = body.x + localX;
+  outPhysTarget.y = body.y + localY;
+  outPhysTarget.z = body.z + localZ;
+  return outPhysTarget;
+}
+
+/**
+ * Converts a visual-plane force-drag endpoint into a physical delta-v drag vector.
+ * Unparented bodies map the drag endpoint back to physics space; parented moons/rockets
+ * and unparented rockets preserve their 1:1 visual-local drag offset.
+ */
+export function resolveForceDragVectorToPhysics(
+  body: Readonly<CelestialBody>,
+  bodyVisualPos: Readonly<Vec3Point>,
+  dragEndVisualWorld: Readonly<Vec3Point>,
+  ctx: InteractionVisualToPhysicsContext,
+  outPhysDelta: Vec3Point = {x: 0, y: 0, z: 0},
+): Vec3Point {
+  if (
+    !isSecondaryRadialVisualMappingActive(ctx) ||
+    (body.kind === 'rocket' && !body.parentId) ||
+    Boolean(body.parentId)
+  ) {
+    outPhysDelta.x = dragEndVisualWorld.x - bodyVisualPos.x;
+    outPhysDelta.y = dragEndVisualWorld.y - bodyVisualPos.y;
+    outPhysDelta.z = dragEndVisualWorld.z - bodyVisualPos.z;
+    return outPhysDelta;
+  }
+
+  resolveVisualPointToPhysics(dragEndVisualWorld, ctx, tmpForcePhysEndPt);
+  outPhysDelta.x = tmpForcePhysEndPt.x - body.x;
+  outPhysDelta.y = tmpForcePhysEndPt.y - body.y;
+  outPhysDelta.z = tmpForcePhysEndPt.z - body.z;
+  return outPhysDelta;
+}
+
+export function resolveBodyPickFromHits(
+  hits: ReadonlyArray<{object: {userData?: Record<string, unknown>}}>,
+  bodies: readonly CelestialBody[],
+  includeRockets: boolean = false,
+): CelestialBody | undefined {
+  if (hits.length === 0) return undefined;
+  const hitId = hits[0]?.object?.userData?.bodyId as string | undefined;
+  if (!hitId) return undefined;
+  return bodies.find((b) => b.id === hitId && (includeRockets || b.kind !== 'rocket'));
+}
+
+export function resolveBeltObjectFromInstanceHit(
+  hitObject: unknown,
+  instanceId: number | undefined,
+  asteroidMesh: unknown,
+  kuiperMesh: unknown,
+  astSlotToBeltIdx: readonly number[],
+  kuiperSlotToBeltIdx: readonly number[],
+  beltObjects: readonly BeltObject[],
+): BeltObject | undefined {
+  if (instanceId === undefined || instanceId < 0) return undefined;
+  const beltIdx =
+    hitObject === asteroidMesh
+      ? astSlotToBeltIdx[instanceId]
+      : hitObject === kuiperMesh
+        ? kuiperSlotToBeltIdx[instanceId]
+        : undefined;
+  if (beltIdx === undefined || beltIdx < 0 || beltIdx >= beltObjects.length) {
+    return undefined;
+  }
+  return beltObjects[beltIdx];
+}
+
+export function resolveCometPickFromHits(
+  cometHits: ReadonlyArray<{object: {userData?: Record<string, unknown>}}>,
+  comets: readonly CometObject[],
+): CometObject | undefined {
+  if (cometHits.length === 0) return undefined;
+  const cometId = cometHits[0]?.object?.userData?.cometId as string | undefined;
+  if (!cometId) return undefined;
+  return comets.find((c) => c.id === cometId);
+}
+
 interface SolarSystemSimProps {
   onBackToModes: () => void;
   onSwitchToGalaxy?: () => void;
@@ -1747,6 +1995,7 @@ export function SolarSystemSim({
   // Chart telemetry samples for selected object
   const chartSamplesRef = useRef<ChartSample[]>([]);
   const lastChartSampleTimeRef = useRef<number>(0);
+  const interactionBodyMapRef = useRef<Map<string, CelestialBody>>(new Map());
 
   const threeApiRef = useRef<{
     zoomBy: (factor: number) => void;
@@ -2802,6 +3051,7 @@ export function SolarSystemSim({
       tapTarget?: {
         bodyId?: string;
         point: {x: number; y: number; z: number};
+        pointCoordSpace?: InteractionCoordSpace;
       },
     ) => {
       const bodies = bodiesRef.current;
@@ -2896,62 +3146,97 @@ export function SolarSystemSim({
             )
           : undefined;
 
-      const rawDestPt = tapTarget?.point ?? (resolvedBody
-        ? {x: resolvedBody.x, y: resolvedBody.y, z: resolvedBody.z}
-        : {x: 0, y: 0, z: 0});
+      const primaryStar = bodies.find((b) => b.kind === 'sun');
+      const presetId = activePresetRef.current;
+      const bodyMap = interactionBodyMapRef.current;
+      const needParentMap =
+        ENABLE_HYBRID_RADIAL_VISUAL_POSITION &&
+        isHybridVisualMappingActive(presetId) &&
+        Boolean(resolvedBody?.parentId);
+      if (needParentMap) {
+        bodyMap.clear();
+        for (let i = 0; i < bodies.length; i++) {
+          bodyMap.set(bodies[i].id, bodies[i]);
+        }
+      }
+      const rocketBodyCtx: BodyVisualPositionContext = {
+        presetId,
+        primaryStar,
+        bodyById: bodyMap,
+        enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+      };
+      const rocketBoundaryCtx: InteractionVisualToPhysicsContext = {
+        presetId,
+        primaryStar,
+        bodyById: bodyMap,
+        enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+        sourceCoordSpace: tapTarget?.pointCoordSpace ?? 'physics',
+      };
 
       const resolvedVisR = resolvedBody
         ? threeApiRef.current?.getBodyVisualRadius(resolvedBody) ?? resolvedBody.radius
         : 2;
 
+      const resolvedBodyVisPos = resolvedBody
+        ? resolveBodyVisualPosition(resolvedBody, rocketBodyCtx, {x: 0, y: 0, z: 0})
+        : undefined;
+
+      const rawTapPt = tapTarget?.point ?? (resolvedBody
+        ? {x: resolvedBody.x, y: resolvedBody.y, z: resolvedBody.z}
+        : {x: 0, y: 0, z: 0});
+
+      const visualEdgeTarget =
+        tapTarget?.pointCoordSpace === 'visual'
+          ? rawTapPt
+          : resolvedBodyVisPos ??
+            (isSecondaryRadialVisualMappingActive(rocketBoundaryCtx) && primaryStar
+              ? mapPhysicsPosToVisual(rawTapPt, primaryStar, presetId)
+              : rawTapPt);
+
       const edgeOrigin =
         threeApiRef.current?.getScreenEdgeLaunchOrigin(
-          rawDestPt,
+          visualEdgeTarget,
           resolvedVisR,
         ) ?? {
-          x: rawDestPt.x - 30,
-          y: rawDestPt.y + 12,
-          z: rawDestPt.z + 36,
+          x: visualEdgeTarget.x - 30,
+          y: visualEdgeTarget.y + 12,
+          z: visualEdgeTarget.z + 36,
         };
 
-      // If launched via panel button (rawDestPt == body center), target the front surface facing launch origin
-      let destPt = rawDestPt;
+      let destPt: Vec3Point = {x: rawTapPt.x, y: rawTapPt.y, z: rawTapPt.z};
       let localOffset: {x: number; y: number; z: number} | undefined;
       if (resolvedBody) {
-        const offX = rawDestPt.x - resolvedBody.x;
-        const offY = rawDestPt.y - resolvedBody.y;
-        const offZ = rawDestPt.z - resolvedBody.z;
-        const offLen = Math.hypot(offX, offY, offZ);
-        const visToPhysRatio = resolvedVisR > 0 ? resolvedBody.radius / resolvedVisR : 1;
-        if (offLen < resolvedVisR * 0.25) {
-          const toOriX = edgeOrigin.x - resolvedBody.x;
-          const toOriY = edgeOrigin.y - resolvedBody.y;
-          const toOriZ = edgeOrigin.z - resolvedBody.z;
-          const toOriLen = Math.max(0.001, Math.hypot(toOriX, toOriY, toOriZ));
-          localOffset = {
-            x: (toOriX / toOriLen) * resolvedBody.radius,
-            y: (toOriY / toOriLen) * resolvedBody.radius,
-            z: (toOriZ / toOriLen) * resolvedBody.radius,
-          };
-        } else if (resolvedBody.hasRings && offLen > resolvedVisR * 1.08) {
-          const clampR = Math.min(resolvedBody.radius * 2.5, offLen * visToPhysRatio);
-          localOffset = {
-            x: (offX / offLen) * clampR,
-            y: (offY / offLen) * clampR,
-            z: (offZ / offLen) * clampR,
-          };
+        const localOffOut = {x: 0, y: 0, z: 0};
+        if (tapTarget?.pointCoordSpace === 'visual' && resolvedBodyVisPos) {
+          resolveSurfaceTargetToPhysics(
+            resolvedBody,
+            resolvedBodyVisPos,
+            rawTapPt,
+            resolvedVisR,
+            destPt,
+            localOffOut,
+            edgeOrigin,
+          );
         } else {
-          localOffset = {
-            x: (offX / offLen) * resolvedBody.radius,
-            y: (offY / offLen) * resolvedBody.radius,
-            z: (offZ / offLen) * resolvedBody.radius,
-          };
+          resolveSurfaceTargetToPhysics(
+            resolvedBody,
+            resolvedBody,
+            rawTapPt,
+            resolvedVisR,
+            destPt,
+            localOffOut,
+            resolvedBodyVisPos
+              ? {
+                  x: resolvedBody.x + (edgeOrigin.x - resolvedBodyVisPos.x),
+                  y: resolvedBody.y + (edgeOrigin.y - resolvedBodyVisPos.y),
+                  z: resolvedBody.z + (edgeOrigin.z - resolvedBodyVisPos.z),
+                }
+              : edgeOrigin,
+          );
         }
-        destPt = {
-          x: resolvedBody.x + localOffset.x,
-          y: resolvedBody.y + localOffset.y,
-          z: resolvedBody.z + localOffset.z,
-        };
+        localOffset = localOffOut;
+      } else if (tapTarget?.pointCoordSpace === 'visual') {
+        resolveVisualPointToPhysics(rawTapPt, rocketBoundaryCtx, destPt);
       }
 
       const dx = destPt.x - edgeOrigin.x;
@@ -6555,6 +6840,48 @@ export function SolarSystemSim({
       enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
       coordSpace: 'physics',
     };
+    const tmpInteractionBodyCtx: BodyVisualPositionContext = {
+      presetId: 'solar',
+      primaryStar: undefined,
+      bodyById: tmpBodyById,
+      enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+    };
+    const tmpInteractionPhysCtx: InteractionVisualToPhysicsContext = {
+      presetId: 'solar',
+      primaryStar: undefined,
+      bodyById: tmpBodyById,
+      enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+      sourceCoordSpace: 'visual',
+    };
+    const tmpInteractionVisPt: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpInteractionPhysPt: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpInteractionPhysDelta: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpClickSurfacePickTargets: THREE.Object3D[] = [];
+    const syncInteractionCtx = (sourceCoordSpace: InteractionCoordSpace = 'visual') => {
+      const presetId = activePresetRef.current;
+      const star = bodiesRef.current.find((b) => b.kind === 'sun');
+      tmpInteractionBodyCtx.presetId = presetId;
+      tmpInteractionBodyCtx.primaryStar = star;
+      tmpInteractionBodyCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      tmpInteractionPhysCtx.presetId = presetId;
+      tmpInteractionPhysCtx.primaryStar = star;
+      tmpInteractionPhysCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      tmpInteractionPhysCtx.sourceCoordSpace = sourceCoordSpace;
+    };
+    const getBodyVisualCenterForInteraction = (
+      body: CelestialBody,
+      out: Vec3Point,
+    ): Vec3Point => {
+      const entry = bodyMeshes.get(body.id);
+      if (entry) {
+        out.x = entry.root.position.x;
+        out.y = entry.root.position.y;
+        out.z = entry.root.position.z;
+        return out;
+      }
+      syncInteractionCtx('visual');
+      return resolveBodyVisualPosition(body, tmpInteractionBodyCtx, out);
+    };
     const tmpStarVisualPositions: StarVisualPositionsResult = {
       primary: {x: 0, y: 0, z: 0},
       secondary: {x: 0, y: 0, z: 0},
@@ -7607,16 +7934,18 @@ export function SolarSystemSim({
           ? surfHits
           : raycaster.intersectObjects(currentPickTargets, false);
       if (hits.length > 0) {
-        const hitId = hits[0].object.userData.bodyId as string | undefined;
-        const body = hitId
-          ? bodiesRef.current.find((b) => b.id === hitId && b.kind !== 'rocket')
-          : undefined;
+        const body = resolveBodyPickFromHits(hits, bodiesRef.current, false);
         if (body) {
           aimHoverBodyId = body.id;
           if (surfHits.length > 0) {
             aimHoverWorld.copy(surfHits[0].point);
           } else {
-            tmpAimTarget.set(body.x, body.y, body.z);
+            getBodyVisualCenterForInteraction(body, tmpInteractionVisPt);
+            tmpAimTarget.set(
+              tmpInteractionVisPt.x,
+              tmpInteractionVisPt.y,
+              tmpInteractionVisPt.z,
+            );
             const bodyVisR = getBodyVisualRadius(body);
             aimHoverWorld
               .copy(camera.position)
@@ -7751,15 +8080,18 @@ export function SolarSystemSim({
       let hitBody: CelestialBody | undefined;
       let hitPoint: THREE.Vector3 | null = null;
       if (hits.length > 0) {
-        const hitId = hits[0].object.userData.bodyId as string | undefined;
-        hitBody = hitId
-          ? bodiesRef.current.find((item) => item.id === hitId && item.kind !== 'rocket')
-          : undefined;
+        hitBody = resolveBodyPickFromHits(hits, bodiesRef.current, false);
         if (hitBody) {
-          hitPoint =
-            surfHits.length > 0
-              ? hits[0].point
-              : tmpAimTarget.set(hitBody.x, hitBody.y, hitBody.z);
+          if (surfHits.length > 0) {
+            hitPoint = hits[0].point;
+          } else {
+            getBodyVisualCenterForInteraction(hitBody, tmpInteractionVisPt);
+            hitPoint = tmpAimTarget.set(
+              tmpInteractionVisPt.x,
+              tmpInteractionVisPt.y,
+              tmpInteractionVisPt.z,
+            );
+          }
         }
       }
 
@@ -7949,10 +8281,7 @@ export function SolarSystemSim({
           surfHits.length > 0
             ? surfHits
             : raycaster.intersectObjects(currentPickTargets, false);
-        let hitId =
-          hits.length > 0
-            ? (hits[0].object.userData.bodyId as string | undefined)
-            : undefined;
+        let hitId = resolveBodyPickFromHits(hits, bodiesRef.current, true)?.id;
         if (
           !hitId &&
           (actionCameraLockedRef.current || state.selectedId || cameraFollowIdRef.current)
@@ -8025,17 +8354,22 @@ export function SolarSystemSim({
       if (forceDragBodyId) {
         const body = bodiesRef.current.find((b) => b.id === forceDragBodyId);
         if (!body) return;
+        getBodyVisualCenterForInteraction(body, tmpInteractionVisPt);
         getNdcFromPointer(e);
         raycaster.setFromCamera(tmpNdc, camera);
-        eclipticPlane.constant = -body.y;
+        eclipticPlane.constant = -tmpInteractionVisPt.y;
         if (raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) {
-          const dx = planeIntersectPt.x - body.x;
-          const dz = planeIntersectPt.z - body.z;
-          const len = Math.hypot(dx, dz);
+          const dxVis = planeIntersectPt.x - tmpInteractionVisPt.x;
+          const dzVis = planeIntersectPt.z - tmpInteractionVisPt.z;
+          const len = Math.hypot(dxVis, dzVis);
           if (len > 1) {
             forceArrow.visible = true;
-            forceArrow.position.set(body.x, body.y, body.z);
-            tmpForceDir.set(dx / len, 0, dz / len);
+            forceArrow.position.set(
+              tmpInteractionVisPt.x,
+              tmpInteractionVisPt.y,
+              tmpInteractionVisPt.z,
+            );
+            tmpForceDir.set(dxVis / len, 0, dzVis / len);
             forceArrow.setDirection(tmpForceDir);
             forceArrow.setLength(Math.min(180, len), 6, 3.2);
           }
@@ -8122,12 +8456,21 @@ export function SolarSystemSim({
         forceArrow.visible = false;
         let applied = false;
         if (body) {
+          getBodyVisualCenterForInteraction(body, tmpInteractionVisPt);
+          syncInteractionCtx('visual');
           getNdcFromPointer(e);
           raycaster.setFromCamera(tmpNdc, camera);
-          eclipticPlane.constant = -body.y;
+          eclipticPlane.constant = -tmpInteractionVisPt.y;
           if (raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) {
-            const dx = planeIntersectPt.x - body.x;
-            const dz = planeIntersectPt.z - body.z;
+            resolveForceDragVectorToPhysics(
+              body,
+              tmpInteractionVisPt,
+              planeIntersectPt,
+              tmpInteractionPhysCtx,
+              tmpInteractionPhysDelta,
+            );
+            const dx = tmpInteractionPhysDelta.x;
+            const dz = tmpInteractionPhysDelta.z;
             const dragLen = Math.hypot(dx, dz);
             if (dragLen > 4) {
               applied = true;
@@ -8234,6 +8577,7 @@ export function SolarSystemSim({
               y: aimHoverWorld.y,
               z: aimHoverWorld.z,
             },
+            pointCoordSpace: 'visual',
           });
         }
         return;
@@ -8241,9 +8585,15 @@ export function SolarSystemSim({
 
       if (state.activeTool === 'add') {
         if (raycaster.ray.intersectPlane(eclipticPlane, planeIntersectPt)) {
+          syncInteractionCtx('visual');
+          resolveVisualPointToPhysics(
+            planeIntersectPt,
+            tmpInteractionPhysCtx,
+            tmpInteractionPhysPt,
+          );
           sceneCallbacksRef.current.spawnBodyAt3D(
-            planeIntersectPt.x,
-            planeIntersectPt.z,
+            tmpInteractionPhysPt.x,
+            tmpInteractionPhysPt.z,
             state.addSubType,
           );
         }
@@ -8253,20 +8603,50 @@ export function SolarSystemSim({
       // Tap-to-Target Collide (works on ANY tapped planet/ring point OR empty space point!)
       if (state.activeTool === 'collide') {
         resolveAimPointFromPointer(e);
-        const exactPt = hasAimHover
-          ? {x: aimHoverWorld.x, y: aimHoverWorld.y, z: aimHoverWorld.z}
-          : undefined;
+        let exactPhysPt: {x: number; y: number; z: number} | undefined;
+        if (hasAimHover) {
+          const hoveredBody = aimHoverBodyId
+            ? bodiesRef.current.find((b) => b.id === aimHoverBodyId && b.kind !== 'rocket')
+            : undefined;
+          if (hoveredBody) {
+            getBodyVisualCenterForInteraction(hoveredBody, tmpInteractionVisPt);
+            resolveSurfaceTargetToPhysics(
+              hoveredBody,
+              tmpInteractionVisPt,
+              aimHoverWorld,
+              getBodyVisualRadius(hoveredBody),
+              tmpInteractionPhysPt,
+            );
+            exactPhysPt = {
+              x: tmpInteractionPhysPt.x,
+              y: tmpInteractionPhysPt.y,
+              z: tmpInteractionPhysPt.z,
+            };
+          } else {
+            syncInteractionCtx('visual');
+            resolveVisualPointToPhysics(
+              aimHoverWorld,
+              tmpInteractionPhysCtx,
+              tmpInteractionPhysPt,
+            );
+            exactPhysPt = {
+              x: tmpInteractionPhysPt.x,
+              y: tmpInteractionPhysPt.y,
+              z: tmpInteractionPhysPt.z,
+            };
+          }
+        }
         if (state.collideSubMode === 'meteor') {
           sceneCallbacksRef.current.handleLaunchMeteorImpact(
             aimHoverBodyId ?? undefined,
-            exactPt,
+            exactPhysPt,
           );
           return;
         }
         if (state.collideSubMode === 'planet') {
           sceneCallbacksRef.current.handleLaunchPlanetImpact(
             aimHoverBodyId ?? undefined,
-            exactPt,
+            exactPhysPt,
           );
           return;
         }
@@ -8351,9 +8731,15 @@ export function SolarSystemSim({
             return;
           } else if (hasAimHover) {
             actor.parentId = undefined;
-            const aimX = aimHoverWorld.x - actor.x;
-            const aimY = aimHoverWorld.y - actor.y;
-            const aimZ = aimHoverWorld.z - actor.z;
+            syncInteractionCtx('visual');
+            resolveVisualPointToPhysics(
+              aimHoverWorld,
+              tmpInteractionPhysCtx,
+              tmpInteractionPhysPt,
+            );
+            const aimX = tmpInteractionPhysPt.x - actor.x;
+            const aimY = tmpInteractionPhysPt.y - actor.y;
+            const aimZ = tmpInteractionPhysPt.z - actor.z;
             const aimDist = Math.max(1, Math.hypot(aimX, aimY, aimZ));
             const launchSpeed = Math.max(14, Math.min(38, aimDist * 0.25));
             actor.vx = (aimX / aimDist) * launchSpeed;
@@ -8374,10 +8760,12 @@ export function SolarSystemSim({
         return;
       }
 
-      const surfHits = raycaster.intersectObjects(
-        [...currentSurfacePickTargets, asteroidInstanced, kuiperInstanced],
-        false,
-      );
+      tmpClickSurfacePickTargets.length = 0;
+      for (let i = 0; i < currentSurfacePickTargets.length; i++) {
+        tmpClickSurfacePickTargets.push(currentSurfacePickTargets[i]);
+      }
+      tmpClickSurfacePickTargets.push(asteroidInstanced, kuiperInstanced);
+      const surfHits = raycaster.intersectObjects(tmpClickSurfacePickTargets, false);
       const hits =
         surfHits.length > 0
           ? surfHits
@@ -8392,10 +8780,15 @@ export function SolarSystemSim({
           topHit.instanceId !== undefined
         ) {
           const isAst = topHit.object === asteroidInstanced;
-          const beltIdx = isAst
-            ? astSlotToBeltIdx[topHit.instanceId]
-            : kuiperSlotToBeltIdx[topHit.instanceId];
-          const beltObj = beltObjectsRef.current[beltIdx];
+          const beltObj = resolveBeltObjectFromInstanceHit(
+            topHit.object,
+            topHit.instanceId,
+            asteroidInstanced,
+            kuiperInstanced,
+            astSlotToBeltIdx,
+            kuiperSlotToBeltIdx,
+            beltObjectsRef.current,
+          );
           if (beltObj && !beltObj.detached) {
             beltObj.detached = true;
             const promoted: CelestialBody = {
@@ -8462,10 +8855,7 @@ export function SolarSystemSim({
         // Check comet pick targets before treating as empty space click
         const cometHits = raycaster.intersectObjects(cometPickTargets, false);
         if (cometHits.length > 0) {
-          const cometId = cometHits[0].object.userData.cometId as string | undefined;
-          const comet = cometId
-            ? cometsRef.current.find((c) => c.id === cometId)
-            : undefined;
+          const comet = resolveCometPickFromHits(cometHits, cometsRef.current);
           if (comet) {
             entryGlideActive = false;
             camCenterFlightActive = false;
@@ -8671,7 +9061,12 @@ export function SolarSystemSim({
             .subVectors(tmpLaserTo, entry.root.position)
             .normalize();
         } else if (target) {
-          tmpLaserTo.set(target.x, target.y, target.z);
+          getBodyVisualCenterForInteraction(target, tmpInteractionVisPt);
+          tmpLaserTo.set(
+            tmpInteractionVisPt.x,
+            tmpInteractionVisPt.y,
+            tmpInteractionVisPt.z,
+          );
           tmpSurfaceNormal
             .subVectors(camera.position, tmpLaserTo)
             .normalize();
@@ -10132,15 +10527,31 @@ export function SolarSystemSim({
 
         const aimVisR = aimBody ? getBodyVisualRadius(aimBody) : 2;
         if (state.collideSubMode === 'manual' && actorBody && hasAimHover) {
+          const actorVisPos = getBodyVisualCenterForInteraction(
+            actorBody,
+            tmpInteractionVisPt,
+          );
           const tgtPt = aimBody
-            ? tmpAimTarget.set(aimBody.x, aimBody.y, aimBody.z)
+            ? (() => {
+                const aimEntry = bodyMeshes.get(aimBody.id);
+                if (aimEntry) {
+                  return tmpAimTarget.copy(aimEntry.root.position);
+                }
+                syncInteractionCtx('visual');
+                const pt = resolveBodyVisualPosition(
+                  aimBody,
+                  tmpInteractionBodyCtx,
+                  tmpInteractionPhysPt,
+                );
+                return tmpAimTarget.set(pt.x, pt.y, pt.z);
+              })()
             : tmpAimTarget.copy(aimHoverWorld);
           const segs = 20;
           for (let i = 0; i <= segs; i++) {
             const t = i / segs;
-            predPositions[i * 3] = actorBody.x + (tgtPt.x - actorBody.x) * t;
-            predPositions[i * 3 + 1] = actorBody.y + (tgtPt.y - actorBody.y) * t;
-            predPositions[i * 3 + 2] = actorBody.z + (tgtPt.z - actorBody.z) * t;
+            predPositions[i * 3] = actorVisPos.x + (tgtPt.x - actorVisPos.x) * t;
+            predPositions[i * 3 + 1] = actorVisPos.y + (tgtPt.y - actorVisPos.y) * t;
+            predPositions[i * 3 + 2] = actorVisPos.z + (tgtPt.z - actorVisPos.z) * t;
           }
           predGeo.setDrawRange(0, segs + 1);
           (predGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
@@ -12141,6 +12552,7 @@ export function SolarSystemSim({
                             y: selectedTarget.y,
                             z: selectedTarget.z,
                           },
+                          pointCoordSpace: 'physics',
                         })
                       }
                       className="cursor-pointer rounded-xl border border-white bg-white px-2.5 py-1.5 text-[10px] font-bold text-[#0f2447] shadow-xl hover:bg-slate-200"
@@ -12297,6 +12709,7 @@ export function SolarSystemSim({
                                 y: selectedTarget.y,
                                 z: selectedTarget.z,
                               },
+                              pointCoordSpace: 'physics',
                             })
                           }
                           className="w-full cursor-pointer rounded-xl bg-white py-1.5 text-[11px] font-bold text-[#0f2447] hover:bg-slate-200"
@@ -13079,6 +13492,7 @@ export function SolarSystemSim({
                           y: selectedTarget.y,
                           z: selectedTarget.z,
                         },
+                        pointCoordSpace: 'physics',
                       })
                     }
                     className="cursor-pointer rounded-xl bg-amber-500 px-2.5 py-1.5 text-[10px] font-bold text-slate-950 shadow-xl hover:bg-amber-400"
@@ -13242,6 +13656,7 @@ export function SolarSystemSim({
                               y: selectedTarget.y,
                               z: selectedTarget.z,
                             },
+                            pointCoordSpace: 'physics',
                           })
                         }
                         className="w-full cursor-pointer rounded-xl bg-amber-500 py-1.5 text-[10.5px] font-bold text-slate-950 hover:bg-amber-400"
