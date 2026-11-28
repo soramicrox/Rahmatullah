@@ -3099,9 +3099,12 @@ export function SolarSystemSim({
 
     let lastFollowBodyId: string | null = null;
     const lastFollowBodyPos = new THREE.Vector3();
-    const prevSoftEarthPos = new THREE.Vector3();
-    let hasPrevSoftEarthPos = false;
     const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+    let entryGlideElapsed = 0;
+    const ENTRY_GLIDE_DURATION = 1.45;
+    const entryGlideStartPos = new THREE.Vector3(0, 72, 145);
+    const entryGlideStartTarget = new THREE.Vector3(0, 0, 0);
 
     let camFlightActive = false;
     let camFlightBodyId: string | null = null;
@@ -3109,6 +3112,10 @@ export function SolarSystemSim({
     const camFlightUnitDir = new THREE.Vector3(0.55, 0.5, 0.72).normalize();
     let camCenterFlightActive = false;
     let camCenterFlightMode: 'static' | 'earth-first' | 'overview' = 'static';
+    let camCenterFlightElapsed = 0;
+    const CAM_CENTER_FLIGHT_DURATION = 0.85;
+    const camCenterStartPos = new THREE.Vector3();
+    const camCenterStartTarget = new THREE.Vector3();
     const camCenterDesiredPos = new THREE.Vector3(
       initialScenario.initialCamPos[0],
       initialScenario.initialCamPos[1],
@@ -3120,7 +3127,6 @@ export function SolarSystemSim({
 
     const releaseSoftEarthAnchor = () => {
       softEarthAnchorActiveRef.current = false;
-      hasPrevSoftEarthPos = false;
     };
 
     const getPanelInsets = (
@@ -3227,11 +3233,18 @@ export function SolarSystemSim({
       position: THREE.Vector3;
       target: THREE.Vector3;
       earthPos: THREE.Vector3 | null;
+      sunPos: THREE.Vector3;
     } => {
+      const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
+      const sunPos = new THREE.Vector3(
+        sunBody ? sunBody.x : 0,
+        sunBody ? sunBody.y : 0,
+        sunBody ? sunBody.z : 0,
+      );
       const earth = bodiesRef.current.find((b) => b.id === 'earth');
       if (!earth) {
         const ov = computeSystemOverviewPose();
-        return {position: ov.position, target: ov.target, earthPos: null};
+        return {position: ov.position, target: ov.target, earthPos: null, sunPos};
       }
 
       const cw = Math.max(1, container.clientWidth);
@@ -3245,32 +3258,26 @@ export function SolarSystemSim({
       const tanHalfFovY = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
       const hudVerticalMargin = isMobileUiRef.current ? 0.84 : 0.86;
 
-      // Target ~31.5% of open visual width, capped vertically so Earth never dominates desktop/landscape
+      // Distance from camera to foreground Earth: balanced across portrait, landscape, and desktop
       const widthBasedDist =
-        earth.radius / Math.max(0.04, 0.315 * tanHalfFovY * camera.aspect * openWFrac);
+        earth.radius / Math.max(0.04, 0.28 * tanHalfFovY * camera.aspect * openWFrac);
       const heightCapDist =
-        earth.radius / Math.max(0.04, 0.24 * tanHalfFovY * openHFrac * hudVerticalMargin);
-      const moonRoomFloor = Math.max(52, earth.radius * 10.4);
+        earth.radius / Math.max(0.04, 0.21 * tanHalfFovY * openHFrac * hudVerticalMargin);
+      const moonRoomFloor = Math.max(54, earth.radius * 10.8);
       const d = THREE.MathUtils.clamp(
         Math.max(widthBasedDist, heightCapDist, moonRoomFloor),
-        48,
+        52,
         125,
       );
 
-      const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
       const earthPos = new THREE.Vector3(earth.x, earth.y, earth.z);
-      const sunPos = new THREE.Vector3(
-        sunBody ? sunBody.x : 0,
-        sunBody ? sunBody.y : 0,
-        sunBody ? sunBody.z : 0,
-      );
-
       const toSunXZ = new THREE.Vector3(
         sunPos.x - earthPos.x,
         0,
         sunPos.z - earthPos.z,
       );
       const sunDist = Math.max(1, earthPos.distanceTo(sunPos));
+      const safeSunDist = Math.max(earth.radius * 4, sunDist);
       if (toSunXZ.lengthSq() < 1e-4) {
         toSunXZ.set(1, 0, 0);
       } else {
@@ -3281,75 +3288,46 @@ export function SolarSystemSim({
         .crossVectors(toSunXZ, WORLD_UP)
         .normalize();
 
-      // Place Earth slightly left and gently below center within the open frustum
+      // Sun-Locked: target stays on live Sun (center of open viewport),
+      // while Earth sits in the lower-left foreground with unobstructed clearance from Sun & HUD
       const earthNdcX =
-        -THREE.MathUtils.clamp(0.15 + 0.06 * Math.min(1.6, openAspect), 0.15, 0.24) *
+        -THREE.MathUtils.clamp(0.28 + 0.08 * Math.min(1.2, openAspect), 0.28, 0.37) *
         openWFrac;
-      const earthNdcY = (openAspect < 1 ? -0.14 : -0.1) * openHFrac;
-      const sunTargetNdcX = THREE.MathUtils.clamp(0.54 * openWFrac, 0.34, 0.58);
-      const deltaNdcX = sunTargetNdcX - earthNdcX;
+      const earthNdcY = -(openAspect < 1 ? 0.34 : 0.32) * openHFrac;
 
-      const elevRad = THREE.MathUtils.degToRad(openAspect < 1 ? 14.0 : 13.5);
-      const cosE = Math.cos(elevRad);
-      const sinE = Math.sin(elevRad);
+      let depthEst = d * 0.9;
+      let sideOffset = 0;
+      let upOffset = 0;
+      let backOffset = d;
+      const maxTransverseSq = d * d * 0.72;
 
-      const wantSunYawAtCam = Math.atan(deltaNdcX * tanHalfFovY * camera.aspect);
-      let yawRad = THREE.MathUtils.clamp(
-        wantSunYawAtCam * ((d * cosE + sunDist) / sunDist),
-        THREE.MathUtils.degToRad(9),
-        THREE.MathUtils.degToRad(40),
-      );
+      for (let iter = 0; iter < 2; iter++) {
+        const sunParallaxScale = (safeSunDist + depthEst) / safeSunDist;
+        let candSide =
+          (-earthNdcX * depthEst * tanHalfFovY * camera.aspect) * sunParallaxScale;
+        let candUp =
+          (-earthNdcY * depthEst * tanHalfFovY) * sunParallaxScale +
+          (earthPos.y - sunPos.y) * (depthEst / (safeSunDist + depthEst));
 
-      const buildPoseForYaw = (yaw: number) => {
-        const horiz = outDir
-          .clone()
-          .multiplyScalar(Math.cos(yaw))
-          .addScaledVector(camRightOrbit, Math.sin(yaw));
-        const pos = earthPos
-          .clone()
-          .addScaledVector(horiz, d * cosE)
-          .addScaledVector(WORLD_UP, d * sinE);
-
-        const fwdBase = earthPos.clone().sub(pos).normalize();
-        const rightBase = new THREE.Vector3()
-          .crossVectors(fwdBase, WORLD_UP)
-          .normalize();
-        const upBase = new THREE.Vector3()
-          .crossVectors(rightBase, fwdBase)
-          .normalize();
-
-        const halfH = d * tanHalfFovY;
-        const halfW = halfH * camera.aspect;
-        // Shifting target right/up moves Earth left/down in NDC
-        const tgt = earthPos
-          .clone()
-          .addScaledVector(rightBase, -earthNdcX * halfW)
-          .addScaledVector(upBase, -earthNdcY * halfH);
-
-        const fwdFinal = tgt.clone().sub(pos).normalize();
-        const rightFinal = new THREE.Vector3()
-          .crossVectors(fwdFinal, WORLD_UP)
-          .normalize();
-        const sunVec = sunPos.clone().sub(pos);
-        const sunDepth = Math.max(1, sunVec.dot(fwdFinal));
-        const sunProjNdcX =
-          sunVec.dot(rightFinal) / (sunDepth * tanHalfFovY * camera.aspect);
-
-        return {pos, tgt, sunProjNdcX};
-      };
-
-      let built = buildPoseForYaw(yawRad);
-      const maxAllowedSunNdcX = 0.68 * openWFrac;
-      if (built.sunProjNdcX > maxAllowedSunNdcX && built.sunProjNdcX > 0.05) {
-        yawRad = THREE.MathUtils.clamp(
-          yawRad * (maxAllowedSunNdcX / built.sunProjNdcX),
-          THREE.MathUtils.degToRad(6),
-          THREE.MathUtils.degToRad(40),
-        );
-        built = buildPoseForYaw(yawRad);
+        const transSq = candSide * candSide + candUp * candUp;
+        if (transSq > maxTransverseSq && transSq > 1e-6) {
+          const clampScale = Math.sqrt(maxTransverseSq / transSq);
+          candSide *= clampScale;
+          candUp *= clampScale;
+        }
+        sideOffset = candSide;
+        upOffset = candUp;
+        backOffset = Math.sqrt(Math.max(d * d * 0.28, d * d - candSide * candSide - candUp * candUp));
+        depthEst = backOffset;
       }
 
-      return {position: built.pos, target: built.tgt, earthPos};
+      const position = earthPos
+        .clone()
+        .addScaledVector(outDir, backOffset)
+        .addScaledVector(camRightOrbit, sideOffset)
+        .addScaledVector(WORLD_UP, upOffset);
+
+      return {position, target: sunPos, earthPos, sunPos};
     };
 
     syncResponsiveZoomBounds();
@@ -3358,17 +3336,16 @@ export function SolarSystemSim({
         camera.position.set(0, 72, 145);
         controls.target.set(0, 0, 0);
         controls.update();
+        entryGlideElapsed = 0;
+        entryGlideStartPos.set(0, 72, 145);
+        entryGlideStartTarget.set(0, 0, 0);
         softEarthAnchorActiveRef.current = true;
       } else {
         const initPose = computeBalancedEarthFirstPose();
         camera.position.copy(initPose.position);
         controls.target.copy(initPose.target);
         controls.update();
-        if (initPose.earthPos) {
-          softEarthAnchorActiveRef.current = true;
-          prevSoftEarthPos.copy(initPose.earthPos);
-          hasPrevSoftEarthPos = true;
-        }
+        softEarthAnchorActiveRef.current = Boolean(initPose.earthPos);
       }
     } else {
       softEarthAnchorActiveRef.current = false;
@@ -5793,6 +5770,9 @@ export function SolarSystemSim({
           camera.position.set(dst[0], dst[1], dst[2]);
           controls.update();
         } else {
+          camCenterStartPos.copy(camera.position);
+          camCenterStartTarget.copy(controls.target);
+          camCenterFlightElapsed = 0;
           camCenterDesiredPos.set(dst[0], dst[1], dst[2]);
           camCenterDesiredTarget.set(tgt[0], tgt[1], tgt[2]);
           camCenterFlightMode = 'static';
@@ -5822,25 +5802,16 @@ export function SolarSystemSim({
           controls.target.copy(pose.target);
           camera.position.copy(pose.position);
           controls.update();
-          if (pose.earthPos) {
-            softEarthAnchorActiveRef.current = true;
-            prevSoftEarthPos.copy(pose.earthPos);
-            hasPrevSoftEarthPos = true;
-          } else {
-            releaseSoftEarthAnchor();
-          }
+          softEarthAnchorActiveRef.current = Boolean(pose.earthPos);
         } else {
+          camCenterStartPos.copy(camera.position);
+          camCenterStartTarget.copy(controls.target);
+          camCenterFlightElapsed = 0;
           camCenterDesiredPos.copy(pose.position);
           camCenterDesiredTarget.copy(pose.target);
           camCenterFlightMode = pose.earthPos ? 'earth-first' : 'overview';
           camCenterFlightActive = true;
-          if (pose.earthPos) {
-            softEarthAnchorActiveRef.current = true;
-            prevSoftEarthPos.copy(pose.earthPos);
-            hasPrevSoftEarthPos = true;
-          } else {
-            releaseSoftEarthAnchor();
-          }
+          softEarthAnchorActiveRef.current = Boolean(pose.earthPos);
         }
       },
       focusSystemOverview: (immediate = false) => {
@@ -5868,6 +5839,9 @@ export function SolarSystemSim({
           camera.position.copy(pose.position);
           controls.update();
         } else {
+          camCenterStartPos.copy(camera.position);
+          camCenterStartTarget.copy(controls.target);
+          camCenterFlightElapsed = 0;
           camCenterDesiredPos.copy(pose.position);
           camCenterDesiredTarget.copy(pose.target);
           camCenterFlightMode = 'overview';
@@ -7039,10 +7013,6 @@ export function SolarSystemSim({
         camera.position.copy(pose.position);
         controls.target.copy(pose.target);
         controls.update();
-        if (pose.earthPos) {
-          prevSoftEarthPos.copy(pose.earthPos);
-          hasPrevSoftEarthPos = true;
-        }
       }
       activePixelRatio = Math.min(window.devicePixelRatio || 1, maxPixelRatio);
       renderer.setPixelRatio(activePixelRatio);
@@ -8237,27 +8207,23 @@ export function SolarSystemSim({
         camera.updateProjectionMatrix();
       }
 
-      // Entry glide (Galaxy -> Balanced Earth-First Pose, or preset overview fallback)
+      // Entry glide (Galaxy -> Earth-Following, Sun-Locked Pose, or preset overview fallback)
       if (entryGlideActive) {
-        const dampAlpha = 1 - Math.exp(-2.8 * realDt);
         if (activePresetRef.current === 'solar') {
+          entryGlideElapsed += realDt;
+          const u = Math.min(1, entryGlideElapsed / ENTRY_GLIDE_DURATION);
+          const ease = 1 - Math.pow(1 - u, 3);
           const pose = computeBalancedEarthFirstPose();
-          controls.target.lerp(pose.target, dampAlpha);
-          camera.position.lerp(pose.position, dampAlpha);
-          if (
-            camera.position.distanceTo(pose.position) < 0.65 &&
-            controls.target.distanceTo(pose.target) < 0.35
-          ) {
+          controls.target.lerpVectors(entryGlideStartTarget, pose.target, ease);
+          camera.position.lerpVectors(entryGlideStartPos, pose.position, ease);
+          if (u >= 1) {
             camera.position.copy(pose.position);
             controls.target.copy(pose.target);
             entryGlideActive = false;
-            if (pose.earthPos) {
-              softEarthAnchorActiveRef.current = true;
-              prevSoftEarthPos.copy(pose.earthPos);
-              hasPrevSoftEarthPos = true;
-            }
+            softEarthAnchorActiveRef.current = Boolean(pose.earthPos);
           }
         } else {
+          const dampAlpha = 1 - Math.exp(-2.8 * realDt);
           const fallbackPos = createPresetScenario(activePresetRef.current).initialCamPos;
           tmpTargetVec.set(fallbackPos[0], fallbackPos[1], fallbackPos[2]);
           controls.target.lerp(camCenterDesiredTarget.set(0, 0, 0), dampAlpha);
@@ -8323,6 +8289,9 @@ export function SolarSystemSim({
         }
       } else if (camCenterFlightActive) {
         entryGlideActive = false;
+        camCenterFlightElapsed += realDt;
+        const u = Math.min(1, camCenterFlightElapsed / CAM_CENTER_FLIGHT_DURATION);
+        const ease = 1 - Math.pow(1 - u, 3);
         if (camCenterFlightMode === 'earth-first' && activePresetRef.current === 'solar') {
           const pose = computeBalancedEarthFirstPose();
           camCenterDesiredPos.copy(pose.position);
@@ -8332,24 +8301,16 @@ export function SolarSystemSim({
           camCenterDesiredPos.copy(pose.position);
           camCenterDesiredTarget.copy(pose.target);
         }
-        const dampAlpha = 1 - Math.exp(-5.4 * realDt);
-        controls.target.lerp(camCenterDesiredTarget, dampAlpha);
-        camera.position.lerp(camCenterDesiredPos, dampAlpha);
-        const targetSpan = Math.max(1, camCenterDesiredPos.distanceTo(camCenterDesiredTarget));
-        if (
-          controls.target.distanceTo(camCenterDesiredTarget) < Math.max(0.25, targetSpan * 0.005) &&
-          camera.position.distanceTo(camCenterDesiredPos) < Math.max(0.45, targetSpan * 0.01)
-        ) {
+        controls.target.lerpVectors(camCenterStartTarget, camCenterDesiredTarget, ease);
+        camera.position.lerpVectors(camCenterStartPos, camCenterDesiredPos, ease);
+        if (u >= 1) {
           controls.target.copy(camCenterDesiredTarget);
           camera.position.copy(camCenterDesiredPos);
           camCenterFlightActive = false;
           if (camCenterFlightMode === 'earth-first' && activePresetRef.current === 'solar') {
-            const liveEarth = bodiesRef.current.find((b) => b.id === 'earth');
-            if (liveEarth) {
-              softEarthAnchorActiveRef.current = true;
-              prevSoftEarthPos.set(liveEarth.x, liveEarth.y, liveEarth.z);
-              hasPrevSoftEarthPos = true;
-            }
+            softEarthAnchorActiveRef.current = Boolean(
+              bodiesRef.current.find((b) => b.id === 'earth'),
+            );
           }
           camCenterFlightMode = 'static';
         }
@@ -8386,7 +8347,7 @@ export function SolarSystemSim({
       } else {
         lastFollowBodyId = null;
         syncControlsForMode();
-        // Soft Initial Earth Anchor (non-locking translation following Earth until user camera interaction)
+        // Soft Earth-Following, Sun-Locked Anchor: follows Earth's orbit & locks look target onto live Sun until user camera interaction
         if (
           softEarthAnchorActiveRef.current &&
           !entryGlideActive &&
@@ -8394,19 +8355,9 @@ export function SolarSystemSim({
         ) {
           const earthBody = bodiesRef.current.find((b) => b.id === 'earth');
           if (earthBody) {
-            if (!hasPrevSoftEarthPos) {
-              prevSoftEarthPos.set(earthBody.x, earthBody.y, earthBody.z);
-              hasPrevSoftEarthPos = true;
-            } else {
-              tmpOffset.set(
-                earthBody.x - prevSoftEarthPos.x,
-                earthBody.y - prevSoftEarthPos.y,
-                earthBody.z - prevSoftEarthPos.z,
-              );
-              camera.position.add(tmpOffset);
-              controls.target.add(tmpOffset);
-              prevSoftEarthPos.set(earthBody.x, earthBody.y, earthBody.z);
-            }
+            const lockPose = computeBalancedEarthFirstPose();
+            camera.position.copy(lockPose.position);
+            controls.target.copy(lockPose.target);
           } else {
             releaseSoftEarthAnchor();
           }
