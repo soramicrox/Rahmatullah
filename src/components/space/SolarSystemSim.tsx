@@ -1966,13 +1966,30 @@ export interface LaserSweepSample {
   z: number;
 }
 
+export interface FreehandCutKnot {
+  theta: number;
+  h: number;
+}
+
+export interface FreehandCutProfile {
+  normal: Vec3Point;
+  uAxis: Vec3Point;
+  vAxis: Vec3Point;
+  thetaEnd: number;
+  knots: FreehandCutKnot[];
+  maxDeviation: number;
+  isCurved: boolean;
+}
+
 export interface LaserSweepState {
   targetId: string | null;
   lastClientX: number;
   lastClientY: number;
   totalPointerTravelPx: number;
   samples: LaserSweepSample[];
+  localSamples: LaserSweepSample[];
   candidateNormal: LaserSweepSample | null;
+  freehandCutProfile: FreehandCutProfile | null;
   signedSweepRad: number;
   totalAbsSweepRad: number;
   progressRatio: number;
@@ -1995,7 +2012,9 @@ export function createLaserSweepState(): LaserSweepState {
     lastClientY: 0,
     totalPointerTravelPx: 0,
     samples: [],
+    localSamples: [],
     candidateNormal: null,
+    freehandCutProfile: null,
     signedSweepRad: 0,
     totalAbsSweepRad: 0,
     progressRatio: 0,
@@ -2010,7 +2029,9 @@ export function resetLaserSweepState(state: LaserSweepState): void {
   state.lastClientY = 0;
   state.totalPointerTravelPx = 0;
   state.samples.length = 0;
+  state.localSamples.length = 0;
   state.candidateNormal = null;
+  state.freehandCutProfile = null;
   state.signedSweepRad = 0;
   state.totalAbsSweepRad = 0;
   state.progressRatio = 0;
@@ -2043,7 +2064,200 @@ function normalizeVec3(v: Readonly<LaserSweepSample>): LaserSweepSample | null {
 }
 
 /**
- * Records pointer-driven inertial surface sweep samples for laser slicing.
+ * Stage F2: Validates an ordered trajectory of surface-local unit vectors and converts it into a
+ * continuous periodic angular cut profile around the mean cut plane basis (U, V, N).
+ * Rejects incomplete, non-monotonic, self-overlapping, or over-deviating trajectories instead of
+ * silently fabricating a planar cut.
+ */
+export function buildFreehandCutProfile(
+  orderedLocalSamples: ReadonlyArray<Readonly<Vec3Point>>,
+  minArcRad = LASER_SWEEP_MIN_NET_ARC_RAD,
+  minChordRad = LASER_SWEEP_MIN_CHORD_RAD,
+  maxPlaneDev = LASER_SWEEP_MAX_PLANE_DEV,
+  minMonotonicity = LASER_SWEEP_MIN_MONOTONICITY,
+): FreehandCutProfile | null {
+  if (orderedLocalSamples.length < 4) return null;
+  const unitPts: LaserSweepSample[] = [];
+  for (let i = 0; i < orderedLocalSamples.length; i++) {
+    const u = normalizeVec3(orderedLocalSamples[i]);
+    if (!u) return null;
+    unitPts.push(u);
+  }
+
+  let areaX = 0;
+  let areaY = 0;
+  let areaZ = 0;
+  for (let i = 0; i + 1 < unitPts.length; i++) {
+    const c = crossVec3(unitPts[i], unitPts[i + 1]);
+    areaX += c.x;
+    areaY += c.y;
+    areaZ += c.z;
+  }
+  const areaLen = Math.hypot(areaX, areaY, areaZ);
+  if (!Number.isFinite(areaLen) || areaLen < 0.18) return null;
+  const normal: Vec3Point = {
+    x: areaX / areaLen,
+    y: areaY / areaLen,
+    z: areaZ / areaLen,
+  };
+
+  const first = unitPts[0];
+  const last = unitPts[unitPts.length - 1];
+  const chordRad = Math.acos(Math.max(-1, Math.min(1, dotVec3(first, last))));
+  if (!Number.isFinite(chordRad) || chordRad < minChordRad) return null;
+
+  const d0 = dotVec3(first, normal);
+  const uAxis = normalizeVec3({
+    x: first.x - normal.x * d0,
+    y: first.y - normal.y * d0,
+    z: first.z - normal.z * d0,
+  });
+  if (!uAxis) return null;
+  const vAxis = normalizeVec3(crossVec3(normal, uAxis));
+  if (!vAxis) return null;
+
+  let prevProj: LaserSweepSample = uAxis;
+  let theta = 0;
+  let absSum = 0;
+  let maxThetaSoFar = 0;
+  let maxBacktrackRad = 0;
+  let maxDeviation = 0;
+  const knots: FreehandCutKnot[] = [{theta: 0, h: d0}];
+  maxDeviation = Math.abs(d0);
+
+  for (let i = 1; i < unitPts.length; i++) {
+    const pt = unitPts[i];
+    const h = dotVec3(pt, normal);
+    if (!Number.isFinite(h) || Math.abs(h) > maxPlaneDev) return null;
+    if (Math.abs(h) > maxDeviation) maxDeviation = Math.abs(h);
+
+    const proj = normalizeVec3({
+      x: pt.x - normal.x * h,
+      y: pt.y - normal.y * h,
+      z: pt.z - normal.z * h,
+    });
+    if (!proj) return null;
+
+    const c = crossVec3(prevProj, proj);
+    const stepSigned = Math.atan2(dotVec3(c, normal), dotVec3(prevProj, proj));
+    if (!Number.isFinite(stepSigned)) return null;
+    theta += stepSigned;
+    absSum += Math.abs(stepSigned);
+    prevProj = proj;
+
+    if (theta > maxThetaSoFar) {
+      maxThetaSoFar = theta;
+    } else {
+      const back = maxThetaSoFar - theta;
+      if (back > maxBacktrackRad) maxBacktrackRad = back;
+      if (back > 0.25) return null; // Reject self-crossing / loop-back scribbles
+    }
+
+    const lastKnot = knots[knots.length - 1];
+    if (theta > lastKnot.theta + 0.008) {
+      knots.push({theta, h});
+    } else if (theta >= lastKnot.theta) {
+      // Blend nearly coincident sample angles smoothly instead of reversing monotonicity
+      lastKnot.h = h;
+    }
+  }
+
+  const netSweep = theta;
+  const monotonicity = absSum > 1e-6 ? netSweep / absSum : 0;
+  if (
+    !Number.isFinite(netSweep) ||
+    netSweep < minArcRad ||
+    netSweep > Math.PI * 2 - 0.12 ||
+    monotonicity < minMonotonicity ||
+    knots.length < 3
+  ) {
+    return null;
+  }
+
+  const thetaEnd = knots[knots.length - 1].theta;
+  return {
+    normal,
+    uAxis,
+    vAxis,
+    thetaEnd,
+    knots,
+    maxDeviation,
+    isCurved: maxDeviation >= 0.045,
+  };
+}
+
+/**
+ * Evaluates the cut surface height h(theta) around [0, 2*PI) using piecewise clamped
+ * Hermite interpolation across the user-drawn knots [0, thetaEnd] and a C1 cosine bridge
+ * closing the unseen rear hemisphere from thetaEnd back to 2*PI.
+ */
+export function evaluateFreehandCutHeight(
+  profile: FreehandCutProfile,
+  rawTheta: number,
+): number {
+  const twoPi = Math.PI * 2;
+  let theta = rawTheta % twoPi;
+  if (theta < 0) theta += twoPi;
+
+  const {knots, thetaEnd} = profile;
+  const count = knots.length;
+  if (count === 0) return 0;
+  if (count === 1) return knots[0].h;
+
+  if (theta >= thetaEnd) {
+    const hStart = knots[count - 1].h;
+    const hEnd = knots[0].h;
+    const span = Math.max(0.05, twoPi - thetaEnd);
+    const t = Math.max(0, Math.min(1, (theta - thetaEnd) / span));
+    const blend = 0.5 - 0.5 * Math.cos(Math.PI * t);
+    return hStart + (hEnd - hStart) * blend;
+  }
+
+  let lo = 0;
+  let hi = count - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (knots[mid].theta <= theta) lo = mid;
+    else hi = mid;
+  }
+
+  const k0 = knots[lo];
+  const k1 = knots[hi];
+  const dt = Math.max(1e-5, k1.theta - k0.theta);
+  const t = Math.max(0, Math.min(1, (theta - k0.theta) / dt));
+
+  const slopeSeg = (idxA: number, idxB: number): number => {
+    const a = knots[idxA];
+    const b = knots[idxB];
+    return (b.h - a.h) / Math.max(1e-5, b.theta - a.theta);
+  };
+  const dSeg = slopeSeg(lo, hi);
+  const m0 =
+    lo === 0
+      ? dSeg * 0.5
+      : (() => {
+          const dPrev = slopeSeg(lo - 1, lo);
+          return dPrev * dSeg > 0 ? (2 * dPrev * dSeg) / (dPrev + dSeg) : 0;
+        })();
+  const m1 =
+    hi === count - 1
+      ? dSeg * 0.5
+      : (() => {
+          const dNext = slopeSeg(hi, hi + 1);
+          return dSeg * dNext > 0 ? (2 * dSeg * dNext) / (dSeg + dNext) : 0;
+        })();
+
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const h00 = 2 * t3 - 3 * t2 + 1;
+  const h10 = t3 - 2 * t2 + t;
+  const h01 = -2 * t3 + 3 * t2;
+  const h11 = t3 - t2;
+  return h00 * k0.h + h10 * dt * m0 + h01 * k1.h + h11 * dt * m1;
+}
+
+/**
+ * Records pointer-driven inertial & surface-local sweep samples for laser slicing.
  * Rejects stationary holds, axial planet spin without pointer travel, camera jitter,
  * non-coplanar scribbles, and small back-and-forth scrubbing.
  */
@@ -2055,6 +2269,7 @@ export function recordLaserSweepSample(
   inertialDir: Readonly<LaserSweepSample> | null,
   isHittingRing: boolean,
   isPointerMoveStep: boolean,
+  localDir?: Readonly<LaserSweepSample> | null,
 ): {acceptedSample: boolean; stepArcRad: number} {
   if (!targetId || !inertialDir || isHittingRing) {
     if (state.targetId !== targetId) {
@@ -2069,6 +2284,7 @@ export function recordLaserSweepSample(
   if (!unitDir) {
     return {acceptedSample: false, stepArcRad: 0};
   }
+  const unitLocalDir = (localDir ? normalizeVec3(localDir) : null) ?? unitDir;
 
   if (state.targetId !== targetId || state.samples.length === 0) {
     resetLaserSweepState(state);
@@ -2076,6 +2292,7 @@ export function recordLaserSweepSample(
     state.lastClientX = clientX;
     state.lastClientY = clientY;
     state.samples.push(unitDir);
+    state.localSamples.push(unitLocalDir);
     return {acceptedSample: false, stepArcRad: 0};
   }
 
@@ -2098,42 +2315,49 @@ export function recordLaserSweepSample(
   }
 
   if (state.samples.length >= 64) {
-    // Keep anchor first sample and thin odd interior points deterministically
+    // Keep anchor first sample and thin odd interior points symmetrically in both frames
     const thinned: LaserSweepSample[] = [state.samples[0]];
+    const thinnedLocal: LaserSweepSample[] = [state.localSamples[0] ?? unitLocalDir];
     for (let i = 2; i < state.samples.length; i += 2) {
       thinned.push(state.samples[i]);
+      thinnedLocal.push(state.localSamples[i] ?? state.samples[i]);
     }
     state.samples = thinned;
+    state.localSamples = thinnedLocal;
   }
   state.samples.push(unitDir);
+  state.localSamples.push(unitLocalDir);
 
   if (state.samples.length < 3 || state.totalPointerTravelPx < 16) {
     state.candidateNormal = null;
+    state.freehandCutProfile = null;
     state.progressRatio = 0;
     state.splitAuthorized = false;
     return {acceptedSample: true, stepArcRad};
   }
 
-  const first = state.samples[0];
-  const last = state.samples[state.samples.length - 1];
-  const mid = state.samples[Math.floor(state.samples.length * 0.5)];
-  const c1 = crossVec3(first, mid);
-  const c2 = crossVec3(mid, last);
-  const combined =
-    dotVec3(c1, c2) >= 0
-      ? {x: c1.x + c2.x, y: c1.y + c2.y, z: c1.z + c2.z}
-      : crossVec3(first, last);
-  const normalLen = Math.hypot(combined.x, combined.y, combined.z);
-  if (normalLen < 0.22) {
+  // Swept-area plane normal captures both straight and curved sweeps without midpoint skew
+  let areaX = 0;
+  let areaY = 0;
+  let areaZ = 0;
+  for (let i = 0; i + 1 < state.samples.length; i++) {
+    const c = crossVec3(state.samples[i], state.samples[i + 1]);
+    areaX += c.x;
+    areaY += c.y;
+    areaZ += c.z;
+  }
+  const normalLen = Math.hypot(areaX, areaY, areaZ);
+  if (!Number.isFinite(normalLen) || normalLen < 0.18) {
     state.candidateNormal = null;
+    state.freehandCutProfile = null;
     state.progressRatio = 0;
     state.splitAuthorized = false;
     return {acceptedSample: true, stepArcRad};
   }
   const normal = {
-    x: combined.x / normalLen,
-    y: combined.y / normalLen,
-    z: combined.z / normalLen,
+    x: areaX / normalLen,
+    y: areaY / normalLen,
+    z: areaZ / normalLen,
   };
 
   let maxPlaneDev = 0;
@@ -2143,6 +2367,7 @@ export function recordLaserSweepSample(
   }
   if (maxPlaneDev > LASER_SWEEP_MAX_PLANE_DEV) {
     state.candidateNormal = null;
+    state.freehandCutProfile = null;
     state.progressRatio = 0;
     state.splitAuthorized = false;
     return {acceptedSample: true, stepArcRad};
@@ -2172,6 +2397,8 @@ export function recordLaserSweepSample(
     absSum += Math.abs(stepSigned);
   }
 
+  const first = state.samples[0];
+  const last = state.samples[state.samples.length - 1];
   const netSweep = Math.abs(signedSum);
   const chordRad = Math.acos(Math.max(-1, Math.min(1, dotVec3(first, last))));
   const monotonicity = absSum > 1e-6 ? netSweep / absSum : 0;
@@ -2191,13 +2418,17 @@ export function recordLaserSweepSample(
       ? Math.min(arcProgress, chordProgress, pxProgress)
       : 0;
 
-  state.splitAuthorized =
+  const inertialValid =
     state.samples.length >= 4 &&
     state.totalPointerTravelPx >= LASER_SWEEP_MIN_TOTAL_POINTER_PX &&
     netSweep >= LASER_SWEEP_MIN_NET_ARC_RAD &&
     chordRad >= LASER_SWEEP_MIN_CHORD_RAD &&
     monotonicity >= LASER_SWEEP_MIN_MONOTONICITY &&
     maxPlaneDev <= LASER_SWEEP_MAX_PLANE_DEV;
+
+  const cutProfile = inertialValid ? buildFreehandCutProfile(state.localSamples) : null;
+  state.freehandCutProfile = cutProfile;
+  state.splitAuthorized = inertialValid && cutProfile !== null;
 
   return {acceptedSample: true, stepArcRad};
 }
@@ -2308,6 +2539,246 @@ export function applyValidatedLaserSplit(
   target.damageSummaryText = `${target.name}: Terbelah menjadi 2 bagian!`;
 
   return {half2, sepDist, sepSpd};
+}
+
+/**
+ * Stage F2: Clips a unit sphere cleanly along an arbitrary curved FreehandCutProfile via
+ * per-triangle signed-distance clipping + bisection edge intersection, leaving zero flattened
+ * back-hemisphere triangles and matching the exact cut silhouette with interpolated UVs & normals.
+ */
+export function buildFreehandSplitHemisphereGeometry(
+  side: 'pos' | 'neg',
+  profile: FreehandCutProfile,
+  widthSegs = 64,
+  heightSegs = 44,
+): THREE.BufferGeometry {
+  const baseGeo = new THREE.SphereGeometry(1, widthSegs, heightSegs);
+  const posAttr = baseGeo.getAttribute('position') as THREE.BufferAttribute;
+  const normAttr = baseGeo.getAttribute('normal') as THREE.BufferAttribute;
+  const uvAttr = baseGeo.getAttribute('uv') as THREE.BufferAttribute;
+  const indexAttr = baseGeo.getIndex();
+  const sign = side === 'pos' ? 1 : -1;
+
+  const {normal: N, uAxis: U, vAxis: V} = profile;
+
+  const evalSigned = (px: number, py: number, pz: number): number => {
+    const u = px * U.x + py * U.y + pz * U.z;
+    const v = px * V.x + py * V.y + pz * V.z;
+    const n = px * N.x + py * N.y + pz * N.z;
+    const theta = Math.atan2(v, u);
+    const hCut = evaluateFreehandCutHeight(profile, theta);
+    return (n - hCut) * sign;
+  };
+
+  interface ClipVert {
+    px: number;
+    py: number;
+    pz: number;
+    nx: number;
+    ny: number;
+    nz: number;
+    u: number;
+    v: number;
+    s: number;
+  }
+
+  const readVert = (vi: number): ClipVert => {
+    const px = posAttr.getX(vi);
+    const py = posAttr.getY(vi);
+    const pz = posAttr.getZ(vi);
+    return {
+      px,
+      py,
+      pz,
+      nx: normAttr.getX(vi),
+      ny: normAttr.getY(vi),
+      nz: normAttr.getZ(vi),
+      u: uvAttr.getX(vi),
+      v: uvAttr.getY(vi),
+      s: evalSigned(px, py, pz),
+    };
+  };
+
+  const intersectEdge = (a: ClipVert, b: ClipVert): ClipVert => {
+    let lo = 0;
+    let hi = 1;
+    let t = Math.max(0, Math.min(1, a.s / (a.s - b.s)));
+    const sAt = (tt: number): number => {
+      const ix = a.px + (b.px - a.px) * tt;
+      const iy = a.py + (b.py - a.py) * tt;
+      const iz = a.pz + (b.pz - a.pz) * tt;
+      const il = Math.hypot(ix, iy, iz) || 1;
+      return evalSigned(ix / il, iy / il, iz / il);
+    };
+    const sLo = a.s;
+    for (let step = 0; step < 3; step++) {
+      const sMid = sAt(t);
+      if (Math.abs(sMid) < 1e-5) break;
+      if ((sMid > 0) === (sLo > 0)) {
+        lo = t;
+      } else {
+        hi = t;
+      }
+      t = (lo + hi) * 0.5;
+    }
+    const ix = a.px + (b.px - a.px) * t;
+    const iy = a.py + (b.py - a.py) * t;
+    const iz = a.pz + (b.pz - a.pz) * t;
+    const il = Math.hypot(ix, iy, iz) || 1;
+    const ux = ix / il;
+    const uy = iy / il;
+    const uz = iz / il;
+    const nx = a.nx + (b.nx - a.nx) * t;
+    const ny = a.ny + (b.ny - a.ny) * t;
+    const nz = a.nz + (b.nz - a.nz) * t;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    return {
+      px: ux,
+      py: uy,
+      pz: uz,
+      nx: nx / nl,
+      ny: ny / nl,
+      nz: nz / nl,
+      u: a.u + (b.u - a.u) * t,
+      v: a.v + (b.v - a.v) * t,
+      s: 0,
+    };
+  };
+
+  const outPos: number[] = [];
+  const outNorm: number[] = [];
+  const outUv: number[] = [];
+
+  const emitTri = (a: ClipVert, b: ClipVert, c: ClipVert) => {
+    outPos.push(a.px, a.py, a.pz, b.px, b.py, b.pz, c.px, c.py, c.pz);
+    outNorm.push(a.nx, a.ny, a.nz, b.nx, b.ny, b.nz, c.nx, c.ny, c.nz);
+    outUv.push(a.u, a.v, b.u, b.v, c.u, c.v);
+  };
+
+  if (indexAttr) {
+    const src = indexAttr.array;
+    for (let i = 0; i + 2 < src.length; i += 3) {
+      const va = readVert(src[i]);
+      const vb = readVert(src[i + 1]);
+      const vc = readVert(src[i + 2]);
+      const inA = va.s >= 0;
+      const inB = vb.s >= 0;
+      const inC = vc.s >= 0;
+      const inCount = (inA ? 1 : 0) + (inB ? 1 : 0) + (inC ? 1 : 0);
+      if (inCount === 0) continue;
+      if (inCount === 3) {
+        emitTri(va, vb, vc);
+        continue;
+      }
+      let p0 = va;
+      let p1 = vb;
+      let p2 = vc;
+      if (inCount === 1) {
+        if (inB) {
+          p0 = vb;
+          p1 = vc;
+          p2 = va;
+        } else if (inC) {
+          p0 = vc;
+          p1 = va;
+          p2 = vb;
+        }
+        const ab = intersectEdge(p0, p1);
+        const ac = intersectEdge(p0, p2);
+        emitTri(p0, ab, ac);
+      } else {
+        if (!inB) {
+          p0 = vb;
+          p1 = vc;
+          p2 = va;
+        } else if (!inC) {
+          p0 = vc;
+          p1 = va;
+          p2 = vb;
+        }
+        const a1 = intersectEdge(p1, p0);
+        const a2 = intersectEdge(p2, p0);
+        emitTri(p1, p2, a2);
+        emitTri(p1, a2, a1);
+      }
+    }
+  }
+
+  baseGeo.dispose();
+
+  const outGeo = new THREE.BufferGeometry();
+  outGeo.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+  outGeo.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
+  outGeo.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
+  outGeo.computeBoundingBox();
+  outGeo.computeBoundingSphere();
+  return outGeo;
+}
+
+/**
+ * Stage F2: Constructs a curved molten interior cross-section cap matching the exact
+ * FreehandCutProfile outer rim while smoothly converging to the planet's central core.
+ */
+export function buildFreehandSplitCapGeometry(
+  side: 'pos' | 'neg',
+  profile: FreehandCutProfile,
+  radialSegs = 16,
+  angularSegs = 96,
+): THREE.BufferGeometry {
+  const sign = side === 'pos' ? 1 : -1;
+  const {normal: N, uAxis: U, vAxis: V} = profile;
+
+  const ringCount = radialSegs + 1;
+  const sectorCount = angularSegs + 1;
+  const vertCount = ringCount * sectorCount;
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+
+  for (let j = 0; j < ringCount; j++) {
+    const rho = j / radialSegs;
+    for (let i = 0; i < sectorCount; i++) {
+      const theta = (i / angularSegs) * Math.PI * 2;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const hRim = evaluateFreehandCutHeight(profile, theta);
+      const rRim = Math.sqrt(Math.max(0.04, 1 - hRim * hRim)) * 0.9985;
+      const r = rho * rRim;
+      const nHeight = hRim * rho + (0.0025 - 0.0013 * rho) * sign;
+
+      const uCoord = r * cosT;
+      const vCoord = r * sinT;
+      const idx = j * sectorCount + i;
+      positions[idx * 3] = U.x * uCoord + V.x * vCoord + N.x * nHeight;
+      positions[idx * 3 + 1] = U.y * uCoord + V.y * vCoord + N.y * nHeight;
+      positions[idx * 3 + 2] = U.z * uCoord + V.z * vCoord + N.z * nHeight;
+      uvs[idx * 2] = 0.5 + 0.5 * rho * cosT;
+      uvs[idx * 2 + 1] = 0.5 + 0.5 * rho * sinT;
+    }
+  }
+
+  const indices: number[] = [];
+  for (let j = 0; j < radialSegs; j++) {
+    for (let i = 0; i < angularSegs; i++) {
+      const a = j * sectorCount + i;
+      const b = j * sectorCount + i + 1;
+      const c = (j + 1) * sectorCount + i;
+      const d = (j + 1) * sectorCount + i + 1;
+      if (side === 'pos') {
+        indices.push(a, c, d, a, d, b);
+      } else {
+        indices.push(a, d, c, a, b, d);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
 }
 
 /**
@@ -2434,6 +2905,7 @@ export interface WideFollowPoseInput {
   isSunTarget?: boolean;
   inspectDistance: number;
   aspect?: number;
+  zoomScale?: number;
 }
 
 export interface WideFollowPoseResult {
@@ -2443,8 +2915,9 @@ export interface WideFollowPoseResult {
 }
 
 /**
- * Stage E3: Computes a wider outer-system-side follow pose around the followed body
- * looking inward so the object stays tracked and the host star remains framed.
+ * Stage F1: Computes a Sun-locked wide follow pose anchored to the followed body's
+ * position on the outer-system side with a controlled lateral & vertical offset so the
+ * planet stays visible in the foreground while the camera continuously looks at the Sun.
  */
 export function computeWideFollowObservationPose(
   input: WideFollowPoseInput,
@@ -2457,60 +2930,66 @@ export function computeWideFollowObservationPose(
     isSunTarget = false,
     inspectDistance,
     aspect = 1.6,
+    zoomScale = 1.0,
   } = input;
 
+  const safeZoom = Number.isFinite(zoomScale) ? Math.max(0.55, Math.min(2.6, zoomScale)) : 1.0;
   const rEff = hasRings
     ? Math.max(1, bodyVisualRadius) * 2.25
     : Math.max(1, bodyVisualRadius);
-  const minWide = Math.max(inspectDistance * 2.15, rEff * 8.5, 24);
-  const distance = Math.min(540, Math.max(24, minWide));
+  const baseOutward = Math.max(inspectDistance * 1.45, rEff * 5.8, 22) * safeZoom;
+  const outwardDist = Math.min(440, Math.max(16, baseOutward));
 
-  if (isSunTarget) {
+  const dx = bodyPos.x - sunPos.x;
+  const dy = bodyPos.y - sunPos.y;
+  const dz = bodyPos.z - sunPos.z;
+  const sunDist = Math.hypot(dx, dy, dz);
+
+  if (isSunTarget || sunDist < Math.max(2.0, rEff * 2.4)) {
     const uLen = Math.hypot(0.32, 0.34, 0.88);
     const ux = 0.32 / uLen;
     const uy = 0.34 / uLen;
     const uz = 0.88 / uLen;
+    const sunWideDist = Math.min(520, Math.max(inspectDistance * 1.65, rEff * 6.5, 48) * safeZoom);
     return {
-      target: {x: bodyPos.x, y: bodyPos.y, z: bodyPos.z},
+      target: {x: sunPos.x, y: sunPos.y, z: sunPos.z},
       position: {
-        x: bodyPos.x + ux * distance,
-        y: bodyPos.y + uy * distance,
-        z: bodyPos.z + uz * distance,
+        x: sunPos.x + ux * sunWideDist,
+        y: sunPos.y + uy * sunWideDist,
+        z: sunPos.z + uz * sunWideDist,
       },
-      distance,
+      distance: sunWideDist,
     };
   }
 
-  const dx = bodyPos.x - sunPos.x;
-  const dz = bodyPos.z - sunPos.z;
   const xzLen = Math.hypot(dx, dz);
-  const outX = xzLen > 1e-4 ? dx / xzLen : 0;
-  const outZ = xzLen > 1e-4 ? dz / xzLen : 1;
-  // Cross(toSunXZ, WORLD_UP) -> perpendicular horizontal tangent so Sun isn't occluded behind planet
+  const outX = xzLen > 1e-4 ? dx / xzLen : 1;
+  const outZ = xzLen > 1e-4 ? dz / xzLen : 0;
   const toSunX = -outX;
   const toSunZ = -outZ;
+  // Cross(toSunXZ, WORLD_UP) -> perpendicular horizontal tangent
   const rightX = -toSunZ;
   const rightZ = toSunX;
 
-  const elevRad = 0.22;
-  const latAngle = Math.min(0.3, Math.max(0.16, 0.22 * Math.min(1.25, aspect)));
-  const cosE = Math.cos(elevRad);
-  const sinE = Math.sin(elevRad);
-  const cosL = Math.cos(latAngle);
-  const sinL = Math.sin(latAngle);
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : 1.6;
+  const latFactor = Math.min(0.56, Math.max(0.36, 0.38 + 0.08 * Math.min(1.25, safeAspect)));
+  const lateralOffset = Math.min(
+    outwardDist * 0.72,
+    Math.max(outwardDist * latFactor, rEff * 2.35 + 3.5),
+  );
+  const inclComp = dy * (outwardDist / Math.max(sunDist, 1));
+  const upOffset =
+    Math.min(outwardDist * 0.42, Math.max(outwardDist * 0.23, rEff * 1.2 + 2.0)) +
+    Math.max(-outwardDist * 0.3, Math.min(outwardDist * 0.3, inclComp));
 
-  const dirX = outX * cosE * cosL + rightX * cosE * sinL;
-  const dirY = sinE;
-  const dirZ = outZ * cosE * cosL + rightZ * cosE * sinL;
-  const dirLen = Math.max(1e-6, Math.hypot(dirX, dirY, dirZ));
+  const posX = bodyPos.x + outX * outwardDist + rightX * lateralOffset;
+  const posY = bodyPos.y + upOffset;
+  const posZ = bodyPos.z + outZ * outwardDist + rightZ * lateralOffset;
+  const distance = Math.hypot(posX - bodyPos.x, posY - bodyPos.y, posZ - bodyPos.z);
 
   return {
-    target: {x: bodyPos.x, y: bodyPos.y, z: bodyPos.z},
-    position: {
-      x: bodyPos.x + (dirX / dirLen) * distance,
-      y: bodyPos.y + (dirY / dirLen) * distance,
-      z: bodyPos.z + (dirZ / dirLen) * distance,
-    },
+    target: {x: sunPos.x, y: sunPos.y, z: sunPos.z},
+    position: {x: posX, y: posY, z: posZ},
     distance,
   };
 }
@@ -4192,6 +4671,7 @@ export function SolarSystemSim({
     useState<CameraObservationMode>('overview');
   const observationModeRef = useRef<CameraObservationMode>('overview');
   observationModeRef.current = observationMode;
+  const splitCutProfilesRef = useRef<Map<string, FreehandCutProfile>>(new Map());
   const applyObservationMode = useCallback((nextMode: CameraObservationMode) => {
     observationModeRef.current = nextMode;
     setObservationMode((prev) => (prev === nextMode ? prev : nextMode));
@@ -6877,6 +7357,7 @@ export function SolarSystemSim({
     let camFlightActive = false;
     let camFlightBodyId: string | null = null;
     let camFlightDist = 45;
+    let followWideZoomScale = 1.0;
     const camFlightUnitDir = new THREE.Vector3(0.55, 0.5, 0.72).normalize();
     let camCenterFlightActive = false;
     let camCenterFlightMode: 'static' | 'earth-first' | 'overview' = 'static';
@@ -7217,11 +7698,31 @@ export function SolarSystemSim({
               tmpCamBodyPosCtx,
               tmpCamTargetVisPos,
             );
-            controls.target.set(
-              tmpCamTargetVisPos.x,
-              tmpCamTargetVisPos.y,
-              tmpCamTargetVisPos.z,
-            );
+            if (observationModeRef.current === 'follow_wide') {
+              const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
+              if (sunBody) {
+                resolveCameraFollowTargetVisualPosition(
+                  sunBody,
+                  tmpCamBodyPosCtx,
+                  tmpCamSunVisPos,
+                );
+              } else {
+                tmpCamSunVisPos.x = 0;
+                tmpCamSunVisPos.y = 0;
+                tmpCamSunVisPos.z = 0;
+              }
+              controls.target.set(
+                tmpCamSunVisPos.x,
+                tmpCamSunVisPos.y,
+                tmpCamSunVisPos.z,
+              );
+            } else {
+              controls.target.set(
+                tmpCamTargetVisPos.x,
+                tmpCamTargetVisPos.y,
+                tmpCamTargetVisPos.z,
+              );
+            }
             lastFollowBodyId = followTarget.id;
             lastFollowBodyPos.set(
               tmpCamTargetVisPos.x,
@@ -9904,12 +10405,21 @@ export function SolarSystemSim({
         }
 
         const isSplitHalf = Boolean(b.isSplit && b.splitHemisphere && b.splitNormal);
+        const splitProfileLookupKey =
+          isSplitHalf && b.splitNormal
+            ? `${b.id}|${b.splitNormal.x.toFixed(3)},${b.splitNormal.y.toFixed(3)},${b.splitNormal.z.toFixed(3)}`
+            : null;
+        const freehandProfile = splitProfileLookupKey
+          ? splitCutProfilesRef.current.get(splitProfileLookupKey)
+          : undefined;
         const splitGeo = isSplitHalf
-          ? sanitizeSplitHemisphereGeometry(
-              buildSplitHemisphereGeometry(b.splitHemisphere!, b.splitNormal!),
-              b.splitHemisphere!,
-              b.splitNormal!,
-            )
+          ? freehandProfile
+            ? buildFreehandSplitHemisphereGeometry(b.splitHemisphere!, freehandProfile)
+            : sanitizeSplitHemisphereGeometry(
+                buildSplitHemisphereGeometry(b.splitHemisphere!, b.splitNormal!),
+                b.splitHemisphere!,
+                b.splitNormal!,
+              )
           : null;
         const baseMeshGeo = splitGeo ?? (b.kind === 'asteroid' ? rockGeo : sphereGeo);
         if (splitGeo) {
@@ -10010,7 +10520,16 @@ export function SolarSystemSim({
             atmoSpec.intensity,
             atmoSpec.power,
           );
-          if (isSplitHalf && b.splitNormal && b.splitHemisphere) {
+          let atmoGeo: THREE.BufferGeometry = sphereGeo;
+          if (isSplitHalf && freehandProfile) {
+            atmoGeo = buildFreehandSplitHemisphereGeometry(
+              b.splitHemisphere!,
+              freehandProfile,
+              40,
+              28,
+            );
+            disposables.push(atmoGeo);
+          } else if (isSplitHalf && b.splitNormal && b.splitHemisphere) {
             const splitNormVec = new THREE.Vector3(
               b.splitNormal.x,
               b.splitNormal.y,
@@ -10039,7 +10558,7 @@ export function SolarSystemSim({
               );
             atmoMat.needsUpdate = true;
           }
-          atmoMesh = new THREE.Mesh(sphereGeo, atmoMat);
+          atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
           atmoMesh.scale.setScalar(atmoSpec.scale);
           if (isSplitHalf) {
             spinGroup.add(atmoMesh);
@@ -10101,17 +10620,27 @@ export function SolarSystemSim({
         capBundle.material.polygonOffset = true;
         capBundle.material.polygonOffsetFactor = -2;
         capBundle.material.polygonOffsetUnits = -2;
-        const capGeo = new THREE.CircleGeometry(0.992, 48);
-        splitCapMesh = new THREE.Mesh(capGeo, capBundle.material);
-        splitCapMesh.renderOrder = 2;
-        const normVec = new THREE.Vector3(
-          b.splitNormal.x,
-          b.splitNormal.y,
-          b.splitNormal.z,
-        ).normalize();
-        const sign = b.splitHemisphere === 'pos' ? 1 : -1;
-        splitCapMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normVec);
-        splitCapMesh.position.copy(normVec).multiplyScalar(0.018 * sign);
+        const activeSplitProfile = splitNormKey
+          ? splitCutProfilesRef.current.get(`${b.id}|${splitNormKey}`)
+          : undefined;
+        let capGeo: THREE.BufferGeometry;
+        if (activeSplitProfile) {
+          capGeo = buildFreehandSplitCapGeometry(b.splitHemisphere!, activeSplitProfile);
+          splitCapMesh = new THREE.Mesh(capGeo, capBundle.material);
+          splitCapMesh.renderOrder = 2;
+        } else {
+          capGeo = new THREE.CircleGeometry(0.992, 48);
+          splitCapMesh = new THREE.Mesh(capGeo, capBundle.material);
+          splitCapMesh.renderOrder = 2;
+          const normVec = new THREE.Vector3(
+            b.splitNormal.x,
+            b.splitNormal.y,
+            b.splitNormal.z,
+          ).normalize();
+          const sign = b.splitHemisphere === 'pos' ? 1 : -1;
+          splitCapMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normVec);
+          splitCapMesh.position.copy(normVec).multiplyScalar(0.018 * sign);
+        }
         splitCapMesh.userData.bodyId = b.id;
         spinGroup.add(splitCapMesh);
         splitCapCleanup = () => {
@@ -11074,6 +11603,7 @@ export function SolarSystemSim({
 
     const tmpTargetVec = new THREE.Vector3();
     const tmpDesiredCamPos = new THREE.Vector3();
+    const tmpDesiredLookTarget = new THREE.Vector3();
     const tmpNdc = new THREE.Vector2();
     const raycaster = new THREE.Raycaster();
     const eclipticPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -11084,6 +11614,8 @@ export function SolarSystemSim({
     const tmpLaserTo = new THREE.Vector3();
     const tmpLaserDir = new THREE.Vector3();
     const tmpHitLocal = new THREE.Vector3();
+    const tmpHitLocalNorm = new THREE.Vector3();
+    const tmpLocalTracePt = new THREE.Vector3();
     const tmpImpactRestorePos = new THREE.Vector3();
     const tmpSurfaceNormal = new THREE.Vector3();
     let currentSurfacePickTargets: THREE.Object3D[] = [];
@@ -11114,6 +11646,15 @@ export function SolarSystemSim({
 
     threeApiRef.current = {
       zoomBy: (factor: number) => {
+        if (cameraFollowIdRef.current && observationModeRef.current === 'follow_wide') {
+          followWideZoomScale = THREE.MathUtils.clamp(
+            followWideZoomScale * factor,
+            0.65,
+            2.4,
+          );
+          spaceAudio.playZoom(factor < 1 ? 'in' : 'out', 120);
+          return;
+        }
         camFlightActive = false;
         camCenterFlightActive = false;
         camCenterFlightMode = 'static';
@@ -11131,6 +11672,7 @@ export function SolarSystemSim({
             );
             controls.zoomToCursor = false;
             controls.enablePan = false;
+            controls.enableRotate = true;
             const followVisR =
               'kind' in followTarget
                 ? getBodyVisualRadius(followTarget)
@@ -11171,6 +11713,7 @@ export function SolarSystemSim({
         }
         camFlightActive = false;
         camFlightBodyId = null;
+        followWideZoomScale = 1.0;
         entryGlideActive = false;
         releaseSoftEarthAnchor();
         cameraFollowIdRef.current = null;
@@ -11179,6 +11722,7 @@ export function SolarSystemSim({
         setSurfaceViewActive(false);
         controls.zoomToCursor = true;
         controls.enablePan = true;
+        controls.enableRotate = true;
         controls.minDistance = 1.6;
         syncResponsiveZoomBounds();
         sceneCallbacksRef.current.onFollowChange(null);
@@ -11207,6 +11751,7 @@ export function SolarSystemSim({
         }
         camFlightActive = false;
         camFlightBodyId = null;
+        followWideZoomScale = 1.0;
         entryGlideActive = false;
         cameraFollowIdRef.current = null;
         lastFollowBodyId = null;
@@ -11214,6 +11759,7 @@ export function SolarSystemSim({
         setSurfaceViewActive(false);
         controls.zoomToCursor = true;
         controls.enablePan = true;
+        controls.enableRotate = true;
         controls.minDistance = 1.6;
         syncResponsiveZoomBounds();
         sceneCallbacksRef.current.onFollowChange(null);
@@ -11243,6 +11789,7 @@ export function SolarSystemSim({
         }
         camFlightActive = false;
         camFlightBodyId = null;
+        followWideZoomScale = 1.0;
         entryGlideActive = false;
         releaseSoftEarthAnchor();
         cameraFollowIdRef.current = null;
@@ -11251,6 +11798,7 @@ export function SolarSystemSim({
         setSurfaceViewActive(false);
         controls.zoomToCursor = true;
         controls.enablePan = true;
+        controls.enableRotate = true;
         controls.minDistance = 1.6;
         syncResponsiveZoomBounds();
         sceneCallbacksRef.current.onFollowChange(null);
@@ -11275,6 +11823,7 @@ export function SolarSystemSim({
       unfollowCamera: () => {
         camFlightActive = false;
         camFlightBodyId = null;
+        followWideZoomScale = 1.0;
         camCenterFlightActive = false;
         camCenterFlightMode = 'static';
         entryGlideActive = false;
@@ -11285,6 +11834,7 @@ export function SolarSystemSim({
         setSurfaceViewActive(false);
         controls.zoomToCursor = true;
         controls.enablePan = true;
+        controls.enableRotate = true;
         controls.minDistance = 1.6;
         sceneCallbacksRef.current.onFollowChange(null);
         sceneCallbacksRef.current.onObservationModeChange('overview');
@@ -11440,6 +11990,7 @@ export function SolarSystemSim({
           seq.emittedStage1 = false;
           seq.emittedStage2 = false;
         }
+        splitCutProfilesRef.current.clear();
         for (const entry of bodyMeshes.values()) {
           worldGroup.remove(entry.root);
           worldGroup.remove(entry.trailLine);
@@ -11471,6 +12022,7 @@ export function SolarSystemSim({
         entryGlideActive = false;
         camCenterFlightActive = false;
         camCenterFlightMode = 'static';
+        followWideZoomScale = 1.0;
         releaseSoftEarthAnchor();
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
@@ -11489,6 +12041,7 @@ export function SolarSystemSim({
         );
         controls.zoomToCursor = false;
         controls.enablePan = false;
+        controls.enableRotate = true;
         controls.minDistance = Math.max(1.2, getBodyVisualRadius(target) * 1.18 + 0.85);
         sceneCallbacksRef.current.onFollowChange(id);
         sceneCallbacksRef.current.onObservationModeChange('inspect');
@@ -11518,6 +12071,7 @@ export function SolarSystemSim({
         entryGlideActive = false;
         camCenterFlightActive = false;
         camCenterFlightMode = 'static';
+        followWideZoomScale = 1.0;
         releaseSoftEarthAnchor();
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
@@ -11552,6 +12106,7 @@ export function SolarSystemSim({
           isSunTarget: bodyTarget?.kind === 'sun',
           inspectDistance: inspectDist,
           aspect: camera.aspect,
+          zoomScale: followWideZoomScale,
         });
 
         cameraFollowIdRef.current = id;
@@ -11563,7 +12118,17 @@ export function SolarSystemSim({
         );
         controls.zoomToCursor = false;
         controls.enablePan = false;
+        controls.enableRotate = false;
         controls.minDistance = Math.max(1.2, visR * 1.18 + 0.85);
+        const wideCamToTarget = Math.hypot(
+          widePose.position.x - widePose.target.x,
+          widePose.position.y - widePose.target.y,
+          widePose.position.z - widePose.target.z,
+        );
+        controls.maxDistance = Math.max(
+          controls.maxDistance,
+          wideCamToTarget * 1.25,
+        );
         sceneCallbacksRef.current.onFollowChange(id);
         sceneCallbacksRef.current.onObservationModeChange('follow_wide');
 
@@ -11782,6 +12347,19 @@ export function SolarSystemSim({
             Boolean(targetBody.hasRings) &&
             aimHoverWorld.distanceTo(entry.root.position) > targetVisR * 1.12;
 
+          tmpHitLocal.copy(aimHoverWorld);
+          entry.spinGroup.worldToLocal(tmpHitLocal);
+          let localDirSample: LaserSweepSample | null = null;
+          if (tmpHitLocal.lengthSq() > 0.0001) {
+            tmpHitLocalNorm.copy(tmpHitLocal).normalize();
+            laserLocalDir.copy(tmpHitLocalNorm);
+            localDirSample = {
+              x: tmpHitLocalNorm.x,
+              y: tmpHitLocalNorm.y,
+              z: tmpHitLocalNorm.z,
+            };
+          }
+
           tmpInertialHitDir.subVectors(aimHoverWorld, entry.root.position);
           const inertialDirSample =
             tmpInertialHitDir.lengthSq() > 1e-6
@@ -11800,16 +12378,11 @@ export function SolarSystemSim({
               },
               hittingRing,
               isPointerMoveStep,
+              localDirSample,
             );
             if (sweepRes.acceptedSample) {
               lastSweepAcceptedStep = true;
             }
-          }
-
-          tmpHitLocal.copy(aimHoverWorld);
-          entry.spinGroup.worldToLocal(tmpHitLocal);
-          if (tmpHitLocal.lengthSq() > 0.0001) {
-            laserLocalDir.copy(tmpHitLocal).normalize();
           }
           return;
         }
@@ -11840,6 +12413,7 @@ export function SolarSystemSim({
       if (surfaceViewIdRef.current) {
         controls.zoomToCursor = false;
         controls.enablePan = false;
+        controls.enableRotate = true;
         return;
       }
       if (cameraFollowIdRef.current) {
@@ -11849,6 +12423,7 @@ export function SolarSystemSim({
         if (followTarget) {
           controls.zoomToCursor = false;
           controls.enablePan = false;
+          controls.enableRotate = observationModeRef.current !== 'follow_wide';
           const followVisR =
             'kind' in followTarget
               ? getBodyVisualRadius(followTarget)
@@ -11859,6 +12434,7 @@ export function SolarSystemSim({
       }
       controls.zoomToCursor = !isTwoFingerTouch;
       controls.enablePan = !isTwoFingerTouch;
+      controls.enableRotate = true;
       controls.minDistance = 1.6;
     };
 
@@ -11880,12 +12456,13 @@ export function SolarSystemSim({
       }
       controls.zoomToCursor = false;
       controls.enablePan = false;
+      controls.enableRotate = observationModeRef.current !== 'follow_wide';
       const followVisR =
         'kind' in followTarget
           ? getBodyVisualRadius(followTarget)
           : followTarget.radius;
       controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
-      if (camFlightActive) {
+      if (observationModeRef.current !== 'follow_wide' && camFlightActive) {
         camFlightActive = false;
         camFlightBodyId = null;
       }
@@ -11895,11 +12472,31 @@ export function SolarSystemSim({
         tmpCamBodyPosCtx,
         tmpCamTargetVisPos,
       );
-      controls.target.set(
-        tmpCamTargetVisPos.x,
-        tmpCamTargetVisPos.y,
-        tmpCamTargetVisPos.z,
-      );
+      if (observationModeRef.current === 'follow_wide') {
+        const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
+        if (sunBody) {
+          resolveCameraFollowTargetVisualPosition(
+            sunBody,
+            tmpCamBodyPosCtx,
+            tmpCamSunVisPos,
+          );
+        } else {
+          tmpCamSunVisPos.x = 0;
+          tmpCamSunVisPos.y = 0;
+          tmpCamSunVisPos.z = 0;
+        }
+        controls.target.set(
+          tmpCamSunVisPos.x,
+          tmpCamSunVisPos.y,
+          tmpCamSunVisPos.z,
+        );
+      } else {
+        controls.target.set(
+          tmpCamTargetVisPos.x,
+          tmpCamTargetVisPos.y,
+          tmpCamTargetVisPos.z,
+        );
+      }
       lastFollowBodyId = followTarget.id;
       lastFollowBodyPos.set(
         tmpCamTargetVisPos.x,
@@ -11915,6 +12512,14 @@ export function SolarSystemSim({
       isZoomIn: boolean,
     ) => {
       if (laserTargetId || forceDragBodyId) return;
+      if (cameraFollowIdRef.current && observationModeRef.current === 'follow_wide') {
+        followWideZoomScale = THREE.MathUtils.clamp(
+          followWideZoomScale * (isZoomIn ? 0.9 : 1.11),
+          0.65,
+          2.4,
+        );
+        return;
+      }
       // Unified Follow Lock: never shift target or detach follow on zoom/pinch
       if (lockControlsToFollowTarget()) return;
 
@@ -13282,18 +13887,17 @@ export function SolarSystemSim({
               entry &&
               !hittingRing &&
               laserSweepState.progressRatio > 0.04 &&
-              laserSweepState.samples.length >= 2
+              laserSweepState.localSamples.length >= 2
             ) {
-              const traceCount = Math.min(64, laserSweepState.samples.length);
-              const traceRad = targetVisR * 1.018;
-              const rx = entry.root.position.x;
-              const ry = entry.root.position.y;
-              const rz = entry.root.position.z;
+              const traceCount = Math.min(64, laserSweepState.localSamples.length);
+              entry.spinGroup.updateMatrixWorld();
               for (let sIdx = 0; sIdx < traceCount; sIdx++) {
-                const smp = laserSweepState.samples[sIdx];
-                laserCutTracePositions[sIdx * 3] = rx + smp.x * traceRad;
-                laserCutTracePositions[sIdx * 3 + 1] = ry + smp.y * traceRad;
-                laserCutTracePositions[sIdx * 3 + 2] = rz + smp.z * traceRad;
+                const smp = laserSweepState.localSamples[sIdx];
+                tmpLocalTracePt.set(smp.x * 1.018, smp.y * 1.018, smp.z * 1.018);
+                entry.spinGroup.localToWorld(tmpLocalTracePt);
+                laserCutTracePositions[sIdx * 3] = tmpLocalTracePt.x;
+                laserCutTracePositions[sIdx * 3 + 1] = tmpLocalTracePt.y;
+                laserCutTracePositions[sIdx * 3 + 2] = tmpLocalTracePt.z;
               }
               laserCutTracePosAttr.needsUpdate = true;
               laserCutTraceGeo.setDrawRange(0, traceCount);
@@ -13309,20 +13913,24 @@ export function SolarSystemSim({
               !hittingRing &&
               laserSweepState.splitAuthorized &&
               laserSweepState.candidateNormal !== null &&
+              laserSweepState.freehandCutProfile !== null &&
               !laserSweepState.splitExecuted &&
               !target.isSplit &&
               target.kind !== 'asteroid' &&
               target.kind !== 'rocket'
             ) {
-              const worldCutNormal = new THREE.Vector3(
-                laserSweepState.candidateNormal.x,
-                laserSweepState.candidateNormal.y,
-                laserSweepState.candidateNormal.z,
+              const freehandProfile = laserSweepState.freehandCutProfile;
+              const cutNormalLocal = new THREE.Vector3(
+                freehandProfile.normal.x,
+                freehandProfile.normal.y,
+                freehandProfile.normal.z,
               );
-              if (worldCutNormal.lengthSq() > 1e-6) {
+              const worldCutNormal = cutNormalLocal
+                .clone()
+                .applyQuaternion(entry.spinGroup.getWorldQuaternion(tmpQuatInv));
+              if (worldCutNormal.lengthSq() > 1e-6 && cutNormalLocal.lengthSq() > 1e-6) {
                 worldCutNormal.normalize();
-                const spinInvQuat = entry.spinGroup.getWorldQuaternion(tmpQuatInv).invert();
-                const cutNormalLocal = worldCutNormal.clone().applyQuaternion(spinInvQuat).normalize();
+                cutNormalLocal.normalize();
                 const parentBody = target.parentId
                   ? bodiesRef.current.find((p) => p.id === target.parentId)
                   : undefined;
@@ -13346,6 +13954,9 @@ export function SolarSystemSim({
                   parentBody,
                 );
                 if (splitRes) {
+                  const normKey = `${cutNormalLocal.x.toFixed(3)},${cutNormalLocal.y.toFixed(3)},${cutNormalLocal.z.toFixed(3)}`;
+                  splitCutProfilesRef.current.set(`${target.id}|${normKey}`, freehandProfile);
+                  splitCutProfilesRef.current.set(`${splitRes.half2.id}|${normKey}`, freehandProfile);
                   laserSweepState.splitExecuted = true;
                   laserCutTraceLine.visible = false;
                   bodiesRef.current.push(splitRes.half2);
@@ -15179,36 +15790,101 @@ export function SolarSystemSim({
         } else {
           entryGlideActive = false;
           releaseSoftEarthAnchor();
-          syncCamBodyCtx('kind' in target && Boolean(target.parentId));
+          const flightSunBody = syncCamBodyCtx('kind' in target && Boolean(target.parentId));
           resolveCameraFollowTargetVisualPosition(
             target,
             tmpCamBodyPosCtx,
             tmpCamTargetVisPos,
           );
           const dampAlpha = 1 - Math.exp(-6.8 * realDt);
-          tmpTargetVec.set(
-            tmpCamTargetVisPos.x,
-            tmpCamTargetVisPos.y,
-            tmpCamTargetVisPos.z,
-          );
-          controls.target.lerp(tmpTargetVec, dampAlpha);
 
-          tmpDesiredCamPos
-            .copy(camFlightUnitDir)
-            .multiplyScalar(camFlightDist)
-            .add(tmpTargetVec);
-          camera.position.lerp(tmpDesiredCamPos, dampAlpha);
+          if (observationModeRef.current === 'follow_wide') {
+            if (flightSunBody) {
+              resolveCameraFollowTargetVisualPosition(
+                flightSunBody,
+                tmpCamBodyPosCtx,
+                tmpCamSunVisPos,
+              );
+            } else {
+              tmpCamSunVisPos.x = 0;
+              tmpCamSunVisPos.y = 0;
+              tmpCamSunVisPos.z = 0;
+            }
+            const isBody = 'kind' in target;
+            const visR = isBody ? getBodyVisualRadius(target) : target.radius;
+            const inspectDist = isBody
+              ? computeFramedDistance(target)
+              : Math.max(8, Math.min(36, target.radius * 9));
+            const widePose = computeWideFollowObservationPose({
+              bodyPos: tmpCamTargetVisPos,
+              sunPos: tmpCamSunVisPos,
+              bodyVisualRadius: visR,
+              hasRings: isBody ? Boolean(target.hasRings) : false,
+              isSunTarget: isBody && target.kind === 'sun',
+              inspectDistance: inspectDist,
+              aspect: camera.aspect,
+              zoomScale: followWideZoomScale,
+            });
+            tmpDesiredLookTarget.set(
+              widePose.target.x,
+              widePose.target.y,
+              widePose.target.z,
+            );
+            tmpDesiredCamPos.set(
+              widePose.position.x,
+              widePose.position.y,
+              widePose.position.z,
+            );
+            controls.enableRotate = false;
+            controls.enablePan = false;
+            controls.zoomToCursor = false;
+            controls.maxDistance = Math.max(
+              controls.maxDistance,
+              tmpDesiredCamPos.distanceTo(tmpDesiredLookTarget) * 1.25,
+            );
+            controls.target.lerp(tmpDesiredLookTarget, dampAlpha);
+            camera.position.lerp(tmpDesiredCamPos, dampAlpha);
 
-          lastFollowBodyId = target.id;
-          lastFollowBodyPos.copy(tmpTargetVec);
+            lastFollowBodyId = target.id;
+            lastFollowBodyPos.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
 
-          if (
-            controls.target.distanceTo(tmpTargetVec) < Math.max(0.08, camFlightDist * 0.008) &&
-            camera.position.distanceTo(tmpDesiredCamPos) < Math.max(0.16, camFlightDist * 0.015)
-          ) {
-            controls.target.copy(tmpTargetVec);
-            camera.position.copy(tmpDesiredCamPos);
-            camFlightActive = false;
+            if (
+              controls.target.distanceTo(tmpDesiredLookTarget) < Math.max(0.15, widePose.distance * 0.01) &&
+              camera.position.distanceTo(tmpDesiredCamPos) < Math.max(0.25, widePose.distance * 0.018)
+            ) {
+              controls.target.copy(tmpDesiredLookTarget);
+              camera.position.copy(tmpDesiredCamPos);
+              camFlightActive = false;
+            }
+          } else {
+            tmpTargetVec.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
+            controls.target.lerp(tmpTargetVec, dampAlpha);
+
+            tmpDesiredCamPos
+              .copy(camFlightUnitDir)
+              .multiplyScalar(camFlightDist)
+              .add(tmpTargetVec);
+            camera.position.lerp(tmpDesiredCamPos, dampAlpha);
+
+            lastFollowBodyId = target.id;
+            lastFollowBodyPos.copy(tmpTargetVec);
+
+            if (
+              controls.target.distanceTo(tmpTargetVec) < Math.max(0.08, camFlightDist * 0.008) &&
+              camera.position.distanceTo(tmpDesiredCamPos) < Math.max(0.16, camFlightDist * 0.015)
+            ) {
+              controls.target.copy(tmpTargetVec);
+              camera.position.copy(tmpDesiredCamPos);
+              camFlightActive = false;
+            }
           }
         }
       } else if (camCenterFlightActive) {
@@ -15247,16 +15923,56 @@ export function SolarSystemSim({
           entryGlideActive = false;
           controls.zoomToCursor = false;
           controls.enablePan = false;
-          syncCamBodyCtx('kind' in target && Boolean(target.parentId));
+          const followSunBody = syncCamBodyCtx('kind' in target && Boolean(target.parentId));
           resolveCameraFollowTargetVisualPosition(
             target,
             tmpCamBodyPosCtx,
             tmpCamTargetVisPos,
           );
-          const followVisR =
-            'kind' in target ? getBodyVisualRadius(target) : target.radius;
+          const isBody = 'kind' in target;
+          const followVisR = isBody ? getBodyVisualRadius(target) : target.radius;
           controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
-          if (lastFollowBodyId !== target.id) {
+
+          if (observationModeRef.current === 'follow_wide') {
+            controls.enableRotate = false;
+            if (followSunBody) {
+              resolveCameraFollowTargetVisualPosition(
+                followSunBody,
+                tmpCamBodyPosCtx,
+                tmpCamSunVisPos,
+              );
+            } else {
+              tmpCamSunVisPos.x = 0;
+              tmpCamSunVisPos.y = 0;
+              tmpCamSunVisPos.z = 0;
+            }
+            const inspectDist = isBody
+              ? computeFramedDistance(target)
+              : Math.max(8, Math.min(36, target.radius * 9));
+            const widePose = computeWideFollowObservationPose({
+              bodyPos: tmpCamTargetVisPos,
+              sunPos: tmpCamSunVisPos,
+              bodyVisualRadius: followVisR,
+              hasRings: isBody ? Boolean(target.hasRings) : false,
+              isSunTarget: isBody && target.kind === 'sun',
+              inspectDistance: inspectDist,
+              aspect: camera.aspect,
+              zoomScale: followWideZoomScale,
+            });
+            camera.position.set(
+              widePose.position.x,
+              widePose.position.y,
+              widePose.position.z,
+            );
+            controls.target.set(
+              widePose.target.x,
+              widePose.target.y,
+              widePose.target.z,
+            );
+            controls.maxDistance = Math.max(
+              controls.maxDistance,
+              camera.position.distanceTo(controls.target) * 1.25,
+            );
             lastFollowBodyId = target.id;
             lastFollowBodyPos.set(
               tmpCamTargetVisPos.x,
@@ -15264,24 +15980,34 @@ export function SolarSystemSim({
               tmpCamTargetVisPos.z,
             );
           } else {
-            tmpOffset.set(
-              tmpCamTargetVisPos.x - lastFollowBodyPos.x,
-              tmpCamTargetVisPos.y - lastFollowBodyPos.y,
-              tmpCamTargetVisPos.z - lastFollowBodyPos.z,
-            );
-            camera.position.add(tmpOffset);
-            lastFollowBodyPos.set(
+            controls.enableRotate = true;
+            if (lastFollowBodyId !== target.id) {
+              lastFollowBodyId = target.id;
+              lastFollowBodyPos.set(
+                tmpCamTargetVisPos.x,
+                tmpCamTargetVisPos.y,
+                tmpCamTargetVisPos.z,
+              );
+            } else {
+              tmpOffset.set(
+                tmpCamTargetVisPos.x - lastFollowBodyPos.x,
+                tmpCamTargetVisPos.y - lastFollowBodyPos.y,
+                tmpCamTargetVisPos.z - lastFollowBodyPos.z,
+              );
+              camera.position.add(tmpOffset);
+              lastFollowBodyPos.set(
+                tmpCamTargetVisPos.x,
+                tmpCamTargetVisPos.y,
+                tmpCamTargetVisPos.z,
+              );
+            }
+            // In inspect mode, pin OrbitControls.target squarely onto the followed body's visual center
+            controls.target.set(
               tmpCamTargetVisPos.x,
               tmpCamTargetVisPos.y,
               tmpCamTargetVisPos.z,
             );
           }
-          // Always pin OrbitControls.target squarely onto the followed body's visual center
-          controls.target.set(
-            tmpCamTargetVisPos.x,
-            tmpCamTargetVisPos.y,
-            tmpCamTargetVisPos.z,
-          );
         } else {
           cameraFollowIdRef.current = null;
           lastFollowBodyId = null;
