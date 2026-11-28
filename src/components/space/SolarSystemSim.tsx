@@ -1590,6 +1590,115 @@ export function resolveCometPickFromHits(
   return comets.find((c) => c.id === cometId);
 }
 
+const tmpRocketOriginCtx: InteractionVisualToPhysicsContext = {
+  presetId: 'solar',
+  primaryStar: undefined,
+  bodyById: undefined,
+  enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+  sourceCoordSpace: 'visual',
+};
+
+/**
+ * Resolves a camera follow or focus target (CelestialBody or CometObject) into Visual World coordinates (Stage C2).
+ * Zero-allocation when `out` is provided; preserves exact identity when the gate is off, non-Solar, or invalid star.
+ */
+export function resolveCameraFollowTargetVisualPosition(
+  followTarget: CelestialBody | CometObject,
+  ctx: BodyVisualPositionContext,
+  out: Vec3Point = {x: 0, y: 0, z: 0},
+): Vec3Point {
+  if ('kind' in followTarget) {
+    return resolveBodyVisualPosition(followTarget, ctx, out);
+  }
+  return resolveCometVisualPosition(followTarget, ctx, out);
+}
+
+/**
+ * Resolves Sun and Earth visual anchors for Earth-Following, Sun-Locked camera framing (Stage C2).
+ */
+export function resolveEarthFirstPoseVisualAnchors(
+  sunBody: CelestialBody | undefined,
+  earthBody: CelestialBody | undefined,
+  ctx: BodyVisualPositionContext,
+  outSun: Vec3Point = {x: 0, y: 0, z: 0},
+  outEarth: Vec3Point = {x: 0, y: 0, z: 0},
+): {hasEarth: boolean} {
+  if (sunBody) {
+    resolveBodyVisualPosition(sunBody, ctx, outSun);
+  } else {
+    outSun.x = 0;
+    outSun.y = 0;
+    outSun.z = 0;
+  }
+  if (earthBody) {
+    resolveBodyVisualPosition(earthBody, ctx, outEarth);
+    return {hasEarth: true};
+  }
+  outEarth.x = 0;
+  outEarth.y = 0;
+  outEarth.z = 0;
+  return {hasEarth: false};
+}
+
+/**
+ * Resolves the overview camera target and framing radius in Visual World coordinates (Stage C2).
+ * Preserves the exact framing radius when the gate is off or for non-Solar presets.
+ */
+export function resolveSystemOverviewVisualParams(
+  sunBody: CelestialBody | undefined,
+  baseRadiusTarget: number,
+  ctx: BodyVisualPositionContext,
+  outTarget: Vec3Point = {x: 0, y: 0, z: 0},
+): number {
+  if (sunBody) {
+    resolveBodyVisualPosition(sunBody, ctx, outTarget);
+  } else {
+    outTarget.x = 0;
+    outTarget.y = 0;
+    outTarget.z = 0;
+  }
+  if (isSecondaryRadialVisualMappingActive(ctx)) {
+    return mapPhysicsRadiusToVisual(baseRadiusTarget, ctx.presetId);
+  }
+  return baseRadiusTarget;
+}
+
+/**
+ * Resolves the body and primary-star visual world anchors for Surface View mode (Stage C2).
+ */
+export function resolveSurfaceViewVisualAnchors(
+  body: CelestialBody,
+  sunBody: CelestialBody | undefined,
+  ctx: BodyVisualPositionContext,
+  outBodyVis: Vec3Point = {x: 0, y: 0, z: 0},
+  outSunVis: Vec3Point = {x: 0, y: 0, z: 0},
+): void {
+  resolveBodyVisualPosition(body, ctx, outBodyVis);
+  if (sunBody) {
+    resolveBodyVisualPosition(sunBody, ctx, outSunVis);
+  } else {
+    outSunVis.x = 0;
+    outSunVis.y = 0;
+    outSunVis.z = 0;
+  }
+}
+
+/**
+ * Converts a visual screen-edge launch origin into physical simulation coordinates exactly once (Stage C2).
+ */
+export function resolveRocketPhysicalLaunchOrigin(
+  visualEdgeOrigin: Readonly<Vec3Point>,
+  ctx: InteractionVisualToPhysicsContext,
+  outPhysOrigin: Vec3Point = {x: 0, y: 0, z: 0},
+): Vec3Point {
+  tmpRocketOriginCtx.presetId = ctx.presetId;
+  tmpRocketOriginCtx.primaryStar = ctx.primaryStar;
+  tmpRocketOriginCtx.bodyById = ctx.bodyById;
+  tmpRocketOriginCtx.enableRadialMapping = ctx.enableRadialMapping;
+  tmpRocketOriginCtx.sourceCoordSpace = 'visual';
+  return resolveVisualPointToPhysics(visualEdgeOrigin, tmpRocketOriginCtx, outPhysOrigin);
+}
+
 interface SolarSystemSimProps {
   onBackToModes: () => void;
   onSwitchToGalaxy?: () => void;
@@ -3239,9 +3348,14 @@ export function SolarSystemSim({
         resolveVisualPointToPhysics(rawTapPt, rocketBoundaryCtx, destPt);
       }
 
-      const dx = destPt.x - edgeOrigin.x;
-      const dy = destPt.y - edgeOrigin.y;
-      const dz = destPt.z - edgeOrigin.z;
+      const physLaunchOrigin = resolveRocketPhysicalLaunchOrigin(
+        edgeOrigin,
+        rocketBoundaryCtx,
+      );
+
+      const dx = destPt.x - physLaunchOrigin.x;
+      const dy = destPt.y - physLaunchOrigin.y;
+      const dz = destPt.z - physLaunchOrigin.z;
       const dist = Math.max(1, Math.hypot(dx, dy, dz));
       // Real-time flight duration scaled by distance (1.65s..3.8s) so rocket always visibly flies
       const flightDurationSec = Math.min(
@@ -3266,9 +3380,9 @@ export function SolarSystemSim({
         name: `${variantLabel} #${count}`,
         kind: 'rocket',
         rocketVariant,
-        x: edgeOrigin.x,
-        y: edgeOrigin.y,
-        z: edgeOrigin.z,
+        x: physLaunchOrigin.x,
+        y: physLaunchOrigin.y,
+        z: physLaunchOrigin.z,
         vx,
         vy,
         vz,
@@ -3323,9 +3437,9 @@ export function SolarSystemSim({
             : '#7dd3fc';
       for (let s = 0; s < 14 && particlesRef.current.length < MAX_PARTICLES; s++) {
         const muzzleSpark: DebrisParticle = {
-          x: edgeOrigin.x,
-          y: edgeOrigin.y,
-          z: edgeOrigin.z,
+          x: physLaunchOrigin.x,
+          y: physLaunchOrigin.y,
+          z: physLaunchOrigin.z,
           vx: (dx / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
           vy: (dy / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
           vz: (dz / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
@@ -4627,6 +4741,36 @@ export function SolarSystemSim({
     let currentViewShiftX = 0;
     let currentViewShiftY = 0;
 
+    const tmpCamBodyById = new Map<string, CelestialBody>();
+    const tmpCamBodyPosCtx: BodyVisualPositionContext = {
+      presetId: initialScenario.id,
+      primaryStar: undefined,
+      bodyById: tmpCamBodyById,
+      enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+    };
+    const tmpCamTargetVisPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpCamSunVisPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpCamEarthVisPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const syncCamBodyCtx = (needsParentLookup = false) => {
+      const presetId = activePresetRef.current;
+      const bodies = bodiesRef.current;
+      const sunBody = bodies.find((b) => b.kind === 'sun');
+      tmpCamBodyPosCtx.presetId = presetId;
+      tmpCamBodyPosCtx.primaryStar = sunBody;
+      tmpCamBodyPosCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      if (
+        needsParentLookup &&
+        ENABLE_HYBRID_RADIAL_VISUAL_POSITION &&
+        isHybridVisualMappingActive(presetId)
+      ) {
+        tmpCamBodyById.clear();
+        for (let i = 0; i < bodies.length; i++) {
+          tmpCamBodyById.set(bodies[i].id, bodies[i]);
+        }
+      }
+      return sunBody;
+    };
+
     const releaseSoftEarthAnchor = () => {
       softEarthAnchorActiveRef.current = false;
     };
@@ -4684,24 +4828,29 @@ export function SolarSystemSim({
       const openWFrac = openW / cw;
       const openHFrac = openH / ch;
 
-      const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
-      const target = new THREE.Vector3(
-        sunBody ? sunBody.x : 0,
-        sunBody ? sunBody.y : 0,
-        sunBody ? sunBody.z : 0,
-      );
-
-      let radiusTarget: number;
+      const sunBody = syncCamBodyCtx(false);
+      let rawRadiusTarget: number;
       if (activePresetRef.current === 'solar') {
         // Neptune orbit is 1180; Pluto orbit is 1340..1940 (include Pluto guide when aspect allows)
-        radiusTarget = openAspect >= 1.05 ? 1365 : 1220;
+        rawRadiusTarget = openAspect >= 1.05 ? 1365 : 1220;
       } else {
         const maxGuide =
           orbitGuideRadiiRef.current.length > 0
             ? Math.max(...orbitGuideRadiiRef.current)
             : 420;
-        radiusTarget = Math.max(220, maxGuide * 1.08);
+        rawRadiusTarget = Math.max(220, maxGuide * 1.08);
       }
+      const radiusTarget = resolveSystemOverviewVisualParams(
+        sunBody,
+        rawRadiusTarget,
+        tmpCamBodyPosCtx,
+        tmpCamTargetVisPos,
+      );
+      const target = new THREE.Vector3(
+        tmpCamTargetVisPos.x,
+        tmpCamTargetVisPos.y,
+        tmpCamTargetVisPos.z,
+      );
 
       const elevRad = THREE.MathUtils.degToRad(34);
       const sinE = Math.sin(elevRad);
@@ -4737,14 +4886,21 @@ export function SolarSystemSim({
       earthPos: THREE.Vector3 | null;
       sunPos: THREE.Vector3;
     } => {
-      const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
-      const sunPos = new THREE.Vector3(
-        sunBody ? sunBody.x : 0,
-        sunBody ? sunBody.y : 0,
-        sunBody ? sunBody.z : 0,
-      );
       const earth = bodiesRef.current.find((b) => b.id === 'earth');
-      if (!earth) {
+      const sunBody = syncCamBodyCtx(Boolean(earth?.parentId));
+      const {hasEarth} = resolveEarthFirstPoseVisualAnchors(
+        sunBody,
+        earth,
+        tmpCamBodyPosCtx,
+        tmpCamSunVisPos,
+        tmpCamEarthVisPos,
+      );
+      const sunPos = new THREE.Vector3(
+        tmpCamSunVisPos.x,
+        tmpCamSunVisPos.y,
+        tmpCamSunVisPos.z,
+      );
+      if (!earth || !hasEarth) {
         const ov = computeSystemOverviewPose();
         return {position: ov.position, target: ov.target, earthPos: null, sunPos};
       }
@@ -4772,7 +4928,11 @@ export function SolarSystemSim({
         125,
       );
 
-      const earthPos = new THREE.Vector3(earth.x, earth.y, earth.z);
+      const earthPos = new THREE.Vector3(
+        tmpCamEarthVisPos.x,
+        tmpCamEarthVisPos.y,
+        tmpCamEarthVisPos.z,
+      );
       const toSunXZ = new THREE.Vector3(
         sunPos.x - earthPos.x,
         0,
@@ -4899,9 +5059,23 @@ export function SolarSystemSim({
             bodiesRef.current.find((b) => b.id === cameraFollowIdRef.current) ??
             cometsRef.current.find((c) => c.id === cameraFollowIdRef.current);
           if (followTarget) {
-            controls.target.set(followTarget.x, followTarget.y, followTarget.z);
+            syncCamBodyCtx('kind' in followTarget && Boolean(followTarget.parentId));
+            resolveCameraFollowTargetVisualPosition(
+              followTarget,
+              tmpCamBodyPosCtx,
+              tmpCamTargetVisPos,
+            );
+            controls.target.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
             lastFollowBodyId = followTarget.id;
-            lastFollowBodyPos.set(followTarget.x, followTarget.y, followTarget.z);
+            lastFollowBodyPos.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
           }
         }
       }
@@ -6915,14 +7089,21 @@ export function SolarSystemSim({
       if (body.kind === 'rocket') return body.radius;
       const presetId = activePresetRef.current;
       if (!isHybridVisualMappingActive(presetId)) return body.radius;
-      const dist =
-        distanceToCam !== undefined
-          ? distanceToCam
-          : Math.hypot(
-              camera.position.x - body.x,
-              camera.position.y - body.y,
-              camera.position.z - body.z,
-            );
+      let dist = distanceToCam;
+      if (dist === undefined) {
+        const entry = bodyMeshes.get(body.id);
+        if (entry) {
+          dist = camera.position.distanceTo(entry.root.position);
+        } else {
+          syncCamBodyCtx(Boolean(body.parentId));
+          resolveBodyVisualPosition(body, tmpCamBodyPosCtx, tmpCamTargetVisPos);
+          dist = Math.hypot(
+            camera.position.x - tmpCamTargetVisPos.x,
+            camera.position.y - tmpCamTargetVisPos.y,
+            camera.position.z - tmpCamTargetVisPos.z,
+          );
+        }
+      }
       adaptiveRadiusQuery.physicalRadius = body.radius;
       adaptiveRadiusQuery.cameraDistance = dist;
       adaptiveRadiusQuery.bodyKind = body.kind;
@@ -7575,6 +7756,12 @@ export function SolarSystemSim({
             bodiesRef.current.find((b) => b.id === cameraFollowIdRef.current) ??
             cometsRef.current.find((c) => c.id === cameraFollowIdRef.current);
           if (followTarget) {
+            syncCamBodyCtx('kind' in followTarget && Boolean(followTarget.parentId));
+            resolveCameraFollowTargetVisualPosition(
+              followTarget,
+              tmpCamBodyPosCtx,
+              tmpCamTargetVisPos,
+            );
             controls.zoomToCursor = false;
             controls.enablePan = false;
             const followVisR =
@@ -7582,9 +7769,17 @@ export function SolarSystemSim({
                 ? getBodyVisualRadius(followTarget)
                 : followTarget.radius;
             controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
-            controls.target.set(followTarget.x, followTarget.y, followTarget.z);
+            controls.target.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
             lastFollowBodyId = followTarget.id;
-            lastFollowBodyPos.set(followTarget.x, followTarget.y, followTarget.z);
+            lastFollowBodyPos.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
           }
         } else {
           releaseSoftEarthAnchor();
@@ -7789,9 +7984,19 @@ export function SolarSystemSim({
         releaseSoftEarthAnchor();
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
+        syncCamBodyCtx(Boolean(target.parentId));
+        resolveCameraFollowTargetVisualPosition(
+          target,
+          tmpCamBodyPosCtx,
+          tmpCamTargetVisPos,
+        );
         cameraFollowIdRef.current = id;
         lastFollowBodyId = id;
-        lastFollowBodyPos.set(target.x, target.y, target.z);
+        lastFollowBodyPos.set(
+          tmpCamTargetVisPos.x,
+          tmpCamTargetVisPos.y,
+          tmpCamTargetVisPos.z,
+        );
         controls.zoomToCursor = false;
         controls.enablePan = false;
         controls.minDistance = Math.max(1.2, getBodyVisualRadius(target) * 1.18 + 0.85);
@@ -8042,9 +8247,23 @@ export function SolarSystemSim({
         camFlightActive = false;
         camFlightBodyId = null;
       }
-      controls.target.set(followTarget.x, followTarget.y, followTarget.z);
+      syncCamBodyCtx('kind' in followTarget && Boolean(followTarget.parentId));
+      resolveCameraFollowTargetVisualPosition(
+        followTarget,
+        tmpCamBodyPosCtx,
+        tmpCamTargetVisPos,
+      );
+      controls.target.set(
+        tmpCamTargetVisPos.x,
+        tmpCamTargetVisPos.y,
+        tmpCamTargetVisPos.z,
+      );
       lastFollowBodyId = followTarget.id;
-      lastFollowBodyPos.set(followTarget.x, followTarget.y, followTarget.z);
+      lastFollowBodyPos.set(
+        tmpCamTargetVisPos.x,
+        tmpCamTargetVisPos.y,
+        tmpCamTargetVisPos.z,
+      );
       return true;
     };
 
@@ -8864,13 +9083,27 @@ export function SolarSystemSim({
             releaseSoftEarthAnchor();
             surfaceViewIdRef.current = null;
             setSurfaceViewActive(false);
+            syncCamBodyCtx(false);
+            resolveCameraFollowTargetVisualPosition(
+              comet,
+              tmpCamBodyPosCtx,
+              tmpCamTargetVisPos,
+            );
             cameraFollowIdRef.current = comet.id;
             lastFollowBodyId = comet.id;
-            lastFollowBodyPos.set(comet.x, comet.y, comet.z);
+            lastFollowBodyPos.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
             controls.zoomToCursor = false;
             controls.enablePan = false;
             controls.minDistance = Math.max(1.8, comet.radius * 1.4 + 1.0);
-            controls.target.set(comet.x, comet.y, comet.z);
+            controls.target.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
             tmpOffset.copy(camera.position).sub(controls.target);
             const desiredCometDist = Math.max(8, Math.min(36, comet.radius * 9));
             if (tmpOffset.lengthSq() < 0.01) {
@@ -10322,22 +10555,34 @@ export function SolarSystemSim({
         if (body) {
           entryGlideActive = false;
           releaseSoftEarthAnchor();
+          syncCamBodyCtx(Boolean(body.parentId));
+          resolveSurfaceViewVisualAnchors(
+            body,
+            sunBody,
+            tmpCamBodyPosCtx,
+            tmpCamTargetVisPos,
+            tmpCamSunVisPos,
+          );
           const surfVisR = getBodyVisualRadius(body, body.radius * 1.16 + 0.65);
           const surfHeight = surfVisR * 1.16 + 0.65;
-          const dirToStarX = sunBody ? sunBody.x - body.x : -body.x;
-          const dirToStarZ = sunBody ? sunBody.z - body.z : -body.z;
+          const dirToStarX = sunBody
+            ? tmpCamSunVisPos.x - tmpCamTargetVisPos.x
+            : -tmpCamTargetVisPos.x;
+          const dirToStarZ = sunBody
+            ? tmpCamSunVisPos.z - tmpCamTargetVisPos.z
+            : -tmpCamTargetVisPos.z;
           const dLen = Math.max(1, Math.hypot(dirToStarX, dirToStarZ));
           const ux = dirToStarX / dLen;
           const uz = dirToStarZ / dLen;
           camera.position.set(
-            body.x - ux * surfHeight * 0.25,
-            body.y + surfHeight,
-            body.z - uz * surfHeight * 0.25,
+            tmpCamTargetVisPos.x - ux * surfHeight * 0.25,
+            tmpCamTargetVisPos.y + surfHeight,
+            tmpCamTargetVisPos.z - uz * surfHeight * 0.25,
           );
           controls.target.set(
-            body.x + ux * (surfVisR * 8 + 45),
-            body.y + surfVisR * 0.35,
-            body.z + uz * (surfVisR * 8 + 45),
+            tmpCamTargetVisPos.x + ux * (surfVisR * 8 + 45),
+            tmpCamTargetVisPos.y + surfVisR * 0.35,
+            tmpCamTargetVisPos.z + uz * (surfVisR * 8 + 45),
           );
         }
       } else if (camFlightActive && camFlightBodyId) {
@@ -10348,8 +10593,18 @@ export function SolarSystemSim({
         } else {
           entryGlideActive = false;
           releaseSoftEarthAnchor();
+          syncCamBodyCtx(Boolean(target.parentId));
+          resolveCameraFollowTargetVisualPosition(
+            target,
+            tmpCamBodyPosCtx,
+            tmpCamTargetVisPos,
+          );
           const dampAlpha = 1 - Math.exp(-6.8 * realDt);
-          tmpTargetVec.set(target.x, target.y, target.z);
+          tmpTargetVec.set(
+            tmpCamTargetVisPos.x,
+            tmpCamTargetVisPos.y,
+            tmpCamTargetVisPos.z,
+          );
           controls.target.lerp(tmpTargetVec, dampAlpha);
 
           tmpDesiredCamPos
@@ -10403,23 +10658,41 @@ export function SolarSystemSim({
           entryGlideActive = false;
           controls.zoomToCursor = false;
           controls.enablePan = false;
+          syncCamBodyCtx('kind' in target && Boolean(target.parentId));
+          resolveCameraFollowTargetVisualPosition(
+            target,
+            tmpCamBodyPosCtx,
+            tmpCamTargetVisPos,
+          );
           const followVisR =
             'kind' in target ? getBodyVisualRadius(target) : target.radius;
           controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
           if (lastFollowBodyId !== target.id) {
             lastFollowBodyId = target.id;
-            lastFollowBodyPos.set(target.x, target.y, target.z);
+            lastFollowBodyPos.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
           } else {
             tmpOffset.set(
-              target.x - lastFollowBodyPos.x,
-              target.y - lastFollowBodyPos.y,
-              target.z - lastFollowBodyPos.z,
+              tmpCamTargetVisPos.x - lastFollowBodyPos.x,
+              tmpCamTargetVisPos.y - lastFollowBodyPos.y,
+              tmpCamTargetVisPos.z - lastFollowBodyPos.z,
             );
             camera.position.add(tmpOffset);
-            lastFollowBodyPos.set(target.x, target.y, target.z);
+            lastFollowBodyPos.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
           }
-          // Always pin OrbitControls.target squarely onto the followed body's center
-          controls.target.set(target.x, target.y, target.z);
+          // Always pin OrbitControls.target squarely onto the followed body's visual center
+          controls.target.set(
+            tmpCamTargetVisPos.x,
+            tmpCamTargetVisPos.y,
+            tmpCamTargetVisPos.z,
+          );
         } else {
           cameraFollowIdRef.current = null;
           lastFollowBodyId = null;
@@ -10772,22 +11045,32 @@ export function SolarSystemSim({
       for (let i = 0; i < clampBodies.length; i++) {
         const cb = clampBodies[i];
         if (cb.kind === 'rocket' || cb.id === surfViewId) continue;
-        const minSafeR = getBodyVisualRadius(cb) * 1.18 + 0.85;
-        const dx = camera.position.x - cb.x;
-        const dy = camera.position.y - cb.y;
-        const dz = camera.position.z - cb.z;
+        getBodyVisualCenterForInteraction(cb, tmpCamTargetVisPos);
+        const camToVisDist = Math.hypot(
+          camera.position.x - tmpCamTargetVisPos.x,
+          camera.position.y - tmpCamTargetVisPos.y,
+          camera.position.z - tmpCamTargetVisPos.z,
+        );
+        const minSafeR = getBodyVisualRadius(cb, camToVisDist) * 1.18 + 0.85;
+        const dx = camera.position.x - tmpCamTargetVisPos.x;
+        const dy = camera.position.y - tmpCamTargetVisPos.y;
+        const dz = camera.position.z - tmpCamTargetVisPos.z;
         const dSq = dx * dx + dy * dy + dz * dz;
         if (dSq < minSafeR * minSafeR) {
           const d = Math.sqrt(dSq);
           if (d > 0.0001) {
             const push = minSafeR / d;
             camera.position.set(
-              cb.x + dx * push,
-              cb.y + dy * push,
-              cb.z + dz * push,
+              tmpCamTargetVisPos.x + dx * push,
+              tmpCamTargetVisPos.y + dy * push,
+              tmpCamTargetVisPos.z + dz * push,
             );
           } else {
-            camera.position.set(cb.x, cb.y + minSafeR, cb.z + minSafeR * 0.4);
+            camera.position.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y + minSafeR,
+              tmpCamTargetVisPos.z + minSafeR * 0.4,
+            );
           }
         }
       }
