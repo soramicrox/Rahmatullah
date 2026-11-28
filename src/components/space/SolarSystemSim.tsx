@@ -1119,6 +1119,10 @@ export interface TriggerBlastOptions {
   targetVisualRadius?: number;
   planeNormal?: Readonly<Vec3Point>;
   orientationMode?: ShockwaveOrientationMode;
+  rocketVariant?: 'explorer' | 'small_destroyer' | 'nuclear';
+  laserColor?: 'red' | 'blue';
+  audioCategory?: string;
+  aspectZ?: number;
 }
 
 export const PARTICLE_META_VISUAL: Readonly<ParticleVisualMetadata> = Object.freeze({
@@ -1835,6 +1839,8 @@ export type SimActionEvent =
       z: number;
       radius: number;
       color: string;
+      laserColor?: 'red' | 'blue';
+      cutNormal?: {x: number; y: number; z: number};
       parentId?: string;
       isUnmappedRocket?: boolean;
     }
@@ -2741,6 +2747,597 @@ export function deriveBlastPaletteColors(
   }
 }
 
+/**
+ * Stage D3 — Tool-Specific Visual Identities (pure, node-testable, presentation-only).
+ */
+export interface LaserVariantVisualProfile {
+  variant: 'red' | 'blue';
+  coreHex: string;
+  beamHex: string;
+  outerCoronaHex: string;
+  outerCoronaOpacity: number;
+  outerWidthRatio: number;
+  muzzleHex: string;
+  muzzleOpacity: number;
+  hotspotHex: string;
+  hotspotScaleMul: number;
+  sparkHotHex: string;
+  sparkPrimaryHex: string;
+  sparkDeepHex: string;
+  sparkCoolHex: string;
+  cutTraceHex: string;
+  shatterLightHex: string;
+}
+
+export function computeLaserVariantVisualProfile(
+  laserColor: 'red' | 'blue',
+): LaserVariantVisualProfile {
+  if (laserColor === 'blue') {
+    return {
+      variant: 'blue',
+      coreHex: '#f0f9ff',
+      beamHex: '#38bdf8',
+      outerCoronaHex: '#0284c7',
+      outerCoronaOpacity: 0.34,
+      outerWidthRatio: 1.12,
+      muzzleHex: '#e0f2fe',
+      muzzleOpacity: 0.86,
+      hotspotHex: '#bae6fd',
+      hotspotScaleMul: 0.86,
+      sparkHotHex: '#f0f9ff',
+      sparkPrimaryHex: '#7dd3fc',
+      sparkDeepHex: '#0ea5e9',
+      sparkCoolHex: '#1e3a8a',
+      cutTraceHex: '#7dd3fc',
+      shatterLightHex: '#38bdf8',
+    };
+  }
+  return {
+    variant: 'red',
+    coreHex: '#fff7ed',
+    beamHex: '#ff261b',
+    outerCoronaHex: '#fb923c',
+    outerCoronaOpacity: 0.24,
+    outerWidthRatio: 0.95,
+    muzzleHex: '#ffedd5',
+    muzzleOpacity: 0.92,
+    hotspotHex: '#fff3c4',
+    hotspotScaleMul: 1.0,
+    sparkHotHex: '#fffbeb',
+    sparkPrimaryHex: '#fb923c',
+    sparkDeepHex: '#dc2626',
+    sparkCoolHex: '#9a3412',
+    cutTraceHex: '#fb923c',
+    shatterLightHex: '#fb923c',
+  };
+}
+
+export type RocketVisualCategory =
+  | 'explorer'
+  | 'small_destroyer'
+  | 'nuclear'
+  | 'orbit';
+
+export interface RocketVisualIdentity {
+  category: RocketVisualCategory;
+  plumeColorHex: string;
+  coreColorHex: string;
+  plumeRadialScale: number;
+  plumeLengthScale: number;
+  flickerAmp: number;
+  exhaustParticleColor: string;
+  exhaustCoolColor: string;
+  exhaustSize: number;
+  exhaustEmitChance: number;
+  includeDustWake: boolean;
+  isOrbitalManeuverOnly: boolean;
+  rcsBurstDutyCycle: number;
+  destructivePayload: boolean;
+  showArrivalBeacon: boolean;
+  impactFlashDurationMul: number;
+  impactLightMul: number;
+  impactCoolColor: string;
+}
+
+export function getRocketVisualIdentity(
+  variant: 'explorer' | 'small_destroyer' | 'nuclear' | undefined,
+  isOrbital: boolean,
+): RocketVisualIdentity {
+  if (isOrbital) {
+    return {
+      category: 'orbit',
+      plumeColorHex: '#7dd3fc',
+      coreColorHex: '#e0f2fe',
+      plumeRadialScale: 0.56,
+      plumeLengthScale: 0.52,
+      flickerAmp: 0.08,
+      exhaustParticleColor: '#bae6fd',
+      exhaustCoolColor: '#0284c7',
+      exhaustSize: 0.36,
+      exhaustEmitChance: 0.35,
+      includeDustWake: false,
+      isOrbitalManeuverOnly: true,
+      rcsBurstDutyCycle: 0.22,
+      destructivePayload: false,
+      showArrivalBeacon: false,
+      impactFlashDurationMul: 0,
+      impactLightMul: 0,
+      impactCoolColor: '#0284c7',
+    };
+  }
+  if (variant === 'nuclear') {
+    return {
+      category: 'nuclear',
+      plumeColorHex: '#f59e0b',
+      coreColorHex: '#fef9c3',
+      plumeRadialScale: 1.24,
+      plumeLengthScale: 1.55,
+      flickerAmp: 0.28,
+      exhaustParticleColor: '#fef08a',
+      exhaustCoolColor: '#7c2d12',
+      exhaustSize: 0.92,
+      exhaustEmitChance: 1.0,
+      includeDustWake: true,
+      isOrbitalManeuverOnly: false,
+      rcsBurstDutyCycle: 1.0,
+      destructivePayload: true,
+      showArrivalBeacon: false,
+      impactFlashDurationMul: 1.22,
+      impactLightMul: 1.38,
+      impactCoolColor: '#7c2d12',
+    };
+  }
+  if (variant === 'small_destroyer') {
+    return {
+      category: 'small_destroyer',
+      plumeColorHex: '#f97316',
+      coreColorHex: '#ffedd5',
+      plumeRadialScale: 0.94,
+      plumeLengthScale: 1.22,
+      flickerAmp: 0.2,
+      exhaustParticleColor: '#fb923c',
+      exhaustCoolColor: '#9a3412',
+      exhaustSize: 0.68,
+      exhaustEmitChance: 0.92,
+      includeDustWake: true,
+      isOrbitalManeuverOnly: false,
+      rcsBurstDutyCycle: 1.0,
+      destructivePayload: true,
+      showArrivalBeacon: false,
+      impactFlashDurationMul: 0.72,
+      impactLightMul: 0.85,
+      impactCoolColor: '#9a3412',
+    };
+  }
+  // explorer
+  return {
+    category: 'explorer',
+    plumeColorHex: '#38bdf8',
+    coreColorHex: '#e0f2fe',
+    plumeRadialScale: 0.72,
+    plumeLengthScale: 0.68,
+    flickerAmp: 0.08,
+    exhaustParticleColor: '#7dd3fc',
+    exhaustCoolColor: '#0369a1',
+    exhaustSize: 0.44,
+    exhaustEmitChance: 0.62,
+    includeDustWake: false,
+    isOrbitalManeuverOnly: false,
+    rcsBurstDutyCycle: 1.0,
+    destructivePayload: false,
+    showArrivalBeacon: true,
+    impactFlashDurationMul: 0,
+    impactLightMul: 0,
+    impactCoolColor: '#0369a1',
+  };
+}
+
+export interface ForcePushVisualSpec {
+  wakeCount: number;
+  slipstreamCount: number;
+  wakeSpeedBase: number;
+  pulseStartRadius: number;
+  pulseEndRadius: number;
+  pulseDuration: number;
+  distortionEndRadius: number;
+  distortionDuration: number;
+  primaryHex: string;
+  secondaryHex: string;
+  sparkHex: string;
+  spawnsExplosionFireball: false;
+}
+
+export function computeForcePushVisualSpec(
+  powerMult: number,
+  bodyRadius: number,
+): ForcePushVisualSpec {
+  const safePower = Math.max(0.25, Number.isFinite(powerMult) ? powerMult : 1);
+  const safeR = Math.max(0.4, Number.isFinite(bodyRadius) ? bodyRadius : 1.5);
+  const powerSqrt = Math.sqrt(safePower);
+  return {
+    wakeCount: Math.round(14 * Math.min(1.6, powerSqrt)),
+    slipstreamCount: Math.round(6 * Math.min(1.5, powerSqrt)),
+    wakeSpeedBase: 3.8 + 2.4 * powerSqrt,
+    pulseStartRadius: Math.max(0.5, safeR * 0.95),
+    pulseEndRadius: Math.max(2.6, safeR * (2.55 + Math.min(1.4, powerSqrt * 0.65))),
+    pulseDuration: 0.44,
+    distortionEndRadius: Math.max(2.0, safeR * (2.0 + Math.min(1.1, powerSqrt * 0.5))),
+    distortionDuration: 0.38,
+    primaryHex: '#38bdf8',
+    secondaryHex: '#818cf8',
+    sparkHex: '#e0f2fe',
+    spawnsExplosionFireball: false,
+  };
+}
+
+const STAGE_D3_ATMO_IDS = new Set([
+  'earth',
+  'trappist-1e',
+  'trappist-1f',
+  'trappist-1c',
+  'venus',
+  'mars',
+  'jupiter',
+  'saturn',
+  'kepler-16b',
+  'uranus',
+  'neptune',
+  'titan',
+]);
+
+const STAGE_D3_ATMO_TEXTURE_KINDS = new Set([
+  'earth',
+  'venus',
+  'mars',
+  'jupiter',
+  'saturn',
+  'uranus',
+  'neptune',
+  'titan',
+  'custom',
+]);
+
+export function hasTargetAtmosphereData(
+  body: Pick<CelestialBody, 'id' | 'kind' | 'textureKind' | 'pressureAtm'> | undefined | null,
+): boolean {
+  if (!body) return false;
+  if (
+    body.kind === 'sun' ||
+    body.kind === 'blackhole' ||
+    body.kind === 'rocket' ||
+    body.kind === 'asteroid'
+  ) {
+    return false;
+  }
+  if (typeof body.pressureAtm === 'number' && Number.isFinite(body.pressureAtm)) {
+    return body.pressureAtm > 0.01;
+  }
+  if (STAGE_D3_ATMO_IDS.has(body.id)) return true;
+  if (body.textureKind && STAGE_D3_ATMO_TEXTURE_KINDS.has(body.textureKind)) {
+    return true;
+  }
+  return false;
+}
+
+export interface MeteorAtmosphericEntryState {
+  active: boolean;
+  entryIntensity: number;
+  glowColorHex: string;
+  wakeCoolColorHex: string;
+  bowScale: number;
+}
+
+export function computeMeteorAtmosphericEntryState(
+  meteor: Pick<CelestialBody, 'x' | 'y' | 'z' | 'radius' | 'meteorKind'>,
+  target: Pick<CelestialBody, 'id' | 'kind' | 'textureKind' | 'pressureAtm' | 'x' | 'y' | 'z' | 'radius'> | undefined | null,
+  hasAtmosphereOverride?: boolean,
+): MeteorAtmosphericEntryState {
+  const hasAtmo = hasAtmosphereOverride ?? hasTargetAtmosphereData(target);
+  if (!target || !hasAtmo) {
+    return {
+      active: false,
+      entryIntensity: 0,
+      glowColorHex: '#fdba74',
+      wakeCoolColorHex: '#7c2d12',
+      bowScale: 0,
+    };
+  }
+  const dist = Math.hypot(meteor.x - target.x, meteor.y - target.y, meteor.z - target.z);
+  const innerR = Math.max(0.5, target.radius * 0.92);
+  const outerR = Math.max(innerR + 1.5, target.radius * 2.25);
+  if (dist > outerR || dist < innerR * 0.65) {
+    return {
+      active: false,
+      entryIntensity: 0,
+      glowColorHex: '#fdba74',
+      wakeCoolColorHex: '#7c2d12',
+      bowScale: 0,
+    };
+  }
+  const norm = Math.max(0, Math.min(1, 1 - (dist - innerR) / (outerR - innerR)));
+  const entryIntensity = Math.pow(norm, 0.72);
+  const isIce = meteor.meteorKind === 'ice';
+  const isIron = meteor.meteorKind === 'iron';
+  return {
+    active: entryIntensity > 0.04,
+    entryIntensity,
+    glowColorHex: isIce ? '#7dd3fc' : isIron ? '#fef08a' : '#fdba74',
+    wakeCoolColorHex: isIce ? '#0369a1' : isIron ? '#9a3412' : '#7c2d12',
+    bowScale: Math.max(1.2, meteor.radius * (2.9 + entryIntensity * 2.4)),
+  };
+}
+
+export type CollisionVisualKind =
+  | 'meteor_surface'
+  | 'planetary_collision'
+  | 'shatter'
+  | 'star_merger';
+
+export function classifyCollisionVisualKind(
+  audioCategory: string | undefined,
+  blastKind: string | undefined,
+): CollisionVisualKind {
+  if (audioCategory === 'star_merger') return 'star_merger';
+  if (blastKind === 'shatter') return 'shatter';
+  if (
+    audioCategory === 'meteor_rock' ||
+    audioCategory === 'meteor_ice' ||
+    audioCategory === 'meteor_iron'
+  ) {
+    return 'meteor_surface';
+  }
+  return 'planetary_collision';
+}
+
+export interface ExplosionToolProfile {
+  mode: 'free_explode' | 'body_shatter' | 'laser_shatter';
+  primaryHex: string;
+  ringHex: string;
+  coolHex: string;
+  useSurfaceTangent: boolean;
+  fireballAspectZ: number;
+}
+
+export function computeExplosionToolProfile(
+  mode: 'free_explode' | 'body_shatter' | 'laser_shatter',
+  laserColor: 'red' | 'blue' = 'red',
+): ExplosionToolProfile {
+  if (mode === 'free_explode') {
+    return {
+      mode,
+      primaryHex: '#fb923c',
+      ringHex: '#fed7aa',
+      coolHex: '#7c2d12',
+      useSurfaceTangent: false,
+      fireballAspectZ: 1.0,
+    };
+  }
+  if (mode === 'laser_shatter') {
+    const lp = computeLaserVariantVisualProfile(laserColor);
+    return {
+      mode,
+      primaryHex: lp.beamHex,
+      ringHex: lp.sparkPrimaryHex,
+      coolHex: lp.sparkCoolHex,
+      useSurfaceTangent: true,
+      fireballAspectZ: 0.62,
+    };
+  }
+  return {
+    mode: 'body_shatter',
+    primaryHex: '#f97316',
+    ringHex: '#fde047',
+    coolHex: '#572415',
+    useSurfaceTangent: false,
+    fireballAspectZ: 1.0,
+  };
+}
+
+export interface BlackHoleVisualBehavior {
+  kind: 'spawn' | 'bh_swallow' | 'bh_mega';
+  spawnFireballSphere: false;
+  spawnSpaceWave: boolean;
+  inwardParticleStream: boolean;
+  feedSurgeIntensity: number;
+  ringCount: number;
+  ringColorPrimary: string;
+  ringColorSecondary: string;
+}
+
+export function computeBlackHoleVisualBehavior(
+  kind: 'spawn' | 'bh_swallow' | 'bh_mega',
+): BlackHoleVisualBehavior {
+  if (kind === 'spawn') {
+    return {
+      kind,
+      spawnFireballSphere: false,
+      spawnSpaceWave: false,
+      inwardParticleStream: true,
+      feedSurgeIntensity: 1.15,
+      ringCount: 2,
+      ringColorPrimary: '#a855f7',
+      ringColorSecondary: '#38bdf8',
+    };
+  }
+  if (kind === 'bh_mega') {
+    return {
+      kind,
+      spawnFireballSphere: false,
+      spawnSpaceWave: true,
+      inwardParticleStream: true,
+      feedSurgeIntensity: 2.7,
+      ringCount: 3,
+      ringColorPrimary: '#38bdf8',
+      ringColorSecondary: '#c084fc',
+    };
+  }
+  return {
+    kind: 'bh_swallow',
+    spawnFireballSphere: false,
+    spawnSpaceWave: false,
+    inwardParticleStream: true,
+    feedSurgeIntensity: 1.35,
+    ringCount: 1,
+    ringColorPrimary: '#c084fc',
+    ringColorSecondary: '#f59e0b',
+  };
+}
+
+export interface SupernovaStageState {
+  phase: 'core_flash' | 'plasma_expansion' | 'filamentary_ejecta' | 'cooling_shell' | 'complete';
+  filamentBurstIndex: number;
+  shellFadeFrac: number;
+  coolingShift: number;
+}
+
+export function computeSupernovaStageState(
+  elapsedSec: number,
+  totalDuration = 4.2,
+): SupernovaStageState {
+  const safeDur = Math.max(1.5, totalDuration);
+  const t = Math.max(0, elapsedSec);
+  if (t >= safeDur) {
+    return {
+      phase: 'complete',
+      filamentBurstIndex: 2,
+      shellFadeFrac: 0,
+      coolingShift: 1,
+    };
+  }
+  if (t < 0.08) {
+    return {
+      phase: 'core_flash',
+      filamentBurstIndex: 0,
+      shellFadeFrac: 1,
+      coolingShift: 0,
+    };
+  }
+  if (t < 0.22) {
+    return {
+      phase: 'plasma_expansion',
+      filamentBurstIndex: 0,
+      shellFadeFrac: 0.95,
+      coolingShift: 0.15,
+    };
+  }
+  if (t < 0.62) {
+    return {
+      phase: 'filamentary_ejecta',
+      filamentBurstIndex: t < 0.4 ? 1 : 2,
+      shellFadeFrac: 0.8,
+      coolingShift: 0.42,
+    };
+  }
+  const rem = Math.max(0, 1 - (t - 0.62) / Math.max(0.5, safeDur - 0.62));
+  return {
+    phase: 'cooling_shell',
+    filamentBurstIndex: 2,
+    shellFadeFrac: rem,
+    coolingShift: Math.min(1, 0.45 + (1 - rem) * 0.55),
+  };
+}
+
+export type ToolIndicatorKind =
+  | 'add_body'
+  | 'add_moon'
+  | 'inspect'
+  | 'follow'
+  | 'orbit_insert'
+  | 'bh_spawn';
+
+export interface ToolIndicatorVisualSpec {
+  kind: ToolIndicatorKind;
+  destructive: boolean;
+  spawnsFireball: false;
+  spawnsShockwave: false;
+  ringColorHex: string;
+  startScaleMul: number;
+  endScaleMul: number;
+  peakOpacity: number;
+  durationSec: number;
+}
+
+export function getToolIndicatorVisualSpec(
+  kind: ToolIndicatorKind,
+  accentColor = '#38bdf8',
+  _targetRadius = 2,
+): ToolIndicatorVisualSpec {
+  switch (kind) {
+    case 'add_body':
+      return {
+        kind,
+        destructive: false,
+        spawnsFireball: false,
+        spawnsShockwave: false,
+        ringColorHex: accentColor || '#7dd3fc',
+        startScaleMul: 1.55,
+        endScaleMul: 1.12,
+        peakOpacity: 0.42,
+        durationSec: 0.48,
+      };
+    case 'add_moon':
+      return {
+        kind,
+        destructive: false,
+        spawnsFireball: false,
+        spawnsShockwave: false,
+        ringColorHex: '#cbd5e1',
+        startScaleMul: 1.05,
+        endScaleMul: 1.45,
+        peakOpacity: 0.38,
+        durationSec: 0.42,
+      };
+    case 'inspect':
+      return {
+        kind,
+        destructive: false,
+        spawnsFireball: false,
+        spawnsShockwave: false,
+        ringColorHex: accentColor || '#38bdf8',
+        startScaleMul: 1.18,
+        endScaleMul: 1.42,
+        peakOpacity: 0.36,
+        durationSec: 0.42,
+      };
+    case 'follow':
+      return {
+        kind,
+        destructive: false,
+        spawnsFireball: false,
+        spawnsShockwave: false,
+        ringColorHex: '#7dd3fc',
+        startScaleMul: 1.52,
+        endScaleMul: 1.15,
+        peakOpacity: 0.44,
+        durationSec: 0.38,
+      };
+    case 'orbit_insert':
+      return {
+        kind,
+        destructive: false,
+        spawnsFireball: false,
+        spawnsShockwave: false,
+        ringColorHex: '#38bdf8',
+        startScaleMul: 0.85,
+        endScaleMul: 2.3,
+        peakOpacity: 0.48,
+        durationSec: 0.5,
+      };
+    case 'bh_spawn':
+      return {
+        kind,
+        destructive: false,
+        spawnsFireball: false,
+        spawnsShockwave: false,
+        ringColorHex: '#a855f7',
+        startScaleMul: 3.1,
+        endScaleMul: 1.12,
+        peakOpacity: 0.65,
+        durationSec: 0.72,
+      };
+  }
+}
+
 interface SolarSystemSimProps {
   onBackToModes: () => void;
   onSwitchToGalaxy?: () => void;
@@ -3185,6 +3782,17 @@ export function SolarSystemSim({
       intensity: number,
       options?: TriggerBlastOptions,
     ) => void;
+    triggerToolIndicator: (opts: {
+      kind: ToolIndicatorKind;
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+      color?: string;
+      coordSpace?: EffectCoordSpace;
+      bodyId?: string;
+      normal?: Vec3Point;
+    }) => void;
   } | null>(null);
 
   // Core simulation HUD controls
@@ -3535,6 +4143,18 @@ export function SolarSystemSim({
       const selectedBodyObj = bodiesRef.current.find((b) => b.id === targetId);
       spaceAudio.playSelectObject(selectedBodyObj?.kind ?? 'planet');
       threeApiRef.current?.prioritizeBody(targetId);
+      if (selectedBodyObj) {
+        threeApiRef.current?.triggerToolIndicator({
+          kind: 'inspect',
+          x: selectedBodyObj.x,
+          y: selectedBodyObj.y,
+          z: selectedBodyObj.z,
+          radius: selectedBodyObj.radius,
+          color: selectedBodyObj.glowColor || selectedBodyObj.color,
+          coordSpace: 'physics',
+          bodyId: selectedBodyObj.id,
+        });
+      }
       if (autoFocus) {
         threeApiRef.current?.focusBody(targetId);
       }
@@ -4119,17 +4739,28 @@ export function SolarSystemSim({
       threeApiRef.current?.syncBodiesImmediately();
       if (newBody.kind === 'blackhole') {
         spaceAudio.playSpawnObject('blackhole', newBody, cameraObjRef.current);
-        threeApiRef.current?.triggerBlastAt(
-          newBody.x,
-          newBody.y,
-          newBody.z,
-          Math.max(12, newBody.radius * 3.0),
-          '#a855f7',
-          1.85,
-          {coordSpace: 'physics', sourceBody: newBody},
-        );
+        threeApiRef.current?.triggerToolIndicator({
+          kind: 'bh_spawn',
+          x: newBody.x,
+          y: newBody.y,
+          z: newBody.z,
+          radius: newBody.radius,
+          color: newBody.tintHotHex ?? '#a855f7',
+          coordSpace: 'physics',
+          bodyId: newBody.id,
+        });
       } else {
         spaceAudio.playSpawnObject(newBody.kind, newBody, cameraObjRef.current);
+        threeApiRef.current?.triggerToolIndicator({
+          kind: 'add_body',
+          x: newBody.x,
+          y: newBody.y,
+          z: newBody.z,
+          radius: newBody.radius,
+          color: newBody.glowColor || newBody.color,
+          coordSpace: 'physics',
+          bodyId: newBody.id,
+        });
       }
     },
     [refreshInspector, showToast],
@@ -4195,6 +4826,16 @@ export function SolarSystemSim({
 
     bodiesRef.current.push(moon);
     threeApiRef.current?.syncBodiesImmediately();
+    threeApiRef.current?.triggerToolIndicator({
+      kind: 'add_moon',
+      x: moon.x,
+      y: moon.y,
+      z: moon.z,
+      radius: moon.radius,
+      color: '#cbd5e1',
+      coordSpace: 'physics',
+      bodyId: moon.id,
+    });
     spaceAudio.playAddMoon();
     showToast(`${moon.name} mulai mengorbit ${parent.name}!`);
   }, [showToast]);
@@ -4285,6 +4926,16 @@ export function SolarSystemSim({
         setActionSidePanelCollapsed(false);
         refreshInspector(rocket.id);
         threeApiRef.current?.syncBodiesImmediately();
+        threeApiRef.current?.triggerToolIndicator({
+          kind: 'orbit_insert',
+          x: rocket.x,
+          y: rocket.y,
+          z: rocket.z,
+          radius: rocket.radius,
+          color: '#38bdf8',
+          coordSpace: 'physics',
+          bodyId: rocket.id,
+        });
         showToast(`${rocket.name} memasuki orbit ${origin.name}!`);
         return;
       }
@@ -4473,30 +5124,50 @@ export function SolarSystemSim({
       bodies.push(rocket);
       spaceAudio.playRocketLaunch(rocketVariant);
 
-      // Muzzle ignition sparks & smoke at launch point
-      const sparkCol =
-        rocketVariant === 'nuclear'
-          ? '#fde047'
-          : rocketVariant === 'small_destroyer'
-            ? '#fb923c'
-            : '#7dd3fc';
-      for (let s = 0; s < 14 && particlesRef.current.length < MAX_PARTICLES; s++) {
+      // Variant-specific muzzle ignition sparks & exhaust at launch point
+      const launchIdentity = getRocketVisualIdentity(rocketVariant, false);
+      const ignitionCount =
+        rocketVariant === 'nuclear' ? 18 : rocketVariant === 'small_destroyer' ? 12 : 8;
+      const ignitionLifeBase =
+        rocketVariant === 'nuclear' ? 0.72 : rocketVariant === 'small_destroyer' ? 0.48 : 0.34;
+      const ignitionSpread =
+        rocketVariant === 'nuclear' ? 4.6 : rocketVariant === 'small_destroyer' ? 3.2 : 1.6;
+      for (let s = 0; s < ignitionCount && particlesRef.current.length < MAX_PARTICLES; s++) {
+        const isDust = launchIdentity.includeDustWake && s % 4 === 3;
         const muzzleSpark: DebrisParticle = {
           x: physLaunchOrigin.x,
           y: physLaunchOrigin.y,
           z: physLaunchOrigin.z,
-          vx: (dx / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
-          vy: (dy / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
-          vz: (dz / dist) * (visualSpeed * 0.25) + (Math.random() - 0.5) * 4,
-          size: 0.9 + Math.random() * 1.1,
-          life: 0.55 + Math.random() * 0.45,
-          maxLife: 1.0,
-          decayRate: 1.15,
-          color: s % 3 === 0 ? '#ffffff' : sparkCol,
+          vx: (dx / dist) * (visualSpeed * 0.22) + (Math.random() - 0.5) * ignitionSpread,
+          vy: (dy / dist) * (visualSpeed * 0.22) + (Math.random() - 0.5) * ignitionSpread,
+          vz: (dz / dist) * (visualSpeed * 0.22) + (Math.random() - 0.5) * ignitionSpread,
+          size: isDust
+            ? launchIdentity.exhaustSize * 1.6
+            : launchIdentity.exhaustSize * (0.9 + Math.random() * 0.75),
+          life: ignitionLifeBase + Math.random() * 0.28,
+          maxLife: ignitionLifeBase + 0.28,
+          decayRate: rocketVariant === 'explorer' ? 1.55 : 1.15,
+          color: isDust
+            ? '#cbd5e1'
+            : s % 3 === 0
+              ? launchIdentity.coreColorHex
+              : launchIdentity.exhaustParticleColor,
         };
         particleVisualMetadataMap.set(
           muzzleSpark,
-          s % 3 === 0 ? PARTICLE_META_ROCKET_SPARK : PARTICLE_META_ROCKET_PLASMA,
+          isDust
+            ? PARTICLE_META_ROCKET_DUST
+            : s % 3 === 0
+              ? {
+                  coordSpace: 'unmapped-rocket',
+                  profile: 'spark',
+                  coolColor: launchIdentity.exhaustCoolColor,
+                }
+              : {
+                  coordSpace: 'unmapped-rocket',
+                  profile: 'plasma',
+                  coolColor: launchIdentity.exhaustCoolColor,
+                },
         );
         particlesRef.current.push(muzzleSpark);
       }
@@ -5438,6 +6109,19 @@ export function SolarSystemSim({
       spaceAudio.playCameraTargetLock();
       threeApiRef.current?.focusBody(curSelectedId);
       setFollowingBodyId(curSelectedId);
+      const b = bodiesRef.current.find((item) => item.id === curSelectedId);
+      if (b) {
+        threeApiRef.current?.triggerToolIndicator({
+          kind: 'follow',
+          x: b.x,
+          y: b.y,
+          z: b.z,
+          radius: b.radius,
+          color: '#7dd3fc',
+          coordSpace: 'physics',
+          bodyId: b.id,
+        });
+      }
     }
   }, []);
 
@@ -6374,6 +7058,24 @@ export function SolarSystemSim({
     const laserHotspotSprite = new THREE.Sprite(laserHotspotMat);
     laserHotspotSprite.visible = false;
     worldGroup.add(laserHotspotSprite);
+
+    const laserCutTracePositions = new Float32Array(64 * 3);
+    const laserCutTraceGeo = new THREE.BufferGeometry();
+    const laserCutTracePosAttr = new THREE.BufferAttribute(laserCutTracePositions, 3);
+    laserCutTraceGeo.setAttribute('position', laserCutTracePosAttr);
+    laserCutTraceGeo.setDrawRange(0, 0);
+    const laserCutTraceMat = new THREE.LineBasicMaterial({
+      color: '#fb923c',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const laserCutTraceLine = new THREE.Line(laserCutTraceGeo, laserCutTraceMat);
+    laserCutTraceLine.visible = false;
+    laserCutTraceLine.frustumCulled = false;
+    worldGroup.add(laserCutTraceLine);
+
     disposables.push(
       laserCoreGeo,
       laserCoreMat,
@@ -6383,6 +7085,8 @@ export function SolarSystemSim({
       laserOuterMat,
       laserMuzzleMat,
       laserHotspotMat,
+      laserCutTraceGeo,
+      laserCutTraceMat,
     );
 
     // Dynamic Orbit Guide Rings (rebuilt cleanly on preset changes)
@@ -7268,6 +7972,7 @@ export function SolarSystemSim({
         age: 0,
         duration: 0.75,
         maxRadius: 12,
+        aspectZ: 1,
         active: false,
       };
     });
@@ -7405,6 +8110,74 @@ export function SolarSystemSim({
       };
     });
 
+    const toolRingGeo = new THREE.RingGeometry(0.84, 1.0, 48);
+    disposables.push(toolRingGeo);
+    const toolRingPool = Array.from({length: 18}, () => {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(toolRingGeo, mat);
+      mesh.visible = false;
+      worldGroup.add(mesh);
+      disposables.push(mat);
+      return {
+        mesh,
+        mat,
+        active: false,
+        age: 0,
+        delaySec: 0,
+        duration: 0.5,
+        startScale: 1,
+        endScale: 3,
+        peakOpacity: 0.65,
+        x: 0,
+        y: 0,
+        z: 0,
+        followBodyId: undefined as string | undefined,
+        normalX: 0,
+        normalY: 1,
+        normalZ: 0,
+      };
+    });
+    let toolRingCursor = 0;
+
+    const meteorEntryGlowPool = Array.from({length: 4}, () => {
+      const mat = new THREE.SpriteMaterial({
+        map: sunGlowTex,
+        color: '#fdba74',
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      worldGroup.add(sprite);
+      disposables.push(mat);
+      return {sprite, mat};
+    });
+    let meteorEntryGlowCursor = 0;
+
+    const supernovaSequences = Array.from({length: 2}, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      radius: 24,
+      intensity: 3.4,
+      color: '#fde047',
+      age: 0,
+      duration: 4.2,
+      emittedStage1: false,
+      emittedStage2: false,
+    }));
+    let supernovaSeqCursor = 0;
+
     let blastLightCursor = 0;
     let fireballCursor = 0;
     let spaceWaveCursor = 0;
@@ -7445,6 +8218,187 @@ export function SolarSystemSim({
       coolR: 0.5,
       coolG: 0.25,
       coolB: 0.1,
+    };
+
+    const spawnToolRing = (opts: {
+      x: number;
+      y: number;
+      z: number;
+      startScale: number;
+      endScale: number;
+      color: string;
+      peakOpacity: number;
+      duration: number;
+      delaySec?: number;
+      followBodyId?: string;
+      normal?: Readonly<Vec3Point>;
+    }) => {
+      const slot = toolRingPool[toolRingCursor % toolRingPool.length];
+      toolRingCursor++;
+      slot.active = true;
+      slot.age = 0;
+      slot.delaySec = opts.delaySec ?? 0;
+      slot.duration = Math.max(0.12, opts.duration);
+      slot.startScale = Math.max(0.15, opts.startScale);
+      slot.endScale = Math.max(0.15, opts.endScale);
+      slot.peakOpacity = Math.max(0.05, Math.min(1, opts.peakOpacity));
+      slot.x = opts.x;
+      slot.y = opts.y;
+      slot.z = opts.z;
+      slot.followBodyId = opts.followBodyId;
+      const n = opts.normal;
+      const nLen = n ? Math.hypot(n.x, n.y, n.z) : 0;
+      if (n && Number.isFinite(nLen) && nLen > 1e-5) {
+        slot.normalX = n.x / nLen;
+        slot.normalY = n.y / nLen;
+        slot.normalZ = n.z / nLen;
+      } else {
+        slot.normalX = 0;
+        slot.normalY = 1;
+        slot.normalZ = 0;
+      }
+      slot.mat.color.set(opts.color);
+      slot.mat.opacity = slot.delaySec <= 0 ? slot.peakOpacity : 0;
+      slot.mesh.visible = slot.delaySec <= 0;
+      slot.mesh.position.set(slot.x, slot.y, slot.z);
+      slot.mesh.scale.setScalar(slot.startScale);
+      tmpSwNormal.set(slot.normalX, slot.normalY, slot.normalZ);
+      slot.mesh.quaternion.setFromUnitVectors(tmpSwZAxis, tmpSwNormal);
+    };
+
+    const triggerToolIndicator = (opts: {
+      kind: ToolIndicatorKind;
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+      color?: string;
+      coordSpace?: EffectCoordSpace;
+      bodyId?: string;
+      normal?: Vec3Point;
+    }) => {
+      const indBodies = bodiesRef.current;
+      const indStar = indBodies.find((b) => b.kind === 'sun');
+      const sourceBody = opts.bodyId
+        ? indBodies.find((b) => b.id === opts.bodyId)
+        : undefined;
+      tmpBlastEffectCtx.presetId = activePresetRef.current;
+      tmpBlastEffectCtx.primaryStar = indStar;
+      tmpBlastEffectCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      tmpBlastEffectCtx.coordSpace = opts.coordSpace ?? 'physics';
+      if (sourceBody?.parentId && isSecondaryRadialVisualMappingActive(tmpBlastEffectCtx)) {
+        tmpBlastBodyById.clear();
+        for (let i = 0; i < indBodies.length; i++) {
+          tmpBlastBodyById.set(indBodies[i].id, indBodies[i]);
+        }
+      }
+      resolveBlastVisualPosition(
+        opts.x,
+        opts.y,
+        opts.z,
+        tmpBlastEffectCtx,
+        sourceBody,
+        tmpBlastResult,
+      );
+      const visR = sourceBody
+        ? getBodyVisualRadius(sourceBody)
+        : Math.max(0.8, opts.radius);
+      const spec = getToolIndicatorVisualSpec(opts.kind, opts.color, visR);
+
+      if (opts.kind === 'bh_spawn') {
+        const bhBehavior = computeBlackHoleVisualBehavior('spawn');
+        const slot = blastLights[blastLightCursor % blastLights.length];
+        blastLightCursor++;
+        slot.light.position.set(tmpBlastResult.visX, tmpBlastResult.visY, tmpBlastResult.visZ);
+        slot.light.color.set(bhBehavior.ringColorPrimary);
+        slot.peakIntensity = 7.5;
+        slot.light.intensity = 7.5;
+        slot.startDist = Math.max(12, visR * 2);
+        slot.maxDist = Math.max(85, visR * 12);
+        slot.light.distance = slot.startDist;
+        slot.maxLife = 0.78;
+        slot.life = 0.78;
+
+        spawnToolRing({
+          x: tmpBlastResult.visX,
+          y: tmpBlastResult.visY,
+          z: tmpBlastResult.visZ,
+          startScale: visR * spec.startScaleMul,
+          endScale: visR * spec.endScaleMul,
+          color: bhBehavior.ringColorPrimary,
+          peakOpacity: spec.peakOpacity,
+          duration: spec.durationSec,
+          followBodyId: opts.bodyId,
+          normal: {x: 0.14, y: 0.96, z: 0.24},
+        });
+        spawnToolRing({
+          x: tmpBlastResult.visX,
+          y: tmpBlastResult.visY,
+          z: tmpBlastResult.visZ,
+          startScale: visR * 1.15,
+          endScale: visR * 2.25,
+          color: bhBehavior.ringColorSecondary,
+          peakOpacity: 0.42,
+          duration: 0.56,
+          delaySec: 0.14,
+          followBodyId: opts.bodyId,
+          normal: opts.normal,
+        });
+        const bhEntry = opts.bodyId ? bodyMeshes.get(opts.bodyId) : undefined;
+        bhEntry?.blackHoleBundle?.triggerFeedSurge?.(bhBehavior.feedSurgeIntensity);
+        const particles = particlesRef.current;
+        for (let k = 0; k < 16 && particles.length < MAX_PARTICLES; k++) {
+          const ang = (k / 16) * Math.PI * 2;
+          const rStart = visR * (2.3 + (k % 3) * 0.55);
+          const tanSpd = 2.6 + (k % 3) * 0.8;
+          const inSpd = 3.2 + (k % 2) * 1.4;
+          const p: DebrisParticle = {
+            x: opts.x + Math.cos(ang) * rStart,
+            y: opts.y + ((k % 3) - 1) * visR * 0.25,
+            z: opts.z + Math.sin(ang) * rStart,
+            vx: -Math.cos(ang) * inSpd - Math.sin(ang) * tanSpd,
+            vy: -((k % 3) - 1) * 0.8,
+            vz: -Math.sin(ang) * inSpd + Math.cos(ang) * tanSpd,
+            size: 0.72,
+            life: 0.62,
+            maxLife: 0.62,
+            decayRate: 1.15,
+            color: k % 2 === 0 ? bhBehavior.ringColorPrimary : bhBehavior.ringColorSecondary,
+          };
+          particleVisualMetadataMap.set(p, PARTICLE_META_PHYSICS_PLASMA);
+          particles.push(p);
+        }
+        return;
+      }
+
+      spawnToolRing({
+        x: tmpBlastResult.visX,
+        y: tmpBlastResult.visY,
+        z: tmpBlastResult.visZ,
+        startScale: visR * spec.startScaleMul,
+        endScale: visR * spec.endScaleMul,
+        color: spec.ringColorHex,
+        peakOpacity: spec.peakOpacity,
+        duration: spec.durationSec,
+        followBodyId: opts.bodyId,
+        normal: opts.normal,
+      });
+
+      if (opts.kind === 'follow') {
+        spawnToolRing({
+          x: tmpBlastResult.visX,
+          y: tmpBlastResult.visY,
+          z: tmpBlastResult.visZ,
+          startScale: visR * 1.78,
+          endScale: visR * 1.24,
+          color: '#38bdf8',
+          peakOpacity: 0.34,
+          duration: 0.32,
+          delaySec: 0.1,
+          followBodyId: opts.bodyId,
+          normal: opts.normal,
+        });
+      }
     };
 
     const triggerVisualBlast = (
@@ -7494,11 +8448,38 @@ export function SolarSystemSim({
         targetVisualRadius: resolvedTargetVisR,
       });
 
+      const rocketSpec =
+        options?.eventKind === 'rocket'
+          ? getRocketVisualIdentity(options.rocketVariant, false)
+          : null;
+      const isBlackHoleEvent =
+        options?.eventKind === 'bh_swallow' || options?.eventKind === 'bh_mega';
+      const bhBehavior = isBlackHoleEvent
+        ? computeBlackHoleVisualBehavior(
+            options?.eventKind === 'bh_mega' ? 'bh_mega' : 'bh_swallow',
+          )
+        : null;
+      const explosionProfile =
+        options?.eventKind === 'free_explode'
+          ? computeExplosionToolProfile('free_explode')
+          : options?.eventKind === 'shatter'
+            ? computeExplosionToolProfile(
+                options?.laserColor ? 'laser_shatter' : 'body_shatter',
+                options?.laserColor,
+              )
+            : null;
+
+      const effectiveColorHex =
+        options?.laserColor && explosionProfile
+          ? explosionProfile.primaryHex
+          : colorHex;
+
+      const lightPeakMul = rocketSpec ? Math.max(0.65, rocketSpec.impactLightMul) : 1;
       const slot = blastLights[blastLightCursor % blastLights.length];
       blastLightCursor++;
       slot.light.position.set(visX, visY, visZ);
-      slot.light.color.set(colorHex);
-      slot.peakIntensity = scalePlan.lightPeakIntensity;
+      slot.light.color.set(effectiveColorHex);
+      slot.peakIntensity = Math.min(34, scalePlan.lightPeakIntensity * lightPeakMul);
       slot.light.intensity = slot.peakIntensity;
       slot.startDist = Math.max(12, Math.min(48, radius * 1.8));
       slot.maxDist = scalePlan.lightMaxDist;
@@ -7506,36 +8487,221 @@ export function SolarSystemSim({
       slot.maxLife = scalePlan.lightMaxLife;
       slot.life = slot.maxLife;
 
-      const fb = fireballPool[fireballCursor % fireballPool.length];
-      fireballCursor++;
-      deriveBlastPaletteColors(
-        colorHex,
-        options?.eventKind,
-        tmpBlastHotColor,
-        tmpBlastMidColor,
-        tmpBlastCoolColor,
-      );
-      fb.active = true;
-      fb.age = 0;
-      fb.duration = scalePlan.fireballDuration;
-      fb.maxRadius = scalePlan.fireballMaxRadius;
-      fb.grp.visible = true;
-      fb.grp.position.set(visX, visY, visZ);
-      fb.grp.scale.setScalar(Math.max(0.45, scalePlan.fireballMaxRadius * 0.2));
-      fb.coreMesh.scale.setScalar(0.54);
-      fb.coreMat.uniforms.uHotColor.value.copy(tmpBlastHotColor);
-      fb.coreMat.uniforms.uMidColor.value.copy(tmpBlastMidColor);
-      fb.coreMat.uniforms.uOpacity.value = 1.0;
-      fb.coreMat.uniforms.uAge.value = 0.0;
-      fb.coreMat.uniforms.uTime.value = performance.now() * 0.001;
-      fb.shellMat.uniforms.uHotColor.value.copy(tmpBlastHotColor);
-      fb.shellMat.uniforms.uMidColor.value.copy(tmpBlastMidColor);
-      fb.shellMat.uniforms.uCoolColor.value.copy(tmpBlastCoolColor);
-      fb.shellMat.uniforms.uOpacity.value = 0.92;
-      fb.shellMat.uniforms.uAge.value = 0.0;
-      fb.shellMat.uniforms.uTime.value = performance.now() * 0.001;
+      // Stage D3: Black Hole events NEVER spawn spherical planetary explosion fireballs
+      if (!bhBehavior) {
+        const fb = fireballPool[fireballCursor % fireballPool.length];
+        fireballCursor++;
+        deriveBlastPaletteColors(
+          effectiveColorHex,
+          options?.eventKind,
+          tmpBlastHotColor,
+          tmpBlastMidColor,
+          tmpBlastCoolColor,
+        );
+        if (rocketSpec) {
+          tmpBlastCoolColor.set(rocketSpec.impactCoolColor);
+        } else if (explosionProfile) {
+          tmpBlastCoolColor.set(explosionProfile.coolHex);
+        }
+        const fbDurMul = rocketSpec ? Math.max(0.55, rocketSpec.impactFlashDurationMul) : 1;
+        const aspectZ =
+          options?.aspectZ ??
+          (options?.eventKind === 'split'
+            ? 0.48
+            : explosionProfile
+              ? explosionProfile.fireballAspectZ
+              : 1.0);
+        fb.active = true;
+        fb.age = 0;
+        fb.duration = scalePlan.fireballDuration * fbDurMul;
+        fb.maxRadius = scalePlan.fireballMaxRadius;
+        fb.aspectZ = aspectZ;
+        fb.grp.visible = true;
+        fb.grp.position.set(visX, visY, visZ);
+        if (options?.planeNormal && aspectZ < 0.99) {
+          const pn = options.planeNormal;
+          const pLen = Math.hypot(pn.x, pn.y, pn.z);
+          if (Number.isFinite(pLen) && pLen > 1e-5) {
+            tmpSwNormal.set(pn.x / pLen, pn.y / pLen, pn.z / pLen);
+            fb.grp.quaternion.setFromUnitVectors(tmpSwZAxis, tmpSwNormal);
+          } else {
+            fb.grp.quaternion.identity();
+          }
+        } else {
+          fb.grp.quaternion.identity();
+        }
+        const initScale = Math.max(0.45, scalePlan.fireballMaxRadius * 0.2);
+        fb.grp.scale.set(initScale, initScale, initScale * fb.aspectZ);
+        fb.coreMesh.scale.setScalar(0.54);
+        fb.coreMat.uniforms.uHotColor.value.copy(tmpBlastHotColor);
+        fb.coreMat.uniforms.uMidColor.value.copy(tmpBlastMidColor);
+        fb.coreMat.uniforms.uOpacity.value = 1.0;
+        fb.coreMat.uniforms.uAge.value = 0.0;
+        fb.coreMat.uniforms.uTime.value = performance.now() * 0.001;
+        fb.shellMat.uniforms.uHotColor.value.copy(tmpBlastHotColor);
+        fb.shellMat.uniforms.uMidColor.value.copy(tmpBlastMidColor);
+        fb.shellMat.uniforms.uCoolColor.value.copy(tmpBlastCoolColor);
+        fb.shellMat.uniforms.uOpacity.value = 0.92;
+        fb.shellMat.uniforms.uAge.value = 0.0;
+        fb.shellMat.uniforms.uTime.value = performance.now() * 0.001;
+      }
 
-      if (scalePlan.spawnSpaceWave) {
+      // Tool-specific secondary shock / pulse rings (camera-independent normal orientation)
+      const baseRefR = Math.max(1.0, resolvedTargetVisR ?? scalePlan.fireballMaxRadius * 0.7);
+      if (bhBehavior) {
+        if (bhBehavior.kind === 'bh_mega') {
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(3.5, baseRefR * 1.15),
+            endScale: Math.max(28, baseRefR * 14),
+            color: bhBehavior.ringColorPrimary,
+            peakOpacity: 0.92,
+            duration: 1.65,
+            normal: {x: 0, y: 1, z: 0},
+          });
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(3.0, baseRefR * 1.05),
+            endScale: Math.max(22, baseRefR * 10.5),
+            color: bhBehavior.ringColorSecondary,
+            peakOpacity: 0.85,
+            duration: 1.5,
+            delaySec: 0.14,
+            normal: {x: 0.18, y: 0.96, z: -0.21},
+          });
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(2.5, baseRefR * 0.95),
+            endScale: Math.max(18, baseRefR * 8.2),
+            color: '#fde047',
+            peakOpacity: 0.78,
+            duration: 1.35,
+            delaySec: 0.28,
+            normal: {x: -0.22, y: 0.95, z: 0.22},
+          });
+        } else {
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(1.8, baseRefR * 1.05),
+            endScale: Math.max(7.5, baseRefR * 3.8),
+            color: bhBehavior.ringColorPrimary,
+            peakOpacity: 0.78,
+            duration: 0.72,
+            normal: {x: 0.12, y: 0.97, z: 0.18},
+          });
+        }
+      } else if (options?.eventKind === 'split') {
+        spawnToolRing({
+          x: visX,
+          y: visY,
+          z: visZ,
+          startScale: Math.max(0.8, baseRefR * 0.75),
+          endScale: Math.max(2.8, baseRefR * 2.15),
+          color: effectiveColorHex,
+          peakOpacity: 0.9,
+          duration: 0.56,
+          normal: options.planeNormal,
+        });
+      } else if (options?.eventKind === 'rocket' && rocketSpec) {
+        if (rocketSpec.category === 'nuclear') {
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(0.6, scalePlan.fireballMaxRadius * 0.28),
+            endScale: Math.max(4.5, scalePlan.fireballMaxRadius * 2.4),
+            color: '#fef08a',
+            peakOpacity: 0.92,
+            duration: 0.52,
+            normal: options.planeNormal,
+          });
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(0.8, scalePlan.fireballMaxRadius * 0.35),
+            endScale: Math.max(6.2, scalePlan.fireballMaxRadius * 3.2),
+            color: '#fb923c',
+            peakOpacity: 0.76,
+            duration: 0.82,
+            delaySec: 0.08,
+            normal: options.planeNormal,
+          });
+        } else if (rocketSpec.category === 'small_destroyer') {
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(0.5, scalePlan.fireballMaxRadius * 0.32),
+            endScale: Math.max(2.8, scalePlan.fireballMaxRadius * 1.9),
+            color: '#fb923c',
+            peakOpacity: 0.8,
+            duration: 0.44,
+            normal: options.planeNormal,
+          });
+        }
+      } else if (options?.eventKind === 'free_explode') {
+        spawnToolRing({
+          x: visX,
+          y: visY,
+          z: visZ,
+          startScale: Math.max(0.9, scalePlan.fireballMaxRadius * 0.3),
+          endScale: Math.max(4.8, scalePlan.fireballMaxRadius * 1.85),
+          color: '#fed7aa',
+          peakOpacity: 0.74,
+          duration: 0.44,
+        });
+      } else if (options?.eventKind === 'shatter') {
+        spawnToolRing({
+          x: visX,
+          y: visY,
+          z: visZ,
+          startScale: Math.max(0.9, baseRefR * 0.75),
+          endScale: Math.max(4.5, scalePlan.fireballMaxRadius * 2.35),
+          color: explosionProfile?.ringHex ?? '#fde047',
+          peakOpacity: 0.86,
+          duration: 0.68,
+          normal: options.laserColor ? options.planeNormal : undefined,
+        });
+      } else if (options?.eventKind === 'collision') {
+        const colKind = classifyCollisionVisualKind(options.audioCategory, 'collision');
+        if (colKind === 'meteor_surface') {
+          const isIceCol = tmpBlastMidColor.b > tmpBlastMidColor.r + 0.15;
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(0.55, scalePlan.fireballMaxRadius * 0.35),
+            endScale: Math.max(3.4, scalePlan.fireballMaxRadius * 2.15),
+            color: isIceCol ? '#7dd3fc' : '#f59e0b',
+            peakOpacity: 0.82,
+            duration: 0.54,
+            normal: options.planeNormal,
+          });
+        } else {
+          spawnToolRing({
+            x: visX,
+            y: visY,
+            z: visZ,
+            startScale: Math.max(1.0, scalePlan.fireballMaxRadius * 0.36),
+            endScale: Math.max(6.2, scalePlan.fireballMaxRadius * 2.95),
+            color: '#fb923c',
+            peakOpacity: 0.88,
+            duration: 0.84,
+            normal: options.planeNormal,
+          });
+        }
+      }
+
+      if (scalePlan.spawnSpaceWave && (!bhBehavior || bhBehavior.spawnSpaceWave)) {
         const wave = spaceBlastWaves[spaceWaveCursor % spaceBlastWaves.length];
         spaceWaveCursor++;
         wave.active = true;
@@ -7549,7 +8715,7 @@ export function SolarSystemSim({
         wave.x = tmpBlastResult.physX;
         wave.y = tmpBlastResult.physY;
         wave.z = tmpBlastResult.physZ;
-        wave.color.set(colorHex);
+        wave.color.set(effectiveColorHex);
         wave.grp.visible = true;
         wave.grp.position.set(visX, visY, visZ);
         wave.shellMat.uniforms.uColor.value.copy(wave.color);
@@ -8621,6 +9787,11 @@ export function SolarSystemSim({
       const followId = cameraFollowIdRef.current;
       const surfId = surfaceViewIdRef.current;
 
+      meteorEntryGlowCursor = 0;
+      for (let mg = 0; mg < meteorEntryGlowPool.length; mg++) {
+        meteorEntryGlowPool[mg].sprite.visible = false;
+      }
+
       const pickList: THREE.Object3D[] = [];
       const surfacePickList: THREE.Object3D[] = [];
       for (let i = 0; i < bodies.length; i++) {
@@ -8677,10 +9848,20 @@ export function SolarSystemSim({
           }
         } else {
           const velMag = Math.hypot(b.vx, b.vy, b.vz);
-          const isThrusterActive =
-            Boolean(b.rocketTargetPoint || b.rocketTargetBodyId) ||
-            b.rocketVariant !== 'explorer' ||
-            velMag > 1.2;
+          const isOrbital = Boolean(b.parentId);
+          const rocketId = getRocketVisualIdentity(b.rocketVariant, isOrbital);
+          const rcsPhase = Math.sin(nowSec * 3.1 + (b.relX ?? b.x) * 0.7);
+          const isRcsPulseActive =
+            isOrbital &&
+            state.isPlaying &&
+            !state.isRewinding &&
+            rcsPhase > 1 - rocketId.rcsBurstDutyCycle * 1.4;
+          const isThrusterActive = isOrbital
+            ? isRcsPulseActive
+            : Boolean(b.rocketTargetPoint || b.rocketTargetBodyId) ||
+              b.rocketVariant !== 'explorer' ||
+              velMag > 1.2;
+
           if (velMag > 0.001) {
             tmpTargetVec.set(
               tmpBodyVisPos.x + b.vx,
@@ -8693,15 +9874,33 @@ export function SolarSystemSim({
           if (plume) {
             plume.visible = isThrusterActive;
             if (isThrusterActive) {
-              const flicker = 0.85 + Math.sin(nowSec * 36 + b.x) * 0.25 + Math.random() * 0.18;
-              plume.scale.set(0.95 + Math.random() * 0.16, flicker, 0.95 + Math.random() * 0.16);
+              const pMesh = plume as THREE.Mesh;
+              const pMat = pMesh.material as THREE.MeshBasicMaterial | undefined;
+              if (pMat && 'color' in pMat && pMat.color) {
+                pMat.color.set(rocketId.plumeColorHex);
+              }
+              const flicker =
+                rocketId.plumeLengthScale *
+                (0.88 +
+                  Math.sin(nowSec * 34 + b.x) * rocketId.flickerAmp +
+                  Math.random() * rocketId.flickerAmp * 0.8);
+              const radScale =
+                rocketId.plumeRadialScale * (0.94 + Math.random() * 0.12);
+              plume.scale.set(radScale, flicker, radScale);
             }
           }
           const tCore = entry.spinGroup.getObjectByName('thrusterCore');
           if (tCore) {
             tCore.visible = isThrusterActive;
             if (isThrusterActive) {
-              const cFlicker = 0.88 + Math.random() * 0.3;
+              const cMesh = tCore as THREE.Mesh;
+              const cMat = cMesh.material as THREE.MeshBasicMaterial | undefined;
+              if (cMat && 'color' in cMat && cMat.color) {
+                cMat.color.set(rocketId.coreColorHex);
+              }
+              const cFlicker =
+                rocketId.plumeRadialScale *
+                (0.86 + Math.random() * rocketId.flickerAmp * 1.2);
               tCore.scale.setScalar(cFlicker);
             }
           }
@@ -8709,40 +9908,157 @@ export function SolarSystemSim({
             isThrusterActive &&
             state.isPlaying &&
             !state.isRewinding &&
-            !b.parentId &&
             velMag > 0.01 &&
-            particlesRef.current.length < MAX_PARTICLES - 6
+            particlesRef.current.length < MAX_PARTICLES - 6 &&
+            Math.random() < rocketId.exhaustEmitChance
           ) {
             const dirX = b.vx / velMag;
             const dirY = b.vy / velMag;
             const dirZ = b.vz / velMag;
-            const nozzleDist = b.rocketVariant === 'nuclear' ? 0.34 : 0.26;
-            const flameCol =
-              b.rocketVariant === 'nuclear'
-                ? '#fef08a'
-                : b.rocketVariant === 'small_destroyer'
-                  ? '#fb923c'
-                  : '#7dd3fc';
+            const nozzleDist =
+              rocketId.category === 'nuclear'
+                ? 0.36
+                : rocketId.category === 'small_destroyer'
+                  ? 0.28
+                  : 0.22;
+            const isDust = rocketId.includeDustWake && Math.random() < 0.28;
+            const jetSpeed =
+              rocketId.category === 'nuclear'
+                ? 1.9 + Math.random() * 1.8
+                : rocketId.category === 'small_destroyer'
+                  ? 1.6 + Math.random() * 1.4
+                  : 0.85 + Math.random() * 0.75;
+            const spread =
+              rocketId.category === 'orbit' || rocketId.category === 'explorer'
+                ? 0.24
+                : 0.55;
             const exhaustParticle: DebrisParticle = {
-              x: b.x - dirX * nozzleDist + (Math.random() - 0.5) * 0.06,
-              y: b.y - dirY * nozzleDist + (Math.random() - 0.5) * 0.06,
-              z: b.z - dirZ * nozzleDist + (Math.random() - 0.5) * 0.06,
-              vx: -dirX * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.55,
-              vy: -dirY * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.55,
-              vz: -dirZ * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 0.55,
-              size: b.rocketVariant === 'nuclear' ? 0.85 : 0.65,
-              life: 0.42 + Math.random() * 0.28,
-              maxLife: 0.7,
-              decayRate: 1.35,
-              color: Math.random() < 0.28 ? '#cbd5e1' : flameCol,
+              x: b.x - dirX * nozzleDist + (Math.random() - 0.5) * 0.05,
+              y: b.y - dirY * nozzleDist + (Math.random() - 0.5) * 0.05,
+              z: b.z - dirZ * nozzleDist + (Math.random() - 0.5) * 0.05,
+              vx: -dirX * jetSpeed + (Math.random() - 0.5) * spread,
+              vy: -dirY * jetSpeed + (Math.random() - 0.5) * spread,
+              vz: -dirZ * jetSpeed + (Math.random() - 0.5) * spread,
+              size: rocketId.exhaustSize,
+              life:
+                rocketId.category === 'orbit'
+                  ? 0.24 + Math.random() * 0.14
+                  : rocketId.category === 'explorer'
+                    ? 0.32 + Math.random() * 0.2
+                    : 0.42 + Math.random() * 0.28,
+              maxLife:
+                rocketId.category === 'orbit'
+                  ? 0.38
+                  : rocketId.category === 'explorer'
+                    ? 0.52
+                    : 0.7,
+              decayRate: rocketId.category === 'orbit' ? 1.7 : 1.35,
+              color: isDust ? '#cbd5e1' : rocketId.exhaustParticleColor,
             };
+            const rocketCoordSpace = b.parentId ? 'physics' : 'unmapped-rocket';
             particleVisualMetadataMap.set(
               exhaustParticle,
-              exhaustParticle.color === '#cbd5e1'
-                ? PARTICLE_META_ROCKET_DUST
-                : PARTICLE_META_ROCKET_PLASMA,
+              isDust
+                ? {
+                    coordSpace: rocketCoordSpace,
+                    parentId: b.parentId,
+                    profile: 'dust',
+                  }
+                : rocketId.category === 'explorer' || rocketId.category === 'orbit'
+                  ? {
+                      coordSpace: rocketCoordSpace,
+                      parentId: b.parentId,
+                      profile: 'spark',
+                      coolColor: rocketId.exhaustCoolColor,
+                    }
+                  : {
+                      coordSpace: rocketCoordSpace,
+                      parentId: b.parentId,
+                      profile: 'plasma',
+                      coolColor: rocketId.exhaustCoolColor,
+                    },
             );
             particlesRef.current.push(exhaustParticle);
+          }
+        }
+
+        // Incoming Meteor Atmospheric Entry Heating (ONLY when target has atmosphere data)
+        if (b.isIncomingImpactor && b.kind === 'asteroid') {
+          let atmoTarget: CelestialBody | undefined = b.impactTargetId
+            ? bodies.find((t) => t.id === b.impactTargetId)
+            : undefined;
+          if (!atmoTarget) {
+            let bestDist = Infinity;
+            for (let tIdx = 0; tIdx < bodies.length; tIdx++) {
+              const cand = bodies[tIdx];
+              if (cand.id === b.id || !hasTargetAtmosphereData(cand)) continue;
+              const d = Math.hypot(cand.x - b.x, cand.y - b.y, cand.z - b.z);
+              if (d < cand.radius * 2.35 && d < bestDist) {
+                bestDist = d;
+                atmoTarget = cand;
+              }
+            }
+          }
+          const entryState = computeMeteorAtmosphericEntryState(b, atmoTarget);
+          if (entryState.active && atmoTarget) {
+            const relVx = b.vx - atmoTarget.vx;
+            const relVy = b.vy - atmoTarget.vy;
+            const relVz = b.vz - atmoTarget.vz;
+            const relSpd = Math.hypot(relVx, relVy, relVz);
+            const fwdX = relSpd > 0.01 ? relVx / relSpd : 0;
+            const fwdY = relSpd > 0.01 ? relVy / relSpd : 0;
+            const fwdZ = relSpd > 0.01 ? relVz / relSpd : 1;
+
+            if (meteorEntryGlowCursor < meteorEntryGlowPool.length) {
+              const mg = meteorEntryGlowPool[meteorEntryGlowCursor++];
+              mg.sprite.visible = true;
+              mg.sprite.position.set(
+                tmpBodyVisPos.x + fwdX * visualRadius * 0.72,
+                tmpBodyVisPos.y + fwdY * visualRadius * 0.72,
+                tmpBodyVisPos.z + fwdZ * visualRadius * 0.72,
+              );
+              mg.sprite.scale.setScalar(
+                Math.max(1.2, visualRadius * (2.6 + entryState.entryIntensity * 2.2)),
+              );
+              mg.mat.color.set(entryState.glowColorHex);
+              mg.mat.opacity = Math.min(0.88, 0.25 + entryState.entryIntensity * 0.62);
+            }
+
+            if (
+              state.isPlaying &&
+              !state.isRewinding &&
+              particlesRef.current.length < MAX_PARTICLES - 6 &&
+              Math.random() < 0.38 + entryState.entryIntensity * 0.55
+            ) {
+              const wakeP: DebrisParticle = {
+                x: b.x - fwdX * b.radius * 0.55 + (Math.random() - 0.5) * b.radius * 0.45,
+                y: b.y - fwdY * b.radius * 0.55 + (Math.random() - 0.5) * b.radius * 0.45,
+                z: b.z - fwdZ * b.radius * 0.55 + (Math.random() - 0.5) * b.radius * 0.45,
+                vx:
+                  b.vx -
+                  fwdX * (2.8 + entryState.entryIntensity * 4.5) +
+                  (Math.random() - 0.5) * 1.4,
+                vy:
+                  b.vy -
+                  fwdY * (2.8 + entryState.entryIntensity * 4.5) +
+                  (Math.random() - 0.5) * 1.4,
+                vz:
+                  b.vz -
+                  fwdZ * (2.8 + entryState.entryIntensity * 4.5) +
+                  (Math.random() - 0.5) * 1.4,
+                size: Math.max(0.45, b.radius * (0.55 + entryState.entryIntensity * 0.45)),
+                life: 0.34 + Math.random() * 0.28,
+                maxLife: 0.62,
+                decayRate: 1.45,
+                color: Math.random() < 0.28 ? '#ffffff' : entryState.glowColorHex,
+              };
+              particleVisualMetadataMap.set(wakeP, {
+                coordSpace: 'physics',
+                profile: wakeP.color === '#ffffff' ? 'spark' : 'plasma',
+                coolColor: entryState.wakeCoolColorHex,
+              });
+              particlesRef.current.push(wakeP);
+            }
           }
         }
 
@@ -9369,11 +10685,23 @@ export function SolarSystemSim({
         for (const fb of fireballPool) {
           fb.active = false;
           fb.grp.visible = false;
+          fb.grp.quaternion.identity();
         }
         for (const sw of spaceBlastWaves) {
           sw.active = false;
           sw.grp.visible = false;
         }
+        for (const tr of toolRingPool) {
+          tr.active = false;
+          tr.mesh.visible = false;
+        }
+        for (const mg of meteorEntryGlowPool) {
+          mg.sprite.visible = false;
+        }
+        for (const seq of supernovaSequences) {
+          seq.active = false;
+        }
+        laserCutTraceLine.visible = false;
         particleGeo.setDrawRange(0, 0);
         for (const m of shockwaveMeshes) {
           m.visible = false;
@@ -9397,6 +10725,7 @@ export function SolarSystemSim({
         laserBeamMesh.visible = false;
         laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
+        laserCutTraceLine.visible = false;
         forceArrow.visible = false;
         predictionLine.visible = false;
         aimReticleGroup.visible = false;
@@ -9410,10 +10739,21 @@ export function SolarSystemSim({
         for (const fb of fireballPool) {
           fb.active = false;
           fb.grp.visible = false;
+          fb.grp.quaternion.identity();
         }
         for (const sw of spaceBlastWaves) {
           sw.active = false;
           sw.grp.visible = false;
+        }
+        for (const tr of toolRingPool) {
+          tr.active = false;
+          tr.mesh.visible = false;
+        }
+        for (const mg of meteorEntryGlowPool) {
+          mg.sprite.visible = false;
+        }
+        for (const seq of supernovaSequences) {
+          seq.active = false;
         }
         for (const entry of bodyMeshes.values()) {
           worldGroup.remove(entry.root);
@@ -9520,6 +10860,7 @@ export function SolarSystemSim({
         aimHoverBodyId = null;
       },
       triggerBlastAt: triggerVisualBlast,
+      triggerToolIndicator,
     };
 
     // Pointer interaction states: Force Push drag, Laser Heating hold, Tap-to-Target Rocket/Collide, Click Inspect
@@ -9886,6 +11227,7 @@ export function SolarSystemSim({
         laserBeamMesh.visible = false;
         laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
+        laserCutTraceLine.visible = false;
         setActionCameraLocked(false);
         controls.enabled = true;
         sceneCallbacksRef.current.onAimPanelCollapse(false);
@@ -10151,6 +11493,7 @@ export function SolarSystemSim({
         laserBeamMesh.visible = false;
         laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
+        laserCutTraceLine.visible = false;
         spaceAudio.stopLaser();
         setActionCameraLocked(false);
         controls.enabled = true;
@@ -10827,11 +12170,15 @@ export function SolarSystemSim({
         const beamDist = Math.max(1, tmpLaserFrom.distanceTo(tmpLaserTo));
         tmpLaserDir.subVectors(tmpLaserTo, tmpLaserFrom).normalize();
 
-        const isBlueLaser = state.laserColor === 'blue';
-        laserMat.color.set(isBlueLaser ? '#38bdf8' : '#ff2a1a');
-        laserOuterMat.color.set(isBlueLaser ? '#2563eb' : '#fb923c');
-        laserMuzzleMat.color.set(isBlueLaser ? '#e0f2fe' : '#fff7ed');
-        laserHotspotMat.color.set(isBlueLaser ? '#bae6fd' : '#fff3c4');
+        const laserProfile = computeLaserVariantVisualProfile(state.laserColor);
+        laserCoreMat.color.set(laserProfile.coreHex);
+        laserMat.color.set(laserProfile.beamHex);
+        laserOuterMat.color.set(laserProfile.outerCoronaHex);
+        laserOuterMat.opacity = laserProfile.outerCoronaOpacity;
+        laserOuterMesh.scale.set(laserProfile.outerWidthRatio, 1, laserProfile.outerWidthRatio);
+        laserMuzzleMat.color.set(laserProfile.muzzleHex);
+        laserMuzzleMat.opacity = laserProfile.muzzleOpacity;
+        laserHotspotMat.color.set(laserProfile.hotspotHex);
 
         const audioHitKind =
           target?.textureKind === 'ice' ? 'ice' : target?.kind;
@@ -10866,8 +12213,8 @@ export function SolarSystemSim({
           .copy(tmpLaserTo)
           .addScaledVector(tmpSurfaceNormal, Math.max(0.14, targetRad * 0.035));
         laserHotspotSprite.scale.set(
-          beamMetrics.hotspotScale,
-          beamMetrics.hotspotScale,
+          beamMetrics.hotspotScale * laserProfile.hotspotScaleMul,
+          beamMetrics.hotspotScale * laserProfile.hotspotScaleMul,
           1,
         );
 
@@ -10875,9 +12222,9 @@ export function SolarSystemSim({
         if (now - lastLaserSparkTime >= 36) {
           lastLaserSparkTime = now;
           const particles = particlesRef.current;
-          const sparkPrimary = isBlueLaser ? '#7dd3fc' : '#fb923c';
-          const sparkHot = isBlueLaser ? '#ffffff' : '#fffbeb';
-          const sparkDeep = isBlueLaser ? '#38bdf8' : '#ef4444';
+          const sparkPrimary = laserProfile.sparkPrimaryHex;
+          const sparkHot = laserProfile.sparkHotHex;
+          const sparkDeep = laserProfile.sparkDeepHex;
           const spScale = beamMetrics.sparkSizeScale;
 
           // Subtle muzzle ignition sparks at emitter origin
@@ -10954,21 +12301,26 @@ export function SolarSystemSim({
               maxLife: 0.78,
               color: s % 3 === 0 ? sparkHot : s % 3 === 1 ? sparkPrimary : sparkDeep,
             };
-            const sparkMeta = isUnmappedRocketHit
-              ? s % 3 === 0
-                ? PARTICLE_META_ROCKET_SPARK
-                : PARTICLE_META_ROCKET_PLASMA
-              : s % 3 === 0
-                ? PARTICLE_META_VISUAL_SPARK
-                : s % 3 === 1
-                  ? PARTICLE_META_VISUAL_PLASMA
-                  : PARTICLE_META_VISUAL_EJECTA;
+            const sparkMeta: ParticleVisualMetadata = isUnmappedRocketHit
+              ? {
+                  coordSpace: 'unmapped-rocket',
+                  profile: s % 3 === 0 ? 'spark' : 'plasma',
+                  coolColor: laserProfile.sparkCoolHex,
+                }
+              : {
+                  coordSpace: 'visual',
+                  profile: s % 3 === 0 ? 'spark' : s % 3 === 1 ? 'plasma' : 'ejecta',
+                  coolColor: laserProfile.sparkCoolHex,
+                };
             particleVisualMetadataMap.set(burnSpark, sparkMeta);
             particles.push(burnSpark);
           }
         }
 
         if (target) {
+          if (target.kind === 'sun' || target.kind === 'blackhole') {
+            laserCutTraceLine.visible = false;
+          }
           if (target.kind === 'sun') {
             target.temperatureC = Math.min(
               28000,
@@ -11088,6 +12440,32 @@ export function SolarSystemSim({
             if (
               entry &&
               !hittingRing &&
+              laserSweepState.progressRatio > 0.04 &&
+              laserSweepState.samples.length >= 2
+            ) {
+              const traceCount = Math.min(64, laserSweepState.samples.length);
+              const traceRad = targetVisR * 1.018;
+              const rx = entry.root.position.x;
+              const ry = entry.root.position.y;
+              const rz = entry.root.position.z;
+              for (let sIdx = 0; sIdx < traceCount; sIdx++) {
+                const smp = laserSweepState.samples[sIdx];
+                laserCutTracePositions[sIdx * 3] = rx + smp.x * traceRad;
+                laserCutTracePositions[sIdx * 3 + 1] = ry + smp.y * traceRad;
+                laserCutTracePositions[sIdx * 3 + 2] = rz + smp.z * traceRad;
+              }
+              laserCutTracePosAttr.needsUpdate = true;
+              laserCutTraceGeo.setDrawRange(0, traceCount);
+              laserCutTraceMat.color.set(laserProfile.cutTraceHex);
+              laserCutTraceMat.opacity = Math.min(0.95, 0.52 + laserSweepState.progressRatio * 0.43);
+              laserCutTraceLine.visible = true;
+            } else {
+              laserCutTraceLine.visible = false;
+            }
+
+            if (
+              entry &&
+              !hittingRing &&
               laserSweepState.splitAuthorized &&
               laserSweepState.candidateNormal !== null &&
               !laserSweepState.splitExecuted &&
@@ -11128,6 +12506,7 @@ export function SolarSystemSim({
                 );
                 if (splitRes) {
                   laserSweepState.splitExecuted = true;
+                  laserCutTraceLine.visible = false;
                   bodiesRef.current.push(splitRes.half2);
                   pendingActionEventsRef.current.push({
                     type: 'laser_split',
@@ -11140,7 +12519,7 @@ export function SolarSystemSim({
                     vy: target.vy,
                     vz: target.vz,
                     radius: target.radius,
-                    color: isBlueLaser ? '#38bdf8' : '#fb923c',
+                    color: laserProfile.cutTraceHex,
                     parentId: target.parentId,
                     cutNormal: {
                       x: worldCutNormal.x,
@@ -11216,7 +12595,13 @@ export function SolarSystemSim({
                 y: target.y,
                 z: target.z,
                 radius: target.radius,
-                color: '#fde047',
+                color: laserProfile.shatterLightHex,
+                laserColor: state.laserColor,
+                cutNormal: {
+                  x: tmpSurfaceNormal.x,
+                  y: tmpSurfaceNormal.y,
+                  z: tmpSurfaceNormal.z,
+                },
                 parentId: target.parentId,
                 isUnmappedRocket: target.kind === 'rocket' && !target.parentId,
               });
@@ -11251,6 +12636,7 @@ export function SolarSystemSim({
               laserBeamMesh.visible = false;
               laserMuzzleSprite.visible = false;
               laserHotspotSprite.visible = false;
+              laserCutTraceLine.visible = false;
               controls.enabled = true;
               spaceAudio.playDestruction(
                 target.kind === 'moon' || target.kind === 'asteroid' || target.kind === 'dwarf'
@@ -11269,11 +12655,14 @@ export function SolarSystemSim({
           if (laserTargetId && frameCount % 4 === 0 && state.selectedId === target.id) {
             sceneCallbacksRef.current.refreshInspector(target.id);
           }
+        } else {
+          laserCutTraceLine.visible = false;
         }
       } else {
         laserBeamMesh.visible = false;
         laserMuzzleSprite.visible = false;
         laserHotspotSprite.visible = false;
+        laserCutTraceLine.visible = false;
         if (laserActive) {
           laserActive = false;
           resetLaserSweepState(laserSweepState);
@@ -11381,6 +12770,7 @@ export function SolarSystemSim({
             let matchedNormZ = 0;
             let matchedMode: ShockwaveOrientationMode = 'ecliptic_plane';
             let matchedParentId: string | undefined;
+            let matchedLandingMark = false;
             if (impactEvents.length > 0) {
               let bestDistSq = Infinity;
               for (let k = 0; k < impactEvents.length; k++) {
@@ -11402,9 +12792,16 @@ export function SolarSystemSim({
                     matchedNormZ = nz / nLen;
                     matchedMode = 'surface_tangent';
                     matchedParentId = targetBody?.parentId;
+                    matchedLandingMark = Boolean(ev.isLandingMark);
                   }
                 }
               }
+            }
+            if (matchedLandingMark) {
+              // Explorer landing beacon must remain non-explosive & compact
+              sw.alpha = Math.min(sw.alpha, 0.35);
+              sw.maxRadius = Math.min(sw.maxRadius, 3.2);
+              sw.color = '#38bdf8';
             }
             shockwaveVisualMetadataMap.set(sw, {
               coordSpace: 'physics',
@@ -11457,6 +12854,20 @@ export function SolarSystemSim({
               const region = describeSurfaceRegion(tmpHitLocal, b.id, b.textureKind);
               if (ev.isLandingMark) {
                 stampLandingMark(overlay, tmpHitLocal);
+                spawnToolRing({
+                  x: ev.hitX,
+                  y: ev.hitY,
+                  z: ev.hitZ,
+                  startScale: 0.45,
+                  endScale: Math.max(1.8, getBodyVisualRadius(b) * 0.42),
+                  color: '#38bdf8',
+                  peakOpacity: 0.62,
+                  duration: 0.68,
+                  normal:
+                    ev.relDirX !== undefined && ev.relDirY !== undefined && ev.relDirZ !== undefined
+                      ? {x: ev.relDirX, y: ev.relDirY, z: ev.relDirZ}
+                      : undefined,
+                });
                 spaceAudio.playDestruction(
                   'rocket_explorer',
                   {x: ev.hitX, y: ev.hitY, z: ev.hitZ},
@@ -11521,6 +12932,12 @@ export function SolarSystemSim({
             let blastPlaneNormal: Vec3Point | undefined;
             let blastOrientation: ShockwaveOrientationMode = 'ecliptic_plane';
             let blastTargetVisR: number | undefined;
+            let matchedRocketVariant: 'explorer' | 'small_destroyer' | 'nuclear' | undefined =
+              bev.audioCategory === 'rocket_nuclear'
+                ? 'nuclear'
+                : bev.audioCategory === 'rocket_destroyer'
+                  ? 'small_destroyer'
+                  : undefined;
             if (impactEvents.length > 0) {
               let bestDistSq = Infinity;
               for (let m = 0; m < impactEvents.length; m++) {
@@ -11535,6 +12952,9 @@ export function SolarSystemSim({
                     bestDistSq = dSq;
                     blastSourceBody = candidateBody;
                     blastTargetVisR = getBodyVisualRadius(candidateBody);
+                    if (!matchedRocketVariant && iev.rocketVariant) {
+                      matchedRocketVariant = iev.rocketVariant;
+                    }
                     const nx = iev.relDirX ?? iev.hitX - candidateBody.x;
                     const ny = iev.relDirY ?? iev.hitY - candidateBody.y;
                     const nz = iev.relDirZ ?? iev.hitZ - candidateBody.z;
@@ -11547,46 +12967,119 @@ export function SolarSystemSim({
                 }
               }
             }
+
+            let isMegaBh = bev.kind === 'bh_mega';
+            let bhNextCount = 1;
+            const isBhBlast = bev.kind === 'bh_swallow' || bev.kind === 'bh_mega';
+            const bhBody =
+              isBhBlast && bev.bhId
+                ? bodiesRef.current.find((item) => item.id === bev.bhId)
+                : undefined;
+            if (isBhBlast && bev.bhId) {
+              const tracker = bhSwallowTracker.get(bev.bhId);
+              const withinWindow = Boolean(tracker && now - tracker.lastMs < 3200);
+              bhNextCount = tracker && withinWindow ? tracker.count + 1 : 1;
+              bhSwallowTracker.set(bev.bhId, {count: bhNextCount, lastMs: now});
+              if (bhNextCount >= 2) isMegaBh = true;
+            }
+
             const resolvedKind: VisualBlastEventKind =
               bev.audioCategory === 'star_merger'
                 ? 'supernova'
-                : bev.kind === 'bh_mega'
-                  ? 'bh_swallow'
+                : isMegaBh
+                  ? 'bh_mega'
                   : bev.kind;
+
+            const blastEffectiveRadius =
+              isMegaBh && bhBody
+                ? Math.max(bev.radius, bhBody.radius * 2.4)
+                : bev.radius;
+            const blastEffectiveTargetVisR =
+              isBhBlast && bhBody
+                ? getBodyVisualRadius(bhBody)
+                : blastTargetVisR ?? Math.max(1.2, bev.radius * 0.52);
+
             triggerVisualBlast(
               bev.x,
               bev.y,
               bev.z,
-              bev.radius,
-              bev.color,
-              bev.intensity,
+              blastEffectiveRadius,
+              isMegaBh && bev.kind === 'bh_mega' ? '#38bdf8' : bev.color,
+              isMegaBh ? Math.max(bev.intensity, 2.35) : bev.intensity,
               {
                 coordSpace: 'physics',
-                sourceBody: blastSourceBody,
+                sourceBody: isBhBlast && bhBody ? bhBody : blastSourceBody,
                 eventKind: resolvedKind,
-                targetVisualRadius:
-                  blastTargetVisR ?? Math.max(1.2, bev.radius * 0.52),
-                planeNormal: blastPlaneNormal,
-                orientationMode: blastOrientation,
+                targetVisualRadius: blastEffectiveTargetVisR,
+                planeNormal: isBhBlast ? undefined : blastPlaneNormal,
+                orientationMode: isBhBlast ? 'ecliptic_plane' : blastOrientation,
+                rocketVariant: matchedRocketVariant,
+                audioCategory: bev.audioCategory,
               },
             );
-            if ((bev.kind === 'bh_swallow' || bev.kind === 'bh_mega') && bev.bhId) {
-              const bhEntry = bodyMeshes.get(bev.bhId);
-              const tracker = bhSwallowTracker.get(bev.bhId);
-              const withinWindow = tracker && now - tracker.lastMs < 3200;
-              const nextCount = withinWindow ? tracker.count + 1 : 1;
-              bhSwallowTracker.set(bev.bhId, {count: nextCount, lastMs: now});
 
-              const isMega = bev.kind === 'bh_mega' || nextCount >= 2;
-              bhEntry?.blackHoleBundle?.triggerFeedSurge?.(
-                bev.kind === 'bh_mega' ? 2.7 : isMega ? 2.5 : 1.35,
+            if (resolvedKind === 'supernova') {
+              const seq = supernovaSequences[supernovaSeqCursor % supernovaSequences.length];
+              supernovaSeqCursor++;
+              seq.active = true;
+              seq.x = bev.x;
+              seq.y = bev.y;
+              seq.z = bev.z;
+              seq.radius = Math.max(8, bev.radius);
+              seq.intensity = bev.intensity;
+              seq.color = bev.color;
+              seq.age = 0;
+              seq.duration = 4.2;
+              seq.emittedStage1 = false;
+              seq.emittedStage2 = false;
+            }
+
+            if (isBhBlast) {
+              const bhBehavior = computeBlackHoleVisualBehavior(
+                isMegaBh ? 'bh_mega' : 'bh_swallow',
               );
-              if (isMega) {
-                const bhBody = bodiesRef.current.find((item) => item.id === bev.bhId);
+              const bhEntry = bev.bhId ? bodyMeshes.get(bev.bhId) : undefined;
+              bhEntry?.blackHoleBundle?.triggerFeedSurge?.(
+                bev.kind === 'bh_mega'
+                  ? bhBehavior.feedSurgeIntensity
+                  : isMegaBh
+                    ? 2.45
+                    : bhBehavior.feedSurgeIntensity,
+              );
+              // Inward-spiraling accretion plasma pulled toward the black hole
+              const particles = particlesRef.current;
+              const swirlCount = isMegaBh ? 24 : 14;
+              const swirlR = Math.max(3.5, blastEffectiveTargetVisR * 2.1);
+              for (let sIdx = 0; sIdx < swirlCount && particles.length < MAX_PARTICLES; sIdx++) {
+                const ang = (sIdx / swirlCount) * Math.PI * 2 + Math.random() * 0.25;
+                const rStart = swirlR * (0.85 + Math.random() * 0.75);
+                const tanSpd = 4.2 + Math.random() * 3.2;
+                const inSpd = 4.8 + Math.random() * 2.8;
+                const sp: DebrisParticle = {
+                  x: bev.x + Math.cos(ang) * rStart,
+                  y: bev.y + (Math.random() - 0.5) * swirlR * 0.28,
+                  z: bev.z + Math.sin(ang) * rStart,
+                  vx: -Math.cos(ang) * inSpd - Math.sin(ang) * tanSpd,
+                  vy: (Math.random() - 0.5) * 1.1,
+                  vz: -Math.sin(ang) * inSpd + Math.cos(ang) * tanSpd,
+                  size: isMegaBh ? 0.92 : 0.68,
+                  life: 0.58 + Math.random() * 0.22,
+                  maxLife: 0.8,
+                  decayRate: 1.25,
+                  color:
+                    sIdx % 2 === 0
+                      ? bhBehavior.ringColorPrimary
+                      : bhBehavior.ringColorSecondary,
+                };
+                particleVisualMetadataMap.set(sp, PARTICLE_META_PHYSICS_PLASMA);
+                particles.push(sp);
+              }
+              if (isMegaBh && bev.bhId) {
                 const megaR = Math.max(
                   24,
                   (bhBody?.radius ?? 10) * (bev.kind === 'bh_mega' ? 24 : 14),
                 );
+                const prevMegaSwCount = shockwavesRef.current.length;
                 shockwavesRef.current.push(
                   {
                     x: bev.x,
@@ -11613,18 +13106,11 @@ export function SolarSystemSim({
                     alphaDecay: bev.kind === 'bh_mega' ? 0.24 : undefined,
                   },
                 );
-                triggerVisualBlast(
-                  bev.x,
-                  bev.y,
-                  bev.z,
-                  (bhBody?.radius ?? 10) * 2.8,
-                  bev.kind === 'bh_mega' ? '#38bdf8' : '#e879f9',
-                  2.45,
+                markSpawnedShockwavesVisualSource(
+                  shockwavesRef.current,
+                  prevMegaSwCount,
                   {
                     coordSpace: 'physics',
-                    sourceBody: bhBody,
-                    eventKind: 'bh_mega',
-                    targetVisualRadius: bhBody ? getBodyVisualRadius(bhBody) : 14,
                     orientationMode: 'ecliptic_plane',
                   },
                 );
@@ -11918,28 +13404,28 @@ export function SolarSystemSim({
         for (let eIdx = 0; eIdx < consumedEvents.length; eIdx++) {
           const ev = consumedEvents[eIdx];
           if (ev.type === 'force_impulse') {
+            const fpSpec = computeForcePushVisualSpec(ev.powerMult, ev.bodyRadius);
             const particles = particlesRef.current;
-            const wakeCount = Math.round(14 * Math.min(1.6, Math.sqrt(ev.powerMult)));
             const perpX = -ev.dirZ;
             const perpZ = ev.dirX;
             const wakeSpread = Math.max(0.45, ev.bodyRadius * 0.55);
-            for (let w = 0; w < wakeCount && particles.length < MAX_PARTICLES; w++) {
+            for (let w = 0; w < fpSpec.wakeCount && particles.length < MAX_PARTICLES; w++) {
               const lat = (Math.random() - 0.5) * 2 * wakeSpread;
               const vert = (Math.random() - 0.5) * wakeSpread;
               const trailBack = ev.bodyRadius * (0.6 + Math.random() * 0.5);
-              const wakeSpeed = 3.5 + Math.random() * 5.0 * Math.sqrt(ev.powerMult);
+              const wakeSpeed = fpSpec.wakeSpeedBase + Math.random() * 2.8 * Math.sqrt(ev.powerMult);
               const p: DebrisParticle = {
                 x: ev.x - ev.dirX * trailBack + perpX * lat,
                 y: ev.y + vert,
                 z: ev.z - ev.dirZ * trailBack + perpZ * lat,
-                vx: ev.vx - ev.dirX * wakeSpeed + perpX * (Math.random() - 0.5) * 1.2,
-                vy: ev.vy + (Math.random() - 0.5) * 0.8,
-                vz: ev.vz - ev.dirZ * wakeSpeed + perpZ * (Math.random() - 0.5) * 1.2,
+                vx: ev.vx - ev.dirX * wakeSpeed + perpX * (Math.random() - 0.5) * 1.1,
+                vy: ev.vy + (Math.random() - 0.5) * 0.7,
+                vz: ev.vz - ev.dirZ * wakeSpeed + perpZ * (Math.random() - 0.5) * 1.1,
                 size: Math.max(0.42, Math.min(1.15, ev.bodyRadius * 0.28)),
-                life: 0.26 + Math.random() * 0.2,
-                maxLife: 0.46,
-                decayRate: 1.5,
-                color: w % 3 === 0 ? '#e0f2fe' : w % 3 === 1 ? '#38bdf8' : '#818cf8',
+                life: 0.28 + Math.random() * 0.2,
+                maxLife: 0.48,
+                decayRate: 1.45,
+                color: w % 3 === 0 ? fpSpec.sparkHex : w % 3 === 1 ? fpSpec.primaryHex : fpSpec.secondaryHex,
               };
               const wakeProfile: ParticleVisualProfile = w % 3 === 0 ? 'spark' : 'plasma';
               const wakeMeta: ParticleVisualMetadata = ev.isUnmappedRocket
@@ -11958,6 +13444,66 @@ export function SolarSystemSim({
               particleVisualMetadataMap.set(p, wakeMeta);
               particles.push(p);
             }
+            // Forward momentum-aligned cyan slipstream sparks along applied impulse vector
+            for (let s = 0; s < fpSpec.slipstreamCount && particles.length < MAX_PARTICLES; s++) {
+              const lat = (Math.random() - 0.5) * 1.5 * wakeSpread;
+              const fwdSpd = fpSpec.wakeSpeedBase * 1.35 + Math.random() * 2.4;
+              const sp: DebrisParticle = {
+                x: ev.x + ev.dirX * ev.bodyRadius * 0.75 + perpX * lat,
+                y: ev.y + (Math.random() - 0.5) * wakeSpread * 0.5,
+                z: ev.z + ev.dirZ * ev.bodyRadius * 0.75 + perpZ * lat,
+                vx: ev.vx + ev.dirX * fwdSpd,
+                vy: ev.vy + (Math.random() - 0.5) * 0.4,
+                vz: ev.vz + ev.dirZ * fwdSpd,
+                size: Math.max(0.32, Math.min(0.75, ev.bodyRadius * 0.18)),
+                life: 0.24 + Math.random() * 0.14,
+                maxLife: 0.38,
+                decayRate: 1.65,
+                color: s % 2 === 0 ? fpSpec.sparkHex : fpSpec.primaryHex,
+              };
+              const spMeta: ParticleVisualMetadata = ev.isUnmappedRocket
+                ? PARTICLE_META_ROCKET_SPARK
+                : ev.parentId
+                  ? {
+                      coordSpace: 'physics',
+                      parentId: ev.parentId,
+                      profile: 'spark',
+                    }
+                  : PARTICLE_META_PHYSICS_SPARK;
+              particleVisualMetadataMap.set(sp, spMeta);
+              particles.push(sp);
+            }
+            const pushBody = bodiesRef.current.find((b) => b.id === ev.bodyId);
+            const pushStar = bodiesRef.current.find((b) => b.kind === 'sun');
+            tmpBlastEffectCtx.presetId = activePresetRef.current;
+            tmpBlastEffectCtx.primaryStar = pushStar;
+            tmpBlastEffectCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+            tmpBlastEffectCtx.coordSpace = ev.isUnmappedRocket ? 'unmapped-rocket' : 'physics';
+            resolveBlastVisualPosition(ev.x, ev.y, ev.z, tmpBlastEffectCtx, pushBody, tmpBlastResult);
+            spawnToolRing({
+              x: tmpBlastResult.visX,
+              y: tmpBlastResult.visY,
+              z: tmpBlastResult.visZ,
+              startScale: fpSpec.pulseStartRadius,
+              endScale: fpSpec.pulseEndRadius,
+              color: fpSpec.primaryHex,
+              peakOpacity: 0.78,
+              duration: fpSpec.pulseDuration,
+              followBodyId: ev.bodyId,
+              normal: {x: ev.dirX, y: ev.dirY, z: ev.dirZ},
+            });
+            spawnToolRing({
+              x: tmpBlastResult.visX - ev.dirX * fpSpec.pulseStartRadius * 0.5,
+              y: tmpBlastResult.visY - ev.dirY * fpSpec.pulseStartRadius * 0.5,
+              z: tmpBlastResult.visZ - ev.dirZ * fpSpec.pulseStartRadius * 0.5,
+              startScale: fpSpec.pulseStartRadius * 0.8,
+              endScale: fpSpec.distortionEndRadius,
+              color: fpSpec.secondaryHex,
+              peakOpacity: 0.56,
+              duration: fpSpec.distortionDuration,
+              delaySec: 0.06,
+              normal: {x: ev.dirX, y: ev.dirY, z: ev.dirZ},
+            });
           } else if (ev.type === 'supernova_blast') {
             const starBody = bodiesRef.current.find((b) => b.kind === 'sun');
             triggerVisualBlast(
@@ -11975,6 +13521,29 @@ export function SolarSystemSim({
                 orientationMode: 'ecliptic_plane',
               },
             );
+            spawnToolRing({
+              x: ev.x,
+              y: ev.y,
+              z: ev.z,
+              startScale: Math.max(2.0, ev.radius * 0.4),
+              endScale: Math.max(18, ev.radius * 4.2),
+              color: '#e0f2fe',
+              peakOpacity: 0.94,
+              duration: 0.45,
+            });
+            const seq = supernovaSequences[supernovaSeqCursor % supernovaSequences.length];
+            supernovaSeqCursor++;
+            seq.active = true;
+            seq.x = ev.x;
+            seq.y = ev.y;
+            seq.z = ev.z;
+            seq.radius = Math.max(10, ev.radius);
+            seq.intensity = ev.intensity;
+            seq.color = ev.color;
+            seq.age = 0;
+            seq.duration = 4.2;
+            seq.emittedStage1 = false;
+            seq.emittedStage2 = false;
           } else if (ev.type === 'laser_split') {
             const splitBody = bodiesRef.current.find((b) => b.id === ev.bodyId);
             const prevSplitP = particlesRef.current.length;
@@ -12020,6 +13589,49 @@ export function SolarSystemSim({
               prevSplitS,
               splitShockMeta,
             );
+            // Controlled seam dissipation particles along cut plane & separation normal
+            const particles = particlesRef.current;
+            const cn = ev.cutNormal ?? {x: 1, y: 0, z: 0};
+            const refUp = Math.abs(cn.y) < 0.9 ? {x: 0, y: 1, z: 0} : {x: 1, y: 0, z: 0};
+            const tAx = refUp.y * cn.z - refUp.z * cn.y;
+            const tAy = refUp.z * cn.x - refUp.x * cn.z;
+            const tAz = refUp.x * cn.y - refUp.y * cn.x;
+            const tALen = Math.max(1e-5, Math.hypot(tAx, tAy, tAz));
+            const ux = tAx / tALen;
+            const uy = tAy / tALen;
+            const uz = tAz / tALen;
+            const vxB = cn.y * uz - cn.z * uy;
+            const vyB = cn.z * ux - cn.x * uz;
+            const vzB = cn.x * uy - cn.y * ux;
+            const seamR = Math.max(0.8, ev.radius * 0.85);
+            for (let mIdx = 0; mIdx < 18 && particles.length < MAX_PARTICLES; mIdx++) {
+              const ang = (mIdx / 18) * Math.PI * 2;
+              const dirPlaneX = Math.cos(ang) * ux + Math.sin(ang) * vxB;
+              const dirPlaneY = Math.cos(ang) * uy + Math.sin(ang) * vyB;
+              const dirPlaneZ = Math.cos(ang) * uz + Math.sin(ang) * vzB;
+              const signN = mIdx % 2 === 0 ? 1 : -1;
+              const spd = 2.2 + Math.random() * 2.8;
+              const sp: DebrisParticle = {
+                x: ev.x + dirPlaneX * seamR * 0.55,
+                y: ev.y + dirPlaneY * seamR * 0.55,
+                z: ev.z + dirPlaneZ * seamR * 0.55,
+                vx: ev.vx + (dirPlaneX * 0.8 + cn.x * signN * 0.45) * spd,
+                vy: ev.vy + (dirPlaneY * 0.8 + cn.y * signN * 0.45) * spd,
+                vz: ev.vz + (dirPlaneZ * 0.8 + cn.z * signN * 0.45) * spd,
+                size: 0.62,
+                life: 0.68,
+                maxLife: 0.68,
+                decayRate: 1.1,
+                color: mIdx % 3 === 0 ? '#fff7ed' : ev.color,
+              };
+              particleVisualMetadataMap.set(sp, {
+                coordSpace: 'physics',
+                parentId: ev.parentId,
+                profile: mIdx % 2 === 0 ? 'ejecta' : 'plasma',
+                coolColor: '#7c2d12',
+              });
+              particles.push(sp);
+            }
             triggerVisualBlast(
               ev.x,
               ev.y,
@@ -12050,6 +13662,9 @@ export function SolarSystemSim({
                 coordSpace: ev.isUnmappedRocket ? 'unmapped-rocket' : 'physics',
                 eventKind: 'shatter',
                 targetVisualRadius: ev.radius,
+                laserColor: ev.laserColor,
+                planeNormal: ev.cutNormal,
+                orientationMode: ev.cutNormal ? 'surface_tangent' : 'ecliptic_plane',
               },
             );
           } else if (ev.type === 'explorer_probe_arrival') {
@@ -12072,6 +13687,27 @@ export function SolarSystemSim({
               particleVisualMetadataMap.set(beacon, PARTICLE_META_ROCKET_SPARK);
               particles.push(beacon);
             }
+            spawnToolRing({
+              x: ev.x,
+              y: ev.y,
+              z: ev.z,
+              startScale: 0.45,
+              endScale: 3.4,
+              color: '#38bdf8',
+              peakOpacity: 0.72,
+              duration: 0.78,
+            });
+            spawnToolRing({
+              x: ev.x,
+              y: ev.y,
+              z: ev.z,
+              startScale: 0.35,
+              endScale: 2.3,
+              color: '#bae6fd',
+              peakOpacity: 0.58,
+              duration: 0.64,
+              delaySec: 0.16,
+            });
             try {
               spaceAudio.playDestruction('rocket_explorer', ev, camera, 0.7);
             } catch {
@@ -12269,7 +13905,7 @@ export function SolarSystemSim({
         } else {
           const easeOut = 1 - Math.pow(1 - p, 2.6);
           const curScale = Math.max(0.45, fb.maxRadius * (0.2 + easeOut * 0.8));
-          fb.grp.scale.setScalar(curScale);
+          fb.grp.scale.set(curScale, curScale, curScale * fb.aspectZ);
           fb.coreMesh.scale.setScalar(0.54 * (1 - p * 0.38));
           fb.coreMat.uniforms.uTime.value = nowSecBlast;
           fb.coreMat.uniforms.uAge.value = p;
@@ -12309,6 +13945,128 @@ export function SolarSystemSim({
           ms.sprite.position.set(ms.dirX * rM, ms.dirY * rM, ms.dirZ * rM);
           ms.sprite.scale.setScalar(mistGrowth * (0.75 + (m % 4) * 0.22));
           ms.mat.opacity = mistFade;
+        }
+      }
+
+      for (let i = 0; i < toolRingPool.length; i++) {
+        const tr = toolRingPool[i];
+        if (!tr.active) continue;
+        if (tr.delaySec > 0) {
+          tr.delaySec -= realDt;
+          if (tr.delaySec > 0) continue;
+          tr.mesh.visible = true;
+        }
+        tr.age += realDt;
+        const p = tr.age / Math.max(0.05, tr.duration);
+        if (p >= 1) {
+          tr.active = false;
+          tr.mesh.visible = false;
+          continue;
+        }
+        if (tr.followBodyId) {
+          const followMesh = bodyMeshes.get(tr.followBodyId);
+          if (followMesh) {
+            tr.mesh.position.copy(followMesh.root.position);
+          }
+        }
+        const easeOut = 1 - Math.pow(1 - p, 2.0);
+        const curScale = tr.startScale + (tr.endScale - tr.startScale) * easeOut;
+        tr.mesh.scale.setScalar(Math.max(0.1, curScale));
+        tr.mat.opacity = Math.max(0, tr.peakOpacity * Math.pow(1 - p, 1.55));
+      }
+
+      for (let i = 0; i < supernovaSequences.length; i++) {
+        const seq = supernovaSequences[i];
+        if (!seq.active) continue;
+        seq.age += realDt;
+        const stage = computeSupernovaStageState(seq.age, seq.duration);
+        if (stage.phase === 'complete') {
+          seq.active = false;
+          continue;
+        }
+        const particles = particlesRef.current;
+        if (stage.filamentBurstIndex >= 1 && !seq.emittedStage1) {
+          seq.emittedStage1 = true;
+          const phase = i * 1.1;
+          for (let f = 0; f < 26 && particles.length < MAX_PARTICLES; f++) {
+            const theta = (f / 26) * Math.PI * 2;
+            const elev = ((f % 5) - 2) * 0.26;
+            const filamentMod = 1 + 0.35 * Math.sin(3 * theta + phase);
+            const spd = (24 + Math.random() * 14) * filamentMod;
+            const cosE = Math.cos(elev);
+            const ep: DebrisParticle = {
+              x: seq.x + Math.cos(theta) * cosE * seq.radius * 0.45,
+              y: seq.y + Math.sin(elev) * seq.radius * 0.45,
+              z: seq.z + Math.sin(theta) * cosE * seq.radius * 0.45,
+              vx: Math.cos(theta) * cosE * spd,
+              vy: Math.sin(elev) * spd,
+              vz: Math.sin(theta) * cosE * spd,
+              size: 1.55,
+              life: 2.35,
+              maxLife: 2.35,
+              decayRate: 0.42,
+              color: f % 3 === 0 ? '#fffbeb' : f % 3 === 1 ? '#fb923c' : '#e879f9',
+            };
+            particleVisualMetadataMap.set(
+              ep,
+              f % 2 === 0
+                ? PARTICLE_META_VISUAL_EJECTA
+                : {coordSpace: 'visual', profile: 'plasma', coolColor: '#9d174d'},
+            );
+            particles.push(ep);
+          }
+          spawnToolRing({
+            x: seq.x,
+            y: seq.y,
+            z: seq.z,
+            startScale: Math.max(4, seq.radius * 0.9),
+            endScale: Math.max(55, seq.radius * 9.5),
+            color: '#38bdf8',
+            peakOpacity: 0.72,
+            duration: 1.35,
+            normal: {x: 0.16, y: 0.95, z: -0.24},
+          });
+        }
+        if (stage.filamentBurstIndex >= 2 && !seq.emittedStage2) {
+          seq.emittedStage2 = true;
+          const phase = i * 1.1 + 0.8;
+          for (let f = 0; f < 22 && particles.length < MAX_PARTICLES; f++) {
+            const theta = (f / 22) * Math.PI * 2 + 0.15;
+            const elev = ((f % 7) - 3) * 0.22;
+            const filamentMod = 1 + 0.35 * Math.sin(3 * theta + phase);
+            const spd = (18 + Math.random() * 12) * filamentMod;
+            const cosE = Math.cos(elev);
+            const ep: DebrisParticle = {
+              x: seq.x + Math.cos(theta) * cosE * seq.radius * 0.85,
+              y: seq.y + Math.sin(elev) * seq.radius * 0.85,
+              z: seq.z + Math.sin(theta) * cosE * seq.radius * 0.85,
+              vx: Math.cos(theta) * cosE * spd,
+              vy: Math.sin(elev) * spd,
+              vz: Math.sin(theta) * cosE * spd,
+              size: 1.85,
+              life: 2.85,
+              maxLife: 2.85,
+              decayRate: 0.34,
+              color: f % 2 === 0 ? '#f472b6' : '#c084fc',
+            };
+            particleVisualMetadataMap.set(ep, {
+              coordSpace: 'visual',
+              profile: 'ejecta',
+              coolColor: '#9d174d',
+            });
+            particles.push(ep);
+          }
+          spawnToolRing({
+            x: seq.x,
+            y: seq.y,
+            z: seq.z,
+            startScale: Math.max(8, seq.radius * 1.6),
+            endScale: Math.max(95, seq.radius * 14.5),
+            color: '#f472b6',
+            peakOpacity: 0.56,
+            duration: 2.4,
+            normal: {x: -0.22, y: 0.94, z: 0.25},
+          });
         }
       }
 
