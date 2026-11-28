@@ -1053,14 +1053,47 @@ export type EffectCoordSpace =
   | 'body-local'
   | 'unmapped-rocket';
 
+export type ParticleVisualProfile = 'spark' | 'plasma' | 'dust' | 'ejecta';
+
+export const PARTICLE_PROFILE_CODE: Readonly<Record<ParticleVisualProfile, number>> =
+  Object.freeze({
+    spark: 0,
+    plasma: 1,
+    dust: 2,
+    ejecta: 3,
+  });
+
+export type ShockwaveOrientationMode =
+  | 'surface_tangent'
+  | 'event_plane'
+  | 'ecliptic_plane';
+
+export type VisualBlastEventKind =
+  | 'free_explode'
+  | 'rocket'
+  | 'split'
+  | 'shatter'
+  | 'collision'
+  | 'bh_swallow'
+  | 'bh_mega'
+  | 'supernova';
+
 export interface ParticleVisualMetadata {
   coordSpace: 'physics' | 'visual' | 'unmapped-rocket';
   parentId?: string;
+  profile?: ParticleVisualProfile;
+  coolColor?: string;
+  sizeScale?: number;
+  opacityScale?: number;
 }
 
 export interface ShockwaveVisualMetadata {
   coordSpace: 'physics' | 'visual' | 'unmapped-rocket';
   parentId?: string;
+  normalX?: number;
+  normalY?: number;
+  normalZ?: number;
+  orientationMode?: ShockwaveOrientationMode;
 }
 
 export interface EffectVisualPositionContext extends SecondaryVisualMappingContext {
@@ -1082,19 +1115,67 @@ export interface BlastVisualPositionResult {
 export interface TriggerBlastOptions {
   coordSpace?: EffectCoordSpace;
   sourceBody?: CelestialBody;
+  eventKind?: VisualBlastEventKind;
+  targetVisualRadius?: number;
+  planeNormal?: Readonly<Vec3Point>;
+  orientationMode?: ShockwaveOrientationMode;
 }
 
 export const PARTICLE_META_VISUAL: Readonly<ParticleVisualMetadata> = Object.freeze({
   coordSpace: 'visual',
 });
+export const PARTICLE_META_VISUAL_SPARK: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'visual',
+  profile: 'spark',
+});
+export const PARTICLE_META_VISUAL_PLASMA: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'visual',
+  profile: 'plasma',
+});
+export const PARTICLE_META_VISUAL_DUST: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'visual',
+  profile: 'dust',
+});
+export const PARTICLE_META_VISUAL_EJECTA: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'visual',
+  profile: 'ejecta',
+});
 export const PARTICLE_META_UNMAPPED_ROCKET: Readonly<ParticleVisualMetadata> = Object.freeze({
   coordSpace: 'unmapped-rocket',
 });
+export const PARTICLE_META_ROCKET_SPARK: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'unmapped-rocket',
+  profile: 'spark',
+});
+export const PARTICLE_META_ROCKET_PLASMA: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'unmapped-rocket',
+  profile: 'plasma',
+});
+export const PARTICLE_META_ROCKET_DUST: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'unmapped-rocket',
+  profile: 'dust',
+});
+export const PARTICLE_META_PHYSICS_PLASMA: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'physics',
+  profile: 'plasma',
+});
+export const PARTICLE_META_PHYSICS_SPARK: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'physics',
+  profile: 'spark',
+});
 export const SHOCKWAVE_META_VISUAL: Readonly<ShockwaveVisualMetadata> = Object.freeze({
   coordSpace: 'visual',
+  normalX: 0,
+  normalY: 1,
+  normalZ: 0,
+  orientationMode: 'ecliptic_plane',
 });
 export const SHOCKWAVE_META_UNMAPPED_ROCKET: Readonly<ShockwaveVisualMetadata> = Object.freeze({
   coordSpace: 'unmapped-rocket',
+  normalX: 0,
+  normalY: 1,
+  normalZ: 0,
+  orientationMode: 'ecliptic_plane',
 });
 
 /**
@@ -1744,6 +1825,7 @@ export type SimActionEvent =
       radius: number;
       color: string;
       parentId?: string;
+      cutNormal?: {x: number; y: number; z: number};
     }
   | {
       type: 'laser_shatter';
@@ -2231,6 +2313,434 @@ export function trySettleExplorerEmptySpaceArrival(
   return arrivals;
 }
 
+/**
+ * Stage D2 — Visual Effects Foundation pure helpers (zero allocations, node-testable).
+ */
+export interface ParticleRenderState {
+  profile: ParticleVisualProfile;
+  profileCode: number;
+  worldSize: number;
+  opacity: number;
+  ageFrac: number;
+  hotR: number;
+  hotG: number;
+  hotB: number;
+  coolR: number;
+  coolG: number;
+  coolB: number;
+}
+
+const tmpParticleHotColor = new THREE.Color();
+const tmpParticleCoolColor = new THREE.Color();
+const tmpBlastColorScratch = new THREE.Color();
+
+export function classifyParticleProfile(
+  p: Pick<DebrisParticle, 'color' | 'size' | 'maxLife'>,
+  meta?: ParticleVisualMetadata,
+): ParticleVisualProfile {
+  if (meta?.profile) return meta.profile;
+  const col = typeof p.color === 'string' ? p.color.toLowerCase() : '';
+  if (
+    col === '#57534e' ||
+    col === '#78716c' ||
+    col === '#cbd5e1' ||
+    col === '#94a3b8' ||
+    col === '#64748b' ||
+    col === '#475569'
+  ) {
+    return 'dust';
+  }
+  const safeSize = Number.isFinite(p.size) ? p.size : 1.0;
+  const safeMaxLife = Number.isFinite(p.maxLife) ? p.maxLife : 1.0;
+  if (
+    (col === '#ffffff' ||
+      col === '#fffbeb' ||
+      col === '#fef08a' ||
+      col === '#bae6fd' ||
+      col === '#e0f2fe') &&
+    (safeSize <= 1.65 || safeMaxLife <= 1.25)
+  ) {
+    return 'spark';
+  }
+  if (safeSize <= 0.88 && safeMaxLife <= 0.9) {
+    return 'spark';
+  }
+  if (
+    safeMaxLife >= 2.1 ||
+    safeSize >= 2.55 ||
+    col === '#ef4444' ||
+    col === '#c084fc' ||
+    col === '#dc2626'
+  ) {
+    return 'ejecta';
+  }
+  return 'plasma';
+}
+
+export function computeParticleRenderState(
+  p: Pick<DebrisParticle, 'color' | 'size' | 'life' | 'maxLife'>,
+  meta?: ParticleVisualMetadata,
+  out: ParticleRenderState = {
+    profile: 'plasma',
+    profileCode: 1,
+    worldSize: 1,
+    opacity: 0,
+    ageFrac: 0,
+    hotR: 1,
+    hotG: 1,
+    hotB: 1,
+    coolR: 0.5,
+    coolG: 0.25,
+    coolB: 0.1,
+  },
+): ParticleRenderState {
+  const profile = classifyParticleProfile(p, meta);
+  const profileCode = PARTICLE_PROFILE_CODE[profile];
+  const maxLife = Math.max(0.01, Number.isFinite(p.maxLife) ? p.maxLife : 1);
+  const life = Number.isFinite(p.life) ? p.life : 0;
+  const lifeFrac = Math.max(0, Math.min(1, life / maxLife));
+  const ageFrac = 1 - lifeFrac;
+
+  if (lifeFrac <= 0.001) {
+    out.profile = profile;
+    out.profileCode = profileCode;
+    out.worldSize = 0;
+    out.opacity = 0;
+    out.ageFrac = 1;
+    out.hotR = 0;
+    out.hotG = 0;
+    out.hotB = 0;
+    out.coolR = 0;
+    out.coolG = 0;
+    out.coolB = 0;
+    return out;
+  }
+
+  const baseSize = Math.max(0.15, Number.isFinite(p.size) ? p.size : 1);
+  const sizeMul = meta?.sizeScale && meta.sizeScale > 0 ? meta.sizeScale : 1;
+  const opacityMul =
+    meta?.opacityScale !== undefined && meta.opacityScale >= 0 ? meta.opacityScale : 1;
+
+  tmpParticleHotColor.set(p.color || '#fb923c');
+  const isCoolHue = tmpParticleHotColor.b > tmpParticleHotColor.r + 0.14;
+
+  let worldSize = baseSize * sizeMul;
+  let opacity = lifeFrac;
+
+  if (profile === 'spark') {
+    worldSize = Math.max(0.28, baseSize * 1.15 * sizeMul);
+    opacity = Math.pow(lifeFrac, 1.45) * 0.96;
+    if (meta?.coolColor) {
+      tmpParticleCoolColor.set(meta.coolColor);
+    } else if (isCoolHue) {
+      tmpParticleCoolColor.setRGB(
+        tmpParticleHotColor.r * 0.3,
+        tmpParticleHotColor.g * 0.62,
+        Math.min(1, tmpParticleHotColor.b * 0.92),
+      );
+    } else {
+      tmpParticleCoolColor.setRGB(
+        Math.min(1, tmpParticleHotColor.r * 0.92),
+        tmpParticleHotColor.g * 0.45,
+        tmpParticleHotColor.b * 0.18,
+      );
+    }
+  } else if (profile === 'plasma') {
+    worldSize = Math.max(0.55, baseSize * 1.7 * sizeMul);
+    opacity = Math.pow(lifeFrac, 1.08) * (0.9 - ageFrac * 0.15);
+    if (meta?.coolColor) {
+      tmpParticleCoolColor.set(meta.coolColor);
+    } else if (isCoolHue) {
+      tmpParticleCoolColor.set('#2563eb');
+    } else {
+      tmpParticleCoolColor.setRGB(
+        Math.min(1, tmpParticleHotColor.r * 0.85),
+        tmpParticleHotColor.g * 0.36,
+        tmpParticleHotColor.b * 0.18,
+      );
+    }
+  } else if (profile === 'dust') {
+    worldSize = Math.max(0.85, baseSize * 2.25 * sizeMul);
+    const fadeIn = Math.min(1, ageFrac / 0.12);
+    opacity = fadeIn * Math.pow(lifeFrac, 0.85) * 0.4;
+    if (meta?.coolColor) {
+      tmpParticleCoolColor.set(meta.coolColor);
+    } else {
+      tmpParticleCoolColor.setRGB(
+        tmpParticleHotColor.r * 0.45,
+        tmpParticleHotColor.g * 0.45,
+        tmpParticleHotColor.b * 0.48,
+      );
+    }
+  } else {
+    // ejecta
+    worldSize = Math.max(0.65, baseSize * 1.58 * sizeMul);
+    opacity = Math.pow(lifeFrac, 0.92) * 0.9;
+    if (meta?.coolColor) {
+      tmpParticleCoolColor.set(meta.coolColor);
+    } else if (tmpParticleHotColor.b > 0.6 && tmpParticleHotColor.r > 0.5) {
+      // Purple/violet supernova ejecta cools toward magenta-crimson
+      tmpParticleCoolColor.set('#9d174d');
+    } else if (isCoolHue) {
+      tmpParticleCoolColor.set('#1e40af');
+    } else {
+      tmpParticleCoolColor.setRGB(
+        tmpParticleHotColor.r * 0.55,
+        tmpParticleHotColor.g * 0.22,
+        tmpParticleHotColor.b * 0.14,
+      );
+    }
+  }
+
+  out.profile = profile;
+  out.profileCode = profileCode;
+  out.worldSize = worldSize;
+  out.opacity = Math.max(0, Math.min(1, opacity * opacityMul));
+  out.ageFrac = ageFrac;
+  out.hotR = tmpParticleHotColor.r;
+  out.hotG = tmpParticleHotColor.g;
+  out.hotB = tmpParticleHotColor.b;
+  out.coolR = tmpParticleCoolColor.r;
+  out.coolG = tmpParticleCoolColor.g;
+  out.coolB = tmpParticleCoolColor.b;
+  return out;
+}
+
+const STARBURST_SECONDARY_NORMAL_A: Readonly<Vec3Point> = Object.freeze({
+  x: -0.24,
+  y: 0.94,
+  z: 0.24,
+});
+const STARBURST_SECONDARY_NORMAL_B: Readonly<Vec3Point> = Object.freeze({
+  x: 0.28,
+  y: 0.92,
+  z: -0.27,
+});
+
+/**
+ * Resolves a camera-independent world-space plane normal for shockwave RingGeometry (+Z local axis).
+ */
+export function resolveShockwavePlaneNormal(
+  sw: Pick<Shockwave, 'isStarburst'>,
+  meta?: ShockwaveVisualMetadata,
+  waveIndex = 0,
+  out: Vec3Point = {x: 0, y: 1, z: 0},
+): Vec3Point {
+  if (
+    meta &&
+    meta.normalX !== undefined &&
+    meta.normalY !== undefined &&
+    meta.normalZ !== undefined
+  ) {
+    const len = Math.hypot(meta.normalX, meta.normalY, meta.normalZ);
+    if (Number.isFinite(len) && len > 1e-5) {
+      out.x = meta.normalX / len;
+      out.y = meta.normalY / len;
+      out.z = meta.normalZ / len;
+      return out;
+    }
+  }
+
+  if (sw.isStarburst && waveIndex % 3 !== 0) {
+    const src =
+      waveIndex % 3 === 1
+        ? STARBURST_SECONDARY_NORMAL_A
+        : STARBURST_SECONDARY_NORMAL_B;
+    const len = Math.hypot(src.x, src.y, src.z);
+    out.x = src.x / len;
+    out.y = src.y / len;
+    out.z = src.z / len;
+    return out;
+  }
+
+  // Deterministic ecliptic propagation plane fallback (never camera billboard)
+  out.x = 0;
+  out.y = 1;
+  out.z = 0;
+  return out;
+}
+
+export interface BoundedBlastVisualScaleInput {
+  eventKind?: VisualBlastEventKind;
+  physicalRadius: number;
+  intensity: number;
+  targetVisualRadius?: number;
+}
+
+export interface BoundedBlastVisualScaleResult {
+  fireballMaxRadius: number;
+  fireballDuration: number;
+  lightMaxDist: number;
+  lightMaxLife: number;
+  lightPeakIntensity: number;
+  spawnSpaceWave: boolean;
+  waveStartRadius: number;
+  waveMaxRadius: number;
+  waveDuration: number;
+  wavePeakGlow: number;
+}
+
+/**
+ * Stage D2 — Disciplined visual scale curve for blasts, fireballs, and volumetric space waves.
+ * Prevents minor impacts, rockets, or planet splits from inflating into system-wide bubbles.
+ */
+export function computeBoundedBlastVisualScale(
+  input: BoundedBlastVisualScaleInput,
+): BoundedBlastVisualScaleResult {
+  const safeR = Math.max(
+    0.4,
+    Number.isFinite(input.physicalRadius) ? input.physicalRadius : 2.0,
+  );
+  const safeInt = Math.max(
+    0.1,
+    Number.isFinite(input.intensity) ? input.intensity : 1.0,
+  );
+  const refTargetR = Math.max(
+    0.5,
+    input.targetVisualRadius !== undefined &&
+      Number.isFinite(input.targetVisualRadius) &&
+      input.targetVisualRadius > 0
+      ? input.targetVisualRadius
+      : safeR,
+  );
+  const kind: VisualBlastEventKind =
+    input.eventKind ?? (safeInt >= 2.6 && safeR >= 18 ? 'supernova' : 'collision');
+
+  if (kind === 'supernova' || kind === 'bh_mega') {
+    const baseStellarR = Math.max(refTargetR, safeR);
+    const fireballMaxRadius = Math.max(
+      18,
+      Math.min(92, baseStellarR * (1.55 + Math.min(1.2, safeInt * 0.25))),
+    );
+    const fireballDuration = Math.max(0.95, Math.min(1.85, 0.95 + safeInt * 0.22));
+    const waveStartRadius = Math.max(6, Math.min(36, safeR * 0.65));
+    const waveMaxRadius = Math.max(
+      260,
+      Math.min(
+        1450,
+        Math.max(240, safeR * 18) * (0.7 + Math.min(1.1, safeInt * 0.22)),
+      ),
+    );
+    const waveDuration = Math.max(3.6, Math.min(7.8, 3.6 + safeInt * 1.1));
+    const wavePeakGlow = Math.max(0.75, Math.min(1.75, 0.75 + safeInt * 0.28));
+    return {
+      fireballMaxRadius,
+      fireballDuration,
+      lightMaxDist: Math.max(360, Math.min(2200, waveMaxRadius * 1.15)),
+      lightMaxLife: Math.max(2.8, Math.min(7.2, 2.8 + safeInt * 1.2)),
+      lightPeakIntensity: Math.max(8, Math.min(32, safeInt * 11)),
+      spawnSpaceWave: true,
+      waveStartRadius,
+      waveMaxRadius,
+      waveDuration,
+      wavePeakGlow,
+    };
+  }
+
+  if (kind === 'shatter' || kind === 'collision') {
+    const cappedR = Math.min(safeR, refTargetR * 2.2 + 2.0);
+    const fireballMaxRadius = Math.max(
+      2.0,
+      Math.min(
+        Math.max(9.0, refTargetR * 2.4),
+        cappedR * (0.95 + Math.min(0.85, safeInt * 0.22)),
+      ),
+    );
+    const fireballDuration = Math.max(0.5, Math.min(1.25, 0.48 + safeInt * 0.22));
+    const spawnSpaceWave =
+      (kind === 'shatter' && refTargetR >= 3.0 && safeInt >= 1.7) ||
+      safeInt >= 2.25;
+    const waveStartRadius = Math.max(2.2, Math.min(16, refTargetR * 0.8));
+    const waveMaxRadius = spawnSpaceWave
+      ? Math.max(22, Math.min(115, refTargetR * (3.8 + safeInt * 1.6)))
+      : 0;
+    const waveDuration = spawnSpaceWave
+      ? Math.max(1.6, Math.min(3.2, 1.6 + safeInt * 0.55))
+      : 0;
+    const wavePeakGlow = spawnSpaceWave
+      ? Math.max(0.5, Math.min(1.15, 0.5 + safeInt * 0.22))
+      : 0;
+    return {
+      fireballMaxRadius,
+      fireballDuration,
+      lightMaxDist: Math.max(55, Math.min(280, fireballMaxRadius * 8.5)),
+      lightMaxLife: Math.max(0.75, Math.min(2.1, 0.75 + safeInt * 0.35)),
+      lightPeakIntensity: Math.max(4, Math.min(24, safeInt * 9.5)),
+      spawnSpaceWave,
+      waveStartRadius,
+      waveMaxRadius,
+      waveDuration,
+      wavePeakGlow,
+    };
+  }
+
+  if (kind === 'bh_swallow') {
+    const fireballMaxRadius = Math.max(5.0, Math.min(26, refTargetR * 1.45));
+    return {
+      fireballMaxRadius,
+      fireballDuration: 0.85,
+      lightMaxDist: Math.max(90, Math.min(320, refTargetR * 12)),
+      lightMaxLife: 1.25,
+      lightPeakIntensity: Math.max(6, Math.min(22, safeInt * 10)),
+      spawnSpaceWave: false,
+      waveStartRadius: 0,
+      waveMaxRadius: 0,
+      waveDuration: 0,
+      wavePeakGlow: 0,
+    };
+  }
+
+  // Local precision events: 'rocket', 'split', 'free_explode'
+  const fireballMaxRadius =
+    kind === 'split'
+      ? Math.max(2.4, Math.min(22, refTargetR * 1.35))
+      : kind === 'free_explode'
+        ? Math.max(3.2, Math.min(20, safeR * 1.1))
+        : Math.max(1.6, Math.min(16, Math.min(safeR * 1.15, refTargetR * 1.4 + 2.5)));
+  return {
+    fireballMaxRadius,
+    fireballDuration: Math.max(0.42, Math.min(0.95, 0.42 + safeInt * 0.18)),
+    lightMaxDist: Math.max(40, Math.min(180, fireballMaxRadius * 7.5)),
+    lightMaxLife: Math.max(0.45, Math.min(1.15, 0.45 + safeInt * 0.25)),
+    lightPeakIntensity: Math.max(3.5, Math.min(18, safeInt * 8.5)),
+    spawnSpaceWave: false,
+    waveStartRadius: 0,
+    waveMaxRadius: 0,
+    waveDuration: 0,
+    wavePeakGlow: 0,
+  };
+}
+
+export function deriveBlastPaletteColors(
+  colorHex: string,
+  eventKind: VisualBlastEventKind | undefined,
+  outHot: THREE.Color,
+  outMid: THREE.Color,
+  outCool: THREE.Color,
+): void {
+  tmpBlastColorScratch.set(colorHex || '#fb923c');
+  const isCoolBlue =
+    tmpBlastColorScratch.b > tmpBlastColorScratch.r + 0.15 &&
+    eventKind !== 'supernova';
+  if (isCoolBlue) {
+    outHot.set('#f0f9ff');
+    outMid.copy(tmpBlastColorScratch);
+    outCool.set('#1e3a8a');
+  } else if (eventKind === 'bh_mega' || eventKind === 'bh_swallow') {
+    outHot.set('#faf5ff');
+    outMid.copy(tmpBlastColorScratch);
+    outCool.set('#4c1d95');
+  } else if (eventKind === 'supernova') {
+    outHot.set('#ffffff');
+    outMid.set('#fb923c');
+    outCool.set('#991b1b');
+  } else {
+    outHot.set('#fffbeb');
+    outMid.copy(tmpBlastColorScratch);
+    outCool.set('#572415');
+  }
+}
+
 interface SolarSystemSimProps {
   onBackToModes: () => void;
   onSwitchToGalaxy?: () => void;
@@ -2648,6 +3158,7 @@ export function SolarSystemSim({
     focusEarthFirst: (immediate?: boolean) => void;
     focusSystemOverview: (immediate?: boolean) => void;
     unfollowCamera: () => void;
+    clearTransientVfxPools: () => void;
     fullSceneReset: () => void;
     focusBody: (id: string, distScale?: number) => void;
     prioritizeBody: (id: string) => void;
@@ -3983,7 +4494,10 @@ export function SolarSystemSim({
           decayRate: 1.15,
           color: s % 3 === 0 ? '#ffffff' : sparkCol,
         };
-        particleVisualMetadataMap.set(muzzleSpark, PARTICLE_META_UNMAPPED_ROCKET);
+        particleVisualMetadataMap.set(
+          muzzleSpark,
+          s % 3 === 0 ? PARTICLE_META_ROCKET_SPARK : PARTICLE_META_ROCKET_PLASMA,
+        );
         particlesRef.current.push(muzzleSpark);
       }
 
@@ -4566,6 +5080,7 @@ export function SolarSystemSim({
       simYearsRef.current = snap.simYears;
       historyCursorRef.current = clamped;
       pendingActionEventsRef.current.length = 0;
+      threeApiRef.current?.clearTransientVfxPools();
 
       setIsPlaying(false);
       setIsRewinding(false);
@@ -4781,10 +5296,15 @@ export function SolarSystemSim({
         target.x,
         target.y,
         target.z,
-        Math.max(10, target.radius * 2.5),
+        Math.max(2.5, target.radius * 1.45),
         '#fb923c',
-        2.35,
-        {coordSpace: 'physics', sourceBody: target},
+        target.kind === 'planet' ? 1.95 : 1.35,
+        {
+          coordSpace: 'physics',
+          sourceBody: target,
+          eventKind: 'shatter',
+          targetVisualRadius: target.radius,
+        },
       );
       spaceAudio.playDestruction(
         target.kind === 'moon' || target.kind === 'asteroid' || target.kind === 'dwarf'
@@ -6382,33 +6902,160 @@ export function SolarSystemSim({
     const tmpCometAntiSun = new THREE.Vector3();
     const tmpUpAxis = new THREE.Vector3(0, 1, 0);
 
-    // Debris particle system
+    // Debris particle system (Stage D2 per-particle profile, size, opacity, & cooling ShaderMaterial)
     const particlePositions = new Float32Array(MAX_PARTICLES * 3);
-    const particleColors = new Float32Array(MAX_PARTICLES * 3);
+    const particleHotColors = new Float32Array(MAX_PARTICLES * 3);
+    const particleCoolColors = new Float32Array(MAX_PARTICLES * 3);
+    const particleSizes = new Float32Array(MAX_PARTICLES);
+    const particleAlphas = new Float32Array(MAX_PARTICLES);
+    const particleProfiles = new Float32Array(MAX_PARTICLES);
+    const particleAgeFracs = new Float32Array(MAX_PARTICLES);
+
     const particleGeo = new THREE.BufferGeometry();
     const pPosAttr = new THREE.BufferAttribute(particlePositions, 3);
-    const pColAttr = new THREE.BufferAttribute(particleColors, 3);
+    const pHotColAttr = new THREE.BufferAttribute(particleHotColors, 3);
+    const pCoolColAttr = new THREE.BufferAttribute(particleCoolColors, 3);
+    const pSizeAttr = new THREE.BufferAttribute(particleSizes, 1);
+    const pAlphaAttr = new THREE.BufferAttribute(particleAlphas, 1);
+    const pProfileAttr = new THREE.BufferAttribute(particleProfiles, 1);
+    const pAgeFracAttr = new THREE.BufferAttribute(particleAgeFracs, 1);
     particleGeo.setAttribute('position', pPosAttr);
-    particleGeo.setAttribute('color', pColAttr);
+    particleGeo.setAttribute('aHotColor', pHotColAttr);
+    particleGeo.setAttribute('aCoolColor', pCoolColAttr);
+    particleGeo.setAttribute('aSize', pSizeAttr);
+    particleGeo.setAttribute('aOpacity', pAlphaAttr);
+    particleGeo.setAttribute('aProfile', pProfileAttr);
+    particleGeo.setAttribute('aAgeFrac', pAgeFracAttr);
     particleGeo.setDrawRange(0, 0);
-    const particleMat = new THREE.PointsMaterial({
-      size: 6.2,
-      map: particleTex,
-      vertexColors: true,
+
+    const particleShaderMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uProjectionScale: {
+          value: (height * 0.5) / Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)),
+        },
+        uPixelRatio: {value: activePixelRatio},
+        uSmokeMap: {value: cosmicSmokeTex},
+      },
+      vertexShader: `
+        attribute vec3 aHotColor;
+        attribute vec3 aCoolColor;
+        attribute float aSize;
+        attribute float aOpacity;
+        attribute float aProfile;
+        attribute float aAgeFrac;
+
+        uniform float uProjectionScale;
+        uniform float uPixelRatio;
+
+        varying vec3 vHotColor;
+        varying vec3 vCoolColor;
+        varying float vOpacity;
+        varying float vProfile;
+        varying float vAgeFrac;
+
+        void main() {
+          vHotColor = aHotColor;
+          vCoolColor = aCoolColor;
+          vOpacity = aOpacity;
+          vProfile = aProfile;
+          vAgeFrac = aAgeFrac;
+
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          float rawPx = aSize * (uProjectionScale / max(1.5, -mvPos.z)) * uPixelRatio;
+          float minPx = 1.6 * uPixelRatio;
+          float maxPx = 28.0 * uPixelRatio;
+          if (aProfile > 0.5 && aProfile < 1.5) {
+            minPx = 2.2 * uPixelRatio;
+            maxPx = 46.0 * uPixelRatio;
+          } else if (aProfile >= 1.5 && aProfile < 2.5) {
+            minPx = 2.8 * uPixelRatio;
+            maxPx = 68.0 * uPixelRatio;
+          } else if (aProfile >= 2.5) {
+            minPx = 2.0 * uPixelRatio;
+            maxPx = 38.0 * uPixelRatio;
+          }
+          gl_PointSize = clamp(rawPx, minPx, maxPx) * step(0.002, aOpacity);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D uSmokeMap;
+
+        varying vec3 vHotColor;
+        varying vec3 vCoolColor;
+        varying float vOpacity;
+        varying float vProfile;
+        varying float vAgeFrac;
+
+        void main() {
+          if (vOpacity <= 0.002) discard;
+
+          vec2 uv = gl_PointCoord - vec2(0.5);
+          float d = length(uv) * 2.0;
+          if (d > 1.0) discard;
+
+          float smokeTex = texture2D(uSmokeMap, gl_PointCoord).a;
+          float coolT = smoothstep(0.06, 0.92, clamp(vAgeFrac, 0.0, 1.0));
+          vec3 baseCol = mix(vHotColor, vCoolColor, coolT);
+
+          vec3 outRgb = vec3(0.0);
+          float outAlpha = 0.0;
+
+          if (vProfile < 0.5) {
+            // Spark: sharp hot core + tiny cross flare, additive
+            float core = exp(-d * d * 13.0);
+            float flareX = exp(-abs(uv.y) * 24.0) * exp(-abs(uv.x) * 6.5);
+            float flareY = exp(-abs(uv.x) * 24.0) * exp(-abs(uv.y) * 6.5);
+            float halo = pow(1.0 - d, 2.8) * 0.28;
+            float intensity = (core * 1.35 + (flareX + flareY) * 0.35 + halo) * vOpacity;
+            vec3 hotTint = mix(baseCol, vec3(1.0), core * 0.55 * (1.0 - coolT * 0.6));
+            outRgb = hotTint * intensity;
+            outAlpha = 0.0;
+          } else if (vProfile < 1.5) {
+            // Plasma: bright glowing core + soft luminous corona
+            float core = exp(-d * d * 7.0);
+            float corona = pow(1.0 - d, 1.85) * 0.65 * (0.7 + 0.3 * smokeTex);
+            float intensity = (core * 1.12 + corona) * vOpacity;
+            vec3 hotTint = mix(baseCol, vec3(1.0, 0.97, 0.9), core * 0.45 * (1.0 - coolT * 0.5));
+            outRgb = hotTint * intensity;
+            outAlpha = 0.03 * clamp(vOpacity, 0.0, 1.0);
+          } else if (vProfile < 2.5) {
+            // Dust: soft diffuse translucent smoke puff (no additive white-out)
+            float softDisk = smoothstep(1.0, 0.08, d);
+            float wisp = 0.58 + 0.42 * smokeTex;
+            float a = softDisk * softDisk * wisp * vOpacity;
+            outRgb = baseCol * a * 0.72;
+            outAlpha = a;
+          } else {
+            // Ejecta: hot molten fragment core transitioning to cooling ember glow
+            float kernel = exp(-d * d * 9.5);
+            float rim = pow(1.0 - d, 1.65) * 0.52;
+            float lum = mix(1.22, 0.65, coolT);
+            vec3 col = mix(baseCol * lum, vec3(1.0, 0.95, 0.85), kernel * 0.4 * (1.0 - coolT));
+            float intensity = (kernel + rim) * vOpacity;
+            outRgb = col * intensity;
+            outAlpha = clamp(pow(1.0 - d, 2.0) * vOpacity * 0.22, 0.0, 0.5);
+          }
+
+          gl_FragColor = vec4(outRgb, outAlpha);
+        }
+      `,
       transparent: true,
-      opacity: 0.95,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
     });
-    const particleSystem = new THREE.Points(particleGeo, particleMat);
+    const particleSystem = new THREE.Points(particleGeo, particleShaderMat);
     particleSystem.frustumCulled = false;
     worldGroup.add(particleSystem);
-    disposables.push(particleGeo, particleMat);
+    disposables.push(particleGeo, particleShaderMat);
 
-    // Shockwaves
+    // Shockwaves (Stage D2: camera-independent world-space plane orientation)
     const shockwaveGroup = new THREE.Group();
     worldGroup.add(shockwaveGroup);
-    const shockwaveGeo = new THREE.RingGeometry(0.92, 1.0, 48);
+    const shockwaveGeo = new THREE.RingGeometry(0.88, 1.0, 56);
     disposables.push(shockwaveGeo);
     const shockwaveMeshes: THREE.Mesh[] = [];
 
@@ -6426,34 +7073,198 @@ export function SolarSystemSim({
       };
     });
 
-    // Pooled 3D Expanding Fireball Spheres (blinding white-hot core + glowing magma plasma shell)
-    const fireballPool = Array.from({length: 6}, () => {
+    // Pooled 3D Procedural Fireball Envelopes (Stage D2: layered inner plasma core + turbulent outer plasma shell)
+    const fireballPool = Array.from({length: 6}, (_, fbIdx) => {
       const grp = new THREE.Group();
       grp.visible = false;
-      const coreMat = new THREE.MeshBasicMaterial({
-        color: '#ffffff',
+      const seed = (fbIdx + 1) * 3.17;
+      const coreMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uHotColor: {value: new THREE.Color('#fffbeb')},
+          uMidColor: {value: new THREE.Color('#fb923c')},
+          uOpacity: {value: 1.0},
+          uAge: {value: 0.0},
+          uTime: {value: 0.0},
+          uSeed: {value: seed},
+        },
+        vertexShader: `
+          varying vec3 vObjPos;
+          varying vec3 vNormalDir;
+          varying vec3 vViewDir;
+          void main() {
+            vObjPos = position;
+            vec4 worldPos = modelMatrix * vec4(position, 1.0);
+            vNormalDir = normalize(mat3(modelMatrix) * normal);
+            vViewDir = normalize(cameraPosition - worldPos.xyz);
+            gl_Position = projectionMatrix * viewMatrix * worldPos;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uHotColor;
+          uniform vec3 uMidColor;
+          uniform float uOpacity;
+          uniform float uAge;
+          uniform float uTime;
+          uniform float uSeed;
+          varying vec3 vObjPos;
+          varying vec3 vNormalDir;
+          varying vec3 vViewDir;
+          void main() {
+            float age = clamp(uAge, 0.0, 1.0);
+            float ndotv = abs(dot(normalize(vNormalDir), normalize(vViewDir)));
+            float feather = pow(clamp(ndotv, 0.0, 1.0), 1.65);
+            float boil = 0.85 + 0.15 * sin(vObjPos.x * 9.0 + uTime * 11.0 + uSeed) * cos(vObjPos.y * 8.5 - uTime * 9.0);
+            float alpha = feather * boil * uOpacity;
+            if (alpha <= 0.004) discard;
+            vec3 col = mix(uHotColor, uMidColor, smoothstep(0.15, 0.9, age));
+            float glow = mix(1.35, 0.72, age);
+            gl_FragColor = vec4(col * glow * alpha, alpha * 0.25);
+          }
+        `,
         transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
+        blending: THREE.CustomBlending,
+        blendEquation: THREE.AddEquation,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
         depthWrite: false,
       });
-      const shellMat = new THREE.MeshBasicMaterial({
-        color: '#ff6b1a',
+
+      const shellMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uHotColor: {value: new THREE.Color('#fffbeb')},
+          uMidColor: {value: new THREE.Color('#ff6b1a')},
+          uCoolColor: {value: new THREE.Color('#572415')},
+          uOpacity: {value: 0.9},
+          uAge: {value: 0.0},
+          uTime: {value: 0.0},
+          uSeed: {value: seed},
+        },
+        vertexShader: `
+          uniform float uTime;
+          uniform float uAge;
+          uniform float uSeed;
+          varying vec3 vObjPos;
+          varying vec3 vNormalDir;
+          varying vec3 vViewDir;
+
+          float hash3(vec3 p) {
+            p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+          }
+
+          float noise3(vec3 x) {
+            vec3 i = floor(x);
+            vec3 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(hash3(i + vec3(0.0, 0.0, 0.0)), hash3(i + vec3(1.0, 0.0, 0.0)), f.x),
+                  mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+              mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x),
+                  mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+              f.z
+            );
+          }
+
+          void main() {
+            float n = noise3(position * 2.5 + vec3(uTime * 2.1 + uSeed, -uTime * 1.4, uSeed * 1.7));
+            float n2 = noise3(position * 5.1 - vec3(uTime * 2.8, uTime * 1.9, uSeed));
+            float turb = (n * 0.65 + n2 * 0.35) - 0.48;
+            float dispAmp = 0.08 + 0.16 * clamp(uAge, 0.0, 1.0);
+            vec3 displaced = position + normal * (turb * dispAmp);
+            vObjPos = displaced;
+            vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
+            vNormalDir = normalize(mat3(modelMatrix) * normal);
+            vViewDir = normalize(cameraPosition - worldPos.xyz);
+            gl_Position = projectionMatrix * viewMatrix * worldPos;
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uHotColor;
+          uniform vec3 uMidColor;
+          uniform vec3 uCoolColor;
+          uniform float uOpacity;
+          uniform float uAge;
+          uniform float uTime;
+          uniform float uSeed;
+          varying vec3 vObjPos;
+          varying vec3 vNormalDir;
+          varying vec3 vViewDir;
+
+          float hash3(vec3 p) {
+            p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+          }
+
+          float noise3(vec3 x) {
+            vec3 i = floor(x);
+            vec3 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(hash3(i + vec3(0.0, 0.0, 0.0)), hash3(i + vec3(1.0, 0.0, 0.0)), f.x),
+                  mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
+              mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x),
+                  mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
+              f.z
+            );
+          }
+
+          float fbm3(vec3 p) {
+            float v = 0.0;
+            float a = 0.52;
+            for (int i = 0; i < 3; i++) {
+              v += a * noise3(p);
+              p = p * 2.07 + vec3(13.1, 7.7, 5.3);
+              a *= 0.48;
+            }
+            return v;
+          }
+
+          void main() {
+            float age = clamp(uAge, 0.0, 1.0);
+            float ndotv = abs(dot(normalize(vNormalDir), normalize(vViewDir)));
+            float centerWeight = pow(clamp(ndotv, 0.0, 1.0), 0.72);
+            vec3 flow = vec3(uTime * 1.9 + uSeed, -uTime * 1.35, uTime * 0.9 - uSeed);
+            float f1 = fbm3(vObjPos * 2.9 + flow);
+            float f2 = fbm3(vObjPos * 5.6 - flow * 1.25 + vec3(f1 * 1.4));
+            float filament = clamp(f1 * 0.6 + f2 * 0.4, 0.0, 1.0);
+
+            float erosion = smoothstep(0.18 + age * 0.36, 0.86, filament + centerWeight * 0.32);
+            float alpha = centerWeight * erosion * uOpacity;
+            if (alpha <= 0.004) discard;
+
+            float heat = clamp((filament * 0.75 + centerWeight * 0.35) * (1.0 - age * 0.78), 0.0, 1.0);
+            vec3 col = mix(uCoolColor, uMidColor, smoothstep(0.12, 0.55, heat));
+            col = mix(col, uHotColor, smoothstep(0.55, 0.92, heat));
+
+            float emissiveBoost = mix(0.62, 1.38, smoothstep(0.45, 0.95, heat));
+            vec3 outRgb = col * emissiveBoost * alpha;
+            float outAlpha = clamp(alpha * mix(0.82, 0.32, smoothstep(0.45, 0.9, heat)), 0.0, 0.9);
+            gl_FragColor = vec4(outRgb, outAlpha);
+          }
+        `,
         transparent: true,
-        opacity: 0.78,
-        blending: THREE.AdditiveBlending,
+        blending: THREE.CustomBlending,
+        blendEquation: THREE.AddEquation,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
         depthWrite: false,
+        side: THREE.DoubleSide,
       });
+
       const coreMesh = new THREE.Mesh(sphereGeo, coreMat);
-      coreMesh.scale.setScalar(0.58);
+      coreMesh.scale.setScalar(0.54);
       const shellMesh = new THREE.Mesh(sphereGeo, shellMat);
       grp.add(shellMesh, coreMesh);
       worldGroup.add(grp);
       disposables.push(coreMat, shellMat);
       return {
         grp,
+        coreMesh,
         coreMat,
         shellMat,
+        seed,
         age: 0,
         duration: 0.75,
         maxRadius: 12,
@@ -6616,6 +7427,26 @@ export function SolarSystemSim({
       physZ: 0,
     };
 
+    const tmpSwZAxis = new THREE.Vector3(0, 0, 1);
+    const tmpSwNormal = new THREE.Vector3(0, 1, 0);
+    const tmpSwNormalPt: Vec3Point = {x: 0, y: 1, z: 0};
+    const tmpBlastHotColor = new THREE.Color('#fffbeb');
+    const tmpBlastMidColor = new THREE.Color('#fb923c');
+    const tmpBlastCoolColor = new THREE.Color('#572415');
+    const tmpParticleRenderOut: ParticleRenderState = {
+      profile: 'plasma',
+      profileCode: 1,
+      worldSize: 1,
+      opacity: 0,
+      ageFrac: 0,
+      hotR: 1,
+      hotG: 1,
+      hotB: 1,
+      coolR: 0.5,
+      coolG: 0.25,
+      coolB: 0.1,
+    };
+
     const triggerVisualBlast = (
       x: number,
       y: number,
@@ -6652,42 +7483,68 @@ export function SolarSystemSim({
       const visY = tmpBlastResult.visY;
       const visZ = tmpBlastResult.visZ;
 
+      const resolvedTargetVisR =
+        options?.targetVisualRadius ??
+        (options?.sourceBody ? getBodyVisualRadius(options.sourceBody) : undefined);
+
+      const scalePlan = computeBoundedBlastVisualScale({
+        eventKind: options?.eventKind,
+        physicalRadius: radius,
+        intensity,
+        targetVisualRadius: resolvedTargetVisR,
+      });
+
       const slot = blastLights[blastLightCursor % blastLights.length];
       blastLightCursor++;
       slot.light.position.set(visX, visY, visZ);
       slot.light.color.set(colorHex);
-      slot.peakIntensity = Math.min(32, Math.max(4, intensity * 12));
+      slot.peakIntensity = scalePlan.lightPeakIntensity;
       slot.light.intensity = slot.peakIntensity;
-      slot.startDist = Math.max(35, radius * 2.5);
-      slot.maxDist = intensity >= 1.15 ? Math.min(2600, 420 + intensity * 620) : Math.max(90, radius * 12);
+      slot.startDist = Math.max(12, Math.min(48, radius * 1.8));
+      slot.maxDist = scalePlan.lightMaxDist;
       slot.light.distance = slot.startDist;
-      slot.maxLife = intensity >= 1.15 ? Math.min(8.2, 2.8 + intensity * 1.45) : Math.min(1.4, 0.55 + intensity * 0.35);
+      slot.maxLife = scalePlan.lightMaxLife;
       slot.life = slot.maxLife;
 
       const fb = fireballPool[fireballCursor % fireballPool.length];
       fireballCursor++;
+      deriveBlastPaletteColors(
+        colorHex,
+        options?.eventKind,
+        tmpBlastHotColor,
+        tmpBlastMidColor,
+        tmpBlastCoolColor,
+      );
       fb.active = true;
       fb.age = 0;
-      fb.duration = Math.min(1.5, 0.5 + intensity * 0.28);
-      fb.maxRadius = Math.max(2.2, radius * (1.2 + intensity * 0.35));
+      fb.duration = scalePlan.fireballDuration;
+      fb.maxRadius = scalePlan.fireballMaxRadius;
       fb.grp.visible = true;
       fb.grp.position.set(visX, visY, visZ);
-      fb.grp.scale.setScalar(Math.max(0.6, radius * 0.28));
-      fb.coreMat.color.set('#fffbeb');
-      fb.coreMat.opacity = 1.0;
-      fb.shellMat.color.set(colorHex);
-      fb.shellMat.opacity = 0.88;
+      fb.grp.scale.setScalar(Math.max(0.45, scalePlan.fireballMaxRadius * 0.2));
+      fb.coreMesh.scale.setScalar(0.54);
+      fb.coreMat.uniforms.uHotColor.value.copy(tmpBlastHotColor);
+      fb.coreMat.uniforms.uMidColor.value.copy(tmpBlastMidColor);
+      fb.coreMat.uniforms.uOpacity.value = 1.0;
+      fb.coreMat.uniforms.uAge.value = 0.0;
+      fb.coreMat.uniforms.uTime.value = performance.now() * 0.001;
+      fb.shellMat.uniforms.uHotColor.value.copy(tmpBlastHotColor);
+      fb.shellMat.uniforms.uMidColor.value.copy(tmpBlastMidColor);
+      fb.shellMat.uniforms.uCoolColor.value.copy(tmpBlastCoolColor);
+      fb.shellMat.uniforms.uOpacity.value = 0.92;
+      fb.shellMat.uniforms.uAge.value = 0.0;
+      fb.shellMat.uniforms.uTime.value = performance.now() * 0.001;
 
-      if (intensity >= 1.15) {
+      if (scalePlan.spawnSpaceWave) {
         const wave = spaceBlastWaves[spaceWaveCursor % spaceBlastWaves.length];
         spaceWaveCursor++;
         wave.active = true;
         wave.age = 0;
-        wave.duration = Math.min(8.8, 3.8 + intensity * 1.35);
-        wave.startRadius = Math.max(4, radius * 0.85);
+        wave.duration = scalePlan.waveDuration;
+        wave.startRadius = scalePlan.waveStartRadius;
         wave.currentRadius = wave.startRadius;
-        wave.maxRadius = Math.min(2100, 380 + intensity * 480);
-        wave.peakGlow = Math.min(1.85, 0.65 + intensity * 0.38);
+        wave.maxRadius = scalePlan.waveMaxRadius;
+        wave.peakGlow = scalePlan.wavePeakGlow;
         // Keep sw.x/y/z strictly physical for progressive wavefront illumination.
         wave.x = tmpBlastResult.physX;
         wave.y = tmpBlastResult.physY;
@@ -6699,17 +7556,31 @@ export function SolarSystemSim({
         wave.shellMat.uniforms.uOpacity.value = 0.55;
         wave.haloMat.color.copy(wave.color);
         wave.haloMat.opacity = 0.62;
-        wave.haloMesh.rotation.set(
-          Math.PI * 0.5 + (Math.random() - 0.5) * 0.45,
-          (Math.random() - 0.5) * 0.35,
-          (Math.random() - 0.5) * 0.45,
-        );
+
+        const pn = options?.planeNormal;
+        if (pn) {
+          const pLen = Math.hypot(pn.x, pn.y, pn.z);
+          if (Number.isFinite(pLen) && pLen > 1e-5) {
+            tmpSwNormal.set(pn.x / pLen, pn.y / pLen, pn.z / pLen);
+          } else {
+            tmpSwNormal.set(0, 1, 0);
+          }
+        } else {
+          tmpSwNormal.set(0, 1, 0);
+        }
+        wave.haloMesh.quaternion.setFromUnitVectors(tmpSwZAxis, tmpSwNormal);
+
+        const mistScaleBase = Math.max(2.5, Math.min(18, scalePlan.waveMaxRadius * 0.028));
         for (let m = 0; m < wave.mistSprites.length; m++) {
           const ms = wave.mistSprites[m];
           ms.mat.color.copy(wave.color);
-          ms.mat.opacity = 0.48;
-          ms.sprite.position.set(ms.dirX * wave.startRadius, ms.dirY * wave.startRadius, ms.dirZ * wave.startRadius);
-          ms.sprite.scale.setScalar(ms.baseScale);
+          ms.mat.opacity = 0.44;
+          ms.sprite.position.set(
+            ms.dirX * wave.startRadius,
+            ms.dirY * wave.startRadius,
+            ms.dirZ * wave.startRadius,
+          );
+          ms.sprite.scale.setScalar(mistScaleBase * (0.75 + (m % 4) * 0.22));
         }
       }
     };
@@ -7865,7 +8736,12 @@ export function SolarSystemSim({
               decayRate: 1.35,
               color: Math.random() < 0.28 ? '#cbd5e1' : flameCol,
             };
-            particleVisualMetadataMap.set(exhaustParticle, PARTICLE_META_UNMAPPED_ROCKET);
+            particleVisualMetadataMap.set(
+              exhaustParticle,
+              exhaustParticle.color === '#cbd5e1'
+                ? PARTICLE_META_ROCKET_DUST
+                : PARTICLE_META_ROCKET_PLASMA,
+            );
             particlesRef.current.push(exhaustParticle);
           }
         }
@@ -7921,12 +8797,11 @@ export function SolarSystemSim({
                   life: 0.42 + Math.random() * 0.35,
                   maxLife: 0.77,
                 };
-                if (b.parentId) {
-                  particleVisualMetadataMap.set(spaghettifiedParticle, {
-                    coordSpace: 'physics',
-                    parentId: b.parentId,
-                  });
-                }
+                particleVisualMetadataMap.set(spaghettifiedParticle, {
+                  coordSpace: 'physics',
+                  parentId: b.parentId,
+                  profile: tSmooth > 0.55 ? 'plasma' : 'ejecta',
+                });
                 particlesRef.current.push(spaghettifiedParticle);
               }
             }
@@ -8485,6 +9360,24 @@ export function SolarSystemSim({
         controls.enablePan = true;
         controls.minDistance = 1.6;
         sceneCallbacksRef.current.onFollowChange(null);
+      },
+      clearTransientVfxPools: () => {
+        for (const slot of blastLights) {
+          slot.life = 0;
+          slot.light.intensity = 0;
+        }
+        for (const fb of fireballPool) {
+          fb.active = false;
+          fb.grp.visible = false;
+        }
+        for (const sw of spaceBlastWaves) {
+          sw.active = false;
+          sw.grp.visible = false;
+        }
+        particleGeo.setDrawRange(0, 0);
+        for (const m of shockwaveMeshes) {
+          m.visible = false;
+        }
       },
       fullSceneReset: () => {
         laserActive = false;
@@ -9749,10 +10642,14 @@ export function SolarSystemSim({
               aimHoverWorld.x,
               aimHoverWorld.y,
               aimHoverWorld.z,
-              blastR * 1.4,
+              blastR * 1.1,
               '#fb923c',
-              1.4,
-              {coordSpace: 'visual'},
+              1.1,
+              {
+                coordSpace: 'visual',
+                eventKind: 'free_explode',
+                orientationMode: 'ecliptic_plane',
+              },
             );
             spaceAudio.playDestruction(
               'small_planet',
@@ -9819,6 +10716,7 @@ export function SolarSystemSim({
       renderer.setPixelRatio(activePixelRatio);
       renderer.setSize(w, h);
       gMat.uniforms.uPixelRatio.value = activePixelRatio;
+      particleShaderMat.uniforms.uPixelRatio.value = activePixelRatio;
       if (composer && bloomPass) {
         composer.setSize(w, h);
         bloomPass.resolution.set(w, h);
@@ -9996,7 +10894,12 @@ export function SolarSystemSim({
               maxLife: 0.42,
               color: Math.random() < 0.35 ? '#cbd5e1' : sparkPrimary,
             };
-            particleVisualMetadataMap.set(muzzleParticle, PARTICLE_META_VISUAL);
+            particleVisualMetadataMap.set(
+              muzzleParticle,
+              muzzleParticle.color === '#cbd5e1'
+                ? PARTICLE_META_VISUAL_DUST
+                : PARTICLE_META_VISUAL_SPARK,
+            );
             particles.push(muzzleParticle);
           }
 
@@ -10020,7 +10923,7 @@ export function SolarSystemSim({
                   decayRate: 1.45,
                   color: tIdx % 2 === 0 ? sparkHot : sparkPrimary,
                 };
-                particleVisualMetadataMap.set(trailParticle, PARTICLE_META_VISUAL);
+                particleVisualMetadataMap.set(trailParticle, PARTICLE_META_VISUAL_PLASMA);
                 particles.push(trailParticle);
               }
             }
@@ -10030,10 +10933,7 @@ export function SolarSystemSim({
 
           // Impact burn sparks at laser tip
           const sparkBurst = Math.round((target ? 5 : 3) * Math.min(2.0, laserPowerMult));
-          const sparkMeta =
-            target?.kind === 'rocket' && !target.parentId
-              ? PARTICLE_META_UNMAPPED_ROCKET
-              : PARTICLE_META_VISUAL;
+          const isUnmappedRocketHit = Boolean(target?.kind === 'rocket' && !target.parentId);
           for (let s = 0; s < sparkBurst && particles.length < MAX_PARTICLES; s++) {
             const spd = 2.4 + Math.random() * 4.8 * Math.sqrt(laserPowerMult);
             const burnSpark: DebrisParticle = {
@@ -10054,6 +10954,15 @@ export function SolarSystemSim({
               maxLife: 0.78,
               color: s % 3 === 0 ? sparkHot : s % 3 === 1 ? sparkPrimary : sparkDeep,
             };
+            const sparkMeta = isUnmappedRocketHit
+              ? s % 3 === 0
+                ? PARTICLE_META_ROCKET_SPARK
+                : PARTICLE_META_ROCKET_PLASMA
+              : s % 3 === 0
+                ? PARTICLE_META_VISUAL_SPARK
+                : s % 3 === 1
+                  ? PARTICLE_META_VISUAL_PLASMA
+                  : PARTICLE_META_VISUAL_EJECTA;
             particleVisualMetadataMap.set(burnSpark, sparkMeta);
             particles.push(burnSpark);
           }
@@ -10097,7 +11006,13 @@ export function SolarSystemSim({
               markSpawnedShockwavesVisualSource(
                 shockwavesRef.current,
                 prevSunLaserShockwaves,
-                SHOCKWAVE_META_VISUAL,
+                {
+                  coordSpace: 'visual',
+                  normalX: tmpSurfaceNormal.x,
+                  normalY: tmpSurfaceNormal.y,
+                  normalZ: tmpSurfaceNormal.z,
+                  orientationMode: 'surface_tangent',
+                },
               );
             }
           } else if (target.kind !== 'blackhole') {
@@ -10227,6 +11142,11 @@ export function SolarSystemSim({
                     radius: target.radius,
                     color: isBlueLaser ? '#38bdf8' : '#fb923c',
                     parentId: target.parentId,
+                    cutNormal: {
+                      x: worldCutNormal.x,
+                      y: worldCutNormal.y,
+                      z: worldCutNormal.z,
+                    },
                   });
                   shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 1.35);
                   spaceAudio.playPlanetSplit(target, camera);
@@ -10260,19 +11180,33 @@ export function SolarSystemSim({
                 markSpawnedShockwavesVisualSource(
                   shockwavesRef.current,
                   prevLaserShatterShockwaves,
-                  SHOCKWAVE_META_UNMAPPED_ROCKET,
+                  {
+                    coordSpace: 'unmapped-rocket',
+                    normalX: tmpSurfaceNormal.x,
+                    normalY: tmpSurfaceNormal.y,
+                    normalZ: tmpSurfaceNormal.z,
+                    orientationMode: 'surface_tangent',
+                  },
                 );
-              } else if (target.parentId) {
-                const parentMeta = {coordSpace: 'physics' as const, parentId: target.parentId};
-                markSpawnedParticlesVisualSource(
-                  particlesRef.current,
-                  prevLaserShatterParticles,
-                  parentMeta,
-                );
+              } else {
+                if (target.parentId) {
+                  markSpawnedParticlesVisualSource(
+                    particlesRef.current,
+                    prevLaserShatterParticles,
+                    {coordSpace: 'physics', parentId: target.parentId},
+                  );
+                }
                 markSpawnedShockwavesVisualSource(
                   shockwavesRef.current,
                   prevLaserShatterShockwaves,
-                  parentMeta,
+                  {
+                    coordSpace: 'physics',
+                    parentId: target.parentId,
+                    normalX: tmpSurfaceNormal.x,
+                    normalY: tmpSurfaceNormal.y,
+                    normalZ: tmpSurfaceNormal.z,
+                    orientationMode: 'surface_tangent',
+                  },
                 );
               }
               pendingActionEventsRef.current.push({
@@ -10360,6 +11294,7 @@ export function SolarSystemSim({
           shockwavesRef.current = snap.shockwaves;
           simYearsRef.current = snap.simYears;
           beltDirty = true;
+          threeApiRef.current?.clearTransientVfxPools();
           setHistoryMeta({length: hist.length, index: historyCursorRef.current});
           setSimYearsDisplay(snap.simYears);
           spaceAudio.playRewindStep(true);
@@ -10408,6 +11343,7 @@ export function SolarSystemSim({
           });
         }
 
+        const prevPhysicsShockwaveCount = shockwavesRef.current.length;
         const {
           removedIds,
           collisionIntensity,
@@ -10430,6 +11366,56 @@ export function SolarSystemSim({
           auWorldUnitsRef.current,
         );
         beltDirty = true;
+
+        // Attach surface-tangent / ecliptic plane orientation metadata to physics-emitted shockwaves
+        if (shockwavesRef.current.length > prevPhysicsShockwaveCount) {
+          for (
+            let swIdx = prevPhysicsShockwaveCount;
+            swIdx < shockwavesRef.current.length;
+            swIdx++
+          ) {
+            const sw = shockwavesRef.current[swIdx];
+            if (shockwaveVisualMetadataMap.has(sw)) continue;
+            let matchedNormX = 0;
+            let matchedNormY = 1;
+            let matchedNormZ = 0;
+            let matchedMode: ShockwaveOrientationMode = 'ecliptic_plane';
+            let matchedParentId: string | undefined;
+            if (impactEvents.length > 0) {
+              let bestDistSq = Infinity;
+              for (let k = 0; k < impactEvents.length; k++) {
+                const ev = impactEvents[k];
+                const dSq =
+                  (ev.hitX - sw.x) * (ev.hitX - sw.x) +
+                  (ev.hitY - sw.y) * (ev.hitY - sw.y) +
+                  (ev.hitZ - sw.z) * (ev.hitZ - sw.z);
+                if (dSq < bestDistSq && dSq <= 36) {
+                  const targetBody = bodiesRef.current.find((b) => b.id === ev.bodyId);
+                  let nx = ev.relDirX ?? (targetBody ? ev.hitX - targetBody.x : 0);
+                  let ny = ev.relDirY ?? (targetBody ? ev.hitY - targetBody.y : 1);
+                  let nz = ev.relDirZ ?? (targetBody ? ev.hitZ - targetBody.z : 0);
+                  const nLen = Math.hypot(nx, ny, nz);
+                  if (Number.isFinite(nLen) && nLen > 1e-5) {
+                    bestDistSq = dSq;
+                    matchedNormX = nx / nLen;
+                    matchedNormY = ny / nLen;
+                    matchedNormZ = nz / nLen;
+                    matchedMode = 'surface_tangent';
+                    matchedParentId = targetBody?.parentId;
+                  }
+                }
+              }
+            }
+            shockwaveVisualMetadataMap.set(sw, {
+              coordSpace: 'physics',
+              parentId: matchedParentId,
+              normalX: matchedNormX,
+              normalY: matchedNormY,
+              normalZ: matchedNormZ,
+              orientationMode: matchedMode,
+            });
+          }
+        }
 
         // Stamp permanent scorch craters & molten lava fissures from collision / rocket impacts
         if (impactEvents.length > 0) {
@@ -10531,6 +11517,42 @@ export function SolarSystemSim({
             if (bev.kind === 'rocket' && !bev.audioCategory && bev.color === '#38bdf8') {
               continue;
             }
+            let blastSourceBody: CelestialBody | undefined;
+            let blastPlaneNormal: Vec3Point | undefined;
+            let blastOrientation: ShockwaveOrientationMode = 'ecliptic_plane';
+            let blastTargetVisR: number | undefined;
+            if (impactEvents.length > 0) {
+              let bestDistSq = Infinity;
+              for (let m = 0; m < impactEvents.length; m++) {
+                const iev = impactEvents[m];
+                const dSq =
+                  (iev.hitX - bev.x) * (iev.hitX - bev.x) +
+                  (iev.hitY - bev.y) * (iev.hitY - bev.y) +
+                  (iev.hitZ - bev.z) * (iev.hitZ - bev.z);
+                if (dSq < bestDistSq && dSq <= 49) {
+                  const candidateBody = bodiesRef.current.find((b) => b.id === iev.bodyId);
+                  if (candidateBody) {
+                    bestDistSq = dSq;
+                    blastSourceBody = candidateBody;
+                    blastTargetVisR = getBodyVisualRadius(candidateBody);
+                    const nx = iev.relDirX ?? iev.hitX - candidateBody.x;
+                    const ny = iev.relDirY ?? iev.hitY - candidateBody.y;
+                    const nz = iev.relDirZ ?? iev.hitZ - candidateBody.z;
+                    const nLen = Math.hypot(nx, ny, nz);
+                    if (Number.isFinite(nLen) && nLen > 1e-5) {
+                      blastPlaneNormal = {x: nx / nLen, y: ny / nLen, z: nz / nLen};
+                      blastOrientation = 'surface_tangent';
+                    }
+                  }
+                }
+              }
+            }
+            const resolvedKind: VisualBlastEventKind =
+              bev.audioCategory === 'star_merger'
+                ? 'supernova'
+                : bev.kind === 'bh_mega'
+                  ? 'bh_swallow'
+                  : bev.kind;
             triggerVisualBlast(
               bev.x,
               bev.y,
@@ -10538,7 +11560,15 @@ export function SolarSystemSim({
               bev.radius,
               bev.color,
               bev.intensity,
-              {coordSpace: 'physics'},
+              {
+                coordSpace: 'physics',
+                sourceBody: blastSourceBody,
+                eventKind: resolvedKind,
+                targetVisualRadius:
+                  blastTargetVisR ?? Math.max(1.2, bev.radius * 0.52),
+                planeNormal: blastPlaneNormal,
+                orientationMode: blastOrientation,
+              },
             );
             if ((bev.kind === 'bh_swallow' || bev.kind === 'bh_mega') && bev.bhId) {
               const bhEntry = bodyMeshes.get(bev.bhId);
@@ -10590,7 +11620,13 @@ export function SolarSystemSim({
                   (bhBody?.radius ?? 10) * 2.8,
                   bev.kind === 'bh_mega' ? '#38bdf8' : '#e879f9',
                   2.45,
-                  {coordSpace: 'physics', sourceBody: bhBody},
+                  {
+                    coordSpace: 'physics',
+                    sourceBody: bhBody,
+                    eventKind: 'bh_mega',
+                    targetVisualRadius: bhBody ? getBodyVisualRadius(bhBody) : 14,
+                    orientationMode: 'ecliptic_plane',
+                  },
                 );
                 shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 2.25);
               }
@@ -10884,11 +11920,6 @@ export function SolarSystemSim({
           if (ev.type === 'force_impulse') {
             const particles = particlesRef.current;
             const wakeCount = Math.round(14 * Math.min(1.6, Math.sqrt(ev.powerMult)));
-            const wakeMeta: ParticleVisualMetadata = ev.isUnmappedRocket
-              ? PARTICLE_META_UNMAPPED_ROCKET
-              : ev.parentId
-                ? {coordSpace: 'physics', parentId: ev.parentId}
-                : {coordSpace: 'physics'};
             const perpX = -ev.dirZ;
             const perpZ = ev.dirX;
             const wakeSpread = Math.max(0.45, ev.bodyRadius * 0.55);
@@ -10910,6 +11941,20 @@ export function SolarSystemSim({
                 decayRate: 1.5,
                 color: w % 3 === 0 ? '#e0f2fe' : w % 3 === 1 ? '#38bdf8' : '#818cf8',
               };
+              const wakeProfile: ParticleVisualProfile = w % 3 === 0 ? 'spark' : 'plasma';
+              const wakeMeta: ParticleVisualMetadata = ev.isUnmappedRocket
+                ? w % 3 === 0
+                  ? PARTICLE_META_ROCKET_SPARK
+                  : PARTICLE_META_ROCKET_PLASMA
+                : ev.parentId
+                  ? {
+                      coordSpace: 'physics',
+                      parentId: ev.parentId,
+                      profile: wakeProfile,
+                    }
+                  : w % 3 === 0
+                    ? PARTICLE_META_PHYSICS_SPARK
+                    : PARTICLE_META_PHYSICS_PLASMA;
               particleVisualMetadataMap.set(p, wakeMeta);
               particles.push(p);
             }
@@ -10922,7 +11967,13 @@ export function SolarSystemSim({
               ev.radius,
               ev.color,
               ev.intensity,
-              {coordSpace: 'physics', sourceBody: starBody},
+              {
+                coordSpace: 'physics',
+                sourceBody: starBody,
+                eventKind: 'supernova',
+                targetVisualRadius: starBody ? getBodyVisualRadius(starBody) : ev.radius,
+                orientationMode: 'ecliptic_plane',
+              },
             );
           } else if (ev.type === 'laser_split') {
             const splitBody = bodiesRef.current.find((b) => b.id === ev.bodyId);
@@ -10938,34 +11989,67 @@ export function SolarSystemSim({
               ev.vy,
               ev.vz,
               ev.color,
-              Math.max(4.5, ev.radius * 1.3),
+              Math.max(3.2, ev.radius * 0.95),
               44,
               false,
             );
-            const splitMeta: ParticleVisualMetadata = ev.parentId
+            const splitParticleMeta: ParticleVisualMetadata = ev.parentId
               ? {coordSpace: 'physics', parentId: ev.parentId}
               : {coordSpace: 'physics'};
-            markSpawnedParticlesVisualSource(particlesRef.current, prevSplitP, splitMeta);
-            markSpawnedShockwavesVisualSource(shockwavesRef.current, prevSplitS, splitMeta);
+            const splitShockMeta: ShockwaveVisualMetadata = ev.cutNormal
+              ? {
+                  coordSpace: 'physics',
+                  parentId: ev.parentId,
+                  normalX: ev.cutNormal.x,
+                  normalY: ev.cutNormal.y,
+                  normalZ: ev.cutNormal.z,
+                  orientationMode: 'event_plane',
+                }
+              : {
+                  coordSpace: 'physics',
+                  parentId: ev.parentId,
+                  orientationMode: 'ecliptic_plane',
+                };
+            markSpawnedParticlesVisualSource(
+              particlesRef.current,
+              prevSplitP,
+              splitParticleMeta,
+            );
+            markSpawnedShockwavesVisualSource(
+              shockwavesRef.current,
+              prevSplitS,
+              splitShockMeta,
+            );
             triggerVisualBlast(
               ev.x,
               ev.y,
               ev.z,
-              Math.max(6, ev.radius * 1.55),
+              Math.max(3.5, ev.radius * 1.25),
               ev.color,
-              1.6,
-              {coordSpace: 'physics', sourceBody: splitBody},
+              1.45,
+              {
+                coordSpace: 'physics',
+                sourceBody: splitBody,
+                eventKind: 'split',
+                targetVisualRadius: splitBody
+                  ? getBodyVisualRadius(splitBody)
+                  : ev.radius,
+                planeNormal: ev.cutNormal,
+                orientationMode: ev.cutNormal ? 'event_plane' : 'ecliptic_plane',
+              },
             );
           } else if (ev.type === 'laser_shatter') {
             triggerVisualBlast(
               ev.x,
               ev.y,
               ev.z,
-              Math.max(8, ev.radius * 2.0),
+              Math.max(2.5, ev.radius * 1.45),
               ev.color,
-              1.9,
+              1.8,
               {
                 coordSpace: ev.isUnmappedRocket ? 'unmapped-rocket' : 'physics',
+                eventKind: 'shatter',
+                targetVisualRadius: ev.radius,
               },
             );
           } else if (ev.type === 'explorer_probe_arrival') {
@@ -10985,7 +12069,7 @@ export function SolarSystemSim({
                 decayRate: 1.4,
                 color: bIdx % 2 === 0 ? '#bae6fd' : '#38bdf8',
               };
-              particleVisualMetadataMap.set(beacon, PARTICLE_META_UNMAPPED_ROCKET);
+              particleVisualMetadataMap.set(beacon, PARTICLE_META_ROCKET_SPARK);
               particles.push(beacon);
             }
             try {
@@ -11121,9 +12205,13 @@ export function SolarSystemSim({
 
       const particles = particlesRef.current;
       const pCount = Math.min(particles.length, MAX_PARTICLES);
+      const pViewH = Math.max(1, container.clientHeight);
+      particleShaderMat.uniforms.uProjectionScale.value =
+        (pViewH * 0.5) / Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
       for (let i = 0; i < pCount; i++) {
         const p = particles[i];
-        const fade = Math.max(0, p.life / p.maxLife);
+        const pMeta = particleVisualMetadataMap.get(p);
+        computeParticleRenderState(p, pMeta, tmpParticleRenderOut);
         if (effectRadialActive) {
           resolveParticleVisualPosition(p, tmpEffectRenderCtx, tmpEffectRenderVisPos);
           particlePositions[i * 3] = tmpEffectRenderVisPos.x;
@@ -11134,16 +12222,27 @@ export function SolarSystemSim({
           particlePositions[i * 3 + 1] = p.y;
           particlePositions[i * 3 + 2] = p.z;
         }
-        tmpColor.set(p.color).multiplyScalar(fade);
-        particleColors[i * 3] = tmpColor.r;
-        particleColors[i * 3 + 1] = tmpColor.g;
-        particleColors[i * 3 + 2] = tmpColor.b;
+        particleHotColors[i * 3] = tmpParticleRenderOut.hotR;
+        particleHotColors[i * 3 + 1] = tmpParticleRenderOut.hotG;
+        particleHotColors[i * 3 + 2] = tmpParticleRenderOut.hotB;
+        particleCoolColors[i * 3] = tmpParticleRenderOut.coolR;
+        particleCoolColors[i * 3 + 1] = tmpParticleRenderOut.coolG;
+        particleCoolColors[i * 3 + 2] = tmpParticleRenderOut.coolB;
+        particleSizes[i] = tmpParticleRenderOut.worldSize;
+        particleAlphas[i] = tmpParticleRenderOut.opacity;
+        particleProfiles[i] = tmpParticleRenderOut.profileCode;
+        particleAgeFracs[i] = tmpParticleRenderOut.ageFrac;
       }
       particleGeo.setDrawRange(0, pCount);
       pPosAttr.needsUpdate = true;
-      pColAttr.needsUpdate = true;
+      pHotColAttr.needsUpdate = true;
+      pCoolColAttr.needsUpdate = true;
+      pSizeAttr.needsUpdate = true;
+      pAlphaAttr.needsUpdate = true;
+      pProfileAttr.needsUpdate = true;
+      pAgeFracAttr.needsUpdate = true;
 
-      // Update pooled Blast PointLights, Fireballs, and Long-Range Space Waves
+      // Update pooled Blast PointLights, Procedural Fireballs, and Bounded Volumetric Space Waves
       for (let i = 0; i < blastLights.length; i++) {
         const slot = blastLights[i];
         if (slot.life > 0) {
@@ -11158,6 +12257,7 @@ export function SolarSystemSim({
         }
       }
 
+      const nowSecBlast = now * 0.001;
       for (let i = 0; i < fireballPool.length; i++) {
         const fb = fireballPool[i];
         if (!fb.active) continue;
@@ -11167,11 +12267,16 @@ export function SolarSystemSim({
           fb.active = false;
           fb.grp.visible = false;
         } else {
-          const easeOut = 1 - Math.pow(1 - p, 3);
-          const curScale = Math.max(0.5, fb.maxRadius * (0.22 + easeOut * 0.78));
+          const easeOut = 1 - Math.pow(1 - p, 2.6);
+          const curScale = Math.max(0.45, fb.maxRadius * (0.2 + easeOut * 0.8));
           fb.grp.scale.setScalar(curScale);
-          fb.coreMat.opacity = Math.max(0, Math.pow(1 - p, 2.2));
-          fb.shellMat.opacity = Math.max(0, (1 - p) * 0.85);
+          fb.coreMesh.scale.setScalar(0.54 * (1 - p * 0.38));
+          fb.coreMat.uniforms.uTime.value = nowSecBlast;
+          fb.coreMat.uniforms.uAge.value = p;
+          fb.coreMat.uniforms.uOpacity.value = Math.max(0, Math.pow(1 - p, 2.1));
+          fb.shellMat.uniforms.uTime.value = nowSecBlast;
+          fb.shellMat.uniforms.uAge.value = p;
+          fb.shellMat.uniforms.uOpacity.value = Math.max(0, Math.pow(1 - p, 1.15) * 0.92);
         }
       }
 
@@ -11189,19 +12294,20 @@ export function SolarSystemSim({
         sw.currentRadius = sw.startRadius + (sw.maxRadius - sw.startRadius) * easeOut;
 
         sw.shellMesh.scale.setScalar(sw.currentRadius);
-        sw.shellMat.uniforms.uTime.value = now * 0.001;
-        sw.shellMat.uniforms.uOpacity.value = Math.max(0, Math.pow(1 - p, 1.65) * 0.62);
+        sw.shellMat.uniforms.uTime.value = nowSecBlast;
+        sw.shellMat.uniforms.uOpacity.value = Math.max(0, Math.pow(1 - p, 1.65) * 0.56);
 
-        sw.haloMesh.scale.setScalar(sw.currentRadius * 1.08);
-        sw.haloMat.opacity = Math.max(0, Math.pow(1 - p, 1.55) * 0.58);
+        sw.haloMesh.scale.setScalar(sw.currentRadius * 1.04);
+        sw.haloMat.opacity = Math.max(0, Math.pow(1 - p, 1.55) * 0.54);
 
-        // Diffusing cosmic smoke/dust mist widening and dimming gradually like smoke in air
-        const mistFade = Math.max(0, Math.pow(1 - p, 1.35) * 0.44);
+        // Diffusing cosmic smoke/dust mist widening and dimming gradually
+        const mistFade = Math.max(0, Math.pow(1 - p, 1.4) * 0.4);
+        const mistGrowth = Math.max(2.0, sw.maxRadius * 0.032) * (0.65 + easeOut * 2.2);
         for (let m = 0; m < sw.mistSprites.length; m++) {
           const ms = sw.mistSprites[m];
           const rM = sw.currentRadius * (0.38 + ms.speedMul * 0.58);
           ms.sprite.position.set(ms.dirX * rM, ms.dirY * rM, ms.dirZ * rM);
-          ms.sprite.scale.setScalar(ms.baseScale * (1 + easeOut * 6.5));
+          ms.sprite.scale.setScalar(mistGrowth * (0.75 + (m % 4) * 0.22));
           ms.mat.opacity = mistFade;
         }
       }
@@ -11237,7 +12343,14 @@ export function SolarSystemSim({
             mesh.position.set(sw.x, sw.y, sw.z);
           }
           mesh.scale.setScalar(sw.radius);
-          mesh.lookAt(camera.position);
+          resolveShockwavePlaneNormal(
+            sw,
+            shockwaveVisualMetadataMap.get(sw),
+            i,
+            tmpSwNormalPt,
+          );
+          tmpSwNormal.set(tmpSwNormalPt.x, tmpSwNormalPt.y, tmpSwNormalPt.z);
+          mesh.quaternion.setFromUnitVectors(tmpSwZAxis, tmpSwNormal);
           const m = mesh.material as THREE.MeshBasicMaterial;
           m.color.set(sw.color);
           m.opacity = Math.max(0, sw.alpha);
