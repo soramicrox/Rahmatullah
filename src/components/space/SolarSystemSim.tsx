@@ -1045,6 +1045,303 @@ export function writeVisualTrailPositions(
   return tLen;
 }
 
+export type EffectCoordSpace =
+  | 'physics'
+  | 'visual'
+  | 'body-local'
+  | 'unmapped-rocket';
+
+export interface ParticleVisualMetadata {
+  coordSpace: 'physics' | 'visual' | 'unmapped-rocket';
+  parentId?: string;
+}
+
+export interface ShockwaveVisualMetadata {
+  coordSpace: 'physics' | 'visual' | 'unmapped-rocket';
+  parentId?: string;
+}
+
+export interface EffectVisualPositionContext extends SecondaryVisualMappingContext {
+  primaryStar?: Pick<CelestialBody, 'x' | 'y' | 'z'> & {id?: string};
+  bodyById?: ReadonlyMap<string, CelestialBody>;
+  coordSpace?: EffectCoordSpace;
+  parentId?: string;
+}
+
+export interface BlastVisualPositionResult {
+  visX: number;
+  visY: number;
+  visZ: number;
+  physX: number;
+  physY: number;
+  physZ: number;
+}
+
+export interface TriggerBlastOptions {
+  coordSpace?: EffectCoordSpace;
+  sourceBody?: CelestialBody;
+}
+
+export const PARTICLE_META_VISUAL: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'visual',
+});
+export const PARTICLE_META_UNMAPPED_ROCKET: Readonly<ParticleVisualMetadata> = Object.freeze({
+  coordSpace: 'unmapped-rocket',
+});
+export const SHOCKWAVE_META_VISUAL: Readonly<ShockwaveVisualMetadata> = Object.freeze({
+  coordSpace: 'visual',
+});
+export const SHOCKWAVE_META_UNMAPPED_ROCKET: Readonly<ShockwaveVisualMetadata> = Object.freeze({
+  coordSpace: 'unmapped-rocket',
+});
+
+/**
+ * Bounded side-table metadata for active transient particles and shockwaves.
+ * WeakMap entries are automatically garbage-collected when expired items leave the pools.
+ */
+export const particleVisualMetadataMap = new WeakMap<
+  DebrisParticle,
+  ParticleVisualMetadata
+>();
+export const shockwaveVisualMetadataMap = new WeakMap<
+  Shockwave,
+  ShockwaveVisualMetadata
+>();
+
+export function markSpawnedParticlesVisualSource(
+  particles: readonly DebrisParticle[],
+  startIndex: number,
+  meta: ParticleVisualMetadata,
+  metadataMap: WeakMap<DebrisParticle, ParticleVisualMetadata> = particleVisualMetadataMap,
+): void {
+  for (let i = Math.max(0, startIndex); i < particles.length; i++) {
+    metadataMap.set(particles[i], meta);
+  }
+}
+
+export function markSpawnedShockwavesVisualSource(
+  shockwaves: readonly Shockwave[],
+  startIndex: number,
+  meta: ShockwaveVisualMetadata,
+  metadataMap: WeakMap<Shockwave, ShockwaveVisualMetadata> = shockwaveVisualMetadataMap,
+): void {
+  for (let i = Math.max(0, startIndex); i < shockwaves.length; i++) {
+    metadataMap.set(shockwaves[i], meta);
+  }
+}
+
+const tmpEffectInputPt: Vec3Point = {x: 0, y: 0, z: 0};
+const tmpEffectVisPt: Vec3Point = {x: 0, y: 0, z: 0};
+const tmpEffectParentVisPt: Vec3Point = {x: 0, y: 0, z: 0};
+const tmpEffectResolveCtx: EffectVisualPositionContext = {
+  presetId: 'solar',
+  primaryStar: undefined,
+  bodyById: undefined,
+  enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+  coordSpace: 'physics',
+  parentId: undefined,
+};
+const tmpBlastBodyCtx: BodyVisualPositionContext = {
+  presetId: 'solar',
+  primaryStar: undefined,
+  bodyById: undefined,
+  enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+};
+
+/**
+ * Visual-only, allocation-free world-space coordinate mapper for transient effects.
+ * Preserves identity when gate is off, on non-Solar presets, when primaryStar is invalid,
+ * or for already-visual, body-local, and unparented-rocket coordinates.
+ */
+export function resolveWorldEffectVisualPosition(
+  point: Readonly<Vec3Point>,
+  ctx: EffectVisualPositionContext,
+  out: Vec3Point = {x: 0, y: 0, z: 0},
+): Vec3Point {
+  out.x = point.x;
+  out.y = point.y;
+  out.z = point.z;
+
+  const coordSpace = ctx.coordSpace ?? 'physics';
+  if (
+    coordSpace === 'visual' ||
+    coordSpace === 'body-local' ||
+    coordSpace === 'unmapped-rocket'
+  ) {
+    return out;
+  }
+
+  if (!isSecondaryRadialVisualMappingActive(ctx)) {
+    return out;
+  }
+
+  if (
+    !Number.isFinite(point.x) ||
+    !Number.isFinite(point.y) ||
+    !Number.isFinite(point.z)
+  ) {
+    return out;
+  }
+
+  const star = ctx.primaryStar!;
+
+  if (ctx.parentId && ctx.bodyById) {
+    let rootAncestor = ctx.bodyById.get(ctx.parentId);
+    if (
+      rootAncestor &&
+      Number.isFinite(rootAncestor.x) &&
+      Number.isFinite(rootAncestor.y) &&
+      Number.isFinite(rootAncestor.z)
+    ) {
+      let depth = 0;
+      const maxHierarchyDepth = 4;
+      let validHierarchy = true;
+      while (rootAncestor.parentId) {
+        if (depth >= maxHierarchyDepth) {
+          validHierarchy = false;
+          break;
+        }
+        const nextParent = ctx.bodyById.get(rootAncestor.parentId);
+        if (
+          !nextParent ||
+          nextParent.id === rootAncestor.id ||
+          !Number.isFinite(nextParent.x) ||
+          !Number.isFinite(nextParent.y) ||
+          !Number.isFinite(nextParent.z)
+        ) {
+          validHierarchy = false;
+          break;
+        }
+        rootAncestor = nextParent;
+        depth++;
+      }
+      if (
+        validHierarchy &&
+        rootAncestor !== star &&
+        (!star.id || rootAncestor.id !== star.id)
+      ) {
+        mapPhysicsCoordsInto(
+          rootAncestor.x,
+          rootAncestor.y,
+          rootAncestor.z,
+          star.x,
+          star.y,
+          star.z,
+          ctx.presetId,
+          tmpEffectParentVisPt,
+        );
+        out.x = tmpEffectParentVisPt.x + (point.x - rootAncestor.x);
+        out.y = tmpEffectParentVisPt.y + (point.y - rootAncestor.y);
+        out.z = tmpEffectParentVisPt.z + (point.z - rootAncestor.z);
+        return out;
+      }
+    }
+  }
+
+  mapPhysicsCoordsInto(
+    point.x,
+    point.y,
+    point.z,
+    star.x,
+    star.y,
+    star.z,
+    ctx.presetId,
+    out,
+  );
+  return out;
+}
+
+export function resolveParticleVisualPosition(
+  particle: Readonly<DebrisParticle>,
+  ctx: EffectVisualPositionContext,
+  out: Vec3Point = {x: 0, y: 0, z: 0},
+  metadataMap: WeakMap<DebrisParticle, ParticleVisualMetadata> = particleVisualMetadataMap,
+): Vec3Point {
+  const meta = metadataMap.get(particle as DebrisParticle);
+  tmpEffectResolveCtx.presetId = ctx.presetId;
+  tmpEffectResolveCtx.primaryStar = ctx.primaryStar;
+  tmpEffectResolveCtx.bodyById = ctx.bodyById;
+  tmpEffectResolveCtx.enableRadialMapping = ctx.enableRadialMapping;
+  tmpEffectResolveCtx.coordSpace = meta?.coordSpace ?? 'physics';
+  tmpEffectResolveCtx.parentId = meta?.parentId;
+  return resolveWorldEffectVisualPosition(particle, tmpEffectResolveCtx, out);
+}
+
+export function resolveShockwaveVisualPosition(
+  shockwave: Readonly<Shockwave>,
+  ctx: EffectVisualPositionContext,
+  out: Vec3Point = {x: 0, y: 0, z: 0},
+  metadataMap: WeakMap<Shockwave, ShockwaveVisualMetadata> = shockwaveVisualMetadataMap,
+): Vec3Point {
+  const meta = metadataMap.get(shockwave as Shockwave);
+  tmpEffectResolveCtx.presetId = ctx.presetId;
+  tmpEffectResolveCtx.primaryStar = ctx.primaryStar;
+  tmpEffectResolveCtx.bodyById = ctx.bodyById;
+  tmpEffectResolveCtx.enableRadialMapping = ctx.enableRadialMapping;
+  tmpEffectResolveCtx.coordSpace = meta?.coordSpace ?? 'physics';
+  tmpEffectResolveCtx.parentId = meta?.parentId;
+  return resolveWorldEffectVisualPosition(shockwave, tmpEffectResolveCtx, out);
+}
+
+export function resolveBlastVisualPosition(
+  x: number,
+  y: number,
+  z: number,
+  ctx: EffectVisualPositionContext,
+  sourceBody?: CelestialBody,
+  out: BlastVisualPositionResult = {
+    visX: 0,
+    visY: 0,
+    visZ: 0,
+    physX: 0,
+    physY: 0,
+    physZ: 0,
+  },
+): BlastVisualPositionResult {
+  out.physX = x;
+  out.physY = y;
+  out.physZ = z;
+
+  const coordSpace = ctx.coordSpace ?? 'physics';
+  if (
+    coordSpace === 'visual' ||
+    coordSpace === 'body-local' ||
+    coordSpace === 'unmapped-rocket' ||
+    !isSecondaryRadialVisualMappingActive(ctx)
+  ) {
+    out.visX = x;
+    out.visY = y;
+    out.visZ = z;
+    return out;
+  }
+
+  if (
+    sourceBody &&
+    Number.isFinite(sourceBody.x) &&
+    Number.isFinite(sourceBody.y) &&
+    Number.isFinite(sourceBody.z)
+  ) {
+    tmpBlastBodyCtx.presetId = ctx.presetId;
+    tmpBlastBodyCtx.primaryStar = ctx.primaryStar as CelestialBody | undefined;
+    tmpBlastBodyCtx.bodyById = ctx.bodyById;
+    tmpBlastBodyCtx.enableRadialMapping = ctx.enableRadialMapping;
+    resolveBodyVisualPosition(sourceBody, tmpBlastBodyCtx, tmpEffectVisPt);
+    out.visX = tmpEffectVisPt.x + (x - sourceBody.x);
+    out.visY = tmpEffectVisPt.y + (y - sourceBody.y);
+    out.visZ = tmpEffectVisPt.z + (z - sourceBody.z);
+    return out;
+  }
+
+  tmpEffectInputPt.x = x;
+  tmpEffectInputPt.y = y;
+  tmpEffectInputPt.z = z;
+  resolveWorldEffectVisualPosition(tmpEffectInputPt, ctx, tmpEffectVisPt);
+  out.visX = tmpEffectVisPt.x;
+  out.visY = tmpEffectVisPt.y;
+  out.visZ = tmpEffectVisPt.z;
+  return out;
+}
+
 interface SolarSystemSimProps {
   onBackToModes: () => void;
   onSwitchToGalaxy?: () => void;
@@ -1485,6 +1782,7 @@ export function SolarSystemSim({
       radius: number,
       color: string,
       intensity: number,
+      options?: TriggerBlastOptions,
     ) => void;
   } | null>(null);
 
@@ -2425,6 +2723,7 @@ export function SolarSystemSim({
           Math.max(12, newBody.radius * 3.0),
           '#a855f7',
           1.85,
+          {coordSpace: 'physics', sourceBody: newBody},
         );
       } else {
         spaceAudio.playSpawnObject(newBody.kind, newBody, cameraObjRef.current);
@@ -2738,7 +3037,7 @@ export function SolarSystemSim({
             ? '#fb923c'
             : '#7dd3fc';
       for (let s = 0; s < 14 && particlesRef.current.length < MAX_PARTICLES; s++) {
-        particlesRef.current.push({
+        const muzzleSpark: DebrisParticle = {
           x: edgeOrigin.x,
           y: edgeOrigin.y,
           z: edgeOrigin.z,
@@ -2750,7 +3049,9 @@ export function SolarSystemSim({
           maxLife: 1.0,
           decayRate: 1.15,
           color: s % 3 === 0 ? '#ffffff' : sparkCol,
-        });
+        };
+        particleVisualMetadataMap.set(muzzleSpark, PARTICLE_META_UNMAPPED_ROCKET);
+        particlesRef.current.push(muzzleSpark);
       }
 
       // Immediately hide crosshair & aiming line once rocket fires
@@ -3283,7 +3584,9 @@ export function SolarSystemSim({
     );
 
     shakeIntensityRef.current = 2.6;
-    threeApiRef.current?.triggerBlastAt(0, 0, 0, 38, '#fde047', 3.4);
+    threeApiRef.current?.triggerBlastAt(0, 0, 0, 38, '#fde047', 3.4, {
+      coordSpace: 'physics',
+    });
     spaceAudio.playDestruction('supernova', {x: 0, y: 0, z: 0}, cameraObjRef.current, 1.4);
     setIsRewinding(false);
     setIsPlaying(true);
@@ -3485,6 +3788,8 @@ export function SolarSystemSim({
         return;
       }
 
+      const prevParticleCount = particlesRef.current.length;
+      const prevShockwaveCount = shockwavesRef.current.length;
       shatterBodyIntoDebris(
         target,
         beltObjectsRef.current,
@@ -3493,6 +3798,30 @@ export function SolarSystemSim({
         target.kind === 'moon' || target.kind === 'asteroid' ? 12 : 26,
         1.15,
       );
+      if (target.kind === 'rocket' && !target.parentId) {
+        markSpawnedParticlesVisualSource(
+          particlesRef.current,
+          prevParticleCount,
+          PARTICLE_META_UNMAPPED_ROCKET,
+        );
+        markSpawnedShockwavesVisualSource(
+          shockwavesRef.current,
+          prevShockwaveCount,
+          SHOCKWAVE_META_UNMAPPED_ROCKET,
+        );
+      } else if (target.parentId) {
+        const parentMeta = {coordSpace: 'physics' as const, parentId: target.parentId};
+        markSpawnedParticlesVisualSource(
+          particlesRef.current,
+          prevParticleCount,
+          parentMeta,
+        );
+        markSpawnedShockwavesVisualSource(
+          shockwavesRef.current,
+          prevShockwaveCount,
+          parentMeta,
+        );
+      }
       threeApiRef.current?.triggerBlastAt(
         target.x,
         target.y,
@@ -3500,6 +3829,7 @@ export function SolarSystemSim({
         Math.max(10, target.radius * 2.5),
         '#fb923c',
         2.35,
+        {coordSpace: 'physics', sourceBody: target},
       );
       spaceAudio.playDestruction(
         target.kind === 'moon' || target.kind === 'asteroid' || target.kind === 'dwarf'
@@ -5254,6 +5584,23 @@ export function SolarSystemSim({
     let spaceWaveCursor = 0;
     const bhSwallowTracker = new Map<string, {count: number; lastMs: number}>();
 
+    const tmpBlastBodyById = new Map<string, CelestialBody>();
+    const tmpBlastEffectCtx: EffectVisualPositionContext = {
+      presetId: 'solar',
+      primaryStar: undefined,
+      bodyById: tmpBlastBodyById,
+      enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+      coordSpace: 'physics',
+    };
+    const tmpBlastResult: BlastVisualPositionResult = {
+      visX: 0,
+      visY: 0,
+      visZ: 0,
+      physX: 0,
+      physY: 0,
+      physZ: 0,
+    };
+
     const triggerVisualBlast = (
       x: number,
       y: number,
@@ -5261,10 +5608,38 @@ export function SolarSystemSim({
       radius: number,
       colorHex: string,
       intensity: number,
+      options?: TriggerBlastOptions,
     ) => {
+      const blastBodies = bodiesRef.current;
+      const blastPrimaryStar = blastBodies.find((b) => b.kind === 'sun');
+      tmpBlastEffectCtx.presetId = activePresetRef.current;
+      tmpBlastEffectCtx.primaryStar = blastPrimaryStar;
+      tmpBlastEffectCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      tmpBlastEffectCtx.coordSpace = options?.coordSpace ?? 'physics';
+      if (
+        options?.sourceBody?.parentId &&
+        isSecondaryRadialVisualMappingActive(tmpBlastEffectCtx)
+      ) {
+        tmpBlastBodyById.clear();
+        for (let i = 0; i < blastBodies.length; i++) {
+          tmpBlastBodyById.set(blastBodies[i].id, blastBodies[i]);
+        }
+      }
+      resolveBlastVisualPosition(
+        x,
+        y,
+        z,
+        tmpBlastEffectCtx,
+        options?.sourceBody,
+        tmpBlastResult,
+      );
+      const visX = tmpBlastResult.visX;
+      const visY = tmpBlastResult.visY;
+      const visZ = tmpBlastResult.visZ;
+
       const slot = blastLights[blastLightCursor % blastLights.length];
       blastLightCursor++;
-      slot.light.position.set(x, y, z);
+      slot.light.position.set(visX, visY, visZ);
       slot.light.color.set(colorHex);
       slot.peakIntensity = Math.min(32, Math.max(4, intensity * 12));
       slot.light.intensity = slot.peakIntensity;
@@ -5281,7 +5656,7 @@ export function SolarSystemSim({
       fb.duration = Math.min(1.5, 0.5 + intensity * 0.28);
       fb.maxRadius = Math.max(2.2, radius * (1.2 + intensity * 0.35));
       fb.grp.visible = true;
-      fb.grp.position.set(x, y, z);
+      fb.grp.position.set(visX, visY, visZ);
       fb.grp.scale.setScalar(Math.max(0.6, radius * 0.28));
       fb.coreMat.color.set('#fffbeb');
       fb.coreMat.opacity = 1.0;
@@ -5298,12 +5673,13 @@ export function SolarSystemSim({
         wave.currentRadius = wave.startRadius;
         wave.maxRadius = Math.min(2100, 380 + intensity * 480);
         wave.peakGlow = Math.min(1.85, 0.65 + intensity * 0.38);
-        wave.x = x;
-        wave.y = y;
-        wave.z = z;
+        // Keep sw.x/y/z strictly physical for progressive wavefront illumination.
+        wave.x = tmpBlastResult.physX;
+        wave.y = tmpBlastResult.physY;
+        wave.z = tmpBlastResult.physZ;
         wave.color.set(colorHex);
         wave.grp.visible = true;
-        wave.grp.position.set(x, y, z);
+        wave.grp.position.set(visX, visY, visZ);
         wave.shellMat.uniforms.uColor.value.copy(wave.color);
         wave.shellMat.uniforms.uOpacity.value = 0.55;
         wave.haloMat.color.copy(wave.color);
@@ -6171,6 +6547,14 @@ export function SolarSystemSim({
       bodyById: tmpBodyById,
       enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
     };
+    const tmpEffectRenderVisPos: Vec3Point = {x: 0, y: 0, z: 0};
+    const tmpEffectRenderCtx: EffectVisualPositionContext = {
+      presetId: 'solar',
+      primaryStar: undefined,
+      bodyById: tmpBodyById,
+      enableRadialMapping: ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+      coordSpace: 'physics',
+    };
     const tmpStarVisualPositions: StarVisualPositionsResult = {
       primary: {x: 0, y: 0, z: 0},
       secondary: {x: 0, y: 0, z: 0},
@@ -6393,7 +6777,7 @@ export function SolarSystemSim({
                 : b.rocketVariant === 'small_destroyer'
                   ? '#fb923c'
                   : '#7dd3fc';
-            particlesRef.current.push({
+            const exhaustParticle: DebrisParticle = {
               x: b.x - dirX * nozzleDist + (Math.random() - 0.5) * 0.06,
               y: b.y - dirY * nozzleDist + (Math.random() - 0.5) * 0.06,
               z: b.z - dirZ * nozzleDist + (Math.random() - 0.5) * 0.06,
@@ -6405,7 +6789,9 @@ export function SolarSystemSim({
               maxLife: 0.7,
               decayRate: 1.35,
               color: Math.random() < 0.28 ? '#cbd5e1' : flameCol,
-            });
+            };
+            particleVisualMetadataMap.set(exhaustParticle, PARTICLE_META_UNMAPPED_ROCKET);
+            particlesRef.current.push(exhaustParticle);
           }
         }
 
@@ -6448,7 +6834,7 @@ export function SolarSystemSim({
                 Math.random() < 0.35 + tSmooth * 0.45
               ) {
                 const pullSpd = 6 + tSmooth * 16;
-                particlesRef.current.push({
+                const spaghettifiedParticle: DebrisParticle = {
                   x: b.x + tmpTidalDir.x * b.radius * 0.75 + (Math.random() - 0.5) * b.radius * 0.4,
                   y: b.y + tmpTidalDir.y * b.radius * 0.75 + (Math.random() - 0.5) * b.radius * 0.4,
                   z: b.z + tmpTidalDir.z * b.radius * 0.75 + (Math.random() - 0.5) * b.radius * 0.4,
@@ -6459,7 +6845,14 @@ export function SolarSystemSim({
                   color: tSmooth > 0.55 ? '#fde047' : b.color,
                   life: 0.42 + Math.random() * 0.35,
                   maxLife: 0.77,
-                });
+                };
+                if (b.parentId) {
+                  particleVisualMetadataMap.set(spaghettifiedParticle, {
+                    coordSpace: 'physics',
+                    parentId: b.parentId,
+                  });
+                }
+                particlesRef.current.push(spaghettifiedParticle);
               }
             }
           }
@@ -7745,6 +8138,8 @@ export function SolarSystemSim({
               body.vz += dz * dvScale;
               body.userPerturbed = true;
               spaceAudio.playForcePush(pMult, body, camera);
+              const prevForceParticles = particlesRef.current.length;
+              const prevForceShockwaves = shockwavesRef.current.length;
               spawnExplosion3D(
                 particlesRef.current,
                 shockwavesRef.current,
@@ -7759,6 +8154,30 @@ export function SolarSystemSim({
                 Math.round(26 * Math.min(2, Math.sqrt(pMult))),
                 false,
               );
+              if (body.kind === 'rocket' && !body.parentId) {
+                markSpawnedParticlesVisualSource(
+                  particlesRef.current,
+                  prevForceParticles,
+                  PARTICLE_META_UNMAPPED_ROCKET,
+                );
+                markSpawnedShockwavesVisualSource(
+                  shockwavesRef.current,
+                  prevForceShockwaves,
+                  SHOCKWAVE_META_UNMAPPED_ROCKET,
+                );
+              } else if (body.parentId) {
+                const parentMeta = {coordSpace: 'physics' as const, parentId: body.parentId};
+                markSpawnedParticlesVisualSource(
+                  particlesRef.current,
+                  prevForceParticles,
+                  parentMeta,
+                );
+                markSpawnedShockwavesVisualSource(
+                  shockwavesRef.current,
+                  prevForceShockwaves,
+                  parentMeta,
+                );
+              }
               const dvKmS = computeSimVelocityToKmS(
                 dragLen * dvScale,
                 auWorldUnitsRef.current,
@@ -8084,6 +8503,8 @@ export function SolarSystemSim({
           if (resolveAimPointFromPointer(e)) {
             const pMult = TOOL_POWER_LABELS[state.toolPowerLevel].mult;
             const blastR = 10 * Math.sqrt(pMult);
+            const prevFreeParticles = particlesRef.current.length;
+            const prevFreeShockwaves = shockwavesRef.current.length;
             spawnExplosion3D(
               particlesRef.current,
               shockwavesRef.current,
@@ -8098,6 +8519,16 @@ export function SolarSystemSim({
               Math.round(58 * Math.min(2, pMult)),
               false,
             );
+            markSpawnedParticlesVisualSource(
+              particlesRef.current,
+              prevFreeParticles,
+              PARTICLE_META_VISUAL,
+            );
+            markSpawnedShockwavesVisualSource(
+              shockwavesRef.current,
+              prevFreeShockwaves,
+              SHOCKWAVE_META_VISUAL,
+            );
             triggerVisualBlast(
               aimHoverWorld.x,
               aimHoverWorld.y,
@@ -8105,6 +8536,7 @@ export function SolarSystemSim({
               blastR * 1.4,
               '#fb923c',
               1.4,
+              {coordSpace: 'visual'},
             );
             spaceAudio.playDestruction(
               'small_planet',
@@ -8312,7 +8744,7 @@ export function SolarSystemSim({
 
           // Subtle muzzle smoke/ignition sparks at emitter origin
           if (particles.length < MAX_PARTICLES - 6) {
-            particles.push({
+            const muzzleParticle: DebrisParticle = {
               x: tmpLaserFrom.x + (Math.random() - 0.5) * 0.4,
               y: tmpLaserFrom.y + (Math.random() - 0.5) * 0.4,
               z: tmpLaserFrom.z + (Math.random() - 0.5) * 0.4,
@@ -8323,7 +8755,9 @@ export function SolarSystemSim({
               life: 0.28 + Math.random() * 0.22,
               maxLife: 0.5,
               color: Math.random() < 0.35 ? '#cbd5e1' : sparkPrimary,
-            });
+            };
+            particleVisualMetadataMap.set(muzzleParticle, PARTICLE_META_VISUAL);
+            particles.push(muzzleParticle);
           }
 
           // Swept glowing fire/plasma trail left behind as laser moves
@@ -8333,7 +8767,7 @@ export function SolarSystemSim({
               const trailPts = Math.min(6, Math.max(2, Math.ceil(sweepDist * 0.45)));
               for (let tIdx = 0; tIdx < trailPts && particles.length < MAX_PARTICLES; tIdx++) {
                 const f = tIdx / trailPts;
-                particles.push({
+                const trailParticle: DebrisParticle = {
                   x: prevLaserWorldPos.x + (tmpLaserTo.x - prevLaserWorldPos.x) * f,
                   y: prevLaserWorldPos.y + (tmpLaserTo.y - prevLaserWorldPos.y) * f,
                   z: prevLaserWorldPos.z + (tmpLaserTo.z - prevLaserWorldPos.z) * f,
@@ -8345,7 +8779,9 @@ export function SolarSystemSim({
                   maxLife: 0.7,
                   decayRate: 1.4,
                   color: tIdx % 2 === 0 ? sparkHot : sparkPrimary,
-                });
+                };
+                particleVisualMetadataMap.set(trailParticle, PARTICLE_META_VISUAL);
+                particles.push(trailParticle);
               }
             }
           }
@@ -8354,9 +8790,13 @@ export function SolarSystemSim({
 
           // Impact burn sparks at laser tip
           const sparkBurst = Math.round((target ? 6 : 3) * Math.min(2.2, laserPowerMult));
+          const sparkMeta =
+            target?.kind === 'rocket' && !target.parentId
+              ? PARTICLE_META_UNMAPPED_ROCKET
+              : PARTICLE_META_VISUAL;
           for (let s = 0; s < sparkBurst && particles.length < MAX_PARTICLES; s++) {
             const spd = 2.6 + Math.random() * 5.6 * Math.sqrt(laserPowerMult);
-            particles.push({
+            const burnSpark: DebrisParticle = {
               x: tmpLaserTo.x + tmpSurfaceNormal.x * 0.3,
               y: tmpLaserTo.y + tmpSurfaceNormal.y * 0.3,
               z: tmpLaserTo.z + tmpSurfaceNormal.z * 0.3,
@@ -8373,7 +8813,9 @@ export function SolarSystemSim({
               life: 0.45 + Math.random() * 0.45,
               maxLife: 0.9,
               color: s % 3 === 0 ? sparkHot : s % 3 === 1 ? sparkPrimary : sparkDeep,
-            });
+            };
+            particleVisualMetadataMap.set(burnSpark, sparkMeta);
+            particles.push(burnSpark);
           }
         }
 
@@ -8392,6 +8834,8 @@ export function SolarSystemSim({
             }
             if (now - lastLaserSparkTime >= 110) {
               lastLaserSparkTime = now;
+              const prevSunLaserParticles = particlesRef.current.length;
+              const prevSunLaserShockwaves = shockwavesRef.current.length;
               spawnExplosion3D(
                 particlesRef.current,
                 shockwavesRef.current,
@@ -8405,6 +8849,16 @@ export function SolarSystemSim({
                 Math.max(2.5, targetVisR * 0.22 * Math.sqrt(laserPowerMult)),
                 18,
                 false,
+              );
+              markSpawnedParticlesVisualSource(
+                particlesRef.current,
+                prevSunLaserParticles,
+                PARTICLE_META_VISUAL,
+              );
+              markSpawnedShockwavesVisualSource(
+                shockwavesRef.current,
+                prevSunLaserShockwaves,
+                SHOCKWAVE_META_VISUAL,
               );
             }
           } else if (target.kind !== 'blackhole') {
@@ -8542,6 +8996,7 @@ export function SolarSystemSim({
                     Math.max(6, target.radius * 1.6),
                     isBlueLaser ? '#38bdf8' : '#fb923c',
                     1.65,
+                    {coordSpace: 'physics', sourceBody: target},
                   );
                   shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 1.35);
                   spaceAudio.playPlanetSplit(target, camera);
@@ -8555,6 +9010,8 @@ export function SolarSystemSim({
             }
 
             if (target.hp <= 0) {
+              const prevLaserShatterParticles = particlesRef.current.length;
+              const prevLaserShatterShockwaves = shockwavesRef.current.length;
               shatterBodyIntoDebris(
                 target,
                 beltObjectsRef.current,
@@ -8563,6 +9020,30 @@ export function SolarSystemSim({
                 target.kind === 'moon' || target.kind === 'asteroid' ? 12 : 24,
                 1.2,
               );
+              if (target.kind === 'rocket' && !target.parentId) {
+                markSpawnedParticlesVisualSource(
+                  particlesRef.current,
+                  prevLaserShatterParticles,
+                  PARTICLE_META_UNMAPPED_ROCKET,
+                );
+                markSpawnedShockwavesVisualSource(
+                  shockwavesRef.current,
+                  prevLaserShatterShockwaves,
+                  SHOCKWAVE_META_UNMAPPED_ROCKET,
+                );
+              } else if (target.parentId) {
+                const parentMeta = {coordSpace: 'physics' as const, parentId: target.parentId};
+                markSpawnedParticlesVisualSource(
+                  particlesRef.current,
+                  prevLaserShatterParticles,
+                  parentMeta,
+                );
+                markSpawnedShockwavesVisualSource(
+                  shockwavesRef.current,
+                  prevLaserShatterShockwaves,
+                  parentMeta,
+                );
+              }
               triggerVisualBlast(
                 target.x,
                 target.y,
@@ -8570,6 +9051,7 @@ export function SolarSystemSim({
                 Math.max(8, target.radius * 2.0),
                 '#fde047',
                 1.9,
+                {coordSpace: 'physics', sourceBody: target},
               );
               beltDirty = true;
               bodiesRef.current.splice(targetIdx, 1);
@@ -8795,6 +9277,7 @@ export function SolarSystemSim({
               bev.radius,
               bev.color,
               bev.intensity,
+              {coordSpace: 'physics'},
             );
             if ((bev.kind === 'bh_swallow' || bev.kind === 'bh_mega') && bev.bhId) {
               const bhEntry = bodyMeshes.get(bev.bhId);
@@ -8846,6 +9329,7 @@ export function SolarSystemSim({
                   (bhBody?.radius ?? 10) * 2.8,
                   bev.kind === 'bh_mega' ? '#38bdf8' : '#e879f9',
                   2.45,
+                  {coordSpace: 'physics', sourceBody: bhBody},
                 );
                 shakeIntensityRef.current = Math.max(shakeIntensityRef.current, 2.25);
               }
@@ -9234,14 +9718,27 @@ export function SolarSystemSim({
         }
       }
 
+      tmpEffectRenderCtx.presetId = activePresetRef.current;
+      tmpEffectRenderCtx.primaryStar = sunBody;
+      tmpEffectRenderCtx.bodyById = tmpBodyById;
+      tmpEffectRenderCtx.enableRadialMapping = ENABLE_HYBRID_RADIAL_VISUAL_POSITION;
+      const effectRadialActive = isSecondaryRadialVisualMappingActive(tmpEffectRenderCtx);
+
       const particles = particlesRef.current;
       const pCount = Math.min(particles.length, MAX_PARTICLES);
       for (let i = 0; i < pCount; i++) {
         const p = particles[i];
         const fade = Math.max(0, p.life / p.maxLife);
-        particlePositions[i * 3] = p.x;
-        particlePositions[i * 3 + 1] = p.y;
-        particlePositions[i * 3 + 2] = p.z;
+        if (effectRadialActive) {
+          resolveParticleVisualPosition(p, tmpEffectRenderCtx, tmpEffectRenderVisPos);
+          particlePositions[i * 3] = tmpEffectRenderVisPos.x;
+          particlePositions[i * 3 + 1] = tmpEffectRenderVisPos.y;
+          particlePositions[i * 3 + 2] = tmpEffectRenderVisPos.z;
+        } else {
+          particlePositions[i * 3] = p.x;
+          particlePositions[i * 3 + 1] = p.y;
+          particlePositions[i * 3 + 2] = p.z;
+        }
         tmpColor.set(p.color).multiplyScalar(fade);
         particleColors[i * 3] = tmpColor.r;
         particleColors[i * 3 + 1] = tmpColor.g;
@@ -9334,7 +9831,16 @@ export function SolarSystemSim({
         if (i < shockwaves.length) {
           const sw = shockwaves[i];
           mesh.visible = true;
-          mesh.position.set(sw.x, sw.y, sw.z);
+          if (effectRadialActive) {
+            resolveShockwaveVisualPosition(sw, tmpEffectRenderCtx, tmpEffectRenderVisPos);
+            mesh.position.set(
+              tmpEffectRenderVisPos.x,
+              tmpEffectRenderVisPos.y,
+              tmpEffectRenderVisPos.z,
+            );
+          } else {
+            mesh.position.set(sw.x, sw.y, sw.z);
+          }
           mesh.scale.setScalar(sw.radius);
           mesh.lookAt(camera.position);
           const m = mesh.material as THREE.MeshBasicMaterial;
