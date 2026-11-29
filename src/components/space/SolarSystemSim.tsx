@@ -563,6 +563,81 @@ export function syncOortCloudPositions(
   return true;
 }
 
+/**
+ * Aligns Habitable Zone overlay RingGeometry & Line circle vertices from physical world radii
+ * into Visual World radii once per rebuilt geometry when Hybrid radial mapping is active,
+ * leaving solarAnalysis.ts, habitableZoneOverlay.ts, and scientific AU HUD values untouched.
+ */
+export function applyHybridVisualMappingToHabitableZoneGroup(
+  group: THREE.Group,
+  presetId: PresetScenarioId,
+  enableRadialMapping: boolean = ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+): boolean {
+  if (!enableRadialMapping || !isHybridVisualMappingActive(presetId)) {
+    return false;
+  }
+
+  let mappedAny = false;
+  for (let cIdx = 0; cIdx < group.children.length; cIdx++) {
+    const child = group.children[cIdx];
+    const geo = (child as THREE.Mesh | THREE.Line).geometry as
+      | THREE.BufferGeometry
+      | undefined;
+    if (!geo || geo.userData?.hybridMappedPreset === presetId) {
+      continue;
+    }
+    const posAttr = geo.getAttribute('position') as
+      | THREE.BufferAttribute
+      | undefined;
+    if (!posAttr) {
+      continue;
+    }
+
+    if ((child as THREE.Mesh).isMesh) {
+      // RingGeometry is created in local XY plane (mesh.rotation.x = -PI/2).
+      for (let i = 0; i < posAttr.count; i++) {
+        const vx = posAttr.getX(i);
+        const vy = posAttr.getY(i);
+        const rPhys = Math.hypot(vx, vy);
+        if (rPhys > 1e-6) {
+          const rVis = mapPhysicsRadiusToVisual(rPhys, presetId);
+          if (rVis !== rPhys) {
+            const scale = rVis / rPhys;
+            posAttr.setXY(i, vx * scale, vy * scale);
+          }
+        }
+      }
+    } else if ((child as THREE.Line).isLine) {
+      // Boundary circles are created in local XZ plane.
+      for (let i = 0; i < posAttr.count; i++) {
+        const vx = posAttr.getX(i);
+        const vz = posAttr.getZ(i);
+        const rPhys = Math.hypot(vx, vz);
+        if (rPhys > 1e-6) {
+          const rVis = mapPhysicsRadiusToVisual(rPhys, presetId);
+          if (rVis !== rPhys) {
+            const scale = rVis / rPhys;
+            posAttr.setX(i, vx * scale);
+            posAttr.setZ(i, vz * scale);
+          }
+        }
+      }
+      if (
+        (child as THREE.Line).material instanceof THREE.LineDashedMaterial
+      ) {
+        (child as THREE.Line).computeLineDistances();
+      }
+    }
+
+    posAttr.needsUpdate = true;
+    geo.computeBoundingSphere();
+    geo.userData.hybridMappedPreset = presetId;
+    mappedAny = true;
+  }
+
+  return mappedAny;
+}
+
 export interface StarVisualPositionsResult {
   primary: Vec3Point;
   secondary: Vec3Point;
@@ -9042,6 +9117,13 @@ export function SolarSystemSim({
         bodiesRef.current,
         auWorldUnitsRef.current,
       );
+      if (syncRes.result?.isValid) {
+        applyHybridVisualMappingToHabitableZoneGroup(
+          hzOverlay.group,
+          activePresetRef.current,
+          ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+        );
+      }
       if (syncRes.statusChanged) {
         sceneCallbacksRef.current.onHabitableZoneStatusChange(syncRes.status);
       }
