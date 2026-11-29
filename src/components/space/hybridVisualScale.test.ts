@@ -60,33 +60,92 @@ export function runHybridVisualScaleValidation(): HybridValidationReport {
   const ROUND_TRIP_TOL = 1e-9;
   const DIR_TOL = 1e-12;
 
-  // 1. Radius zero
+  // 1. Radius zero & defensive non-finite/negative origin checks
   check(mapPhysicsRadiusToVisual(0, 'solar') === 0, 'r=0 forward must be 0');
   check(mapVisualRadiusToPhysics(0, 'solar') === 0, 'r=0 inverse must be 0');
+  for (const invalid of [-10, -1e-6, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    check(mapPhysicsRadiusToVisual(invalid, 'solar') === 0, `invalid forward input ${invalid} must return 0`);
+    check(mapVisualRadiusToPhysics(invalid, 'solar') === 0, `invalid inverse input ${invalid} must return 0`);
+  }
 
-  // 2. Radii strictly below hinge (Mercury, Venus, Earth, Mars, Habitable Zone bounds)
+  // 2. Inner-region progressive expansion & exact round-trip (Mercury, Venus, Earth, Mars, Habitable Zone bounds)
   const innerSamples = [1e-6, 42, 95, 145, 157.6, 210, 285, 352.0, 371.3, 379.999];
+  const innerMinFactor = SOLAR_HYBRID_ORBIT_CONFIG.innerExpansionFactor;
+  let prevInnerRatio = innerMinFactor;
   for (const r of innerSamples) {
     const vis = mapPhysicsRadiusToVisual(r, 'solar');
     const back = mapVisualRadiusToPhysics(vis, 'solar');
-    check(vis === r, `inner r=${r} must be strictly 1:1 (got ${vis})`);
-    check(back === r, `inner inverse r=${r} must be strictly 1:1 (got ${back})`);
+    const ratio = vis / r;
+    const err = Math.abs(back - r);
+    check(vis > r * innerMinFactor, `inner r=${r} must expand beyond ${innerMinFactor}x (got ${vis})`);
+    check(ratio >= prevInnerRatio - 1e-12, `inner expansion ratio must grow progressively at r=${r}`);
+    check(err <= Math.max(ROUND_TRIP_TOL, r * 1e-11), `inner round-trip r=${r} failed: err=${err}`);
+    prevInnerRatio = ratio;
   }
 
-  // 3. Radius exact on hinge
-  check(mapPhysicsRadiusToVisual(hinge, 'solar') === hinge, 'hinge forward must equal hinge');
-  check(mapVisualRadiusToPhysics(hinge, 'solar') === hinge, 'hinge inverse must equal hinge');
+  // 2b. Mercury, Venus, Earth, Mars radial expansion & separation (~1.5x-1.7x)
+  const rMercVis = mapPhysicsRadiusToVisual(95, 'solar');
+  const rVenusVis = mapPhysicsRadiusToVisual(145, 'solar');
+  const rEarthVis = mapPhysicsRadiusToVisual(210, 'solar');
+  const rMarsVis = mapPhysicsRadiusToVisual(285, 'solar');
+  const rJupVis = mapPhysicsRadiusToVisual(540, 'solar');
+  const rSatVis = mapPhysicsRadiusToVisual(740, 'solar');
+  const rUrVis = mapPhysicsRadiusToVisual(960, 'solar');
+  const rNepVis = mapPhysicsRadiusToVisual(1180, 'solar');
 
-  // 4. Continuity & C^1 smoothness slightly above/below hinge
-  const eps = 1e-4;
-  const below = mapPhysicsRadiusToVisual(hinge - eps, 'solar');
+  check(rMercVis / 95 >= 1.5 && rMercVis / 95 <= 1.7, `Mercury expansion ratio out of 1.5-1.7 target: ${rMercVis / 95}`);
+  check(rVenusVis / 145 >= 1.5 && rVenusVis / 145 <= 1.7, `Venus expansion ratio out of 1.5-1.7 target: ${rVenusVis / 145}`);
+  check(rEarthVis / 210 >= 1.5 && rEarthVis / 210 <= 1.7, `Earth expansion ratio out of 1.5-1.7 target: ${rEarthVis / 210}`);
+  check(rMarsVis / 285 >= 1.5 && rMarsVis / 285 <= 1.7, `Mars expansion ratio out of 1.5-1.7 target: ${rMarsVis / 285}`);
+  check(rMercVis > 95 && (rVenusVis - rMercVis) > (145 - 95) * 1.5, 'Mercury-Venus separation must expand >=1.5x');
+  check((rEarthVis - rVenusVis) > (210 - 145) * 1.5, 'Venus-Earth separation must expand >=1.5x');
+  check((rMarsVis - rEarthVis) > (285 - 210) * 1.5, 'Earth-Mars separation must expand >=1.5x');
+  check((rJupVis - rMarsVis) > (580.32 - 285), 'Jupiter must remain well separated beyond Mars');
+  check((rSatVis - rJupVis) > (740 - 540), 'Saturn must remain well separated beyond Jupiter');
+  check((rUrVis - rSatVis) > (960 - 740), 'Uranus must remain well separated beyond Saturn');
+  check((rNepVis - rUrVis) > (1180 - 960), 'Neptune must remain well separated beyond Uranus');
+
+  // 3. Previous 380-unit hinge continuity, smoothness & round-trip + legacy 1:1 opt-in verification
   const atHinge = mapPhysicsRadiusToVisual(hinge, 'solar');
-  const above = mapPhysicsRadiusToVisual(hinge + eps, 'solar');
-  check(Math.abs(above - atHinge - (atHinge - below)) < 1e-6, 'C^1 slope continuity across hinge');
+  const backHinge = mapVisualRadiusToPhysics(atHinge, 'solar');
+  check(atHinge > hinge * innerMinFactor, 'r=380 expands smoothly in full Hybrid mode');
+  check(Math.abs(backHinge - hinge) <= ROUND_TRIP_TOL, 'r=380 inverse round-trip must succeed');
 
-  // 5–8. Outer planets, Pluto, Kuiper Belt, and very large radii + round-trip + strict monotonicity
+  const legacyConfig = {hingeRadius: 380, innerExpansionFactor: 1, expansionSlope: 1.65, transitionScale: 420};
+  check(mapPhysicsRadiusToVisual(210, 'solar', legacyConfig) === 210, 'legacy innerExpansionFactor=1 keeps 1:1');
+  check(mapPhysicsRadiusToVisual(hinge, 'solar', legacyConfig) === hinge, 'legacy hinge forward equals hinge');
+  check(mapVisualRadiusToPhysics(hinge, 'solar', legacyConfig) === hinge, 'legacy hinge inverse equals hinge');
+  check(Math.abs(mapPhysicsRadiusToVisual(540, 'solar', legacyConfig) - 580.3180391617057) < 1e-9, 'legacy outer baseline preserved');
+
+  // 4. Continuity, C^1/C^2 smoothness, and bounded slope across the previous 380-unit hinge & inner boundaries
+  const eps = 1e-4;
+  for (const probe of [95, 210, 285, hinge, 540]) {
+    const below = mapPhysicsRadiusToVisual(probe - eps, 'solar');
+    const center = mapPhysicsRadiusToVisual(probe, 'solar');
+    const above = mapPhysicsRadiusToVisual(probe + eps, 'solar');
+    const slopeLeft = (center - below) / eps;
+    const slopeRight = (above - center) / eps;
+    check(Math.abs(above - center - (center - below)) < 1e-6, `slope continuity across r=${probe}`);
+    check(slopeLeft >= innerMinFactor && slopeRight <= 1 + SOLAR_HYBRID_ORBIT_CONFIG.expansionSlope + 1e-9, `slope bounds at r=${probe}`);
+  }
+
+  // 4b. Asymptotic outer slope matches 1 + expansionSlope (no accidental double expansion) & tunable override
+  const farR1 = 1e6;
+  const farR2 = 1e6 + 1000;
+  const farSlope = (mapPhysicsRadiusToVisual(farR2, 'solar') - mapPhysicsRadiusToVisual(farR1, 'solar')) / 1000;
+  const expectedFarSlope = 1 + SOLAR_HYBRID_ORBIT_CONFIG.expansionSlope;
+  check(Math.abs(farSlope - expectedFarSlope) < 1e-2, `asymptotic outer slope ${farSlope} must converge to ${expectedFarSlope}`);
+
+  const customCfg = {innerExpansionFactor: 1.65, transitionScale: 850};
+  const customVis = mapPhysicsRadiusToVisual(210, 'solar', customCfg);
+  const customBack = mapVisualRadiusToPhysics(customVis, 'solar', customCfg);
+  check(customVis > 210 * 1.65 && Math.abs(customBack - 210) < ROUND_TRIP_TOL, 'tunable innerExpansionFactor round-trip');
+
+  // 5–8. Inner, Asteroid Belt, Outer planets, Pluto, Kuiper Belt, and very large radii + round-trip + strict monotonicity
   const radialCheckPoints = [
     0,
+    1e-9,
+    1e-6,
     50,
     95,
     145,
@@ -108,6 +167,7 @@ export function runHybridVisualScaleValidation(): HybridValidationReport {
     3500,
     12000,
     100000,
+    1e6,
   ];
 
   let prevVis = -1;

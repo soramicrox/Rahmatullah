@@ -18,20 +18,25 @@ export interface Vec3Point {
 }
 
 export interface HybridOrbitMappingConfig {
-  /** Radial transition boundary (world units) below which mapping is strictly 1:1. */
+  /** Legacy 1:1 inner boundary (world units), used only when innerExpansionFactor === 1. */
   hingeRadius: number;
-  /** Asymptotic extra expansion factor above 1.0 (far slope = 1 + expansionSlope). */
+  /** Asymptotic extra expansion factor above 1.0 (far slope = max(innerExpansionFactor, 1 + expansionSlope)). */
   expansionSlope: number;
-  /** Characteristic radial scale (world units) governing smoothness of outer ramp-up. */
+  /** Characteristic radial scale (world units) governing smoothness of radial ramp-up. */
   transitionScale: number;
+  /** Tunable inner-region radial expansion baseline at r -> 0 (default 1.48, ~1.54x-1.63x across Mercury..Mars). */
+  innerExpansionFactor?: number;
 }
 
-export const SOLAR_HYBRID_ORBIT_CONFIG: Readonly<HybridOrbitMappingConfig> = {
-  // Encompasses Mercury (95), Venus (145), Earth (210), Mars (285),
-  // and the entire Solar Habitable Zone (earlyMarsWorld ~ 371.3 at 210 wu/AU).
+export const SOLAR_HYBRID_ORBIT_CONFIG: Readonly<
+  Required<HybridOrbitMappingConfig>
+> = {
+  // Reference 380-wu boundary from the previous 1:1 hinge (Mars..outer HZ);
+  // full Hybrid expansion now begins smoothly from r = 0 with zero kink at 380 wu.
   hingeRadius: 380,
+  innerExpansionFactor: 1.48,
   expansionSlope: 1.65,
-  transitionScale: 420,
+  transitionScale: 900,
 };
 
 export interface AdaptiveScaleCategoryRule {
@@ -150,7 +155,7 @@ function isFiniteVec3(v: Vec3Point | null | undefined): v is Vec3Point {
 
 function resolveOrbitConfig(
   config?: Partial<HybridOrbitMappingConfig>,
-): HybridOrbitMappingConfig {
+): Required<HybridOrbitMappingConfig> {
   const hingeRadius =
     config?.hingeRadius !== undefined &&
     Number.isFinite(config.hingeRadius) &&
@@ -169,8 +174,24 @@ function resolveOrbitConfig(
     config.transitionScale > 0
       ? config.transitionScale
       : SOLAR_HYBRID_ORBIT_CONFIG.transitionScale;
+  const innerExpansionFactor =
+    config?.innerExpansionFactor !== undefined &&
+    Number.isFinite(config.innerExpansionFactor) &&
+    config.innerExpansionFactor > 0
+      ? config.innerExpansionFactor
+      : SOLAR_HYBRID_ORBIT_CONFIG.innerExpansionFactor;
 
-  return {hingeRadius, expansionSlope, transitionScale};
+  return {hingeRadius, expansionSlope, transitionScale, innerExpansionFactor};
+}
+
+/**
+ * Evaluates u - ln(1 + u) accurately without catastrophic cancellation for small u >= 0.
+ */
+function uMinusLog1pU(u: number): number {
+  if (u < 1e-4) {
+    return u * u * (0.5 - u * (1 / 3 - u * (0.25 - u * 0.2)));
+  }
+  return u - Math.log1p(u);
 }
 
 /**
@@ -184,12 +205,16 @@ export function isHybridVisualMappingActive(presetId: PresetScenarioId = 'solar'
 /**
  * Maps a physical heliocentric radial distance (world units) to visual radial distance.
  *
- * Piecewise C^1-smooth formula for preset 'solar':
- * - For r <= R_h: f(r) = r  (strictly 1:1 across Mercury..Mars and Habitable Zone)
- * - For r >  R_h, d = r - R_h:
- *     f(r) = R_h + d + alpha * S * (d / S - ln(1 + d / S))
- *   where f'(R_h+) = 1, f'(r) = 1 + alpha * d / (d + S) >= 1, and f''(r) > 0.
+ * Smooth C^inf progressive formula for preset 'solar' (when innerExpansionFactor !== 1 or hingeRadius === 0):
+ *   f(r) = gamma_0 * r + beta * S * (r / S - ln(1 + r / S))
+ * where gamma_0 = innerExpansionFactor (default 1.48),
+ *       farSlope = expansionSlope === 0 ? gamma_0 : max(gamma_0, 1 + expansionSlope) (default 2.65),
+ *       beta = farSlope - gamma_0, and S = transitionScale (default 900).
+ *   - f(0) = 0 (Sun remains radial origin)
+ *   - f'(r) = gamma_0 + beta * r / (r + S) >= gamma_0 > 0 everywhere (strictly monotonic & C^inf)
+ *   - Expands Mercury..Mars progressively (~1.54x..1.63x) and smoothly reconciles into the outer slope 2.65.
  *
+ * When innerExpansionFactor === 1 and hingeRadius > 0, preserves legacy 1:1 inner hinge behavior.
  * Identity for all non-solar presets.
  */
 export function mapPhysicsRadiusToVisual(
@@ -207,16 +232,31 @@ export function mapPhysicsRadiusToVisual(
     return physicsRadius;
   }
 
-  const {hingeRadius, expansionSlope, transitionScale} = resolveOrbitConfig(config);
-  if (physicsRadius <= hingeRadius || expansionSlope === 0) {
-    return physicsRadius;
+  const {hingeRadius, expansionSlope, transitionScale, innerExpansionFactor} =
+    resolveOrbitConfig(config);
+
+  if (innerExpansionFactor === 1 && hingeRadius > 0) {
+    if (physicsRadius <= hingeRadius || expansionSlope === 0) {
+      return physicsRadius;
+    }
+    const d = physicsRadius - hingeRadius;
+    const u = d / transitionScale;
+    const excess = expansionSlope * transitionScale * uMinusLog1pU(u);
+    return hingeRadius + d + excess;
   }
 
-  const d = physicsRadius - hingeRadius;
-  const u = d / transitionScale;
-  // log1p(u) avoids catastrophic cancellation for small d near the hinge.
-  const excess = expansionSlope * transitionScale * (u - Math.log1p(u));
-  return hingeRadius + d + excess;
+  const farSlope =
+    expansionSlope === 0
+      ? innerExpansionFactor
+      : Math.max(innerExpansionFactor, 1 + expansionSlope);
+  const outerRamp = farSlope - innerExpansionFactor;
+  if (outerRamp === 0) {
+    return innerExpansionFactor * physicsRadius;
+  }
+
+  const u = physicsRadius / transitionScale;
+  const excess = outerRamp * transitionScale * uMinusLog1pU(u);
+  return innerExpansionFactor * physicsRadius + excess;
 }
 
 /**
@@ -238,42 +278,94 @@ export function mapVisualRadiusToPhysics(
     return visualRadius;
   }
 
-  const {hingeRadius, expansionSlope, transitionScale} = resolveOrbitConfig(config);
-  if (visualRadius <= hingeRadius || expansionSlope === 0) {
-    return visualRadius;
+  const {hingeRadius, expansionSlope, transitionScale, innerExpansionFactor} =
+    resolveOrbitConfig(config);
+
+  if (innerExpansionFactor === 1 && hingeRadius > 0) {
+    if (visualRadius <= hingeRadius || expansionSlope === 0) {
+      return visualRadius;
+    }
+
+    const y = visualRadius - hingeRadius;
+    // Since 1 <= g'(d) <= 1 + alpha everywhere on [0, +inf), the true root lies in [lo, hi].
+    let lo = y / (1 + expansionSlope);
+    let hi = y;
+    let d = 0.5 * (lo + hi);
+    const tol = Math.max(1e-12, y * 1e-13);
+
+    for (let i = 0; i < 48; i++) {
+      const u = d / transitionScale;
+      const gVal = d + expansionSlope * transitionScale * uMinusLog1pU(u);
+      const err = gVal - y;
+
+      if (Math.abs(err) <= tol) {
+        break;
+      }
+
+      if (err < 0) {
+        lo = d;
+      } else {
+        hi = d;
+      }
+
+      const gPrime = 1 + (expansionSlope * d) / (d + transitionScale);
+      const next = d - err / gPrime;
+
+      if (next > lo && next < hi) {
+        d = next;
+      } else {
+        d = 0.5 * (lo + hi);
+      }
+
+      if (hi - lo <= tol) {
+        break;
+      }
+    }
+
+    return hingeRadius + d;
   }
 
-  const y = visualRadius - hingeRadius;
-  // Since 1 <= g'(d) <= 1 + alpha everywhere on [0, +inf), the true root lies in [lo, hi].
-  let lo = y / (1 + expansionSlope);
-  let hi = y;
-  let d = 0.5 * (lo + hi);
+  const farSlope =
+    expansionSlope === 0
+      ? innerExpansionFactor
+      : Math.max(innerExpansionFactor, 1 + expansionSlope);
+  const outerRamp = farSlope - innerExpansionFactor;
+  if (outerRamp === 0) {
+    return visualRadius / innerExpansionFactor;
+  }
 
+  const y = visualRadius;
+  // Since gamma_0 <= f'(r) <= farSlope everywhere on [0, +inf), the unique root lies in [lo, hi].
+  let lo = y / farSlope;
+  let hi = y / innerExpansionFactor;
+  let r = 0.5 * (lo + hi);
   const tol = Math.max(1e-12, y * 1e-13);
 
   for (let i = 0; i < 48; i++) {
-    const u = d / transitionScale;
-    const gVal = d + expansionSlope * transitionScale * (u - Math.log1p(u));
-    const err = gVal - y;
+    const u = r / transitionScale;
+    const fVal =
+      innerExpansionFactor * r + outerRamp * transitionScale * uMinusLog1pU(u);
+    const err = fVal - y;
 
     if (Math.abs(err) <= tol) {
       break;
     }
 
     if (err < 0) {
-      lo = d;
+      lo = r;
     } else {
-      hi = d;
+      hi = r;
     }
 
-    const gPrime = 1 + (expansionSlope * d) / (d + transitionScale);
-    const next = d - err / gPrime;
+    const fPrime =
+      innerExpansionFactor + (outerRamp * r) / (r + transitionScale);
+    const next = r - err / fPrime;
 
     // Safeguard: stay strictly inside (lo, hi), otherwise bisect.
     if (next > lo && next < hi) {
-      d = next;
+      r = next;
     } else {
-      d = 0.5 * (lo + hi);
+      r = 0.5 * (lo + hi);
     }
 
     if (hi - lo <= tol) {
@@ -281,13 +373,13 @@ export function mapVisualRadiusToPhysics(
     }
   }
 
-  return hingeRadius + d;
+  return r;
 }
 
 /**
  * Maps a 3D physics position to a 3D visual position centered on primaryStarPos.
  * Preserves the exact unit direction vector and keeps the primary star center invariant.
- * Returns bit-exact input coordinates when in identity preset or inside the 1:1 hinge radius.
+ * Returns bit-exact input coordinates when in identity preset or at zero radius.
  */
 export function mapPhysicsPosToVisual(
   physicsPos: Vec3Point,
@@ -311,12 +403,11 @@ export function mapPhysicsPosToVisual(
     return {x: physicsPos.x, y: physicsPos.y, z: physicsPos.z};
   }
 
-  const {hingeRadius, expansionSlope} = resolveOrbitConfig(config);
-  if (rPhys <= hingeRadius || expansionSlope === 0) {
+  const rVis = mapPhysicsRadiusToVisual(rPhys, presetId, config);
+  if (rVis === rPhys) {
     return {x: physicsPos.x, y: physicsPos.y, z: physicsPos.z};
   }
 
-  const rVis = mapPhysicsRadiusToVisual(rPhys, presetId, config);
   const scale = rVis / rPhys;
   return {
     x: primaryStarPos.x + dx * scale,
@@ -351,12 +442,11 @@ export function mapVisualPosToPhysics(
     return {x: visualPos.x, y: visualPos.y, z: visualPos.z};
   }
 
-  const {hingeRadius, expansionSlope} = resolveOrbitConfig(config);
-  if (rVis <= hingeRadius || expansionSlope === 0) {
+  const rPhys = mapVisualRadiusToPhysics(rVis, presetId, config);
+  if (rPhys === rVis) {
     return {x: visualPos.x, y: visualPos.y, z: visualPos.z};
   }
 
-  const rPhys = mapVisualRadiusToPhysics(rVis, presetId, config);
   const scale = rPhys / rVis;
   return {
     x: primaryStarPos.x + dx * scale,
