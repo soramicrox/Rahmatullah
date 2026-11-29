@@ -181,7 +181,7 @@ import {
  * Strictly defaults to false so live simulator rendering stays unchanged until
  * orbit guides, trails, comets, camera targets, and interaction raycasts are migrated.
  */
-export const ENABLE_HYBRID_RADIAL_VISUAL_POSITION = false;
+export const ENABLE_HYBRID_RADIAL_VISUAL_POSITION = true;
 
 export interface BodyVisualPositionContext {
   presetId: PresetScenarioId;
