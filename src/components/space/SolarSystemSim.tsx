@@ -3445,9 +3445,10 @@ export interface WideFollowPoseResult {
 }
 
 /**
- * Stage F1: Computes a Sun-locked wide follow pose anchored to the followed body's
- * position on the outer-system side with a controlled lateral & vertical offset so the
- * planet stays visible in the foreground while the camera continuously looks at the Sun.
+ * Stage I.3: Computes an attractive initial Sun-referenced wide follow pose anchored
+ * to the followed body's position on the outer-system side with elevated downward viewing
+ * angle so the planet is clearly visible near center while the Sun appears in the upper
+ * background, handing off seamlessly to planet-centered OrbitControls orbit & zoom.
  */
 export function computeWideFollowObservationPose(
   input: WideFollowPoseInput,
@@ -3487,7 +3488,7 @@ export function computeWideFollowObservationPose(
       z: sunPos.z + uz * sunWideDist,
     };
     return {
-      target: applyFollowWideDownwardTiltTarget(sunCamPos, sunPos),
+      target: {x: sunPos.x, y: sunPos.y, z: sunPos.z},
       position: sunCamPos,
       distance: sunWideDist,
     };
@@ -3503,11 +3504,11 @@ export function computeWideFollowObservationPose(
   const rightZ = toSunX;
 
   const safeAspect = Number.isFinite(aspect) && aspect > 0.2 ? aspect : 1.6;
-  const latFactor = Math.min(
-    0.56,
-    Math.max(0.2, 0.12 + 0.24 * Math.min(1.5, safeAspect)),
-  );
-  const portraitScale = Math.min(1, safeAspect * 0.95);
+  const latFactor =
+    safeAspect < 1
+      ? Math.max(0.08, Math.min(0.24, 0.24 * safeAspect))
+      : Math.min(0.56, Math.max(0.24, 0.12 + 0.24 * Math.min(1.5, safeAspect)));
+  const portraitScale = safeAspect < 1 ? Math.min(1, safeAspect * 0.55) : 1;
   const lateralOffset = Math.min(
     outwardDist * 0.72,
     Math.max(outwardDist * latFactor, (rEff * 2.35 + 3.5) * portraitScale),
@@ -3524,7 +3525,7 @@ export function computeWideFollowObservationPose(
 
   const wideCamPos = {x: posX, y: posY, z: posZ};
   return {
-    target: applyFollowWideDownwardTiltTarget(wideCamPos, sunPos),
+    target: {x: bodyPos.x, y: bodyPos.y, z: bodyPos.z},
     position: wideCamPos,
     distance,
   };
@@ -8301,20 +8302,6 @@ export function SolarSystemSim({
     let camFlightActive = false;
     let camFlightBodyId: string | null = null;
     let camFlightDist = 45;
-    let followWideZoomScale = 1.0;
-    let followWideYawOffset = 0;
-    let followWidePitchOffset = 0;
-    let followWideAppliedThisFrame = false;
-    let followWideUserDragging = false;
-    let followWidePrevCtrlTheta = 0;
-    let followWidePrevCtrlPhi = 0;
-    let followWidePrevCtrlDist = 0;
-    let followWideLastInspectDist = 45;
-    let followWideLastVisR = 5;
-    let followWideLastHasRings = false;
-    let followWideLastIsSunTarget = false;
-    const followWideLastBodyVisPos: Vec3Point = {x: 0, y: 0, z: 0};
-    const followWideLastSunVisPos: Vec3Point = {x: 0, y: 0, z: 0};
     const clearOrbitControlsInertia = () => {
       const savedPosX = camera.position.x;
       const savedPosY = camera.position.y;
@@ -8480,9 +8467,57 @@ export function SolarSystemSim({
       return {position, target, maxDistanceNeeded};
     };
 
+    const computeFollowMinDistance = (followVisR: number): number =>
+      Math.max(1.2, followVisR * 1.18 + 0.85);
+
+    const computeFollowMaxDistance = (followVisR: number, refDist = 48): number =>
+      Math.min(6000, Math.max(2600, followVisR * 160, refDist * 24));
+
     const syncResponsiveZoomBounds = () => {
+      if (cameraFollowIdRef.current) {
+        const activeFollowTarget =
+          bodiesRef.current.find((b) => b.id === cameraFollowIdRef.current) ??
+          cometsRef.current.find((c) => c.id === cameraFollowIdRef.current);
+        const activeVisR = activeFollowTarget
+          ? 'kind' in activeFollowTarget
+            ? getBodyVisualRadius(activeFollowTarget)
+            : activeFollowTarget.radius
+          : 4;
+        controls.minDistance = computeFollowMinDistance(activeVisR);
+        controls.maxDistance = computeFollowMaxDistance(
+          activeVisR,
+          Math.max(24, camera.position.distanceTo(controls.target)),
+        );
+        return;
+      }
       const overviewPose = computeSystemOverviewPose();
       controls.maxDistance = overviewPose.maxDistanceNeeded;
+    };
+
+    const applyFollowOrbitControlsPolicy = (followVisR: number, refDist = 48) => {
+      controls.zoomToCursor = false;
+      controls.enablePan = false;
+      controls.enableRotate = true;
+      controls.enableZoom = true;
+      controls.minAzimuthAngle = -Infinity;
+      controls.maxAzimuthAngle = Infinity;
+      controls.minPolarAngle = 0.06;
+      controls.maxPolarAngle = Math.PI - 0.06;
+      controls.minDistance = computeFollowMinDistance(followVisR);
+      controls.maxDistance = computeFollowMaxDistance(followVisR, refDist);
+    };
+
+    const applyFreeOverviewOrbitControlsPolicy = (allowPanAndCursorZoom = true) => {
+      controls.zoomToCursor = allowPanAndCursorZoom;
+      controls.enablePan = allowPanAndCursorZoom;
+      controls.enableRotate = true;
+      controls.enableZoom = true;
+      controls.minAzimuthAngle = -Infinity;
+      controls.maxAzimuthAngle = Infinity;
+      controls.minPolarAngle = 0;
+      controls.maxPolarAngle = Math.PI;
+      controls.minDistance = 1.6;
+      syncResponsiveZoomBounds();
     };
 
     const computeBalancedEarthFirstPose = (): {
@@ -8656,9 +8691,6 @@ export function SolarSystemSim({
       camCenterFlightActive = false;
       camCenterFlightMode = 'static';
       releaseSoftEarthAnchor();
-      if (observationModeRef.current === 'follow_wide' && cameraFollowIdRef.current) {
-        followWideUserDragging = true;
-      }
       if (camFlightActive) {
         camFlightActive = false;
         camFlightBodyId = null;
@@ -8677,69 +8709,18 @@ export function SolarSystemSim({
               tmpCamBodyPosCtx,
               tmpCamTargetVisPos,
             );
-            if (observationModeRef.current === 'follow_wide') {
-              const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
-              if (sunBody) {
-                resolveCameraFollowTargetVisualPosition(
-                  sunBody,
-                  tmpCamBodyPosCtx,
-                  tmpCamSunVisPos,
-                );
-              } else {
-                tmpCamSunVisPos.x = 0;
-                tmpCamSunVisPos.y = 0;
-                tmpCamSunVisPos.z = 0;
-              }
-              const visR = bodyTarget
-                ? getBodyVisualRadius(bodyTarget)
-                : followTarget.radius;
-              const inspectDist = bodyTarget
-                ? computeFramedDistance(bodyTarget)
-                : Math.max(8, Math.min(36, followTarget.radius * 9));
-              const extracted = extractManualWideOffsetsFromCamera(
-                {
-                  x: camera.position.x,
-                  y: camera.position.y,
-                  z: camera.position.z,
-                },
-                {
-                  bodyPos: tmpCamTargetVisPos,
-                  sunPos: tmpCamSunVisPos,
-                  bodyVisualRadius: visR,
-                  hasRings: Boolean(bodyTarget?.hasRings),
-                  isSunTarget: bodyTarget?.kind === 'sun',
-                  inspectDistance: inspectDist,
-                  aspect: camera.aspect,
-                  zoomScale: followWideZoomScale,
-                },
-              );
-              followWideYawOffset = extracted.yawOffsetRad;
-              followWidePitchOffset = extracted.pitchOffsetRad;
-              const pose = computeManualWideFollowObservationPose({
-                bodyPos: tmpCamTargetVisPos,
-                sunPos: tmpCamSunVisPos,
-                bodyVisualRadius: visR,
-                hasRings: Boolean(bodyTarget?.hasRings),
-                isSunTarget: bodyTarget?.kind === 'sun',
-                inspectDistance: inspectDist,
-                aspect: camera.aspect,
-                zoomScale: followWideZoomScale,
-                yawOffsetRad: followWideYawOffset,
-                pitchOffsetRad: followWidePitchOffset,
-                fovDeg: camera.fov,
-              });
-              followWideYawOffset = pose.yawOffsetRad;
-              followWidePitchOffset = pose.pitchOffsetRad;
-              controls.target.set(pose.target.x, pose.target.y, pose.target.z);
-              camera.position.set(pose.position.x, pose.position.y, pose.position.z);
-              camera.lookAt(controls.target);
-            } else {
-              controls.target.set(
-                tmpCamTargetVisPos.x,
-                tmpCamTargetVisPos.y,
-                tmpCamTargetVisPos.z,
-              );
-            }
+            const visR = bodyTarget
+              ? getBodyVisualRadius(bodyTarget)
+              : followTarget.radius;
+            applyFollowOrbitControlsPolicy(
+              visR,
+              Math.max(24, camera.position.distanceTo(controls.target)),
+            );
+            controls.target.set(
+              tmpCamTargetVisPos.x,
+              tmpCamTargetVisPos.y,
+              tmpCamTargetVisPos.z,
+            );
             lastFollowBodyId = followTarget.id;
             lastFollowBodyPos.set(
               tmpCamTargetVisPos.x,
@@ -8750,11 +8731,7 @@ export function SolarSystemSim({
         }
       }
     };
-    const handleControlsEnd = () => {
-      followWideUserDragging = false;
-    };
     controls.addEventListener('start', cancelEntryGlide);
-    controls.addEventListener('end', handleControlsEnd);
 
     const worldGroup = new THREE.Group();
     scene.add(worldGroup);
@@ -12923,16 +12900,8 @@ export function SolarSystemSim({
 
     threeApiRef.current = {
       zoomBy: (factor: number) => {
-        if (cameraFollowIdRef.current && observationModeRef.current === 'follow_wide') {
-          followWideZoomScale = THREE.MathUtils.clamp(
-            followWideZoomScale * factor,
-            0.65,
-            2.4,
-          );
-          spaceAudio.playZoom(factor < 1 ? 'in' : 'out', 120);
-          return;
-        }
         camFlightActive = false;
+        camFlightBodyId = null;
         camCenterFlightActive = false;
         camCenterFlightMode = 'static';
         entryGlideActive = false;
@@ -12947,14 +12916,14 @@ export function SolarSystemSim({
               tmpCamBodyPosCtx,
               tmpCamTargetVisPos,
             );
-            controls.zoomToCursor = false;
-            controls.enablePan = false;
-            controls.enableRotate = true;
             const followVisR =
               'kind' in followTarget
                 ? getBodyVisualRadius(followTarget)
                 : followTarget.radius;
-            controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
+            applyFollowOrbitControlsPolicy(
+              followVisR,
+              Math.max(24, camera.position.distanceTo(controls.target)),
+            );
             controls.target.set(
               tmpCamTargetVisPos.x,
               tmpCamTargetVisPos.y,
@@ -12990,22 +12959,13 @@ export function SolarSystemSim({
         }
         camFlightActive = false;
         camFlightBodyId = null;
-        followWideZoomScale = 1.0;
-        followWideYawOffset = 0;
-        followWidePitchOffset = 0;
-        followWideAppliedThisFrame = false;
-        followWideUserDragging = false;
         entryGlideActive = false;
         releaseSoftEarthAnchor();
         cameraFollowIdRef.current = null;
         lastFollowBodyId = null;
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
-        controls.zoomToCursor = true;
-        controls.enablePan = true;
-        controls.enableRotate = true;
-        controls.minDistance = 1.6;
-        syncResponsiveZoomBounds();
+        applyFreeOverviewOrbitControlsPolicy(true);
         sceneCallbacksRef.current.onFollowChange(null);
         sceneCallbacksRef.current.onObservationModeChange('overview');
         const dst = pos ?? [0, 520, 960];
@@ -13032,21 +12992,12 @@ export function SolarSystemSim({
         }
         camFlightActive = false;
         camFlightBodyId = null;
-        followWideZoomScale = 1.0;
-        followWideYawOffset = 0;
-        followWidePitchOffset = 0;
-        followWideAppliedThisFrame = false;
-        followWideUserDragging = false;
         entryGlideActive = false;
         cameraFollowIdRef.current = null;
         lastFollowBodyId = null;
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
-        controls.zoomToCursor = true;
-        controls.enablePan = true;
-        controls.enableRotate = true;
-        controls.minDistance = 1.6;
-        syncResponsiveZoomBounds();
+        applyFreeOverviewOrbitControlsPolicy(true);
         sceneCallbacksRef.current.onFollowChange(null);
         sceneCallbacksRef.current.onObservationModeChange('overview');
         const pose = computeBalancedEarthFirstPose();
@@ -13074,22 +13025,13 @@ export function SolarSystemSim({
         }
         camFlightActive = false;
         camFlightBodyId = null;
-        followWideZoomScale = 1.0;
-        followWideYawOffset = 0;
-        followWidePitchOffset = 0;
-        followWideAppliedThisFrame = false;
-        followWideUserDragging = false;
         entryGlideActive = false;
         releaseSoftEarthAnchor();
         cameraFollowIdRef.current = null;
         lastFollowBodyId = null;
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
-        controls.zoomToCursor = true;
-        controls.enablePan = true;
-        controls.enableRotate = true;
-        controls.minDistance = 1.6;
-        syncResponsiveZoomBounds();
+        applyFreeOverviewOrbitControlsPolicy(true);
         sceneCallbacksRef.current.onFollowChange(null);
         sceneCallbacksRef.current.onObservationModeChange('overview');
         const pose = computeSystemOverviewPose();
@@ -13112,11 +13054,6 @@ export function SolarSystemSim({
       unfollowCamera: () => {
         camFlightActive = false;
         camFlightBodyId = null;
-        followWideZoomScale = 1.0;
-        followWideYawOffset = 0;
-        followWidePitchOffset = 0;
-        followWideAppliedThisFrame = false;
-        followWideUserDragging = false;
         camCenterFlightActive = false;
         camCenterFlightMode = 'static';
         entryGlideActive = false;
@@ -13125,10 +13062,7 @@ export function SolarSystemSim({
         lastFollowBodyId = null;
         surfaceViewIdRef.current = null;
         setSurfaceViewActive(false);
-        controls.zoomToCursor = true;
-        controls.enablePan = true;
-        controls.enableRotate = true;
-        controls.minDistance = 1.6;
+        applyFreeOverviewOrbitControlsPolicy(true);
         sceneCallbacksRef.current.onFollowChange(null);
         sceneCallbacksRef.current.onObservationModeChange('overview');
       },
@@ -13319,11 +13253,6 @@ export function SolarSystemSim({
         entryGlideActive = false;
         camCenterFlightActive = false;
         camCenterFlightMode = 'static';
-        followWideZoomScale = 1.0;
-        followWideYawOffset = 0;
-        followWidePitchOffset = 0;
-        followWideAppliedThisFrame = false;
-        followWideUserDragging = false;
         clearOrbitControlsInertia();
         releaseSoftEarthAnchor();
         surfaceViewIdRef.current = null;
@@ -13341,14 +13270,13 @@ export function SolarSystemSim({
           tmpCamTargetVisPos.y,
           tmpCamTargetVisPos.z,
         );
-        controls.zoomToCursor = false;
-        controls.enablePan = false;
-        controls.enableRotate = true;
-        controls.minDistance = Math.max(1.2, getBodyVisualRadius(target) * 1.18 + 0.85);
+        const visR = getBodyVisualRadius(target);
+        const framedDist = computeFramedDistance(target, distScale);
+        applyFollowOrbitControlsPolicy(visR, framedDist);
         sceneCallbacksRef.current.onFollowChange(id);
         sceneCallbacksRef.current.onObservationModeChange('inspect');
         camFlightBodyId = id;
-        camFlightDist = computeFramedDistance(target, distScale);
+        camFlightDist = framedDist;
 
         tmpOffset.copy(camera.position).sub(controls.target);
         if (tmpOffset.lengthSq() < 0.01) {
@@ -13373,11 +13301,6 @@ export function SolarSystemSim({
         entryGlideActive = false;
         camCenterFlightActive = false;
         camCenterFlightMode = 'static';
-        followWideZoomScale = 1.0;
-        followWideYawOffset = 0;
-        followWidePitchOffset = 0;
-        followWideAppliedThisFrame = false;
-        followWideUserDragging = false;
         clearOrbitControlsInertia();
         releaseSoftEarthAnchor();
         surfaceViewIdRef.current = null;
@@ -13413,7 +13336,7 @@ export function SolarSystemSim({
           isSunTarget: bodyTarget?.kind === 'sun',
           inspectDistance: inspectDist,
           aspect: camera.aspect,
-          zoomScale: followWideZoomScale,
+          zoomScale: 1.0,
         });
 
         cameraFollowIdRef.current = id;
@@ -13423,19 +13346,7 @@ export function SolarSystemSim({
           tmpCamTargetVisPos.y,
           tmpCamTargetVisPos.z,
         );
-        controls.zoomToCursor = false;
-        controls.enablePan = false;
-        controls.enableRotate = true;
-        controls.minDistance = Math.max(1.2, visR * 1.18 + 0.85);
-        const wideCamToTarget = Math.hypot(
-          widePose.position.x - widePose.target.x,
-          widePose.position.y - widePose.target.y,
-          widePose.position.z - widePose.target.z,
-        );
-        controls.maxDistance = Math.max(
-          controls.maxDistance,
-          wideCamToTarget * 1.25,
-        );
+        applyFollowOrbitControlsPolicy(visR, widePose.distance);
         sceneCallbacksRef.current.onFollowChange(id);
         sceneCallbacksRef.current.onObservationModeChange('follow_wide');
 
@@ -13943,6 +13854,11 @@ export function SolarSystemSim({
         controls.zoomToCursor = false;
         controls.enablePan = false;
         controls.enableRotate = true;
+        controls.enableZoom = true;
+        controls.minAzimuthAngle = -Infinity;
+        controls.maxAzimuthAngle = Infinity;
+        controls.minPolarAngle = 0;
+        controls.maxPolarAngle = Math.PI;
         return;
       }
       if (cameraFollowIdRef.current) {
@@ -13950,21 +13866,18 @@ export function SolarSystemSim({
           bodiesRef.current.find((b) => b.id === cameraFollowIdRef.current) ??
           cometsRef.current.find((c) => c.id === cameraFollowIdRef.current);
         if (followTarget) {
-          controls.zoomToCursor = false;
-          controls.enablePan = false;
-          controls.enableRotate = true;
           const followVisR =
             'kind' in followTarget
               ? getBodyVisualRadius(followTarget)
               : followTarget.radius;
-          controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
+          applyFollowOrbitControlsPolicy(
+            followVisR,
+            Math.max(24, camera.position.distanceTo(controls.target)),
+          );
           return;
         }
       }
-      controls.zoomToCursor = !isTwoFingerTouch;
-      controls.enablePan = !isTwoFingerTouch;
-      controls.enableRotate = true;
-      controls.minDistance = 1.6;
+      applyFreeOverviewOrbitControlsPolicy(!isTwoFingerTouch);
     };
 
     const lockControlsToFollowTarget = (): boolean => {
@@ -13983,15 +13896,15 @@ export function SolarSystemSim({
         sceneCallbacksRef.current.onFollowChange(null);
         return false;
       }
-      controls.zoomToCursor = false;
-      controls.enablePan = false;
-      controls.enableRotate = true;
       const followVisR =
         'kind' in followTarget
           ? getBodyVisualRadius(followTarget)
           : followTarget.radius;
-      controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
-      if (observationModeRef.current !== 'follow_wide' && camFlightActive) {
+      applyFollowOrbitControlsPolicy(
+        followVisR,
+        Math.max(24, camera.position.distanceTo(controls.target)),
+      );
+      if (camFlightActive) {
         camFlightActive = false;
         camFlightBodyId = null;
       }
@@ -14001,50 +13914,11 @@ export function SolarSystemSim({
         tmpCamBodyPosCtx,
         tmpCamTargetVisPos,
       );
-      if (observationModeRef.current === 'follow_wide') {
-        if (!camFlightActive) {
-          const sunBody = bodiesRef.current.find((b) => b.kind === 'sun');
-          if (sunBody) {
-            resolveCameraFollowTargetVisualPosition(
-              sunBody,
-              tmpCamBodyPosCtx,
-              tmpCamSunVisPos,
-            );
-          } else {
-            tmpCamSunVisPos.x = 0;
-            tmpCamSunVisPos.y = 0;
-            tmpCamSunVisPos.z = 0;
-          }
-          const isBody = 'kind' in followTarget;
-          const inspectDist = isBody
-            ? computeFramedDistance(followTarget)
-            : Math.max(8, Math.min(36, followTarget.radius * 9));
-          const manualPose = computeManualWideFollowObservationPose({
-            bodyPos: tmpCamTargetVisPos,
-            sunPos: tmpCamSunVisPos,
-            bodyVisualRadius: followVisR,
-            hasRings: isBody ? Boolean(followTarget.hasRings) : false,
-            isSunTarget: isBody && followTarget.kind === 'sun',
-            inspectDistance: inspectDist,
-            aspect: camera.aspect,
-            zoomScale: followWideZoomScale,
-            yawOffsetRad: followWideYawOffset,
-            pitchOffsetRad: followWidePitchOffset,
-            fovDeg: camera.fov,
-          });
-          controls.target.set(
-            manualPose.target.x,
-            manualPose.target.y,
-            manualPose.target.z,
-          );
-        }
-      } else {
-        controls.target.set(
-          tmpCamTargetVisPos.x,
-          tmpCamTargetVisPos.y,
-          tmpCamTargetVisPos.z,
-        );
-      }
+      controls.target.set(
+        tmpCamTargetVisPos.x,
+        tmpCamTargetVisPos.y,
+        tmpCamTargetVisPos.z,
+      );
       lastFollowBodyId = followTarget.id;
       lastFollowBodyPos.set(
         tmpCamTargetVisPos.x,
@@ -14060,14 +13934,6 @@ export function SolarSystemSim({
       isZoomIn: boolean,
     ) => {
       if (laserTargetId || forceDragBodyId) return;
-      if (cameraFollowIdRef.current && observationModeRef.current === 'follow_wide') {
-        followWideZoomScale = THREE.MathUtils.clamp(
-          followWideZoomScale * (isZoomIn ? 0.9 : 1.11),
-          0.65,
-          2.4,
-        );
-        return;
-      }
       // Unified Follow Lock: never shift target or detach follow on zoom/pinch
       if (lockControlsToFollowTarget()) return;
 
@@ -14631,7 +14497,6 @@ export function SolarSystemSim({
     };
 
     const onWindowBlur = () => {
-      followWideUserDragging = false;
       clearAllTouchState();
       stopLaserSafely();
       cancelForceDragSafely();
@@ -14644,7 +14509,6 @@ export function SolarSystemSim({
     };
 
     const onWindowPointerEnd = (e: globalThis.PointerEvent) => {
-      followWideUserDragging = false;
       cleanupTouchPointer(e.pointerId);
       isPanGesture = false;
       if (e.type === 'pointerup') {
@@ -14656,7 +14520,6 @@ export function SolarSystemSim({
     };
 
     const onPointerCancel = (e: globalThis.PointerEvent) => {
-      followWideUserDragging = false;
       cleanupTouchPointer(e.pointerId);
       isPanGesture = false;
       laserPointerLeftCanvas = false;
@@ -15108,8 +14971,8 @@ export function SolarSystemSim({
               tmpCamTargetVisPos.y,
               tmpCamTargetVisPos.z,
             );
-            controls.zoomToCursor = false;
-            controls.enablePan = false;
+            const desiredCometDist = Math.max(8, Math.min(36, comet.radius * 9));
+            applyFollowOrbitControlsPolicy(comet.radius, desiredCometDist);
             controls.minDistance = Math.max(1.8, comet.radius * 1.4 + 1.0);
             controls.target.set(
               tmpCamTargetVisPos.x,
@@ -15117,7 +14980,6 @@ export function SolarSystemSim({
               tmpCamTargetVisPos.z,
             );
             tmpOffset.copy(camera.position).sub(controls.target);
-            const desiredCometDist = Math.max(8, Math.min(36, comet.radius * 9));
             if (tmpOffset.lengthSq() < 0.01) {
               tmpOffset.set(0.55, 0.48, 0.68).normalize().multiplyScalar(desiredCometDist);
             } else {
@@ -17506,6 +17368,8 @@ export function SolarSystemSim({
             tmpCamTargetVisPos,
           );
           const dampAlpha = 1 - Math.exp(-6.8 * realDt);
+          const isBody = 'kind' in target;
+          const visR = isBody ? getBodyVisualRadius(target) : target.radius;
 
           if (observationModeRef.current === 'follow_wide') {
             if (flightSunBody) {
@@ -17519,8 +17383,6 @@ export function SolarSystemSim({
               tmpCamSunVisPos.y = 0;
               tmpCamSunVisPos.z = 0;
             }
-            const isBody = 'kind' in target;
-            const visR = isBody ? getBodyVisualRadius(target) : target.radius;
             const inspectDist = isBody
               ? computeFramedDistance(target)
               : Math.max(8, Math.min(36, target.radius * 9));
@@ -17532,7 +17394,7 @@ export function SolarSystemSim({
               isSunTarget: isBody && target.kind === 'sun',
               inspectDistance: inspectDist,
               aspect: camera.aspect,
-              zoomScale: followWideZoomScale,
+              zoomScale: 1.0,
             });
             tmpDesiredLookTarget.set(
               widePose.target.x,
@@ -17544,17 +17406,32 @@ export function SolarSystemSim({
               widePose.position.y,
               widePose.position.z,
             );
-            controls.enableRotate = true;
-            controls.enablePan = false;
-            controls.zoomToCursor = false;
-            controls.maxDistance = Math.max(
-              controls.maxDistance,
-              tmpDesiredCamPos.distanceTo(tmpDesiredLookTarget) * 1.25,
-            );
-            if (!followWideUserDragging) {
-              controls.target.lerp(tmpDesiredLookTarget, dampAlpha);
-              camera.position.lerp(tmpDesiredCamPos, dampAlpha);
+            applyFollowOrbitControlsPolicy(visR, widePose.distance);
+
+            tmpTargetVec.copy(tmpDesiredCamPos).sub(tmpDesiredLookTarget);
+            const desiredDist = Math.max(controls.minDistance, tmpTargetVec.length());
+            if (desiredDist > 1e-4) {
+              tmpTargetVec.divideScalar(desiredDist);
+            } else {
+              tmpTargetVec.set(0, 0.3, 0.95).normalize();
             }
+            tmpOffset.copy(camera.position).sub(controls.target);
+            const curDist = Math.max(1e-4, tmpOffset.length());
+            tmpOffset.divideScalar(curDist);
+            if (tmpOffset.dot(tmpTargetVec) < -0.985) {
+              tmpOffset.x += tmpTargetVec.z * 0.08 + 0.02;
+              tmpOffset.z -= tmpTargetVec.x * 0.08;
+              tmpOffset.normalize();
+            }
+            tmpOffset.lerp(tmpTargetVec, dampAlpha);
+            if (tmpOffset.lengthSq() < 1e-6) {
+              tmpOffset.copy(tmpTargetVec);
+            } else {
+              tmpOffset.normalize();
+            }
+            const nextDist = THREE.MathUtils.lerp(curDist, desiredDist, dampAlpha);
+            controls.target.lerp(tmpDesiredLookTarget, dampAlpha);
+            camera.position.copy(controls.target).addScaledVector(tmpOffset, nextDist);
 
             lastFollowBodyId = target.id;
             lastFollowBodyPos.set(
@@ -17564,16 +17441,18 @@ export function SolarSystemSim({
             );
 
             if (
-              controls.target.distanceTo(tmpDesiredLookTarget) < Math.max(0.15, widePose.distance * 0.01) &&
-              camera.position.distanceTo(tmpDesiredCamPos) < Math.max(0.25, widePose.distance * 0.018)
+              controls.target.distanceTo(tmpDesiredLookTarget) <
+                Math.max(0.15, widePose.distance * 0.01) &&
+              camera.position.distanceTo(tmpDesiredCamPos) <
+                Math.max(0.25, widePose.distance * 0.018)
             ) {
               controls.target.copy(tmpDesiredLookTarget);
               camera.position.copy(tmpDesiredCamPos);
-              followWideYawOffset = 0;
-              followWidePitchOffset = 0;
               camFlightActive = false;
+              camFlightBodyId = null;
             }
           } else {
+            applyFollowOrbitControlsPolicy(visR, camFlightDist);
             tmpTargetVec.set(
               tmpCamTargetVisPos.x,
               tmpCamTargetVisPos.y,
@@ -17597,6 +17476,7 @@ export function SolarSystemSim({
               controls.target.copy(tmpTargetVec);
               camera.position.copy(tmpDesiredCamPos);
               camFlightActive = false;
+              camFlightBodyId = null;
             }
           }
         }
@@ -17634,86 +17514,19 @@ export function SolarSystemSim({
           cometsRef.current.find((c) => c.id === cameraFollowIdRef.current);
         if (target) {
           entryGlideActive = false;
-          controls.zoomToCursor = false;
-          controls.enablePan = false;
-          const followSunBody = syncCamBodyCtx('kind' in target && Boolean(target.parentId));
+          const isBody = 'kind' in target;
+          syncCamBodyCtx(isBody && Boolean(target.parentId));
           resolveCameraFollowTargetVisualPosition(
             target,
             tmpCamBodyPosCtx,
             tmpCamTargetVisPos,
           );
-          const isBody = 'kind' in target;
           const followVisR = isBody ? getBodyVisualRadius(target) : target.radius;
-          controls.minDistance = Math.max(1.2, followVisR * 1.18 + 0.85);
-
-          if (observationModeRef.current === 'follow_wide') {
-            controls.enableRotate = true;
-            if (followSunBody) {
-              resolveCameraFollowTargetVisualPosition(
-                followSunBody,
-                tmpCamBodyPosCtx,
-                tmpCamSunVisPos,
-              );
-            } else {
-              tmpCamSunVisPos.x = 0;
-              tmpCamSunVisPos.y = 0;
-              tmpCamSunVisPos.z = 0;
-            }
-            const inspectDist = isBody
-              ? computeFramedDistance(target)
-              : Math.max(8, Math.min(36, target.radius * 9));
-            const widePose = computeManualWideFollowObservationPose({
-              bodyPos: tmpCamTargetVisPos,
-              sunPos: tmpCamSunVisPos,
-              bodyVisualRadius: followVisR,
-              hasRings: isBody ? Boolean(target.hasRings) : false,
-              isSunTarget: isBody && target.kind === 'sun',
-              inspectDistance: inspectDist,
-              aspect: camera.aspect,
-              zoomScale: followWideZoomScale,
-              yawOffsetRad: followWideYawOffset,
-              pitchOffsetRad: followWidePitchOffset,
-              fovDeg: camera.fov,
-            });
-            followWideYawOffset = widePose.yawOffsetRad;
-            followWidePitchOffset = widePose.pitchOffsetRad;
-            camera.position.set(
-              widePose.position.x,
-              widePose.position.y,
-              widePose.position.z,
-            );
-            controls.target.set(
-              widePose.target.x,
-              widePose.target.y,
-              widePose.target.z,
-            );
-            controls.maxDistance = Math.max(
-              controls.maxDistance,
-              camera.position.distanceTo(controls.target) * 1.25,
-            );
-            followWideLastInspectDist = inspectDist;
-            followWideLastVisR = followVisR;
-            followWideLastHasRings = isBody ? Boolean(target.hasRings) : false;
-            followWideLastIsSunTarget = isBody && target.kind === 'sun';
-            followWideLastBodyVisPos.x = tmpCamTargetVisPos.x;
-            followWideLastBodyVisPos.y = tmpCamTargetVisPos.y;
-            followWideLastBodyVisPos.z = tmpCamTargetVisPos.z;
-            followWideLastSunVisPos.x = tmpCamSunVisPos.x;
-            followWideLastSunVisPos.y = tmpCamSunVisPos.y;
-            followWideLastSunVisPos.z = tmpCamSunVisPos.z;
-
-            tmpOffset.copy(camera.position).sub(controls.target);
-            const preLen = tmpOffset.length();
-            if (preLen > 1e-4) {
-              followWidePrevCtrlTheta = Math.atan2(tmpOffset.x, tmpOffset.z);
-              followWidePrevCtrlPhi = Math.acos(
-                THREE.MathUtils.clamp(tmpOffset.y / preLen, -1, 1),
-              );
-              followWidePrevCtrlDist = preLen;
-              followWideAppliedThisFrame = true;
-            } else {
-              followWideAppliedThisFrame = false;
-            }
+          applyFollowOrbitControlsPolicy(
+            followVisR,
+            Math.max(24, camera.position.distanceTo(controls.target)),
+          );
+          if (lastFollowBodyId !== target.id) {
             lastFollowBodyId = target.id;
             lastFollowBodyPos.set(
               tmpCamTargetVisPos.x,
@@ -17721,35 +17534,24 @@ export function SolarSystemSim({
               tmpCamTargetVisPos.z,
             );
           } else {
-            followWideAppliedThisFrame = false;
-            controls.enableRotate = true;
-            if (lastFollowBodyId !== target.id) {
-              lastFollowBodyId = target.id;
-              lastFollowBodyPos.set(
-                tmpCamTargetVisPos.x,
-                tmpCamTargetVisPos.y,
-                tmpCamTargetVisPos.z,
-              );
-            } else {
-              tmpOffset.set(
-                tmpCamTargetVisPos.x - lastFollowBodyPos.x,
-                tmpCamTargetVisPos.y - lastFollowBodyPos.y,
-                tmpCamTargetVisPos.z - lastFollowBodyPos.z,
-              );
-              camera.position.add(tmpOffset);
-              lastFollowBodyPos.set(
-                tmpCamTargetVisPos.x,
-                tmpCamTargetVisPos.y,
-                tmpCamTargetVisPos.z,
-              );
-            }
-            // In inspect mode, pin OrbitControls.target squarely onto the followed body's visual center
-            controls.target.set(
+            tmpOffset.set(
+              tmpCamTargetVisPos.x - lastFollowBodyPos.x,
+              tmpCamTargetVisPos.y - lastFollowBodyPos.y,
+              tmpCamTargetVisPos.z - lastFollowBodyPos.z,
+            );
+            camera.position.add(tmpOffset);
+            lastFollowBodyPos.set(
               tmpCamTargetVisPos.x,
               tmpCamTargetVisPos.y,
               tmpCamTargetVisPos.z,
             );
           }
+          // Pin OrbitControls.target squarely onto the followed body's visual center in both inspect & follow_wide
+          controls.target.set(
+            tmpCamTargetVisPos.x,
+            tmpCamTargetVisPos.y,
+            tmpCamTargetVisPos.z,
+          );
         } else {
           cameraFollowIdRef.current = null;
           lastFollowBodyId = null;
@@ -18095,75 +17897,7 @@ export function SolarSystemSim({
 
       gMat.uniforms.uTime.value = now * 0.001;
       controls.enabled = !(laserTargetId || forceDragBodyId);
-      const wideFollowPreActive = followWideAppliedThisFrame;
-      followWideAppliedThisFrame = false;
       controls.update();
-
-      if (
-        wideFollowPreActive &&
-        observationModeRef.current === 'follow_wide' &&
-        cameraFollowIdRef.current &&
-        !camFlightActive &&
-        !surfaceViewIdRef.current
-      ) {
-        tmpOffset.copy(camera.position).sub(controls.target);
-        const postLen = tmpOffset.length();
-        if (postLen > 1e-4) {
-          const curTheta = Math.atan2(tmpOffset.x, tmpOffset.z);
-          const curPhi = Math.acos(
-            THREE.MathUtils.clamp(tmpOffset.y / postLen, -1, 1),
-          );
-          const dTheta = Math.atan2(
-            Math.sin(curTheta - followWidePrevCtrlTheta),
-            Math.cos(curTheta - followWidePrevCtrlTheta),
-          );
-          const dPhi = curPhi - followWidePrevCtrlPhi;
-          if (
-            activeTouchMap.size >= 2 &&
-            followWidePrevCtrlDist > 1e-4 &&
-            Math.abs(postLen - followWidePrevCtrlDist) > 1e-4
-          ) {
-            const pinchRatio = postLen / followWidePrevCtrlDist;
-            if (Number.isFinite(pinchRatio) && pinchRatio > 0.5 && pinchRatio < 2.0) {
-              followWideZoomScale = THREE.MathUtils.clamp(
-                followWideZoomScale * pinchRatio,
-                0.65,
-                2.4,
-              );
-            }
-          }
-          if (Math.abs(dTheta) > 1e-6 || Math.abs(dPhi) > 1e-6) {
-            followWideYawOffset += dTheta;
-            followWidePitchOffset -= dPhi;
-          }
-          const resolvedPose = computeManualWideFollowObservationPose({
-            bodyPos: followWideLastBodyVisPos,
-            sunPos: followWideLastSunVisPos,
-            bodyVisualRadius: followWideLastVisR,
-            hasRings: followWideLastHasRings,
-            isSunTarget: followWideLastIsSunTarget,
-            inspectDistance: followWideLastInspectDist,
-            aspect: camera.aspect,
-            zoomScale: followWideZoomScale,
-            yawOffsetRad: followWideYawOffset,
-            pitchOffsetRad: followWidePitchOffset,
-            fovDeg: camera.fov,
-          });
-          followWideYawOffset = resolvedPose.yawOffsetRad;
-          followWidePitchOffset = resolvedPose.pitchOffsetRad;
-          camera.position.set(
-            resolvedPose.position.x,
-            resolvedPose.position.y,
-            resolvedPose.position.z,
-          );
-          controls.target.set(
-            resolvedPose.target.x,
-            resolvedPose.target.y,
-            resolvedPose.target.z,
-          );
-          camera.lookAt(controls.target);
-        }
-      }
 
       // Surface clearance clamp: never let free zoom clip inside any planet/star/black hole
       const surfViewId = surfaceViewIdRef.current;
@@ -18243,7 +17977,6 @@ export function SolarSystemSim({
       renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
       renderer.domElement.removeEventListener('pointerenter', onPointerEnter);
       controls.removeEventListener('start', cancelEntryGlide);
-      controls.removeEventListener('end', handleControlsEnd);
       controls.dispose();
       hzOverlay.dispose();
       for (const g of guideGeos) g.dispose();
