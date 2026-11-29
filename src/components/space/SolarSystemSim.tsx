@@ -3481,13 +3481,14 @@ export function computeWideFollowObservationPose(
     const uy = 0.34 / uLen;
     const uz = 0.88 / uLen;
     const sunWideDist = Math.min(520, Math.max(inspectDistance * 1.65, rEff * 6.5, 48) * safeZoom);
+    const sunCamPos = {
+      x: sunPos.x + ux * sunWideDist,
+      y: sunPos.y + uy * sunWideDist,
+      z: sunPos.z + uz * sunWideDist,
+    };
     return {
-      target: {x: sunPos.x, y: sunPos.y, z: sunPos.z},
-      position: {
-        x: sunPos.x + ux * sunWideDist,
-        y: sunPos.y + uy * sunWideDist,
-        z: sunPos.z + uz * sunWideDist,
-      },
+      target: applyFollowWideDownwardTiltTarget(sunCamPos, sunPos),
+      position: sunCamPos,
       distance: sunWideDist,
     };
   }
@@ -3521,9 +3522,10 @@ export function computeWideFollowObservationPose(
   const posZ = bodyPos.z + outZ * outwardDist + rightZ * lateralOffset;
   const distance = Math.hypot(posX - bodyPos.x, posY - bodyPos.y, posZ - bodyPos.z);
 
+  const wideCamPos = {x: posX, y: posY, z: posZ};
   return {
-    target: {x: sunPos.x, y: sunPos.y, z: sunPos.z},
-    position: {x: posX, y: posY, z: posZ},
+    target: applyFollowWideDownwardTiltTarget(wideCamPos, sunPos),
+    position: wideCamPos,
     distance,
   };
 }
@@ -3540,16 +3542,63 @@ export interface ManualWideFollowPoseResult extends WideFollowPoseResult {
   targetBias: number;
 }
 
-export const FOLLOW_WIDE_VIEWPORT_LIFT_FRAC = 0.055;
+export const FOLLOW_WIDE_VIEWPORT_LIFT_FRAC = 0;
 
 export function computeFollowWideViewportShiftY(
-  viewportHeightPx: number,
-  isFollowWideActive: boolean,
+  _viewportHeightPx: number,
+  _isFollowWideActive: boolean,
 ): number {
-  if (!isFollowWideActive || !Number.isFinite(viewportHeightPx) || viewportHeightPx <= 0) {
-    return 0;
+  return 0;
+}
+
+export const FOLLOW_WIDE_DOWNWARD_TILT_DEG = 2.65;
+export const FOLLOW_WIDE_DOWNWARD_TILT_RAD = THREE.MathUtils.degToRad(
+  FOLLOW_WIDE_DOWNWARD_TILT_DEG,
+);
+
+/**
+ * Stage I.2: Tilts the follow_wide viewing direction slightly downward around
+ * the camera's local horizontal right axis so the foreground planet frames
+ * ~5.4% higher in the viewport without moving any celestial body or translating
+ * the projection frustum.
+ */
+export function applyFollowWideDownwardTiltTarget(
+  camPos: Vec3Point,
+  baseTarget: Vec3Point,
+  tiltRad: number = FOLLOW_WIDE_DOWNWARD_TILT_RAD,
+): Vec3Point {
+  const dx = baseTarget.x - camPos.x;
+  const dy = baseTarget.y - camPos.y;
+  const dz = baseTarget.z - camPos.z;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 1e-4 || !Number.isFinite(tiltRad) || Math.abs(tiltRad) < 1e-7) {
+    return {x: baseTarget.x, y: baseTarget.y, z: baseTarget.z};
   }
-  return viewportHeightPx * FOLLOW_WIDE_VIEWPORT_LIFT_FRAC;
+  const fx = dx / dist;
+  const fy = dy / dist;
+  const fz = dz / dist;
+  // Camera-local right = normalize(forward x WORLD_UP)
+  let rx = -fz;
+  let rz = fx;
+  const rLen = Math.hypot(rx, rz);
+  if (rLen < 1e-5) {
+    rx = 1;
+    rz = 0;
+  } else {
+    rx /= rLen;
+    rz /= rLen;
+  }
+  // Camera-local up = right x forward (with ry = 0)
+  const ux = -rz * fy;
+  const uy = rz * fx - rx * fz;
+  const uz = rx * fy;
+  const cosT = Math.cos(tiltRad);
+  const sinT = Math.sin(tiltRad);
+  return {
+    x: camPos.x + dist * (fx * cosT - ux * sinT),
+    y: camPos.y + dist * (fy * cosT - uy * sinT),
+    z: camPos.z + dist * (fz * cosT - uz * sinT),
+  };
 }
 
 /**
@@ -3598,13 +3647,14 @@ export function computeManualWideFollowObservationPose(
     const el = THREE.MathUtils.clamp(baseEl + safePitch, minEl, maxEl);
     const az = baseAz + safeYaw;
     const cosEl = Math.cos(el);
+    const sunManualPos = {
+      x: sunPos.x + d * cosEl * Math.sin(az),
+      y: sunPos.y + d * Math.sin(el),
+      z: sunPos.z + d * cosEl * Math.cos(az),
+    };
     return {
-      position: {
-        x: sunPos.x + d * cosEl * Math.sin(az),
-        y: sunPos.y + d * Math.sin(el),
-        z: sunPos.z + d * cosEl * Math.cos(az),
-      },
-      target: {x: sunPos.x, y: sunPos.y, z: sunPos.z},
+      position: sunManualPos,
+      target: applyFollowWideDownwardTiltTarget(sunManualPos, sunPos),
       distance: d,
       yawOffsetRad: safeYaw,
       pitchOffsetRad: el - baseEl,
@@ -3713,13 +3763,15 @@ export function computeManualWideFollowObservationPose(
       ? (angularBias * ls3) / Math.max(1e-6, (1 - angularBias) * lb3 + angularBias * ls3)
       : 0;
 
+  const manualCamPos = {x: camX, y: camY, z: camZ};
+  const baseLookTarget = {
+    x: sunPos.x + (bodyPos.x - sunPos.x) * targetBias,
+    y: sunPos.y + (bodyPos.y - sunPos.y) * targetBias,
+    z: sunPos.z + (bodyPos.z - sunPos.z) * targetBias,
+  };
   return {
-    position: {x: camX, y: camY, z: camZ},
-    target: {
-      x: sunPos.x + (bodyPos.x - sunPos.x) * targetBias,
-      y: sunPos.y + (bodyPos.y - sunPos.y) * targetBias,
-      z: sunPos.z + (bodyPos.z - sunPos.z) * targetBias,
-    },
+    position: manualCamPos,
+    target: applyFollowWideDownwardTiltTarget(manualCamPos, baseLookTarget),
     distance: d,
     yawOffsetRad: clampedYaw,
     pitchOffsetRad: clampedPitch,
@@ -17335,15 +17387,8 @@ export function SolarSystemSim({
       const cw = Math.max(1, container.clientWidth);
       const ch = Math.max(1, container.clientHeight);
       const panelInsets = getPanelInsets(cw, ch);
-      const isFollowWideComposition =
-        observationModeRef.current === 'follow_wide' &&
-        cameraFollowIdRef.current !== null &&
-        !surfaceViewIdRef.current;
-      const followWideShiftY = computeFollowWideViewportShiftY(ch, isFollowWideComposition);
       const targetViewShiftX = panelInsets.rightPx * 0.5;
-      const targetViewShiftY = isFollowWideComposition
-        ? followWideShiftY
-        : -panelInsets.bottomPx * 0.5;
+      const targetViewShiftY = -panelInsets.bottomPx * 0.5;
       if (
         Math.abs(targetViewShiftX - currentViewShiftX) > 0.15 ||
         Math.abs(targetViewShiftY - currentViewShiftY) > 0.15 ||
