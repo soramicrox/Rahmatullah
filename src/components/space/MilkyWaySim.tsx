@@ -968,8 +968,8 @@ export function MilkyWaySim({
   const [cameraPreset, setCameraPreset] =
     useState<GalaxyCameraPreset>('elevated');
   const [cameraTelemetry, setCameraTelemetry] = useState({
-    elevDeg: 25,
-    camDistUnits: 475,
+    elevDeg: 19,
+    camDistUnits: 480,
   });
   const [warpingToSolar, setWarpingToSolar] = useState(false);
   const [localOrbitLines, setLocalOrbitLines] = useState(true);
@@ -1128,8 +1128,8 @@ export function MilkyWaySim({
     const height = Math.max(1, container.clientHeight);
 
     const camera = new THREE.PerspectiveCamera(52, width / height, 0.08, 3400);
-    // Elevated Three-Quarter View (~25 deg above galactic plane)
-    camera.position.set(0, 201, 430);
+    // Elevated Three-Quarter View (~19 deg above galactic plane)
+    camera.position.set(0, 128, 454);
 
     const isMobile = detectLikelyMobile();
     const isSoftwareGl = (() => {
@@ -1199,7 +1199,7 @@ export function MilkyWaySim({
     controls.dampingFactor = 0.06;
     controls.minDistance = 4.5;
     controls.maxDistance = 820;
-    controls.target.set(0, 0, 0);
+    controls.target.set(0, -28, 0);
     controls.update();
 
     const galaxyGroup = new THREE.Group();
@@ -3099,7 +3099,8 @@ export function MilkyWaySim({
     const prevLockedLandmarkPos = new THREE.Vector3();
     const prevLockedLocalPos = new THREE.Vector3();
     const tmpLocalBodyWorldPos = new THREE.Vector3();
-    const targetPresetCam = new THREE.Vector3(0, 201, 430);
+    const targetPresetCam = new THREE.Vector3(0, 128, 454);
+    const targetPresetTarget = new THREE.Vector3(0, -28, 0);
 
     const syncNavFeedback = (status: NavTransitionStatus | null) => {
       if (navCancelTimer !== null) {
@@ -3178,7 +3179,15 @@ export function MilkyWaySim({
       } else if (preset === 'edge-on') {
         out.set(0, 24, 490);
       } else {
-        out.set(0, 201, 430);
+        out.set(0, 128, 454);
+      }
+    };
+
+    const setPresetTarget = (preset: GalaxyCameraPreset, out: THREE.Vector3) => {
+      if (preset === 'elevated') {
+        out.set(0, -28, 0);
+      } else {
+        out.set(0, 0, 0);
       }
     };
 
@@ -3380,6 +3389,7 @@ export function MilkyWaySim({
         setCameraPreset('elevated');
         setLastSelectedCatalogKey(null);
         setPresetCoordinates('elevated', targetPresetCam);
+        setPresetTarget('elevated', targetPresetTarget);
         flightMode = 'reset';
         lockedStarIdx = null;
         lockedOrdinaryStarIdx = null;
@@ -3400,6 +3410,7 @@ export function MilkyWaySim({
               : 'Overview · Elevated';
         setLastSelectedCatalogKey(null);
         setPresetCoordinates(preset, targetPresetCam);
+        setPresetTarget(preset, targetPresetTarget);
         flightMode = 'preset';
         lockedStarIdx = null;
         lockedOrdinaryStarIdx = null;
@@ -3421,6 +3432,7 @@ export function MilkyWaySim({
         setCameraPreset(preset);
         setLastSelectedCatalogKey(null);
         setPresetCoordinates(preset, targetPresetCam);
+        setPresetTarget(preset, targetPresetTarget);
         flightMode = 'preset';
         lockedStarIdx = null;
         lockedOrdinaryStarIdx = null;
@@ -3903,8 +3915,8 @@ export function MilkyWaySim({
     let mwFrameCount = 0;
     let lastLabelsHidden = false;
     let lastTelemetryTime = 0;
-    let lastTelemetryElev = 25;
-    let lastTelemetryDist = 475;
+    let lastTelemetryElev = 19;
+    let lastTelemetryDist = 480;
     const tmpLocalFrustum = new THREE.Frustum();
     const tmpLocalProjMat = new THREE.Matrix4();
     const tmpLocalCullSphere = new THREE.Sphere();
@@ -4643,7 +4655,7 @@ export function MilkyWaySim({
       // Smooth Camera Transitions
       if (flightMode === 'reset' || flightMode === 'preset') {
         const dampAlpha = 1 - Math.exp(-5.0 * Math.max(0.016, dt));
-        tmpDesiredTarget.set(0, 0, 0);
+        tmpDesiredTarget.copy(targetPresetTarget);
         tmpDesiredCam.copy(targetPresetCam);
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
