@@ -855,6 +855,7 @@ export function MilkyWaySim({
   const [activeCategory, setActiveCategory] =
     useState<ObservatoryCategoryId>('stars');
   const [searchQuery, setSearchQuery] = useState('');
+  const normalizedSearch = searchQuery.trim().toLowerCase();
   const [layersDrawerOpen, setLayersDrawerOpen] = useState(false);
   const [layerVisibility, setLayerVisibility] = useState<LayerVisibilityState>({
     stars: true,
@@ -879,12 +880,16 @@ export function MilkyWaySim({
   const [mwLoadingTextureName, setMwLoadingTextureName] = useState<string | null>(null);
 
   const hudVisibleRef = useRef(hudVisible);
+  const hasExternalHudToggleRef = useRef(Boolean(onToggleHud));
   const isMobileUiRef = useRef(isMobileUi);
   const isMobileLandscapeRef = useRef(isMobileLandscape);
   const mwInspectorCollapsedRef = useRef(mwInspectorCollapsed);
   const hasInspectorOpenRef = useRef(false);
   const leftPanelOpenRef = useRef(leftPanelOpen);
   const layerVisibilityRef = useRef<LayerVisibilityState>(layerVisibility);
+  const normalizedSearchRef = useRef(normalizedSearch);
+  const labelContextDirtyRef = useRef(true);
+  const labelSizeCacheNeedsClearRef = useRef(false);
   const cameraPresetRef = useRef<GalaxyCameraPreset>(cameraPreset);
   const warpingToSolarRef = useRef(warpingToSolar);
   const autoRotateRef = useRef(autoRotate);
@@ -898,24 +903,40 @@ export function MilkyWaySim({
   const localTimeScaleRef = useRef(localTimeScale);
 
   useEffect(() => {
+    hasExternalHudToggleRef.current = Boolean(onToggleHud);
+  }, [onToggleHud]);
+
+  useEffect(() => {
     isMobileUiRef.current = isMobileUi;
+    labelSizeCacheNeedsClearRef.current = true;
+    labelContextDirtyRef.current = true;
   }, [isMobileUi]);
 
   useEffect(() => {
     isMobileLandscapeRef.current = isMobileLandscape;
+    labelSizeCacheNeedsClearRef.current = true;
+    labelContextDirtyRef.current = true;
   }, [isMobileLandscape]);
 
   useEffect(() => {
     mwInspectorCollapsedRef.current = mwInspectorCollapsed;
+    labelContextDirtyRef.current = true;
   }, [mwInspectorCollapsed]);
 
   useEffect(() => {
     leftPanelOpenRef.current = leftPanelOpen;
+    labelContextDirtyRef.current = true;
   }, [leftPanelOpen]);
 
   useEffect(() => {
     layerVisibilityRef.current = layerVisibility;
+    labelContextDirtyRef.current = true;
   }, [layerVisibility]);
+
+  useEffect(() => {
+    normalizedSearchRef.current = normalizedSearch;
+    labelContextDirtyRef.current = true;
+  }, [normalizedSearch]);
 
   useEffect(() => {
     cameraPresetRef.current = cameraPreset;
@@ -948,6 +969,7 @@ export function MilkyWaySim({
     setMwInspectorCollapsed(false);
     mwInspectorCollapsedRef.current = false;
     hasInspectorOpenRef.current = Boolean(selectedStar || selectedLocalBody);
+    labelContextDirtyRef.current = true;
     if (isMobileUi && (selectedStar || selectedLocalBody)) {
       setLeftPanelOpen(false);
     }
@@ -955,10 +977,12 @@ export function MilkyWaySim({
 
   useEffect(() => {
     selectedLocalBodyRef.current = selectedLocalBody;
+    labelContextDirtyRef.current = true;
   }, [selectedLocalBody]);
 
   useEffect(() => {
     hudVisibleRef.current = hudVisible;
+    labelContextDirtyRef.current = true;
   }, [hudVisible]);
 
   useEffect(() => {
@@ -975,6 +999,7 @@ export function MilkyWaySim({
 
   useEffect(() => {
     selectedStarRef.current = selectedStar;
+    labelContextDirtyRef.current = true;
   }, [selectedStar]);
 
   useEffect(() => {
@@ -3623,32 +3648,101 @@ export function MilkyWaySim({
     const tmpLocalCullSphere = new THREE.Sphere();
 
     type LabelCandidateKind = 'sun' | 'landmark' | 'featured';
+    type LabelTone = 'sun' | 'core' | 'arm' | 'nebula' | 'cluster' | 'star';
     interface LabelCandidate {
       id: string;
       kind: LabelCandidateKind;
-      tone: 'sun' | 'core' | 'arm' | 'nebula' | 'cluster' | 'star';
-      el: HTMLElement | null;
+      tone: LabelTone;
+      el: HTMLElement;
+      worldNode: THREE.Object3D | null;
+      staticX: number;
+      staticY: number;
+      staticZ: number;
       sx: number;
       sy: number;
       w: number;
       h: number;
       priority: number;
+      baseOpacity: number;
+      isSelected: boolean;
+    }
+    interface LabelOffsetSpec {
+      ax: number;
+      ay: number;
+      dx: number;
+      dy: number;
+      needsLeader: boolean;
+    }
+    interface LabelPlacementRecord {
+      offsetIdx: number;
+      targetOx: number;
+      targetOy: number;
+      currentOx: number;
+      currentOy: number;
+      usedLeader: boolean;
+      lastRenderedX: number;
+      lastRenderedY: number;
+      lastAlpha: number;
+    }
+    interface ActivePlacedLabel {
+      id: string;
+      tone: LabelTone;
+      el: HTMLElement;
+      worldNode: THREE.Object3D | null;
+      staticX: number;
+      staticY: number;
+      staticZ: number;
+      w: number;
+      h: number;
+      baseOpacity: number;
+      isSelected: boolean;
+      usedLeader: boolean;
+      state: LabelPlacementRecord;
+    }
+    interface LabelRect {
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    }
+    interface LeaderSegment {
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
     }
     const labelSizeCache = new Map<string, {w: number; h: number}>();
+    const labelPlacementStateMap = new Map<string, LabelPlacementRecord>();
+    const prevVisibleLabelIds = new Set<string>();
+    const activePlacedLabels: ActivePlacedLabel[] = [];
     const labelCandidates: LabelCandidate[] = [];
-    const placedLabelRects: Array<{x: number; y: number; w: number; h: number}> = [];
-    const hudExclusionRects: Array<{x: number; y: number; w: number; h: number}> = [];
-    const labelAnchorOffsets: Array<[number, number, boolean]> = [
-      [10, -11, false],
-      [-0.5, -1.0, false],
-      [-1.0, -0.5, false],
-      [-0.5, 12, false],
-      [26, -1.0, true],
-      [-1.0, -1.0, true],
-      [26, 18, true],
-      [-1.0, 18, true],
-      [42, -0.5, true],
+    const placedLabelRects: LabelRect[] = [];
+    const placedLeaderSegments: LeaderSegment[] = [];
+    const hudExclusionRects: LabelRect[] = [];
+    const touchExclusionRects: LabelRect[] = [];
+    // Anchor offsets bounded close to the 3D object so labels stay clearly associated
+    const labelAnchorOffsets: LabelOffsetSpec[] = [
+      {ax: 0, ay: -1, dx: 10, dy: -8, needsLeader: false},
+      {ax: 0, ay: -0.5, dx: 14, dy: 0, needsLeader: false},
+      {ax: -1, ay: -0.5, dx: -14, dy: 0, needsLeader: false},
+      {ax: -0.5, ay: -1, dx: 0, dy: -12, needsLeader: false},
+      {ax: -0.5, ay: 0, dx: 0, dy: 12, needsLeader: false},
+      {ax: -1, ay: -1, dx: -10, dy: -8, needsLeader: false},
+      {ax: 0, ay: 0, dx: 10, dy: 9, needsLeader: false},
+      {ax: -1, ay: 0, dx: -10, dy: 9, needsLeader: false},
+      {ax: 0, ay: -0.5, dx: 26, dy: 0, needsLeader: true},
+      {ax: -1, ay: -0.5, dx: -26, dy: 0, needsLeader: true},
+      {ax: 0, ay: -1, dx: 22, dy: -18, needsLeader: true},
+      {ax: -1, ay: -1, dx: -22, dy: -18, needsLeader: true},
+      {ax: 0, ay: 0, dx: 22, dy: 18, needsLeader: true},
+      {ax: -1, ay: 0, dx: -22, dy: 18, needsLeader: true},
+      {ax: -0.5, ay: -1, dx: 0, dy: -26, needsLeader: true},
+      {ax: -0.5, ay: 0, dx: 0, dy: 26, needsLeader: true},
     ];
+    let lastLabelLayoutTime = -9999;
+    const lastLayoutCamPos = new THREE.Vector3(9999, 9999, 9999);
+    const lastLayoutTargetPos = new THREE.Vector3(9999, 9999, 9999);
+
     const rectsOverlap = (
       ax: number,
       ay: number,
@@ -3664,6 +3758,68 @@ export function MilkyWaySim({
       ax + aw + pad > bx &&
       ay < by + bh + pad &&
       ay + ah + pad > by;
+
+    const ccw = (
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+      cx: number,
+      cy: number,
+    ) => (cy - ay) * (bx - ax) > (by - ay) * (cx - ax);
+
+    const segmentsIntersect = (
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+      cx: number,
+      cy: number,
+      dx: number,
+      dy: number,
+    ) => {
+      const d1 = ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy);
+      const d2 = ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
+      return d1 && d2;
+    };
+
+    const segmentIntersectsRect = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      r: LabelRect,
+      pad = 2,
+    ) => {
+      const rx = r.x - pad;
+      const ry = r.y - pad;
+      const rx2 = r.x + r.w + pad;
+      const ry2 = r.y + r.h + pad;
+      if (
+        (x1 >= rx && x1 <= rx2 && y1 >= ry && y1 <= ry2) ||
+        (x2 >= rx && x2 <= rx2 && y2 >= ry && y2 <= ry2)
+      ) {
+        return true;
+      }
+      return (
+        segmentsIntersect(x1, y1, x2, y2, rx, ry, rx2, ry) ||
+        segmentsIntersect(x1, y1, x2, y2, rx2, ry, rx2, ry2) ||
+        segmentsIntersect(x1, y1, x2, y2, rx2, ry2, rx, ry2) ||
+        segmentsIntersect(x1, y1, x2, y2, rx, ry2, rx, ry)
+      );
+    };
+
+    const quantizeDistance = (dist: number, step: number) =>
+      Math.round(dist / step) * step;
+
+    const getLeaderStrokeColor = (tone: LabelTone, isSelected: boolean) => {
+      if (isSelected) return 'rgba(125, 211, 252, 0.85)';
+      if (tone === 'sun' || tone === 'core') return 'rgba(251, 191, 36, 0.6)';
+      if (tone === 'nebula') return 'rgba(232, 121, 249, 0.56)';
+      if (tone === 'cluster') return 'rgba(253, 224, 71, 0.5)';
+      if (tone === 'arm') return 'rgba(147, 197, 253, 0.45)';
+      return 'rgba(125, 211, 252, 0.48)';
+    };
 
     const scheduleNext = () => {
       if (disposed) return;
@@ -4501,24 +4657,33 @@ export function MilkyWaySim({
         renderer.render(scene, camera);
       }
 
+      const isLandmarkOrCoreFocused =
+        lockedLandmarkIdx !== null ||
+        selectedLocalBodyRef.current?.kind === 'sgrA';
       const hideAllLabels =
         !hudVisibleRef.current ||
         !layerVis.labels ||
         lockedStarIdx !== null ||
-        closestIdx !== null;
+        (closestIdx !== null && !isLandmarkOrCoreFocused);
 
       if (hideAllLabels) {
         if (!lastLabelsHidden) {
           lastLabelsHidden = true;
+          activePlacedLabels.length = 0;
+          prevVisibleLabelIds.clear();
           if (labelRef.current) {
             labelRef.current.style.opacity = '0';
             labelRef.current.style.pointerEvents = 'none';
+            const rec = labelPlacementStateMap.get('sun');
+            if (rec) rec.lastAlpha = 0;
           }
           for (const lm of GALACTIC_LANDMARKS) {
             const el = landmarkLabelRefs.current[lm.id];
             if (el) {
               el.style.opacity = '0';
               el.style.pointerEvents = 'none';
+              const rec = labelPlacementStateMap.get(`lm:${lm.id}`);
+              if (rec) rec.lastAlpha = 0;
             }
           }
           for (const sys of FEATURED_STAR_SYSTEMS) {
@@ -4527,6 +4692,8 @@ export function MilkyWaySim({
             if (btn) {
               btn.style.opacity = '0';
               btn.style.pointerEvents = 'none';
+              const rec = labelPlacementStateMap.get(`star:${sys.id}`);
+              if (rec) rec.lastAlpha = 0;
             }
           }
           for (let li = 0; li < MAX_CONCURRENT_LABELS_POOL; li++) {
@@ -4537,298 +4704,749 @@ export function MilkyWaySim({
           }
         }
       } else {
-        lastLabelsHidden = false;
-        labelCandidates.length = 0;
-        placedLabelRects.length = 0;
-        hudExclusionRects.length = 0;
-
-        // Protect top-left, top-right, bottom toolbar, and open side panels from label collisions
-        hudExclusionRects.push(
-          {x: 0, y: 0, w: isMobileUiRef.current ? 210 : 390, h: 64},
-          {x: cw - (isMobileUiRef.current ? 200 : 340), y: 0, w: 350, h: 64},
-          {x: cw * 0.1, y: ch - 72, w: cw * 0.8, h: 76},
-        );
-        if (leftPanelOpenRef.current) {
-          hudExclusionRects.push({
-            x: 0,
-            y: 52,
-            w: isMobileUiRef.current ? Math.min(cw * 0.86, 320) : 328,
-            h: ch - 110,
-          });
+        if (lastLabelsHidden) {
+          lastLabelsHidden = false;
+          labelContextDirtyRef.current = true;
         }
-        if (hasInspectorOpenRef.current && !mwInspectorCollapsedRef.current) {
-          if (isMobileUiRef.current && !isMobileLandscapeRef.current) {
-            hudExclusionRects.push({
+        if (labelSizeCacheNeedsClearRef.current) {
+          labelSizeCacheNeedsClearRef.current = false;
+          labelSizeCache.clear();
+        }
+
+        const camMovedSq = camera.position.distanceToSquared(lastLayoutCamPos);
+        const targetMovedSq = controls.target.distanceToSquared(lastLayoutTargetPos);
+        const needsLayoutPass =
+          labelContextDirtyRef.current ||
+          now - lastLabelLayoutTime >= 90 ||
+          camMovedSq > 2.25 ||
+          targetMovedSq > 1.0;
+
+        if (needsLayoutPass) {
+          labelContextDirtyRef.current = false;
+          lastLabelLayoutTime = now;
+          lastLayoutCamPos.copy(camera.position);
+          lastLayoutTargetPos.copy(controls.target);
+
+          labelCandidates.length = 0;
+          placedLabelRects.length = 0;
+          placedLeaderSegments.length = 0;
+          hudExclusionRects.length = 0;
+          touchExclusionRects.length = 0;
+
+          const mobile = isMobileUiRef.current;
+          const mobileLand = isMobileLandscapeRef.current;
+          const leftOpen = leftPanelOpenRef.current;
+          const inspectorOpen = hasInspectorOpenRef.current;
+          const inspectorCollapsed = mwInspectorCollapsedRef.current;
+
+          // 1. Top-left navigation bar
+          const topLeftRect: LabelRect = mobile
+            ? {x: 0, y: 0, w: Math.min(cw - 150, 265), h: cw < 355 ? 80 : 52}
+            : {x: 0, y: 0, w: hasExternalHudToggleRef.current ? 465 : 580, h: 64};
+          // 2. Top-right shell cluster (audio, hide UI, exit)
+          const topRightRect: LabelRect = mobile
+            ? {x: cw - 196, y: 0, w: 196, h: 52}
+            : {x: cw - 388, y: 0, w: 388, h: 66};
+          hudExclusionRects.push(topLeftRect, topRightRect);
+          if (mobile) {
+            touchExclusionRects.push(topLeftRect, topRightRect);
+          }
+
+          // 3. Bottom quick toolbar (when rendered)
+          const showBottomToolbar = !(
+            mobile &&
+            (leftOpen || (inspectorOpen && !mobileLand))
+          );
+          if (showBottomToolbar) {
+            const bottomRect: LabelRect = mobile
+              ? {x: 4, y: ch - 62, w: Math.max(40, cw - 8), h: 62}
+              : {
+                  x: Math.max(8, cw * 0.5 - 395),
+                  y: ch - 74,
+                  w: Math.min(cw - 16, 790),
+                  h: 74,
+                };
+            hudExclusionRects.push(bottomRect);
+            if (mobile) {
+              touchExclusionRects.push(bottomRect);
+            }
+          }
+
+          // 4. Open left navigation panel
+          if (leftOpen) {
+            const panelW = mobile
+              ? mobileLand
+                ? Math.min(cw * 0.46, 310) + 12
+                : Math.min(cw * 0.86, 316) + 12
+              : 334;
+            const panelRect: LabelRect = {
               x: 0,
-              y: ch - Math.min(ch * 0.44, 350),
-              w: cw,
-              h: Math.min(ch * 0.44, 350),
-            });
-          } else {
-            hudExclusionRects.push({
-              x: cw - 376,
-              y: 52,
-              w: 376,
-              h: ch - 110,
-            });
+              y: mobile ? 44 : 56,
+              w: panelW,
+              h: mobile ? ch - 52 : ch - 128,
+            };
+            hudExclusionRects.push(panelRect);
+            if (mobile) touchExclusionRects.push(panelRect);
           }
-        }
 
-        const camDistFromCenter = camera.position.length();
-        const activeLandmarkId =
-          selectedLocalBodyRef.current?.kind === 'landmark'
-            ? selectedLocalBodyRef.current.landmark.id
-            : selectedLocalBodyRef.current?.kind === 'sgrA'
-              ? 'sgr-a'
+          // 5. Right / Bottom Object Inspector (both expanded and collapsed mobile header)
+          if (inspectorOpen) {
+            let inspRect: LabelRect;
+            if (mobile) {
+              if (mobileLand) {
+                const w = Math.min(cw * 0.42, inspectorCollapsed ? 300 : 320) + 12;
+                inspRect = {
+                  x: cw - w,
+                  y: 44,
+                  w,
+                  h: inspectorCollapsed ? 64 : ch - 52,
+                };
+              } else if (inspectorCollapsed) {
+                const w = Math.min(cw - 8, 348);
+                inspRect = {
+                  x: Math.max(4, cw * 0.5 - w * 0.5),
+                  y: ch - 72,
+                  w,
+                  h: 72,
+                };
+              } else {
+                const h = Math.min(ch * 0.42, 340) + 12;
+                inspRect = {x: 0, y: ch - h, w: cw, h};
+              }
+              touchExclusionRects.push(inspRect);
+            } else {
+              const w = cw >= 640 ? 376 : 316;
+              inspRect = {x: cw - w, y: 56, w, h: ch - 128};
+            }
+            if (!inspectorCollapsed || mobile) {
+              hudExclusionRects.push(inspRect);
+            }
+          }
+
+          const camDistFromCenter = camera.position.length();
+          const orbitDist = camera.position.distanceTo(controls.target);
+          const effectiveZoomDist = Math.min(camDistFromCenter, orbitDist * 1.15);
+          const zoomRegime: 'out' | 'mid' | 'in' =
+            effectiveZoomDist > 410
+              ? 'out'
+              : effectiveZoomDist > 165
+                ? 'mid'
+                : 'in';
+          const elevSin = Math.abs(camera.position.y) / Math.max(1, camDistFromCenter);
+          const isNearEdgeOn = elevSin < 0.16;
+
+          const activeSearch = normalizedSearchRef.current;
+          const hasActiveSearch = activeSearch.length >= 2;
+
+          const activeLandmarkId =
+            selectedLocalBodyRef.current?.kind === 'landmark'
+              ? selectedLocalBodyRef.current.landmark.id
+              : selectedLocalBodyRef.current?.kind === 'sgrA'
+                ? 'sgr-a'
+                : null;
+          const activeStarId =
+            selectedStarRef.current?.kind === 'featured'
+              ? selectedStarRef.current.system.id
               : null;
-        const activeStarId =
-          selectedStarRef.current?.kind === 'featured'
-            ? selectedStarRef.current.system.id
-            : null;
 
-        const measureLabelEl = (id: string, el: HTMLElement): {w: number; h: number} => {
-          const cached = labelSizeCache.get(id);
-          if (cached && cached.w > 8) return cached;
-          const w = el.offsetWidth > 8 ? el.offsetWidth : 112;
-          const h = el.offsetHeight > 8 ? el.offsetHeight : 24;
-          const entry = {w, h};
-          if (el.offsetWidth > 8) {
-            labelSizeCache.set(id, entry);
-          }
-          return entry;
-        };
+          const measureLabelEl = (id: string, el: HTMLElement): {w: number; h: number} => {
+            const cached = labelSizeCache.get(id);
+            if (cached && cached.w > 8) return cached;
+            const w = el.offsetWidth > 8 ? el.offsetWidth : 112;
+            const h = el.offsetHeight > 8 ? el.offsetHeight : 24;
+            const entry = {w, h};
+            if (el.offsetWidth > 8) {
+              labelSizeCache.set(id, entry);
+            }
+            return entry;
+          };
 
-        // 1. Sun callout candidate
-        const sunEl = labelRef.current;
-        if (sunEl) {
-          const proj = projectToScreen(sunNode, tmpWorldPos, cw, ch);
-          if (proj.visible && proj.sx > 8 && proj.sx < cw - 8 && proj.sy > 8 && proj.sy < ch - 8) {
-            const size = measureLabelEl('sun', sunEl);
-            labelCandidates.push({
-              id: 'sun',
-              kind: 'sun',
-              tone: 'sun',
-              el: sunEl,
-              sx: proj.sx,
-              sy: proj.sy,
-              w: size.w,
-              h: size.h,
-              priority: activeStarId === 'sun' ? 220 : 155,
-            });
-          } else {
-            sunEl.style.opacity = '0';
-            sunEl.style.pointerEvents = 'none';
-          }
-        }
+          const setElHiddenImmediate = (id: string, el: HTMLElement) => {
+            const rec = labelPlacementStateMap.get(id);
+            if (rec) {
+              if (rec.lastAlpha !== 0) {
+                rec.lastAlpha = 0;
+                el.style.opacity = '0';
+                el.style.pointerEvents = 'none';
+              }
+            } else {
+              el.style.opacity = '0';
+              el.style.pointerEvents = 'none';
+            }
+          };
 
-        // 2. Galactic landmarks (Sgr A*, spiral arms, nebulae, clusters)
-        let dynIdx = 0;
-        for (const lm of GALACTIC_LANDMARKS) {
-          const el = landmarkLabelRefs.current[lm.id];
-          const worldSrc = lm.isStatic
-            ? tmpDesiredTarget.set(lm.x, lm.y, lm.z)
-            : lmNodes[dynIdx++];
-          if (!el) continue;
-
-          if (worldSrc instanceof THREE.Object3D) {
-            worldSrc.getWorldPosition(tmpHostWorldPos);
-          } else {
-            tmpHostWorldPos.copy(worldSrc);
-          }
-          const distToCam = camera.position.distanceTo(tmpHostWorldPos);
-          const isSelectedLm = activeLandmarkId === lm.id;
-          const armVisible =
-            lm.tone !== 'arm' || (camDistFromCenter > 155 && distToCam < 760);
-          const eligible =
-            isSelectedLm ||
-            lm.tone === 'core' ||
-            (lm.tone === 'nebula' && distToCam < 650) ||
-            (lm.tone === 'cluster' && distToCam < 630) ||
-            (lm.tone === 'arm' && armVisible);
-
-          if (!eligible) {
-            el.style.opacity = '0';
-            el.style.pointerEvents = 'none';
-            continue;
-          }
-
-          const proj = projectToScreen(tmpHostWorldPos, tmpWorldPos, cw, ch);
-          if (proj.visible && proj.sx > 8 && proj.sx < cw - 8 && proj.sy > 8 && proj.sy < ch - 8) {
-            const size = measureLabelEl(`lm:${lm.id}`, el);
-            const basePrio =
-              lm.tone === 'core'
-                ? 145
-                : lm.tone === 'nebula'
-                  ? 88 - distToCam * 0.03
-                  : lm.tone === 'cluster'
-                    ? 78 - distToCam * 0.03
-                    : 72 - distToCam * 0.015;
-            labelCandidates.push({
-              id: `lm:${lm.id}`,
-              kind: 'landmark',
-              tone: lm.tone,
-              el,
-              sx: proj.sx,
-              sy: proj.sy,
-              w: size.w,
-              h: size.h,
-              priority: isSelectedLm ? 225 : basePrio,
-            });
-          } else {
-            el.style.opacity = '0';
-            el.style.pointerEvents = 'none';
-          }
-        }
-
-        // 3. Featured star systems (proximity + priority exoplanets)
-        for (let i = 0; i < FEATURED_STAR_SYSTEMS.length; i++) {
-          const sys = FEATURED_STAR_SYSTEMS[i];
-          if (sys.isSun) continue;
-          const btn = featuredLabelRefs.current[sys.id];
-          if (!btn) continue;
-
-          featNodes[i].getWorldPosition(tmpHostWorldPos);
-          const distToStar = camera.position.distanceTo(tmpHostWorldPos);
-          const isSelectedStar = activeStarId === sys.id;
-          const shouldShow =
-            isSelectedStar ||
-            (sys.isPriorityExoplanet
-              ? distToStar < 500
-              : distToStar < 185);
-
-          if (!shouldShow) {
-            btn.style.opacity = '0';
-            btn.style.pointerEvents = 'none';
-            continue;
-          }
-          const proj = projectToScreen(tmpHostWorldPos, tmpWorldPos, cw, ch);
-          if (proj.visible && proj.sx > 8 && proj.sx < cw - 8 && proj.sy > 8 && proj.sy < ch - 8) {
-            const size = measureLabelEl(`star:${sys.id}`, btn);
-            const proxBonus = Math.max(0, 48 - distToStar * 0.12);
-            const basePrio = sys.isPriorityExoplanet ? 64 + proxBonus : 44 + proxBonus;
-            labelCandidates.push({
-              id: `star:${sys.id}`,
-              kind: 'featured',
-              tone: 'star',
-              el: btn,
-              sx: proj.sx,
-              sy: proj.sy,
-              w: size.w,
-              h: size.h,
-              priority: isSelectedStar ? 225 : basePrio,
-            });
-          } else {
-            btn.style.opacity = '0';
-            btn.style.pointerEvents = 'none';
-          }
-        }
-
-        labelCandidates.sort((a, b) => b.priority - a.priority);
-
-        const maxLabels = isMobileUiRef.current
-          ? 6
-          : camDistFromCenter < 110
-            ? 6
-            : 10;
-        let placedCount = 0;
-        let leaderUsed = 0;
-
-        for (let ci = 0; ci < labelCandidates.length; ci++) {
-          const cand = labelCandidates[ci];
-          const el = cand.el;
-          if (!el) continue;
-
-          if (placedCount >= maxLabels) {
-            el.style.opacity = '0';
-            el.style.pointerEvents = 'none';
-            continue;
+          // 1. Sun callout candidate (high-tier galactic anchor)
+          const sunEl = labelRef.current;
+          if (sunEl) {
+            const sunSys = FEATURED_STAR_SYSTEMS[SUN_INDEX];
+            const isSunSelected = activeStarId === 'sun';
+            const isSunSearchMatch =
+              hasActiveSearch &&
+              `${sunSys.name} tata surya matahari ${sunSys.region}`
+                .toLowerCase()
+                .includes(activeSearch);
+            sunNode.getWorldPosition(tmpHostWorldPos);
+            const distToSunCam = camera.position.distanceTo(tmpHostWorldPos);
+            const proj = projectToScreen(tmpHostWorldPos, tmpWorldPos, cw, ch);
+            if (proj.visible && proj.sx > 8 && proj.sx < cw - 8 && proj.sy > 8 && proj.sy < ch - 8) {
+              const size = measureLabelEl('sun', sunEl);
+              const hysteresisBonus = prevVisibleLabelIds.has('sun') ? 28 : 0;
+              const basePrio = isSunSelected
+                ? 1000
+                : isSunSearchMatch
+                  ? 795
+                  : 720 - quantizeDistance(distToSunCam, 45) * 0.05;
+              labelCandidates.push({
+                id: 'sun',
+                kind: 'sun',
+                tone: 'sun',
+                el: sunEl,
+                worldNode: sunNode,
+                staticX: 0,
+                staticY: 0,
+                staticZ: 0,
+                sx: proj.sx,
+                sy: proj.sy,
+                w: size.w,
+                h: size.h,
+                priority: basePrio + hysteresisBonus,
+                baseOpacity: 1,
+                isSelected: isSunSelected,
+              });
+            } else {
+              setElHiddenImmediate('sun', sunEl);
+            }
           }
 
-          let chosenX = -999;
-          let chosenY = -999;
-          let usedLeader = false;
+          // 2. Galactic landmarks (Sgr A*, spiral arms, nebulae, clusters)
+          let dynIdx = 0;
+          for (const lm of GALACTIC_LANDMARKS) {
+            const el = landmarkLabelRefs.current[lm.id];
+            const worldNode = lm.isStatic ? null : lmNodes[dynIdx++];
+            if (!el) continue;
 
-          for (let oi = 0; oi < labelAnchorOffsets.length; oi++) {
-            const [ox, oy, needsLeader] = labelAnchorOffsets[oi];
-            const bx =
-              ox === -0.5
-                ? cand.sx - cand.w * 0.5
-                : ox === -1.0
-                  ? cand.sx - cand.w - (needsLeader ? 24 : 10)
-                  : cand.sx + ox;
-            const by =
-              oy === -0.5
-                ? cand.sy - cand.h * 0.5 - (oi === 8 ? 22 : 0)
-                : oy === -1.0
-                  ? cand.sy - cand.h - (needsLeader ? 20 : 10)
-                  : cand.sy + oy;
+            if (worldNode) {
+              worldNode.getWorldPosition(tmpHostWorldPos);
+            } else {
+              tmpHostWorldPos.set(lm.x, lm.y, lm.z);
+            }
+            const distToCam = camera.position.distanceTo(tmpHostWorldPos);
+            const isSelectedLm = activeLandmarkId === lm.id;
+            const isSearchMatch =
+              hasActiveSearch &&
+              `${lm.label} ${lm.sublabel ?? ''} ${lm.regionNote ?? ''}`
+                .toLowerCase()
+                .includes(activeSearch);
+            const lmId = `lm:${lm.id}`;
+            const wasVisible = prevVisibleLabelIds.has(lmId);
+            const distSlack = wasVisible ? 35 : 0;
 
-            if (bx < 8 || bx + cand.w > cw - 8 || by < 8 || by + cand.h > ch - 8) {
+            const isMajorNebula =
+              lm.id === 'nebula-orion' || lm.id === 'nebula-carina';
+            const armVisible =
+              lm.tone === 'arm' &&
+              camDistFromCenter > (wasVisible ? 138 : 155) &&
+              distToCam < (mobile ? 640 : 760) + distSlack;
+            const nebulaVisible =
+              lm.tone === 'nebula' &&
+              (zoomRegime !== 'out' || isMajorNebula || distToCam < 445 + distSlack) &&
+              distToCam < (mobile ? 560 : 660) + distSlack;
+            const clusterVisible =
+              lm.tone === 'cluster' &&
+              (zoomRegime !== 'out' || distToCam < 430 + distSlack) &&
+              distToCam < (mobile ? 540 : 640) + distSlack;
+
+            const eligible =
+              isSelectedLm ||
+              isSearchMatch ||
+              lm.tone === 'core' ||
+              armVisible ||
+              nebulaVisible ||
+              clusterVisible;
+
+            if (!eligible) {
+              setElHiddenImmediate(lmId, el);
               continue;
             }
 
-            let blocked = false;
-            for (let ei = 0; ei < hudExclusionRects.length; ei++) {
-              const ex = hudExclusionRects[ei];
-              if (rectsOverlap(bx, by, cand.w, cand.h, ex.x, ex.y, ex.w, ex.h, 4)) {
-                blocked = true;
-                break;
+            const proj = projectToScreen(tmpHostWorldPos, tmpWorldPos, cw, ch);
+            if (proj.visible && proj.sx > 8 && proj.sx < cw - 8 && proj.sy > 8 && proj.sy < ch - 8) {
+              const size = measureLabelEl(lmId, el);
+              const qDist = quantizeDistance(distToCam, 45);
+              let basePrio: number;
+              if (isSelectedLm) {
+                basePrio = 1000;
+              } else if (lm.tone === 'core') {
+                basePrio = 860;
+              } else if (isSearchMatch) {
+                basePrio = 790;
+              } else if (lm.tone === 'nebula') {
+                basePrio = (isMajorNebula ? 625 : 545) - qDist * 0.06;
+              } else if (lm.tone === 'arm') {
+                basePrio = 590 - quantizeDistance(distToCam, 50) * 0.04;
+              } else {
+                basePrio = 495 - qDist * 0.065;
               }
-            }
-            if (blocked) continue;
 
-            for (let pi = 0; pi < placedLabelRects.length; pi++) {
-              const pr = placedLabelRects[pi];
-              if (rectsOverlap(bx, by, cand.w, cand.h, pr.x, pr.y, pr.w, pr.h, 8)) {
-                blocked = true;
-                break;
+              // De-emphasize far-side objects behind central glare when viewing edge-on
+              if (
+                isNearEdgeOn &&
+                !isSelectedLm &&
+                !isSearchMatch &&
+                lm.tone !== 'core' &&
+                distToCam > camDistFromCenter + 115 &&
+                Math.hypot(proj.sx - cw * 0.5, proj.sy - ch * 0.5) < 95
+              ) {
+                basePrio -= 110;
               }
-            }
-            if (blocked) continue;
 
-            chosenX = bx;
-            chosenY = by;
-            usedLeader = needsLeader;
-            break;
+              const hysteresisBonus = wasVisible ? 28 : 0;
+              labelCandidates.push({
+                id: lmId,
+                kind: 'landmark',
+                tone: lm.tone,
+                el,
+                worldNode,
+                staticX: lm.x,
+                staticY: lm.y,
+                staticZ: lm.z,
+                sx: proj.sx,
+                sy: proj.sy,
+                w: size.w,
+                h: size.h,
+                priority: basePrio + hysteresisBonus,
+                baseOpacity: lm.tone === 'arm' ? 0.92 : 1,
+                isSelected: isSelectedLm,
+              });
+            } else {
+              setElHiddenImmediate(lmId, el);
+            }
           }
 
-          if (chosenX < -500) {
-            el.style.opacity = '0';
-            el.style.pointerEvents = 'none';
+          // 3. Featured star systems (zoom-aware & priority-tiered)
+          for (let i = 0; i < FEATURED_STAR_SYSTEMS.length; i++) {
+            const sys = FEATURED_STAR_SYSTEMS[i];
+            if (sys.isSun) continue;
+            const btn = featuredLabelRefs.current[sys.id];
+            if (!btn) continue;
+
+            const hostNode = featNodes[i];
+            hostNode.getWorldPosition(tmpHostWorldPos);
+            const distToStar = camera.position.distanceTo(tmpHostWorldPos);
+            const isSelectedStar = activeStarId === sys.id;
+            const isSearchMatch =
+              hasActiveSearch &&
+              `${sys.name} ${sys.region} ${sys.spectralType}`
+                .toLowerCase()
+                .includes(activeSearch);
+            const starId = `star:${sys.id}`;
+            const wasVisible = prevVisibleLabelIds.has(starId);
+            const distSlack = wasVisible ? 32 : 0;
+
+            const priorityMaxDist =
+              zoomRegime === 'out'
+                ? mobile
+                  ? 320
+                  : 390
+                : mobile
+                  ? 410
+                  : 495;
+            const secondaryMaxDist =
+              zoomRegime === 'in'
+                ? mobile
+                  ? 200
+                  : 265
+                : zoomRegime === 'mid'
+                  ? mobile
+                    ? 145
+                    : 205
+                  : 0;
+
+            const shouldShow =
+              isSelectedStar ||
+              isSearchMatch ||
+              (sys.isPriorityExoplanet
+                ? distToStar < priorityMaxDist + distSlack
+                : secondaryMaxDist > 0 && distToStar < secondaryMaxDist + distSlack);
+
+            if (!shouldShow) {
+              setElHiddenImmediate(starId, btn);
+              continue;
+            }
+            const proj = projectToScreen(tmpHostWorldPos, tmpWorldPos, cw, ch);
+            if (proj.visible && proj.sx > 8 && proj.sx < cw - 8 && proj.sy > 8 && proj.sy < ch - 8) {
+              const size = measureLabelEl(starId, btn);
+              const qStarDist = quantizeDistance(distToStar, 35);
+              let basePrio = isSelectedStar
+                ? 1000
+                : isSearchMatch
+                  ? 785
+                  : sys.isPriorityExoplanet
+                    ? (zoomRegime === 'out' ? 405 : 445) - qStarDist * 0.14
+                    : 265 - quantizeDistance(distToStar, 30) * 0.16;
+
+              if (
+                isNearEdgeOn &&
+                !isSelectedStar &&
+                !isSearchMatch &&
+                distToStar > camDistFromCenter + 115 &&
+                Math.hypot(proj.sx - cw * 0.5, proj.sy - ch * 0.5) < 95
+              ) {
+                basePrio -= 110;
+              }
+
+              const hysteresisBonus = wasVisible ? 28 : 0;
+              labelCandidates.push({
+                id: starId,
+                kind: 'featured',
+                tone: 'star',
+                el: btn,
+                worldNode: hostNode,
+                staticX: 0,
+                staticY: 0,
+                staticZ: 0,
+                sx: proj.sx,
+                sy: proj.sy,
+                w: size.w,
+                h: size.h,
+                priority: basePrio + hysteresisBonus,
+                baseOpacity:
+                  isSelectedStar || isSearchMatch || sys.isPriorityExoplanet
+                    ? 1
+                    : 0.86,
+                isSelected: isSelectedStar,
+              });
+            } else {
+              setElHiddenImmediate(starId, btn);
+            }
+          }
+
+          labelCandidates.sort((a, b) => b.priority - a.priority);
+
+          const maxLabels = mobile
+            ? !mobileLand && (leftOpen || (inspectorOpen && !inspectorCollapsed))
+              ? 4
+              : camDistFromCenter < 115
+                ? 5
+                : 6
+            : camDistFromCenter < 115
+              ? 6
+              : leftOpen && inspectorOpen && cw < 1150
+                ? 7
+                : isNearEdgeOn && camDistFromCenter > 300
+                  ? 8
+                  : 10;
+
+          activePlacedLabels.length = 0;
+          prevVisibleLabelIds.clear();
+          let placedCount = 0;
+          const labelPad = mobile ? 11 : 9;
+          const hudPad = mobile ? 7 : 5;
+
+          for (let ci = 0; ci < labelCandidates.length; ci++) {
+            const cand = labelCandidates[ci];
+            const el = cand.el;
+
+            if (placedCount >= maxLabels && !cand.isSelected) {
+              setElHiddenImmediate(cand.id, el);
+              continue;
+            }
+
+            const prevRec = labelPlacementStateMap.get(cand.id);
+            const prevOffsetIdx = prevRec ? prevRec.offsetIdx : -1;
+
+            let bestScore = Infinity;
+            let chosenOffsetIdx = -1;
+            let chosenX = -999;
+            let chosenY = -999;
+            let chosenLeader = false;
+
+            for (let oi = 0; oi < labelAnchorOffsets.length; oi++) {
+              const spec = labelAnchorOffsets[oi];
+              const bx = cand.sx + spec.ax * cand.w + spec.dx;
+              const by = cand.sy + spec.ay * cand.h + spec.dy;
+
+              if (
+                bx < 8 ||
+                bx + cand.w > cw - 8 ||
+                by < 8 ||
+                by + cand.h > ch - 8
+              ) {
+                continue;
+              }
+
+              let blocked = false;
+              for (let ei = 0; ei < hudExclusionRects.length; ei++) {
+                const ex = hudExclusionRects[ei];
+                if (rectsOverlap(bx, by, cand.w, cand.h, ex.x, ex.y, ex.w, ex.h, hudPad)) {
+                  blocked = true;
+                  break;
+                }
+              }
+              if (blocked) continue;
+
+              for (let pi = 0; pi < placedLabelRects.length; pi++) {
+                const pr = placedLabelRects[pi];
+                if (
+                  rectsOverlap(
+                    bx,
+                    by,
+                    cand.w,
+                    cand.h,
+                    pr.x,
+                    pr.y,
+                    pr.w,
+                    pr.h,
+                    labelPad,
+                  )
+                ) {
+                  blocked = true;
+                  break;
+                }
+              }
+              if (blocked) continue;
+
+              const candAnchorX = Math.max(bx, Math.min(cand.sx, bx + cand.w));
+              const candAnchorY = Math.max(by, Math.min(cand.sy, by + cand.h));
+              const candGap = Math.hypot(candAnchorX - cand.sx, candAnchorY - cand.sy);
+              const willUseLeader = spec.needsLeader || candGap > 14;
+
+              let leaderPenalty = 0;
+              if (willUseLeader) {
+                // Prevent leader lines from covering mobile touch controls
+                for (let ti = 0; ti < touchExclusionRects.length; ti++) {
+                  if (
+                    segmentIntersectsRect(
+                      cand.sx,
+                      cand.sy,
+                      candAnchorX,
+                      candAnchorY,
+                      touchExclusionRects[ti],
+                      2,
+                    )
+                  ) {
+                    blocked = true;
+                    break;
+                  }
+                }
+                if (blocked) continue;
+
+                // Avoid leader lines crossing other placed labels
+                for (let pi = 0; pi < placedLabelRects.length; pi++) {
+                  if (
+                    segmentIntersectsRect(
+                      cand.sx,
+                      cand.sy,
+                      candAnchorX,
+                      candAnchorY,
+                      placedLabelRects[pi],
+                      2,
+                    )
+                  ) {
+                    leaderPenalty += 55;
+                  }
+                }
+
+                // Avoid leader lines crossing each other
+                for (let si = 0; si < placedLeaderSegments.length; si++) {
+                  const seg = placedLeaderSegments[si];
+                  if (
+                    segmentsIntersect(
+                      cand.sx,
+                      cand.sy,
+                      candAnchorX,
+                      candAnchorY,
+                      seg.x1,
+                      seg.y1,
+                      seg.x2,
+                      seg.y2,
+                    )
+                  ) {
+                    leaderPenalty += 70;
+                  }
+                }
+              }
+
+              // Prefer natural close offsets & keep previous valid slot via hysteresis
+              const slotScore =
+                oi * 4 +
+                (willUseLeader ? 16 : 0) +
+                leaderPenalty -
+                (oi === prevOffsetIdx ? 34 : 0);
+
+              if (slotScore < bestScore) {
+                bestScore = slotScore;
+                chosenOffsetIdx = oi;
+                chosenX = bx;
+                chosenY = by;
+                chosenLeader = willUseLeader;
+              }
+            }
+
+            // Guarantee selected object label visibility even near HUD/screen edges
+            if (chosenX < -500 && cand.isSelected) {
+              const clampedX = Math.max(
+                10,
+                Math.min(cw - cand.w - 10, cand.sx - cand.w * 0.5),
+              );
+              const safeTop = mobile ? 56 : 70;
+              const safeBottom =
+                mobile && inspectorOpen && !mobileLand && !inspectorCollapsed
+                  ? ch - Math.min(ch * 0.42, 340) - cand.h - 14
+                  : ch - (showBottomToolbar ? (mobile ? 70 : 84) : 12) - cand.h;
+              const clampedY = Math.max(
+                safeTop,
+                Math.min(Math.max(safeTop, safeBottom), cand.sy - cand.h - 14),
+              );
+              chosenX = clampedX;
+              chosenY = clampedY;
+              chosenOffsetIdx = -1;
+              chosenLeader =
+                Math.hypot(
+                  Math.max(clampedX, Math.min(cand.sx, clampedX + cand.w)) - cand.sx,
+                  Math.max(clampedY, Math.min(cand.sy, clampedY + cand.h)) - cand.sy,
+                ) > 14;
+            }
+
+            if (chosenX < -500) {
+              setElHiddenImmediate(cand.id, el);
+              continue;
+            }
+
+            const targetOx = chosenX - cand.sx;
+            const targetOy = chosenY - cand.sy;
+            let rec = prevRec;
+            if (!rec) {
+              rec = {
+                offsetIdx: chosenOffsetIdx,
+                targetOx,
+                targetOy,
+                currentOx: targetOx,
+                currentOy: targetOy,
+                usedLeader: chosenLeader,
+                lastRenderedX: -9999,
+                lastRenderedY: -9999,
+                lastAlpha: 0,
+              };
+              labelPlacementStateMap.set(cand.id, rec);
+            } else {
+              if (rec.lastAlpha <= 0.01) {
+                // Snaps straight to target offset when fading in from hidden
+                rec.currentOx = targetOx;
+                rec.currentOy = targetOy;
+              }
+              rec.offsetIdx = chosenOffsetIdx;
+              rec.targetOx = targetOx;
+              rec.targetOy = targetOy;
+              rec.usedLeader = chosenLeader;
+            }
+
+            placedLabelRects.push({x: chosenX, y: chosenY, w: cand.w, h: cand.h});
+            if (chosenLeader) {
+              placedLeaderSegments.push({
+                x1: cand.sx,
+                y1: cand.sy,
+                x2: Math.max(chosenX, Math.min(cand.sx, chosenX + cand.w)),
+                y2: Math.max(chosenY, Math.min(cand.sy, chosenY + cand.h)),
+              });
+            }
+
+            activePlacedLabels.push({
+              id: cand.id,
+              tone: cand.tone,
+              el,
+              worldNode: cand.worldNode,
+              staticX: cand.staticX,
+              staticY: cand.staticY,
+              staticZ: cand.staticZ,
+              w: cand.w,
+              h: cand.h,
+              baseOpacity: cand.baseOpacity,
+              isSelected: cand.isSelected,
+              usedLeader: chosenLeader,
+              state: rec,
+            });
+            prevVisibleLabelIds.add(cand.id);
+            placedCount++;
+          }
+        }
+
+        // Per-frame smooth anchor tracking + offset damping for active <=10 labels only
+        const offsetDamp = 1 - Math.exp(-14 * Math.max(0.001, dt));
+        let leaderUsed = 0;
+
+        for (let ai = 0; ai < activePlacedLabels.length; ai++) {
+          const item = activePlacedLabels[ai];
+          const rec = item.state;
+          if (item.worldNode) {
+            item.worldNode.getWorldPosition(tmpHostWorldPos);
+          } else {
+            tmpHostWorldPos.set(item.staticX, item.staticY, item.staticZ);
+          }
+          const proj = projectToScreen(tmpHostWorldPos, tmpWorldPos, cw, ch);
+          if (
+            !proj.visible ||
+            proj.sx < 4 ||
+            proj.sx > cw - 4 ||
+            proj.sy < 4 ||
+            proj.sy > ch - 4
+          ) {
+            if (rec.lastAlpha !== 0) {
+              rec.lastAlpha = 0;
+              item.el.style.opacity = '0';
+              item.el.style.pointerEvents = 'none';
+            }
             continue;
           }
 
-          el.style.opacity = '1';
-          el.style.pointerEvents = 'auto';
-          el.style.transform = `translate3d(${chosenX.toFixed(1)}px, ${chosenY.toFixed(1)}px, 0)`;
-          placedLabelRects.push({x: chosenX, y: chosenY, w: cand.w, h: cand.h});
-          placedCount++;
+          rec.currentOx += (rec.targetOx - rec.currentOx) * offsetDamp;
+          rec.currentOy += (rec.targetOy - rec.currentOy) * offsetDamp;
 
-          const anchorX = Math.max(chosenX, Math.min(cand.sx, chosenX + cand.w));
-          const anchorY = Math.max(chosenY, Math.min(cand.sy, chosenY + cand.h));
-          const anchorGap = Math.hypot(anchorX - cand.sx, anchorY - cand.sy);
-          if ((usedLeader || anchorGap > 14) && leaderUsed < MAX_CONCURRENT_LABELS_POOL) {
+          const drawX = Math.max(
+            6,
+            Math.min(cw - item.w - 6, proj.sx + rec.currentOx),
+          );
+          const drawY = Math.max(
+            6,
+            Math.min(ch - item.h - 6, proj.sy + rec.currentOy),
+          );
+
+          if (rec.lastAlpha !== item.baseOpacity) {
+            rec.lastAlpha = item.baseOpacity;
+            item.el.style.opacity = String(item.baseOpacity);
+            item.el.style.pointerEvents = 'auto';
+          }
+
+          if (
+            Math.abs(drawX - rec.lastRenderedX) > 0.12 ||
+            Math.abs(drawY - rec.lastRenderedY) > 0.12
+          ) {
+            rec.lastRenderedX = drawX;
+            rec.lastRenderedY = drawY;
+            item.el.style.transform = `translate3d(${drawX.toFixed(1)}px, ${drawY.toFixed(1)}px, 0)`;
+          }
+
+          const anchorX = Math.max(drawX, Math.min(proj.sx, drawX + item.w));
+          const anchorY = Math.max(drawY, Math.min(proj.sy, drawY + item.h));
+          const anchorGap = Math.hypot(anchorX - proj.sx, anchorY - proj.sy);
+          if (
+            (item.usedLeader || anchorGap > 14) &&
+            leaderUsed < MAX_CONCURRENT_LABELS_POOL
+          ) {
             const lineEl = leaderLineRefs.current[leaderUsed];
             const dotEl = leaderDotRefs.current[leaderUsed];
-            const strokeColor =
-              cand.tone === 'sun' || cand.tone === 'core'
-                ? 'rgba(251, 191, 36, 0.55)'
-                : cand.tone === 'nebula'
-                  ? 'rgba(244, 114, 182, 0.55)'
-                  : cand.tone === 'cluster'
-                    ? 'rgba(250, 204, 21, 0.5)'
-                    : 'rgba(125, 211, 252, 0.5)';
+            const strokeColor = getLeaderStrokeColor(item.tone, item.isSelected);
             if (lineEl) {
-              lineEl.setAttribute('x1', cand.sx.toFixed(1));
-              lineEl.setAttribute('y1', cand.sy.toFixed(1));
+              lineEl.setAttribute('x1', proj.sx.toFixed(1));
+              lineEl.setAttribute('y1', proj.sy.toFixed(1));
               lineEl.setAttribute('x2', anchorX.toFixed(1));
               lineEl.setAttribute('y2', anchorY.toFixed(1));
               lineEl.setAttribute('stroke', strokeColor);
               lineEl.style.opacity = '1';
             }
             if (dotEl) {
-              dotEl.setAttribute('cx', cand.sx.toFixed(1));
-              dotEl.setAttribute('cy', cand.sy.toFixed(1));
+              dotEl.setAttribute('cx', proj.sx.toFixed(1));
+              dotEl.setAttribute('cy', proj.sy.toFixed(1));
               dotEl.setAttribute('fill', strokeColor);
               dotEl.style.opacity = '1';
             }
@@ -4839,8 +5457,8 @@ export function MilkyWaySim({
         for (let li = leaderUsed; li < MAX_CONCURRENT_LABELS_POOL; li++) {
           const lineEl = leaderLineRefs.current[li];
           const dotEl = leaderDotRefs.current[li];
-          if (lineEl) lineEl.style.opacity = '0';
-          if (dotEl) dotEl.style.opacity = '0';
+          if (lineEl && lineEl.style.opacity !== '0') lineEl.style.opacity = '0';
+          if (dotEl && dotEl.style.opacity !== '0') dotEl.style.opacity = '0';
         }
       }
 
@@ -4865,6 +5483,10 @@ export function MilkyWaySim({
       vignettePass?.dispose();
       fxaaPass?.dispose();
       composer?.dispose();
+      labelSizeCache.clear();
+      labelPlacementStateMap.clear();
+      prevVisibleLabelIds.clear();
+      activePlacedLabels.length = 0;
       for (const slot of localPlanetSlots) {
         slot.ringRadialCleanup?.();
       }
@@ -4875,8 +5497,6 @@ export function MilkyWaySim({
       cameraApiRef.current = null;
     };
   }, []);
-
-  const normalizedSearch = searchQuery.trim().toLowerCase();
 
   type ObservatoryListItem =
     | {
@@ -5100,14 +5720,26 @@ export function MilkyWaySim({
           (selectedLocalBody?.kind === 'landmark' &&
             selectedLocalBody.landmark.id === lm.id) ||
           (selectedLocalBody?.kind === 'sgrA' && lm.id === 'sgr-a');
+        const isSearchMatch =
+          normalizedSearch.length >= 2 &&
+          `${lm.label} ${lm.sublabel ?? ''} ${lm.regionNote ?? ''}`
+            .toLowerCase()
+            .includes(normalizedSearch);
+
         const badgeStyle =
           lm.tone === 'core'
-            ? 'border-amber-300/65 bg-[#060b18]/92 text-amber-200 hover:border-amber-200 hover:bg-[#161c38]'
+            ? 'rounded-lg border border-amber-300/75 bg-[#080d1d]/94 px-2.5 py-1 text-[11px] sm:text-xs font-bold tracking-wide text-amber-100 shadow-[0_2px_14px_rgba(251,191,36,0.2)] hover:border-amber-200 hover:bg-[#141c38]'
             : lm.tone === 'nebula'
-              ? 'border-pink-400/55 bg-[#120922]/92 text-pink-200 hover:border-pink-300 hover:bg-[#231042]'
+              ? 'rounded-md border border-fuchsia-300/45 bg-[#120922]/90 px-2 py-0.5 text-[11px] font-semibold text-fuchsia-100 shadow-md hover:border-fuchsia-300 hover:bg-[#21103d]'
               : lm.tone === 'cluster'
-                ? 'border-yellow-200/45 bg-[#060b18]/90 text-yellow-100 hover:border-yellow-200 hover:bg-[#141c38]'
-                : 'border-sky-300/35 bg-[#060b18]/88 text-sky-100 hover:border-sky-300 hover:bg-[#111c3a]';
+                ? 'rounded-md border border-amber-200/40 bg-[#070d1d]/90 px-2 py-0.5 text-[11px] font-medium text-amber-50 shadow-md hover:border-amber-200 hover:bg-[#141c38]'
+                : 'rounded border-l-2 border-y-0 border-r-0 border-sky-300/55 bg-[#050914]/75 px-2 py-0.5 text-[10.5px] sm:text-[11px] font-semibold tracking-[0.12em] text-sky-200/90 uppercase shadow-sm hover:border-sky-300 hover:bg-[#0d1733]/90 hover:text-white';
+
+        const stateStyle = isSelected
+          ? 'z-20 ring-1 ring-sky-300/90 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+          : isSearchMatch
+            ? 'z-[15] ring-1 ring-indigo-300/80'
+            : 'z-10';
 
         return (
           <button
@@ -5122,13 +5754,28 @@ export function MilkyWaySim({
               pointerEvents: 'none',
               transform: 'translate3d(-999px, -999px, 0)',
             }}
-            className={`absolute top-0 left-0 z-10 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap shadow-md transition-opacity duration-150 ${badgeStyle} ${
-              isSelected ? 'ring-1 ring-sky-300/80' : ''
-            } ${hudVisible && layerVisibility.labels ? '' : 'hidden'}`}
+            className={`absolute top-0 left-0 inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap transition-opacity duration-150 ${badgeStyle} ${stateStyle} ${
+              hudVisible && layerVisibility.labels ? '' : 'hidden'
+            }`}
           >
+            {lm.tone === 'core' && (
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rotate-45 bg-amber-300 ring-2 ring-amber-300/30"
+              />
+            )}
+            {lm.tone === 'nebula' && (
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full bg-fuchsia-300/85 shadow-[0_0_6px_rgba(232,121,249,0.65)]"
+              />
+            )}
+            {lm.tone === 'cluster' && (
+              <CircleDot className="h-3 w-3 shrink-0 text-amber-200/85" />
+            )}
             <span>{lm.label}</span>
             {lm.sublabel && (
-              <span className="ml-0.5 text-[10px] font-normal text-amber-100/80">
+              <span className="ml-0.5 text-[10px] font-medium text-amber-200/80">
                 · {lm.sublabel}
               </span>
             )}
@@ -5137,8 +5784,25 @@ export function MilkyWaySim({
       })}
 
       {/* Projected Clickable Badges for Important Star Systems */}
-      {FEATURED_STAR_SYSTEMS.map((sys, idx) =>
-        sys.isSun ? null : (
+      {FEATURED_STAR_SYSTEMS.map((sys, idx) => {
+        if (sys.isSun) return null;
+        const isSelected =
+          selectedStar?.kind === 'featured' && selectedStar.system.id === sys.id;
+        const isSearchMatch =
+          normalizedSearch.length >= 2 &&
+          `${sys.name} ${sys.region} ${sys.spectralType}`
+            .toLowerCase()
+            .includes(normalizedSearch);
+        const starTierStyle = sys.isPriorityExoplanet
+          ? 'border-sky-300/38 bg-[#060b18]/90 px-2 py-0.5 text-[11px] font-semibold text-slate-100 shadow hover:border-amber-300 hover:bg-[#131e40]'
+          : 'border-white/20 bg-[#060b18]/82 px-1.5 py-0.5 text-[11px] font-medium text-slate-200/90 shadow-sm hover:border-sky-300/70 hover:bg-[#101a38]';
+        const stateStyle = isSelected
+          ? 'z-20 border-sky-300/85 bg-[#0f1d3d]/95 text-white ring-1 ring-sky-300/85 shadow-[0_0_16px_rgba(56,189,248,0.28)]'
+          : isSearchMatch
+            ? 'z-[15] border-indigo-300/80 bg-[#121a3c]/95 text-white ring-1 ring-indigo-300/80'
+            : 'z-10';
+
+        return (
           <button
             key={sys.id}
             ref={(el) => {
@@ -5151,15 +5815,23 @@ export function MilkyWaySim({
               pointerEvents: 'none',
               transform: 'translate3d(-999px, -999px, 0)',
             }}
-            className={`absolute top-0 left-0 z-10 inline-flex cursor-pointer items-center gap-1 rounded-md border border-sky-300/38 bg-[#060b18]/90 px-1.5 py-0.5 text-[10px] font-semibold text-sky-100 shadow transition-opacity duration-150 hover:border-amber-300 hover:bg-[#131e40] ${
+            className={`absolute top-0 left-0 inline-flex cursor-pointer items-center gap-1.5 rounded-md border whitespace-nowrap transition-opacity duration-150 ${starTierStyle} ${stateStyle} ${
               hudVisible && layerVisibility.labels ? '' : 'hidden'
             }`}
           >
-            <Sparkles className="h-2.5 w-2.5 text-amber-300" />
+            {sys.isPriorityExoplanet ? (
+              <Sparkles className="h-2.5 w-2.5 shrink-0 text-amber-300" />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 shrink-0 rounded-full opacity-85"
+                style={{backgroundColor: sys.color}}
+              />
+            )}
             <span>{sys.name}</span>
           </button>
-        ),
-      )}
+        );
+      })}
 
       {/* Projected 3D Sun Callout Badge */}
       <button
@@ -5171,9 +5843,14 @@ export function MilkyWaySim({
           pointerEvents: 'none',
           transform: 'translate3d(-999px, -999px, 0)',
         }}
-        className={`absolute top-0 left-0 z-10 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/70 bg-[#060b18]/94 px-2.5 py-1 text-xs font-semibold text-amber-200 shadow-lg transition-opacity duration-150 hover:bg-amber-500 hover:text-slate-950 ${
-          hudVisible && layerVisibility.labels ? '' : 'hidden'
-        }`}
+        className={`absolute top-0 left-0 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400/75 bg-[#060b18]/94 px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-amber-200 shadow-lg whitespace-nowrap transition-opacity duration-150 hover:bg-amber-500 hover:text-slate-950 ${
+          selectedStar?.kind === 'featured' && selectedStar.system.isSun
+            ? 'z-20 ring-1 ring-sky-300/85'
+            : normalizedSearch.length >= 2 &&
+                'matahari tata surya sun'.includes(normalizedSearch)
+              ? 'z-[15] ring-1 ring-indigo-300/80'
+              : 'z-10'
+        } ${hudVisible && layerVisibility.labels ? '' : 'hidden'}`}
       >
         <Sun className="h-3.5 w-3.5 shrink-0" />
         <span>Matahari (Tata Surya)</span>
