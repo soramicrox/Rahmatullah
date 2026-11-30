@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useState} from 'react';
-import {Eye, EyeOff, Orbit, RotateCw, Smartphone, Sparkles, Sun, X} from 'lucide-react';
+import {ArrowRight, Eye, EyeOff, Orbit, RotateCw, Smartphone, Sun, X} from 'lucide-react';
 import {MilkyWaySim} from './MilkyWaySim';
 import {SolarSystemSim} from './SolarSystemSim';
 import {SpaceAudioControl} from './SpaceAudioControl';
@@ -278,58 +278,78 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
         </div>
       )}
 
-      {/* Mode Selection Screen */}
+      {/* Mode Selection Screen — Launch Chamber */}
       {mode === 'select' && (
         <div
-          className={`relative flex h-full w-full flex-col items-center justify-center overflow-y-auto ${
+          className={`relative flex h-full w-full flex-col items-center overflow-y-auto overscroll-contain bg-[linear-gradient(160deg,#040712_0%,#080d20_52%,#110d2a_100%)] ${
             isMobileUi
               ? isMobileLandscape
-                ? 'px-4 pt-12 pb-3'
-                : 'px-3.5 pt-14 pb-5'
-              : 'px-6 py-10'
+                ? 'justify-start px-4 pt-9 pb-3'
+                : 'justify-start px-4 pt-14 pb-7 sm:justify-center'
+              : 'justify-center px-6 py-10 lg:px-10'
           }`}
         >
-          {/* Ambient Space Glow & Stars */}
+          {/* Subtle Deep-Navy Radial Atmosphere & Sparse Fine Starfield */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_25%_25%,rgba(124,58,237,0.22),transparent_48%),radial-gradient(circle_at_75%_75%,rgba(37,99,235,0.18),transparent_48%)]"
+            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_68%_46%_at_50%_16%,rgba(109,40,217,0.18),rgba(37,99,235,0.08)_46%,transparent_76%),radial-gradient(circle_at_18%_84%,rgba(124,58,237,0.1),transparent_42%),radial-gradient(circle_at_84%_82%,rgba(245,158,11,0.07),transparent_42%)]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-45"
+            style={{
+              backgroundImage:
+                'radial-gradient(1px 1px at 12% 18%, rgba(255,255,255,0.7) 50%, transparent 100%), radial-gradient(1px 1px at 27% 64%, rgba(226,232,240,0.45) 50%, transparent 100%), radial-gradient(1.2px 1.2px at 44% 12%, rgba(255,255,255,0.6) 50%, transparent 100%), radial-gradient(1px 1px at 63% 32%, rgba(196,181,253,0.5) 50%, transparent 100%), radial-gradient(1px 1px at 78% 16%, rgba(255,255,255,0.65) 50%, transparent 100%), radial-gradient(1.2px 1.2px at 89% 54%, rgba(253,230,138,0.45) 50%, transparent 100%), radial-gradient(1px 1px at 35% 86%, rgba(255,255,255,0.45) 50%, transparent 100%), radial-gradient(1px 1px at 71% 88%, rgba(226,232,240,0.5) 50%, transparent 100%)',
+            }}
           />
 
-          <div className="relative z-10 w-full max-w-3xl text-center">
-            <div
-              className={`inline-flex items-center gap-2 rounded-full border border-violet-400/30 bg-violet-950/40 font-semibold tracking-wider text-violet-200 uppercase ${
-                isMobileUi ? 'px-3 py-1 text-[10px]' : 'px-4 py-1.5 text-xs'
-              }`}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-              <span>SPACE EMULATOR</span>
-            </div>
+          <div className="relative z-10 my-auto w-full max-w-5xl">
+            {/* Editorial Launch Chamber Header */}
+            <header className="mx-auto max-w-2xl text-center">
+              <p
+                className={`font-mono font-semibold tracking-[0.22em] text-violet-300/90 uppercase ${
+                  isMobileUi ? 'text-[10px]' : 'text-[11px]'
+                }`}
+              >
+                SPACE EMULATOR
+              </p>
 
-            <h1
-              className={`font-[var(--font-display)] font-bold tracking-tight text-white ${
-                isMobileUi ? 'mt-2 text-xl' : 'mt-4 text-2xl sm:text-4xl'
-              }`}
-            >
-              Pilih Mode Penjelajahan
-            </h1>
-            <p
-              className={`mx-auto max-w-xl text-slate-300 ${
-                isMobileUi ? 'mt-1 text-[11px] leading-snug' : 'mt-2 text-xs sm:text-base'
-              }`}
-            >
-              Pilih simulasi Galaksi Bima Sakti 3D atau Tata Surya dengan fisika gravitasi
-              N-Body nyata.
-            </p>
+              <h1
+                className={`font-[var(--font-display)] font-bold tracking-[-0.025em] text-white text-balance ${
+                  isMobileUi
+                    ? isMobileLandscape
+                      ? 'mt-1 text-xl leading-tight'
+                      : 'mt-1.5 text-2xl leading-tight'
+                    : 'mt-2.5 text-3xl leading-[1.12] sm:text-4xl lg:text-[2.65rem]'
+                }`}
+              >
+                Pilih Ekspedisi
+              </h1>
 
+              <p
+                className={`mx-auto max-w-xl text-slate-300/90 ${
+                  isMobileUi
+                    ? isMobileLandscape
+                      ? 'mt-1 text-[11px] leading-snug'
+                      : 'mt-2 text-xs leading-relaxed'
+                    : 'mt-3 text-sm leading-relaxed sm:text-[15px]'
+                }`}
+              >
+                Masuki simulasi 3D dan jelajahi struktur galaksi atau dinamika Tata Surya.
+              </p>
+            </header>
+
+            {/* Interactive Experience Cards */}
             <div
-              className={`grid ${
+              className={`grid items-stretch ${
                 isMobileUi && !isMobileLandscape
-                  ? 'mt-4 grid-cols-1 gap-3'
+                  ? 'mt-5 grid-cols-1 gap-4'
                   : isMobileUi
-                    ? 'mt-3 grid-cols-2 gap-3'
-                    : 'mt-6 grid-cols-2 gap-4 sm:mt-8 sm:gap-6'
+                    ? 'mt-2.5 grid-cols-2 gap-3.5'
+                    : 'mt-8 grid-cols-1 gap-6 md:grid-cols-2 lg:mt-10 lg:gap-7'
               }`}
             >
+              {/* CARD 01 — GALAXY EXPLORER */}
               <button
                 type="button"
                 onClick={() => {
@@ -337,40 +357,97 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
                   setEnteredFromGalaxy(false);
                   setMode('milkyway');
                 }}
-                className={`group flex cursor-pointer items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 text-left transition-all duration-200 hover:border-violet-400 hover:bg-[#16103a] hover:shadow-[0_0_32px_rgba(124,58,237,0.28)] ${
-                  isMobileUi && !isMobileLandscape
-                    ? 'min-h-[96px] flex-row items-center gap-3.5 p-3.5'
-                    : isMobileUi
-                      ? 'min-h-[112px] flex-col p-3.5'
-                      : 'min-h-[160px] flex-col p-5 sm:min-h-[210px] sm:p-7'
-                }`}
+                className="group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#080c1c]/92 text-left shadow-[0_12px_36px_rgba(2,4,12,0.55)] transition-[border-color,box-shadow,transform,background-color] duration-200 ease-out hover:-translate-y-0.5 hover:border-violet-400/70 hover:bg-[#0d1229] hover:shadow-[0_18px_48px_rgba(124,58,237,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 active:translate-y-0 motion-reduce:hover:translate-y-0"
               >
-                <span
-                  className={`inline-flex shrink-0 items-center justify-center rounded-xl bg-violet-500/20 text-violet-300 transition-colors group-hover:bg-[#28018a] group-hover:text-white ${
-                    isMobileUi ? 'h-10 w-10' : 'h-12 w-12'
+                {/* Visual Scene Preview */}
+                <div
+                  className={`relative w-full overflow-hidden border-b border-white/10 bg-[radial-gradient(circle_at_50%_55%,rgba(124,58,237,0.32),rgba(15,23,42,0.95)_70%)] ${
+                    isMobileUi && isMobileLandscape ? 'h-24' : 'aspect-[16/9]'
                   }`}
                 >
-                  <Orbit className={isMobileUi ? 'h-5 w-5' : 'h-6 w-6'} strokeWidth={1.75} />
-                </span>
-                <div className={isMobileUi && !isMobileLandscape ? 'min-w-0 flex-1' : isMobileUi ? 'mt-2.5' : 'mt-4'}>
-                  <h2
-                    className={`font-[var(--font-display)] font-bold text-white ${
-                      isMobileUi ? 'text-sm leading-tight' : 'text-base sm:text-xl'
+                  <img
+                    src="/assets/space/galaxy_preview.jpg"
+                    alt="Pratinjau visual 3D Galaxy Explorer menampilkan struktur spiral Galaksi Bima Sakti"
+                    loading="eager"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:group-hover:scale-100"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080c1c] via-[#080c1c]/28 to-transparent"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,transparent_48%,rgba(4,7,18,0.52)_100%)]"
+                  />
+                </div>
+
+                {/* Card Content */}
+                <div
+                  className={`flex flex-1 flex-col justify-between ${
+                    isMobileUi
+                      ? isMobileLandscape
+                        ? 'p-3'
+                        : 'p-4'
+                      : 'p-5 sm:p-6 lg:p-7'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-mono text-[11px] font-semibold tracking-[0.14em] text-violet-300/95 uppercase tabular-nums">
+                        01 / GALAXY
+                      </span>
+                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-violet-400/25 bg-violet-500/12 text-violet-200 transition-colors duration-200 group-hover:border-violet-400/55 group-hover:bg-violet-500/22 group-hover:text-white">
+                        <Orbit
+                          className="h-[18px] w-[18px] transition-transform duration-300 ease-out group-hover:scale-105 group-hover:rotate-12 motion-reduce:transition-none motion-reduce:group-hover:transform-none"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                      </span>
+                    </div>
+
+                    <h2
+                      className={`font-[var(--font-display)] font-bold tracking-[-0.015em] text-white ${
+                        isMobileUi && isMobileLandscape
+                          ? 'mt-2 text-base leading-snug'
+                          : 'mt-3 text-lg leading-snug sm:text-[1.35rem]'
+                      }`}
+                    >
+                      Galaxy Explorer
+                    </h2>
+
+                    <p
+                      className={`text-slate-300/90 ${
+                        isMobileUi && isMobileLandscape
+                          ? 'mt-1 text-[11.5px] leading-relaxed'
+                          : 'mt-2 text-xs leading-[1.65] sm:text-sm'
+                      }`}
+                    >
+                      Jelajahi struktur spiral Bima Sakti, bintang, nebula, gugus bintang,
+                      dan landmark kosmik.
+                    </p>
+                  </div>
+
+                  <div
+                    className={`flex items-center justify-between border-t border-white/10 ${
+                      isMobileUi && isMobileLandscape
+                        ? 'mt-2 pt-2'
+                        : 'mt-5 pt-3.5'
                     }`}
                   >
-                    Jelajahi Galaksi Bima Sakti
-                  </h2>
-                  <p
-                    className={`leading-relaxed text-slate-300 ${
-                      isMobileUi ? 'mt-1 text-[11px]' : 'mt-1.5 text-xs sm:text-sm'
-                    }`}
-                  >
-                    Galaksi spiral 3D dengan ribuan bintang, zoom bebas, rotasi drag, dan
-                    penanda posisi Matahari.
-                  </p>
+                    <span className="text-xs font-semibold text-violet-200 transition-colors duration-200 group-hover:text-white">
+                      Buka Simulasi
+                    </span>
+                    <ArrowRight
+                      className="h-4 w-4 text-violet-300 transition-transform duration-200 ease-out group-hover:translate-x-1 group-hover:text-white motion-reduce:transition-none motion-reduce:group-hover:transform-none"
+                      strokeWidth={1.9}
+                      aria-hidden="true"
+                    />
+                  </div>
                 </div>
               </button>
 
+              {/* CARD 02 — SOLAR SYSTEM SIMULATOR */}
               <button
                 type="button"
                 onClick={() => {
@@ -378,37 +455,93 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
                   setEnteredFromGalaxy(false);
                   setMode('solar');
                 }}
-                className={`group flex cursor-pointer items-start justify-between rounded-2xl border border-white/15 bg-[#0b1024]/90 text-left transition-all duration-200 hover:border-amber-400 hover:bg-[#1b1530] hover:shadow-[0_0_32px_rgba(245,158,11,0.22)] ${
-                  isMobileUi && !isMobileLandscape
-                    ? 'min-h-[96px] flex-row items-center gap-3.5 p-3.5'
-                    : isMobileUi
-                      ? 'min-h-[112px] flex-col p-3.5'
-                      : 'min-h-[160px] flex-col p-5 sm:min-h-[210px] sm:p-7'
-                }`}
+                className="group flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#080c1c]/92 text-left shadow-[0_12px_36px_rgba(2,4,12,0.55)] transition-[border-color,box-shadow,transform,background-color] duration-200 ease-out hover:-translate-y-0.5 hover:border-amber-400/70 hover:bg-[#111326] hover:shadow-[0_18px_48px_rgba(245,158,11,0.18)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 active:translate-y-0 motion-reduce:hover:translate-y-0"
               >
-                <span
-                  className={`inline-flex shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-300 transition-colors group-hover:bg-amber-500 group-hover:text-slate-950 ${
-                    isMobileUi ? 'h-10 w-10' : 'h-12 w-12'
+                {/* Visual Scene Preview */}
+                <div
+                  className={`relative w-full overflow-hidden border-b border-white/10 bg-[radial-gradient(circle_at_50%_55%,rgba(245,158,11,0.28),rgba(15,23,42,0.95)_70%)] ${
+                    isMobileUi && isMobileLandscape ? 'h-24' : 'aspect-[16/9]'
                   }`}
                 >
-                  <Sun className={isMobileUi ? 'h-5 w-5' : 'h-6 w-6'} strokeWidth={1.75} />
-                </span>
-                <div className={isMobileUi && !isMobileLandscape ? 'min-w-0 flex-1' : isMobileUi ? 'mt-2.5' : 'mt-4'}>
-                  <h2
-                    className={`font-[var(--font-display)] font-bold text-white ${
-                      isMobileUi ? 'text-sm leading-tight' : 'text-base sm:text-xl'
+                  <img
+                    src="/assets/space/solar_preview.jpg"
+                    alt="Pratinjau visual 3D Solar System Simulator menampilkan Matahari dan lintasan orbit planet"
+                    loading="eager"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03] motion-reduce:group-hover:scale-100"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080c1c] via-[#080c1c]/28 to-transparent"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,transparent_48%,rgba(4,7,18,0.52)_100%)]"
+                  />
+                </div>
+
+                {/* Card Content */}
+                <div
+                  className={`flex flex-1 flex-col justify-between ${
+                    isMobileUi
+                      ? isMobileLandscape
+                        ? 'p-3'
+                        : 'p-4'
+                      : 'p-5 sm:p-6 lg:p-7'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-mono text-[11px] font-semibold tracking-[0.14em] text-amber-300/95 uppercase tabular-nums">
+                        02 / SOLAR SYSTEM
+                      </span>
+                      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/25 bg-amber-500/12 text-amber-200 transition-colors duration-200 group-hover:border-amber-400/55 group-hover:bg-amber-500/22 group-hover:text-amber-100">
+                        <Sun
+                          className="h-[18px] w-[18px] transition-transform duration-300 ease-out group-hover:scale-105 group-hover:rotate-12 motion-reduce:transition-none motion-reduce:group-hover:transform-none"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                      </span>
+                    </div>
+
+                    <h2
+                      className={`font-[var(--font-display)] font-bold tracking-[-0.015em] text-white ${
+                        isMobileUi && isMobileLandscape
+                          ? 'mt-2 text-base leading-snug'
+                          : 'mt-3 text-lg leading-snug sm:text-[1.35rem]'
+                      }`}
+                    >
+                      Solar System Simulator
+                    </h2>
+
+                    <p
+                      className={`text-slate-300/90 ${
+                        isMobileUi && isMobileLandscape
+                          ? 'mt-1 text-[11.5px] leading-relaxed'
+                          : 'mt-2 text-xs leading-[1.65] sm:text-sm'
+                      }`}
+                    >
+                      Amati orbit planet, interaksi gravitasi, dan dinamika sistem planet
+                      melalui simulasi N-Body.
+                    </p>
+                  </div>
+
+                  <div
+                    className={`flex items-center justify-between border-t border-white/10 ${
+                      isMobileUi && isMobileLandscape
+                        ? 'mt-2 pt-2'
+                        : 'mt-5 pt-3.5'
                     }`}
                   >
-                    Jelajahi Tata Surya
-                  </h2>
-                  <p
-                    className={`leading-relaxed text-slate-300 ${
-                      isMobileUi ? 'mt-1 text-[11px]' : 'mt-1.5 text-xs sm:text-sm'
-                    }`}
-                  >
-                    8 planet mengorbit dengan gravitasi nyata. Tambah black hole, ledakkan
-                    planet, tabrakan, dan kontrol waktu.
-                  </p>
+                    <span className="text-xs font-semibold text-amber-200 transition-colors duration-200 group-hover:text-amber-100">
+                      Buka Simulasi
+                    </span>
+                    <ArrowRight
+                      className="h-4 w-4 text-amber-300 transition-transform duration-200 ease-out group-hover:translate-x-1 group-hover:text-amber-100 motion-reduce:transition-none motion-reduce:group-hover:transform-none"
+                      strokeWidth={1.9}
+                      aria-hidden="true"
+                    />
+                  </div>
                 </div>
               </button>
             </div>
