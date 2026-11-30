@@ -165,6 +165,7 @@ import {
   formatSolarLuminosity,
   type HabitableZoneStatusSummary,
 } from './habitableZoneOverlay';
+import type {HabitableZoneResult} from './solarAnalysis';
 import {
   computeAdaptiveVisualRadius,
   isHybridVisualMappingActive,
@@ -636,6 +637,527 @@ export function applyHybridVisualMappingToHabitableZoneGroup(
   }
 
   return mappedAny;
+}
+
+export const HZ_THERMAL_REGION_PALETTE = Object.freeze({
+  tooHot: '#DC4545',
+  warmTransition: '#E9A23B',
+  conservativeHz: '#32A66A',
+  coldTransition: '#3989D6',
+  tooCold: '#53647D',
+});
+
+export const HZ_THERMAL_REGION_OPACITY = Object.freeze({
+  tooHot: 0.125,
+  warmTransition: 0.135,
+  conservativeHz: 0.195,
+  coldTransition: 0.135,
+  tooCold: 0.115,
+});
+
+const HZ_THERMAL_SEGMENTS = 224;
+const HZ_THERMAL_BAND_Y = -0.14;
+const HZ_THERMAL_OPTIMISTIC_LINE_Y = -0.09;
+const HZ_THERMAL_CONSERVATIVE_LINE_Y = -0.07;
+const HZ_THERMAL_UNSTABLE_LINE_Y = -0.05;
+
+export interface HabitableZoneThermalRadii {
+  hasWarmTransition: boolean;
+  hasColdTransition: boolean;
+  innerStartPhys: number;
+  outerExtentPhys: number;
+  innerStartVis: number;
+  recentVenusVis: number;
+  runawayGreenhouseVis: number;
+  maximumGreenhouseVis: number;
+  earlyMarsVis: number;
+  outerExtentVis: number;
+  unstableInnerVis: number | null;
+}
+
+export function resolveHabitableZoneThermalRadii(
+  result: HabitableZoneResult,
+  bodies: readonly CelestialBody[],
+  orbitGuideRadii: readonly number[],
+  presetId: PresetScenarioId,
+  enableRadialMapping: boolean = ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+): HabitableZoneThermalRadii {
+  const rvPhys = result.recentVenusWorld;
+  const rgPhys = result.runawayGreenhouseWorld;
+  const mgPhys = result.maximumGreenhouseWorld;
+  const emPhys = result.earlyMarsWorld;
+
+  const hasWarmTransition =
+    Number.isFinite(rvPhys) &&
+    Number.isFinite(rgPhys) &&
+    rvPhys > 1e-4 &&
+    rvPhys < rgPhys - 1e-3;
+  const hasColdTransition =
+    Number.isFinite(mgPhys) &&
+    Number.isFinite(emPhys) &&
+    mgPhys > 1e-4 &&
+    mgPhys < emPhys - 1e-3;
+
+  const stars = bodies.filter((b) => b.kind === 'sun');
+  const redOuterPhys = hasWarmTransition ? rvPhys : rgPhys;
+  let innerStartPhys: number;
+  if (stars.length === 1) {
+    const starR = Number.isFinite(stars[0].radius) ? Math.max(0, stars[0].radius) : 0;
+    const desiredClearance = starR * 1.28;
+    innerStartPhys =
+      desiredClearance < redOuterPhys - 2.0
+        ? desiredClearance
+        : Math.max(0.25, redOuterPhys * 0.25);
+  } else {
+    innerStartPhys = Math.min(8.0, Math.max(0.25, redOuterPhys * 0.15));
+  }
+
+  const outermostSupportedPhys = hasColdTransition ? emPhys : mgPhys;
+  let maxGuidePhys = 0;
+  for (let i = 0; i < orbitGuideRadii.length; i++) {
+    const r = orbitGuideRadii[i];
+    if (Number.isFinite(r) && r > maxGuidePhys) {
+      maxGuidePhys = r;
+    }
+  }
+  const rawOuterPhys = Math.max(outermostSupportedPhys * 1.85, maxGuidePhys * 1.35);
+  const outerExtentPhys = Math.min(
+    rawOuterPhys,
+    Math.max(outermostSupportedPhys * 2.4, 2800),
+  );
+
+  const useHybrid = enableRadialMapping && isHybridVisualMappingActive(presetId);
+  const toVis = (rPhys: number): number =>
+    useHybrid ? mapPhysicsRadiusToVisual(rPhys, presetId) : rPhys;
+
+  const unstableInnerVis =
+    result.mode === 'circumbinary' &&
+    result.unstableInnerBoundaryWorld !== null &&
+    Number.isFinite(result.unstableInnerBoundaryWorld) &&
+    result.unstableInnerBoundaryWorld > 0
+      ? toVis(result.unstableInnerBoundaryWorld)
+      : null;
+
+  return {
+    hasWarmTransition,
+    hasColdTransition,
+    innerStartPhys,
+    outerExtentPhys,
+    innerStartVis: toVis(innerStartPhys),
+    recentVenusVis: toVis(rvPhys),
+    runawayGreenhouseVis: toVis(rgPhys),
+    maximumGreenhouseVis: toVis(mgPhys),
+    earlyMarsVis: toVis(emPhys),
+    outerExtentVis: toVis(outerExtentPhys),
+    unstableInnerVis,
+  };
+}
+
+function createThermalCircleGeometryXZ(radius: number, yOffset: number): THREE.BufferGeometry {
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i <= HZ_THERMAL_SEGMENTS; i++) {
+    const theta = (i / HZ_THERMAL_SEGMENTS) * Math.PI * 2;
+    pts.push(new THREE.Vector3(Math.cos(theta) * radius, yOffset, Math.sin(theta) * radius));
+  }
+  return new THREE.BufferGeometry().setFromPoints(pts);
+}
+
+function quantizeThermalUnstableRadius(radiusWorld: number | null): string {
+  if (radiusWorld === null || !Number.isFinite(radiusWorld) || radiusWorld <= 0) {
+    return 'none';
+  }
+  const step = Math.max(0.25, radiusWorld * 0.01);
+  return (Math.round(radiusWorld / step) * step).toFixed(2);
+}
+
+interface HabitableZoneThermalOverlayController {
+  group: THREE.Group;
+  sync: (
+    enabled: boolean,
+    result: HabitableZoneResult | null,
+    bodies: readonly CelestialBody[],
+    orbitGuideRadii: readonly number[],
+    presetId: PresetScenarioId,
+    enableRadialMapping: boolean,
+  ) => void;
+  reset: () => void;
+  dispose: () => void;
+}
+
+function createHabitableZoneThermalOverlay(
+  worldGroup: THREE.Group,
+): HabitableZoneThermalOverlayController {
+  const group = new THREE.Group();
+  group.name = 'HabitableZoneThermalOverlay';
+  group.visible = false;
+  group.renderOrder = -3;
+  worldGroup.add(group);
+
+  const activeGeos: THREE.BufferGeometry[] = [];
+  const activeMats: THREE.Material[] = [];
+  let currentGeomKey: string | null = null;
+
+  const clearGeometry = () => {
+    while (group.children.length > 0) {
+      group.remove(group.children[0]);
+    }
+    while (activeGeos.length > 0) {
+      activeGeos.pop()?.dispose();
+    }
+    while (activeMats.length > 0) {
+      activeMats.pop()?.dispose();
+    }
+    currentGeomKey = null;
+  };
+
+  const addSolidBoundary = (
+    name: string,
+    radiusVis: number,
+    yOffset: number,
+    colorHex: string,
+    opacity: number,
+    presetId: PresetScenarioId,
+  ) => {
+    if (!Number.isFinite(radiusVis) || radiusVis <= 1e-4) return;
+    const geo = createThermalCircleGeometryXZ(radiusVis, yOffset);
+    geo.userData.hybridMappedPreset = presetId;
+    const mat = new THREE.LineBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      depthTest: true,
+      toneMapped: true,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.name = name;
+    line.renderOrder = -2;
+    activeGeos.push(geo);
+    activeMats.push(mat);
+    group.add(line);
+  };
+
+  const addDashedBoundary = (
+    name: string,
+    radiusVis: number,
+    yOffset: number,
+    colorHex: string,
+    opacity: number,
+    dashRatio: number,
+    gapRatio: number,
+    presetId: PresetScenarioId,
+  ) => {
+    if (!Number.isFinite(radiusVis) || radiusVis <= 1e-4) return;
+    const geo = createThermalCircleGeometryXZ(radiusVis, yOffset);
+    geo.userData.hybridMappedPreset = presetId;
+    const mat = new THREE.LineDashedMaterial({
+      color: colorHex,
+      dashSize: Math.max(0.35, radiusVis * dashRatio),
+      gapSize: Math.max(0.25, radiusVis * gapRatio),
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      depthTest: true,
+      toneMapped: true,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.name = name;
+    line.renderOrder = -2;
+    line.computeLineDistances();
+    activeGeos.push(geo);
+    activeMats.push(mat);
+    group.add(line);
+  };
+
+  const rebuildFromRadii = (
+    radii: HabitableZoneThermalRadii,
+    result: HabitableZoneResult,
+    presetId: PresetScenarioId,
+    geomKey: string,
+  ) => {
+    clearGeometry();
+
+    if (
+      !Number.isFinite(radii.innerStartVis) ||
+      !Number.isFinite(radii.outerExtentVis) ||
+      radii.outerExtentVis <= radii.innerStartVis + 1e-3
+    ) {
+      return;
+    }
+
+    const ringGeo = new THREE.RingGeometry(
+      radii.innerStartVis,
+      radii.outerExtentVis,
+      HZ_THERMAL_SEGMENTS,
+      1,
+    );
+    ringGeo.userData.hybridMappedPreset = presetId;
+
+    const ringMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      side: THREE.DoubleSide,
+      blending: THREE.NormalBlending,
+      toneMapped: true,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+      uniforms: {
+        uColorTooHot: {value: new THREE.Color(HZ_THERMAL_REGION_PALETTE.tooHot)},
+        uColorWarm: {value: new THREE.Color(HZ_THERMAL_REGION_PALETTE.warmTransition)},
+        uColorConservative: {
+          value: new THREE.Color(HZ_THERMAL_REGION_PALETTE.conservativeHz),
+        },
+        uColorCold: {value: new THREE.Color(HZ_THERMAL_REGION_PALETTE.coldTransition)},
+        uColorTooCold: {value: new THREE.Color(HZ_THERMAL_REGION_PALETTE.tooCold)},
+        uAlphaTooHot: {value: HZ_THERMAL_REGION_OPACITY.tooHot},
+        uAlphaWarm: {value: HZ_THERMAL_REGION_OPACITY.warmTransition},
+        uAlphaConservative: {value: HZ_THERMAL_REGION_OPACITY.conservativeHz},
+        uAlphaCold: {value: HZ_THERMAL_REGION_OPACITY.coldTransition},
+        uAlphaTooCold: {value: HZ_THERMAL_REGION_OPACITY.tooCold},
+        uRInnerStart: {value: radii.innerStartVis},
+        uRRecentVenus: {value: radii.recentVenusVis},
+        uRRunaway: {value: radii.runawayGreenhouseVis},
+        uRMaxGh: {value: radii.maximumGreenhouseVis},
+        uREarlyMars: {value: radii.earlyMarsVis},
+        uROuterMax: {value: radii.outerExtentVis},
+        uHasWarmTransition: {value: radii.hasWarmTransition ? 1.0 : 0.0},
+        uHasColdTransition: {value: radii.hasColdTransition ? 1.0 : 0.0},
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vLocalXY;
+        void main() {
+          vLocalXY = position.xy;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColorTooHot;
+        uniform vec3 uColorWarm;
+        uniform vec3 uColorConservative;
+        uniform vec3 uColorCold;
+        uniform vec3 uColorTooCold;
+        uniform float uAlphaTooHot;
+        uniform float uAlphaWarm;
+        uniform float uAlphaConservative;
+        uniform float uAlphaCold;
+        uniform float uAlphaTooCold;
+        uniform float uRInnerStart;
+        uniform float uRRecentVenus;
+        uniform float uRRunaway;
+        uniform float uRMaxGh;
+        uniform float uREarlyMars;
+        uniform float uROuterMax;
+        uniform float uHasWarmTransition;
+        uniform float uHasColdTransition;
+        varying vec2 vLocalXY;
+
+        void main() {
+          float r = length(vLocalXY);
+
+          vec3 col = uColorTooHot;
+          float alpha = uAlphaTooHot;
+
+          if (uHasWarmTransition > 0.5) {
+            float span1 = max(1.0, uRRecentVenus - uRInnerStart);
+            float span2 = max(1.0, uRRunaway - uRRecentVenus);
+            float span3 = max(1.0, uRMaxGh - uRRunaway);
+            float w12 = clamp(min(span1, span2) * 0.22, 0.5, 14.0);
+            float w23 = clamp(min(span2, span3) * 0.14, 0.5, 11.0);
+
+            float t12 = smoothstep(uRRecentVenus - w12, uRRecentVenus + w12, r);
+            col = mix(col, uColorWarm, t12);
+            alpha = mix(alpha, uAlphaWarm, t12);
+
+            float t23 = smoothstep(uRRunaway - w23, uRRunaway + w23, r);
+            col = mix(col, uColorConservative, t23);
+            alpha = mix(alpha, uAlphaConservative, t23);
+          } else {
+            float span1 = max(1.0, uRRunaway - uRInnerStart);
+            float span3 = max(1.0, uRMaxGh - uRRunaway);
+            float w13 = clamp(min(span1, span3) * 0.16, 0.5, 12.0);
+            float t13 = smoothstep(uRRunaway - w13, uRRunaway + w13, r);
+            col = mix(col, uColorConservative, t13);
+            alpha = mix(alpha, uAlphaConservative, t13);
+          }
+
+          if (uHasColdTransition > 0.5) {
+            float span3 = max(1.0, uRMaxGh - uRRunaway);
+            float span4 = max(1.0, uREarlyMars - uRMaxGh);
+            float span5 = max(1.0, uROuterMax - uREarlyMars);
+            float w34 = clamp(min(span3, span4) * 0.14, 0.5, 11.0);
+            float w45 = clamp(min(span4, span5) * 0.22, 0.5, 14.0);
+
+            float t34 = smoothstep(uRMaxGh - w34, uRMaxGh + w34, r);
+            col = mix(col, uColorCold, t34);
+            alpha = mix(alpha, uAlphaCold, t34);
+
+            float t45 = smoothstep(uREarlyMars - w45, uREarlyMars + w45, r);
+            col = mix(col, uColorTooCold, t45);
+            alpha = mix(alpha, uAlphaTooCold, t45);
+          } else {
+            float span3 = max(1.0, uRMaxGh - uRRunaway);
+            float span5 = max(1.0, uROuterMax - uRMaxGh);
+            float w35 = clamp(min(span3, span5) * 0.18, 0.5, 12.0);
+            float t35 = smoothstep(uRMaxGh - w35, uRMaxGh + w35, r);
+            col = mix(col, uColorTooCold, t35);
+            alpha = mix(alpha, uAlphaTooCold, t35);
+          }
+
+          float innerEnd = uHasWarmTransition > 0.5 ? uRRecentVenus : uRRunaway;
+          float innerFadeSpan = clamp((innerEnd - uRInnerStart) * 0.22, 2.0, 28.0);
+          float innerFade = smoothstep(uRInnerStart, uRInnerStart + innerFadeSpan, r);
+
+          float outerStart = uHasColdTransition > 0.5 ? uREarlyMars : uRMaxGh;
+          float outerFadeBegin = mix(outerStart, uROuterMax, 0.28);
+          float outerFade = 1.0 - smoothstep(outerFadeBegin, uROuterMax, r);
+          outerFade = pow(clamp(outerFade, 0.0, 1.0), 1.25);
+
+          float finalAlpha = clamp(alpha * innerFade * outerFade, 0.0, 0.24);
+          if (finalAlpha <= 0.001) discard;
+
+          gl_FragColor = vec4(col, finalAlpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+
+    const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    ringMesh.name = 'hz-thermal-regions';
+    ringMesh.rotation.x = -Math.PI / 2;
+    ringMesh.position.y = HZ_THERMAL_BAND_Y;
+    ringMesh.renderOrder = -3;
+    activeGeos.push(ringGeo);
+    activeMats.push(ringMat);
+    group.add(ringMesh);
+
+    if (radii.hasWarmTransition) {
+      addDashedBoundary(
+        'hz-thermal-boundary-recent-venus',
+        radii.recentVenusVis,
+        HZ_THERMAL_OPTIMISTIC_LINE_Y,
+        '#f2a855',
+        0.42,
+        0.024,
+        0.018,
+        presetId,
+      );
+    }
+
+    addSolidBoundary(
+      'hz-thermal-boundary-runaway-greenhouse',
+      radii.runawayGreenhouseVis,
+      HZ_THERMAL_CONSERVATIVE_LINE_Y,
+      '#6cd89d',
+      0.62,
+      presetId,
+    );
+    addSolidBoundary(
+      'hz-thermal-boundary-maximum-greenhouse',
+      radii.maximumGreenhouseVis,
+      HZ_THERMAL_CONSERVATIVE_LINE_Y,
+      '#6cd89d',
+      0.62,
+      presetId,
+    );
+
+    if (radii.hasColdTransition) {
+      addDashedBoundary(
+        'hz-thermal-boundary-early-mars',
+        radii.earlyMarsVis,
+        HZ_THERMAL_OPTIMISTIC_LINE_Y,
+        '#6caae8',
+        0.45,
+        0.024,
+        0.018,
+        presetId,
+      );
+    }
+
+    if (
+      result.mode === 'circumbinary' &&
+      radii.unstableInnerVis !== null &&
+      radii.unstableInnerVis > 0
+    ) {
+      addDashedBoundary(
+        'hz-thermal-boundary-circumbinary-unstable',
+        radii.unstableInnerVis,
+        HZ_THERMAL_UNSTABLE_LINE_Y,
+        '#d99b38',
+        0.54,
+        0.032,
+        0.022,
+        presetId,
+      );
+    }
+
+    currentGeomKey = geomKey;
+  };
+
+  const sync = (
+    enabled: boolean,
+    result: HabitableZoneResult | null,
+    bodies: readonly CelestialBody[],
+    orbitGuideRadii: readonly number[],
+    presetId: PresetScenarioId,
+    enableRadialMapping: boolean,
+  ) => {
+    if (!enabled || !result || !result.isValid) {
+      clearGeometry();
+      group.visible = false;
+      return;
+    }
+
+    group.position.set(result.centerWorld.x, result.centerWorld.y, result.centerWorld.z);
+
+    const radii = resolveHabitableZoneThermalRadii(
+      result,
+      bodies,
+      orbitGuideRadii,
+      presetId,
+      enableRadialMapping,
+    );
+
+    const useHybrid = enableRadialMapping && isHybridVisualMappingActive(presetId);
+    const geomKey = [
+      presetId,
+      useHybrid ? 'hybrid' : 'identity',
+      result.mode,
+      radii.innerStartVis.toFixed(2),
+      radii.recentVenusVis.toFixed(2),
+      radii.runawayGreenhouseVis.toFixed(2),
+      radii.maximumGreenhouseVis.toFixed(2),
+      radii.earlyMarsVis.toFixed(2),
+      radii.outerExtentVis.toFixed(2),
+      quantizeThermalUnstableRadius(radii.unstableInnerVis),
+    ].join('|');
+
+    if (geomKey !== currentGeomKey || group.children.length === 0) {
+      rebuildFromRadii(radii, result, presetId, geomKey);
+    }
+
+    group.visible = true;
+  };
+
+  const reset = () => {
+    clearGeometry();
+    group.visible = false;
+    group.position.set(0, 0, 0);
+  };
+
+  const dispose = () => {
+    reset();
+    worldGroup.remove(group);
+  };
+
+  return {
+    group,
+    sync,
+    reset,
+    dispose,
+  };
 }
 
 export interface StarVisualPositionsResult {
@@ -9109,20 +9631,29 @@ export function SolarSystemSim({
     };
     rebuildOrbitGuides();
 
-    // Circumstellar Habitable Zone Overlay (built/synced strictly via computeHabitableZone)
+    // Circumstellar Habitable Zone Overlay (scientific calculation via computeHabitableZone,
+    // rendered as a five-region thermal map in Visual World coordinates)
     const hzOverlay = createHabitableZoneOverlay(worldGroup);
+    const hzThermalOverlay = createHabitableZoneThermalOverlay(worldGroup);
     const syncHabitableZoneNow = () => {
+      const enabled = simStateRef.current.showHabitableZone;
       const syncRes = hzOverlay.sync(
-        simStateRef.current.showHabitableZone,
+        enabled,
         bodiesRef.current,
         auWorldUnitsRef.current,
       );
-      if (syncRes.result?.isValid) {
-        applyHybridVisualMappingToHabitableZoneGroup(
-          hzOverlay.group,
-          activePresetRef.current,
-          ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
-        );
+      hzOverlay.group.visible = false;
+      hzThermalOverlay.sync(
+        enabled,
+        syncRes.result,
+        bodiesRef.current,
+        orbitGuideRadiiRef.current,
+        activePresetRef.current,
+        ENABLE_HYBRID_RADIAL_VISUAL_POSITION,
+      );
+      if (!enabled) {
+        hzOverlay.reset();
+        hzThermalOverlay.reset();
       }
       if (syncRes.statusChanged) {
         sceneCallbacksRef.current.onHabitableZoneStatusChange(syncRes.status);
@@ -13327,6 +13858,7 @@ export function SolarSystemSim({
           (m.material as THREE.MeshBasicMaterial).opacity = 0;
         }
         hzOverlay.reset();
+        hzThermalOverlay.reset();
       },
       focusBody: (id: string, distScale?: number) => {
         const target = bodiesRef.current.find((b) => b.id === id);
@@ -18061,6 +18593,7 @@ export function SolarSystemSim({
       controls.removeEventListener('start', cancelEntryGlide);
       controls.dispose();
       hzOverlay.dispose();
+      hzThermalOverlay.dispose();
       for (const g of guideGeos) g.dispose();
       for (const cv of cometVisuals) {
         cv.nucMat.dispose();
@@ -19027,26 +19560,78 @@ export function SolarSystemSim({
                                 : ''}
                             </p>
                             <div className="space-y-1 border-t border-white/10 pt-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1.5 text-white">
-                                  <span className="h-2.5 w-3.5 shrink-0 border border-[#d8e8fa] bg-[#60b6f7]/45" />
-                                  Konservatif (Runaway–Max GH)
-                                </span>
-                                <span className="font-semibold text-sky-100 tabular-nums">
-                                  {formatHzAu(hzStatusSummary.runawayGreenhouseAu)}–
-                                  {formatHzAu(hzStatusSummary.maximumGreenhouseAu)} AU
-                                </span>
-                              </div>
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1.5 text-slate-200">
-                                  <span className="h-2.5 w-3.5 shrink-0 border border-dashed border-[#84a5cf] bg-[#5c83b8]/25" />
-                                  Optimistis (Venus–Mars Awal)
-                                </span>
-                                <span className="font-semibold text-slate-200 tabular-nums">
-                                  {formatHzAu(hzStatusSummary.recentVenusAu)}–
-                                  {formatHzAu(hzStatusSummary.earlyMarsAu)} AU
-                                </span>
-                              </div>
+                              {(() => {
+                                const hasWarm =
+                                  hzStatusSummary.recentVenusAu > 0 &&
+                                  hzStatusSummary.recentVenusAu <
+                                    hzStatusSummary.runawayGreenhouseAu - 1e-4;
+                                const hasCold =
+                                  hzStatusSummary.maximumGreenhouseAu > 0 &&
+                                  hzStatusSummary.maximumGreenhouseAu <
+                                    hzStatusSummary.earlyMarsAu - 1e-4;
+                                const hotLimitAu = hasWarm
+                                  ? hzStatusSummary.recentVenusAu
+                                  : hzStatusSummary.runawayGreenhouseAu;
+                                const coldOuterAu = hasCold
+                                  ? hzStatusSummary.earlyMarsAu
+                                  : hzStatusSummary.maximumGreenhouseAu;
+                                return (
+                                  <>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="inline-flex items-center gap-1.5 text-slate-200">
+                                        <span className="h-2.5 w-3.5 shrink-0 border border-[#DC4545]/80 bg-[#DC4545]/35" />
+                                        Terlalu Panas
+                                      </span>
+                                      <span className="font-semibold text-rose-200 tabular-nums">
+                                        &lt; {formatHzAu(hotLimitAu)} AU
+                                      </span>
+                                    </div>
+                                    {hasWarm && (
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 text-slate-200">
+                                          <span className="h-2.5 w-3.5 shrink-0 border border-dashed border-[#E9A23B]/80 bg-[#E9A23B]/35" />
+                                          Transisi Hangat
+                                        </span>
+                                        <span className="font-semibold text-amber-200 tabular-nums">
+                                          {formatHzAu(hzStatusSummary.recentVenusAu)}–
+                                          {formatHzAu(hzStatusSummary.runawayGreenhouseAu)} AU
+                                        </span>
+                                      </div>
+                                    )}
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="inline-flex items-center gap-1.5 text-white">
+                                        <span className="h-2.5 w-3.5 shrink-0 border border-[#6cd89d] bg-[#32A66A]/45" />
+                                        HZ Konservatif
+                                      </span>
+                                      <span className="font-semibold text-emerald-200 tabular-nums">
+                                        {formatHzAu(hzStatusSummary.runawayGreenhouseAu)}–
+                                        {formatHzAu(hzStatusSummary.maximumGreenhouseAu)} AU
+                                      </span>
+                                    </div>
+                                    {hasCold && (
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="inline-flex items-center gap-1.5 text-slate-200">
+                                          <span className="h-2.5 w-3.5 shrink-0 border border-dashed border-[#6caae8] bg-[#3989D6]/35" />
+                                          Transisi Dingin
+                                        </span>
+                                        <span className="font-semibold text-sky-200 tabular-nums">
+                                          {formatHzAu(hzStatusSummary.maximumGreenhouseAu)}–
+                                          {formatHzAu(hzStatusSummary.earlyMarsAu)} AU
+                                        </span>
+                                      </div>
+                                    )}
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="inline-flex items-center gap-1.5 text-slate-300">
+                                        <span className="h-2.5 w-3.5 shrink-0 border border-[#53647D]/80 bg-[#53647D]/35" />
+                                        Terlalu Dingin
+                                      </span>
+                                      <span className="font-semibold text-slate-300 tabular-nums">
+                                        &gt; {formatHzAu(coldOuterAu)} AU
+                                      </span>
+                                    </div>
+                                  </>
+                                );
+                              })()}
                               {hzStatusSummary.mode === 'circumbinary' &&
                                 hzStatusSummary.unstableInnerBoundaryAu !== null && (
                                   <div className="flex items-center justify-between gap-2">
@@ -22050,7 +22635,7 @@ export function SolarSystemSim({
                   }
                   className={`col-span-2 cursor-pointer rounded-lg px-2 py-1.5 font-semibold ${
                     showHabitableZone
-                      ? 'bg-sky-500/25 text-white ring-1 ring-sky-300/60'
+                      ? 'bg-emerald-500/25 text-white ring-1 ring-emerald-300/60'
                       : 'bg-white/10 text-slate-300'
                   }`}
                 >
@@ -22062,7 +22647,7 @@ export function SolarSystemSim({
                 <div className="space-y-1.5 rounded-xl border border-white/15 bg-[#0f2447]/45 p-2.5 text-[10px] leading-relaxed text-slate-200">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold tracking-wide text-white uppercase">
-                      Zona Radiatif Kopparapu
+                      Peta Termal Zona Layak Huni
                     </span>
                     <span
                       className={`font-semibold ${
@@ -22070,7 +22655,7 @@ export function SolarSystemSim({
                           ? 'text-rose-300'
                           : hzStatusSummary.isApproximate
                             ? 'text-amber-300'
-                            : 'text-sky-200'
+                            : 'text-emerald-200'
                       }`}
                     >
                       {!hzStatusSummary?.isValid
@@ -22095,26 +22680,78 @@ export function SolarSystemSim({
                       </p>
 
                       <div className="space-y-1 border-t border-white/10 pt-1.5 text-[9.5px]">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-white">
-                            <span className="h-2.5 w-3.5 shrink-0 border border-[#d8e8fa] bg-[#60b6f7]/45" />
-                            Konservatif (Runaway–Max GH)
-                          </span>
-                          <span className="font-semibold text-sky-100 tabular-nums">
-                            {formatHzAu(hzStatusSummary.runawayGreenhouseAu)}–
-                            {formatHzAu(hzStatusSummary.maximumGreenhouseAu)} AU
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-slate-200">
-                            <span className="h-2.5 w-3.5 shrink-0 border border-dashed border-[#84a5cf] bg-[#5c83b8]/25" />
-                            Optimistis (Venus–Mars Awal)
-                          </span>
-                          <span className="font-semibold text-slate-200 tabular-nums">
-                            {formatHzAu(hzStatusSummary.recentVenusAu)}–
-                            {formatHzAu(hzStatusSummary.earlyMarsAu)} AU
-                          </span>
-                        </div>
+                        {(() => {
+                          const hasWarm =
+                            hzStatusSummary.recentVenusAu > 0 &&
+                            hzStatusSummary.recentVenusAu <
+                              hzStatusSummary.runawayGreenhouseAu - 1e-4;
+                          const hasCold =
+                            hzStatusSummary.maximumGreenhouseAu > 0 &&
+                            hzStatusSummary.maximumGreenhouseAu <
+                              hzStatusSummary.earlyMarsAu - 1e-4;
+                          const hotLimitAu = hasWarm
+                            ? hzStatusSummary.recentVenusAu
+                            : hzStatusSummary.runawayGreenhouseAu;
+                          const coldOuterAu = hasCold
+                            ? hzStatusSummary.earlyMarsAu
+                            : hzStatusSummary.maximumGreenhouseAu;
+                          return (
+                            <>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-slate-200">
+                                  <span className="h-2.5 w-3.5 shrink-0 border border-[#DC4545]/80 bg-[#DC4545]/35" />
+                                  Terlalu Panas
+                                </span>
+                                <span className="font-semibold text-rose-200 tabular-nums">
+                                  &lt; {formatHzAu(hotLimitAu)} AU
+                                </span>
+                              </div>
+                              {hasWarm && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-slate-200">
+                                    <span className="h-2.5 w-3.5 shrink-0 border border-dashed border-[#E9A23B]/80 bg-[#E9A23B]/35" />
+                                    Transisi Hangat
+                                  </span>
+                                  <span className="font-semibold text-amber-200 tabular-nums">
+                                    {formatHzAu(hzStatusSummary.recentVenusAu)}–
+                                    {formatHzAu(hzStatusSummary.runawayGreenhouseAu)} AU
+                                  </span>
+                                </div>
+                              )}
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-white">
+                                  <span className="h-2.5 w-3.5 shrink-0 border border-[#6cd89d] bg-[#32A66A]/45" />
+                                  HZ Konservatif
+                                </span>
+                                <span className="font-semibold text-emerald-200 tabular-nums">
+                                  {formatHzAu(hzStatusSummary.runawayGreenhouseAu)}–
+                                  {formatHzAu(hzStatusSummary.maximumGreenhouseAu)} AU
+                                </span>
+                              </div>
+                              {hasCold && (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-slate-200">
+                                    <span className="h-2.5 w-3.5 shrink-0 border border-dashed border-[#6caae8] bg-[#3989D6]/35" />
+                                    Transisi Dingin
+                                  </span>
+                                  <span className="font-semibold text-sky-200 tabular-nums">
+                                    {formatHzAu(hzStatusSummary.maximumGreenhouseAu)}–
+                                    {formatHzAu(hzStatusSummary.earlyMarsAu)} AU
+                                  </span>
+                                </div>
+                              )}
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-slate-300">
+                                  <span className="h-2.5 w-3.5 shrink-0 border border-[#53647D]/80 bg-[#53647D]/35" />
+                                  Terlalu Dingin
+                                </span>
+                                <span className="font-semibold text-slate-300 tabular-nums">
+                                  &gt; {formatHzAu(coldOuterAu)} AU
+                                </span>
+                              </div>
+                            </>
+                          );
+                        })()}
                         {hzStatusSummary.mode === 'circumbinary' &&
                           hzStatusSummary.unstableInnerBoundaryAu !== null && (
                             <div className="flex items-center justify-between gap-2">
