@@ -15,16 +15,16 @@ export function BackgroundAndTimelineSection() {
       <section
         id="about-background"
         aria-label="My Background"
-        className="scroll-mt-24 pt-12 pb-14 sm:pt-16 sm:pb-18"
+        className="scroll-mt-32 pb-12 sm:scroll-mt-40 sm:pb-14 lg:scroll-mt-24"
       >
         <motion.div
           initial={{opacity: 0, y: 14}}
           whileInView={{opacity: 1, y: 0}}
           viewport={{once: true, amount: 0.2}}
           transition={{duration: 0.5, ease: EASE_OUT_CUBIC}}
-          className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12"
+          className="space-y-6"
         >
-          <div className="lg:col-span-4">
+          <div>
             <span className="font-mono text-xs font-semibold text-[#28018a]">
               Chapter 01 · Story
             </span>
@@ -36,26 +36,24 @@ export function BackgroundAndTimelineSection() {
             </p>
           </div>
 
-          <div className="lg:col-span-8">
-            <div className="relative rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_6px_26px_rgba(15,36,71,0.035)] sm:p-9 lg:p-10">
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute top-3.5 left-3.5 h-3 w-3 border-t border-l border-[#28018a]/40"
-              />
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute right-3.5 bottom-3.5 h-3 w-3 border-r border-b border-[#28018a]/40"
-              />
+          <div className="relative rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_6px_26px_rgba(15,36,71,0.035)] sm:p-9 lg:p-10">
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3.5 left-3.5 h-3 w-3 border-t border-l border-[#28018a]/40"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute right-3.5 bottom-3.5 h-3 w-3 border-r border-b border-[#28018a]/40"
+            />
 
-              <p className="font-[var(--font-display)] text-lg leading-[1.75] font-medium tracking-[-0.01em] text-[#0f2447] sm:text-[1.3rem] sm:leading-[1.72]">
-                {BACKGROUND_STORY}
-              </p>
+            <p className="font-[var(--font-display)] text-lg leading-[1.75] font-medium tracking-[-0.01em] text-[#0f2447] sm:text-[1.3rem] sm:leading-[1.72]">
+              {BACKGROUND_STORY}
+            </p>
 
-              <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#eef1f5] pt-4 text-xs font-medium text-[#4b5565]">
-                <span className="text-[#0f2447]">{EDUCATION_RECORD.degree}</span>
-                <span aria-hidden="true" className="text-[#94a3b8]">·</span>
-                <span className="text-[#28018a]">{EDUCATION_RECORD.graduation}</span>
-              </div>
+            <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#eef1f5] pt-4 text-xs font-medium text-[#4b5565]">
+              <span className="text-[#0f2447]">{EDUCATION_RECORD.degree}</span>
+              <span aria-hidden="true" className="text-[#94a3b8]">·</span>
+              <span className="text-[#28018a]">{EDUCATION_RECORD.graduation}</span>
             </div>
           </div>
         </motion.div>
@@ -65,12 +63,11 @@ export function BackgroundAndTimelineSection() {
       <section
         id="about-experience"
         aria-label="Education and Work Experience"
-        className="scroll-mt-24 border-t border-[#dfe4ec] py-14 sm:py-18"
+        className="scroll-mt-32 border-t border-[#dfe4ec] py-12 sm:scroll-mt-40 sm:py-14 lg:scroll-mt-24"
       >
-        <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
-          {/* Left column: Education separation & summary */}
-          <div className="space-y-6 lg:col-span-4">
-            <div>
+        <div className="space-y-8">
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+            <div className="max-w-lg">
               <span className="font-mono text-xs font-semibold text-[#28018a]">
                 Chapter 02 · Timeline
               </span>
@@ -85,7 +82,7 @@ export function BackgroundAndTimelineSection() {
             {/* Distinct Education entry */}
             <article
               aria-label="Education"
-              className="rounded-2xl border border-[#dfe4ec] bg-white p-5 shadow-[0_2px_12px_rgba(15,36,71,0.025)] sm:p-6"
+              className="rounded-2xl border border-[#dfe4ec] bg-white p-5 shadow-[0_2px_12px_rgba(15,36,71,0.025)] sm:min-w-[260px]"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[11px] font-semibold text-[#28018a] uppercase">
@@ -93,7 +90,7 @@ export function BackgroundAndTimelineSection() {
                 </span>
                 <GraduationCap className="h-4 w-4 text-[#28018a]" strokeWidth={1.75} />
               </div>
-              <h3 className="mt-3 font-[var(--font-display)] text-lg font-bold text-[#0f2447]">
+              <h3 className="mt-2.5 font-[var(--font-display)] text-base font-bold text-[#0f2447] sm:text-lg">
                 {EDUCATION_RECORD.degree}
               </h3>
               <p className="mt-1 font-mono text-xs font-medium text-[#4b5565]">
@@ -102,8 +99,8 @@ export function BackgroundAndTimelineSection() {
             </article>
           </div>
 
-          {/* Right column: Work Experience Timeline */}
-          <div className="lg:col-span-8">
+          {/* Work Experience Timeline */}
+          <div>
             <div className="mb-5 flex items-center gap-2.5">
               <Briefcase className="h-4 w-4 text-[#28018a]" strokeWidth={1.75} />
               <h3 className="font-[var(--font-display)] text-base font-semibold text-[#0f2447]">

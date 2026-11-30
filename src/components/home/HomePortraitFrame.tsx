@@ -1,40 +1,57 @@
-import {useState} from 'react';
-import {motion} from 'motion/react';
+import {useRef, useState} from 'react';
+import {motion, useScroll, useTransform} from 'motion/react';
 import {User} from 'lucide-react';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 const HERO_PORTRAIT_SRC = '/assets/aistudio/20251005_191147_496.jpg__1__3912b29f.jpeg';
 
-export function HomePortraitFrame() {
+interface HomePortraitFrameProps {
+  parallaxScale?: number;
+}
+
+export function HomePortraitFrame({parallaxScale = 1}: HomePortraitFrameProps) {
   const [imageError, setImageError] = useState(false);
+  const frameRef = useRef<HTMLElement | null>(null);
+
+  const {scrollYProgress} = useScroll({
+    target: frameRef,
+    offset: ['start start', 'end start'],
+  });
+
+  const bracketsY = useTransform(
+    scrollYProgress,
+    (p) => Math.round(-p * 8 * parallaxScale * 100) / 100,
+  );
+  const cardY = useTransform(
+    scrollYProgress,
+    (p) => Math.round(p * 10 * parallaxScale * 100) / 100,
+  );
 
   return (
     <motion.figure
+      ref={frameRef}
       initial={{opacity: 0, y: 18, scale: 0.98}}
       animate={{opacity: 1, y: 0, scale: 1}}
       transition={{duration: 0.65, delay: 0.14, ease: EASE_OUT_CUBIC}}
       className="relative w-full max-w-[360px] sm:max-w-[430px] lg:max-w-[470px]"
     >
-      {/* Subtle precision corner brackets */}
-      <span
+      {/* Subtle precision corner brackets drifting slightly opposite to portrait mat */}
+      <motion.div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-2 -left-2 h-4 w-4 border-t-[1.5px] border-l-[1.5px] border-[#28018a]/50"
-      />
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-2 -right-2 h-4 w-4 border-t-[1.5px] border-r-[1.5px] border-[#0f2447]/35"
-      />
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute -right-2 -bottom-2 h-4 w-4 border-r-[1.5px] border-b-[1.5px] border-[#28018a]/50"
-      />
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-2 -left-2 h-4 w-4 border-b-[1.5px] border-l-[1.5px] border-[#0f2447]/35"
-      />
+        style={{y: bracketsY}}
+        className="pointer-events-none absolute inset-0 will-change-transform"
+      >
+        <span className="absolute -top-2 -left-2 h-4 w-4 border-t-[1.5px] border-l-[1.5px] border-[#28018a]/50" />
+        <span className="absolute -top-2 -right-2 h-4 w-4 border-t-[1.5px] border-r-[1.5px] border-[#0f2447]/35" />
+        <span className="absolute -right-2 -bottom-2 h-4 w-4 border-r-[1.5px] border-b-[1.5px] border-[#28018a]/50" />
+        <span className="absolute -bottom-2 -left-2 h-4 w-4 border-b-[1.5px] border-l-[1.5px] border-[#0f2447]/35" />
+      </motion.div>
 
       {/* Outer gallery mat (r_outer = 22px, p-2.5 = 10px -> r_inner = 12px) */}
-      <div className="home-portrait-card group relative rounded-[22px] border border-[#dce2eb] bg-white/85 p-2.5 shadow-[0_14px_38px_rgba(15,36,71,0.06)] transition-[border-color,box-shadow] duration-200 ease-out hover:border-[#28018a]/35 hover:shadow-[0_18px_44px_rgba(40,1,138,0.09)]">
+      <motion.div
+        style={{y: cardY}}
+        className="home-portrait-card group relative rounded-[22px] border border-[#dce2eb] bg-white/85 p-2.5 shadow-[0_14px_38px_rgba(15,36,71,0.06)] transition-[border-color,box-shadow] duration-200 ease-out hover:border-[#28018a]/35 hover:shadow-[0_18px_44px_rgba(40,1,138,0.09)] will-change-transform"
+      >
         <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[#eef1f5]">
           {imageError ? (
             <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#eef1f5] to-[#e4e9f2]">
@@ -77,7 +94,7 @@ export function HomePortraitFrame() {
             <span>Portrait</span>
           </span>
         </figcaption>
-      </div>
+      </motion.div>
     </motion.figure>
   );
 }

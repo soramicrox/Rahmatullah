@@ -17,7 +17,7 @@ export function PersonalNotesAndNarrativeSection() {
       <section
         id="about-notes"
         aria-label="A Few Things About Me"
-        className="scroll-mt-24 border-t border-[#dfe4ec] py-14 sm:py-18"
+        className="scroll-mt-32 border-t border-[#dfe4ec] py-12 sm:scroll-mt-40 sm:py-14 lg:scroll-mt-24"
       >
         <div className="max-w-2xl">
           <span className="font-mono text-xs font-semibold text-[#28018a]">
@@ -33,20 +33,20 @@ export function PersonalNotesAndNarrativeSection() {
           whileInView={{opacity: 1, y: 0}}
           viewport={{once: true, amount: 0.15}}
           transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-          className="mt-8 grid grid-cols-1 gap-5 lg:grid-cols-12"
+          className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-2"
         >
           {A_FEW_THINGS.map((point, index) => (
             <article
               key={point}
               className={`flex min-w-0 flex-col justify-between rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_2px_14px_rgba(15,36,71,0.03)] transition-colors duration-200 hover:border-[#28018a]/30 sm:p-7 ${
-                index === 0 ? 'lg:col-span-6' : 'lg:col-span-3'
+                index === 0 ? 'md:col-span-2' : ''
               }`}
             >
               <span className="font-mono text-xs font-semibold text-[#28018a] tabular-nums">
                 Note 0{index + 1}
               </span>
               <p
-                className={`mt-5 text-[#1e2430] ${
+                className={`mt-4 text-[#1e2430] ${
                   index === 0
                     ? 'font-[var(--font-display)] text-lg leading-[1.6] font-medium text-[#0f2447]'
                     : 'text-sm leading-[1.72] sm:text-[15px]'
@@ -62,10 +62,10 @@ export function PersonalNotesAndNarrativeSection() {
       {/* Section 07: Currently Exploring */}
       <section
         aria-label="Currently Exploring"
-        className="border-t border-[#dfe4ec] py-14 sm:py-18"
+        className="border-t border-[#dfe4ec] py-12 sm:py-14"
       >
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
-          <div className="lg:col-span-4">
+        <div className="space-y-6">
+          <div>
             <div className="flex items-center gap-2">
               <Layers className="h-4 w-4 text-[#28018a]" strokeWidth={1.75} />
               <span className="font-mono text-xs font-semibold text-[#28018a]">
@@ -82,7 +82,7 @@ export function PersonalNotesAndNarrativeSection() {
             whileInView={{opacity: 1, y: 0}}
             viewport={{once: true, amount: 0.2}}
             transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-            className="rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_2px_14px_rgba(15,36,71,0.03)] sm:p-8 lg:col-span-8"
+            className="rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_2px_14px_rgba(15,36,71,0.03)] sm:p-8"
           >
             <p className="text-base leading-[1.78] text-[#1e2430] sm:text-[17px]">
               {EXPLORING_SUMMARY}
@@ -109,11 +109,11 @@ export function PersonalNotesAndNarrativeSection() {
       {/* Sections 08 & 09: Beyond Work & What I'm Looking For */}
       <section
         aria-label="Beyond Work and Looking For"
-        className="border-t border-[#dfe4ec] py-14 sm:py-18"
+        className="border-t border-[#dfe4ec] pt-12 pb-6 sm:pt-14 sm:pb-8"
       >
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
           {/* Section 08: Beyond Work */}
-          <article className="rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_2px_14px_rgba(15,36,71,0.03)] sm:p-8 lg:col-span-5">
+          <article className="rounded-2xl border border-[#dfe4ec] bg-white p-6 shadow-[0_2px_14px_rgba(15,36,71,0.03)] sm:p-7 md:col-span-5">
             <div className="flex items-center gap-2.5">
               <Sparkles className="h-4 w-4 text-[#28018a]" strokeWidth={1.75} />
               <span className="font-mono text-xs font-semibold text-[#28018a]">
@@ -129,7 +129,7 @@ export function PersonalNotesAndNarrativeSection() {
           </article>
 
           {/* Section 09: What I'm Looking For */}
-          <article className="rounded-2xl bg-[#0f2447] p-6 text-white shadow-[0_14px_34px_rgba(15,36,71,0.14)] sm:p-8 lg:col-span-7">
+          <article className="rounded-2xl bg-[#0f2447] p-6 text-white shadow-[0_14px_34px_rgba(15,36,71,0.14)] sm:p-7 md:col-span-7">
             <div className="flex items-center gap-2.5">
               <HeartHandshake className="h-4 w-4 text-violet-300" strokeWidth={1.75} />
               <span className="font-mono text-xs font-semibold text-violet-200">

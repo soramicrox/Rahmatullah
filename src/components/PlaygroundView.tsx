@@ -1,5 +1,5 @@
-import {useState} from 'react';
-import {AnimatePresence, motion} from 'motion/react';
+import {useRef, useState} from 'react';
+import {AnimatePresence, motion, useScroll, useTransform} from 'motion/react';
 import {ArrowDown, ChevronLeft, ChevronRight, LayoutGrid, Maximize2} from 'lucide-react';
 import {EXPERIMENTS, type ExperimentId} from './playground/types';
 import {ColorPlaygroundLab} from './playground/ColorPlaygroundLab';
@@ -11,6 +11,7 @@ import {
   type InteractiveVisualsState,
 } from './playground/InteractiveVisualsLab';
 import {ToyToolsLab, type ToyToolsState} from './playground/ToyToolsLab';
+import {useEditorialViewport} from '../hooks/useEditorialLayout';
 import '../styles/playground/playground.css';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
@@ -22,6 +23,41 @@ const CURRENTLY_EXPLORING = [
 ] as const;
 
 export function PlaygroundView() {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const heroRef = useRef<HTMLElement | null>(null);
+  const dividerRef = useRef<HTMLDivElement | null>(null);
+  const {parallaxScale} = useEditorialViewport();
+
+  const {scrollYProgress: rootProgress} = useScroll({
+    target: rootRef,
+    offset: ['start start', 'end start'],
+  });
+  const {scrollYProgress: heroProgress} = useScroll({
+    target: heroRef,
+    offset: ['start start', 'end start'],
+  });
+  const {scrollYProgress: dividerProgress} = useScroll({
+    target: dividerRef,
+    offset: ['start end', 'end start'],
+  });
+
+  const gridY = useTransform(
+    rootProgress,
+    (p) => Math.round(p * 16 * parallaxScale * 100) / 100,
+  );
+  const glowY = useTransform(
+    rootProgress,
+    (p) => Math.round(p * 10 * parallaxScale * 100) / 100,
+  );
+  const heroHairlineY = useTransform(
+    heroProgress,
+    (p) => Math.round(-p * 8 * parallaxScale * 100) / 100,
+  );
+  const dividerOrnamentY = useTransform(
+    dividerProgress,
+    (p) => Math.round((0.5 - p) * 12 * parallaxScale * 100) / 100,
+  );
+
   const [activeId, setActiveId] = useState<ExperimentId>('color');
   const [viewMode, setViewMode] = useState<'focused' | 'all'>('focused');
 
@@ -120,15 +156,17 @@ export function PlaygroundView() {
   };
 
   return (
-    <div className="playground-lab-root">
+    <div ref={rootRef} className="playground-lab-root">
       {/* Subtle laboratory atmosphere scoped to Playground */}
-      <div
+      <motion.div
         aria-hidden="true"
-        className="playground-lab-grid pointer-events-none absolute inset-x-0 top-0 h-[720px]"
+        style={{y: gridY}}
+        className="playground-lab-grid pointer-events-none absolute inset-x-0 top-0 h-[720px] will-change-transform"
       />
-      <div
+      <motion.div
         aria-hidden="true"
-        className="playground-lab-glow pointer-events-none absolute inset-0"
+        style={{y: glowY}}
+        className="playground-lab-glow pointer-events-none absolute inset-0 will-change-transform"
       />
 
       <div className="relative z-10 mx-auto max-w-7xl px-6 sm:px-12 lg:px-16">
@@ -153,6 +191,7 @@ export function PlaygroundView() {
 
         {/* Playground Introduction */}
         <motion.section
+          ref={heroRef}
           aria-label="Playground introduction"
           initial={{opacity: 0, y: 14}}
           animate={{opacity: 1, y: 0}}
@@ -161,10 +200,14 @@ export function PlaygroundView() {
         >
           <div className="grid grid-cols-1 items-end gap-8 lg:grid-cols-12">
             <div className="lg:col-span-8">
-              <div aria-hidden="true" className="mb-6 flex items-center gap-2 sm:mb-7">
+              <motion.div
+                style={{y: heroHairlineY}}
+                aria-hidden="true"
+                className="mb-6 flex items-center gap-2 will-change-transform sm:mb-7"
+              >
                 <span className="h-[2px] w-10 bg-[#0f2447]" />
                 <span className="h-[2px] w-3 bg-[#28018a]" />
-              </div>
+              </motion.div>
               <h1 className="font-[var(--font-display)] text-[clamp(2.25rem,4.6vw,3.9rem)] font-bold leading-[1.08] tracking-[-0.028em] text-[#0f2447] text-balance">
                 A Space to Experiment<span className="text-[#28018a]">.</span>
               </h1>
@@ -188,11 +231,18 @@ export function PlaygroundView() {
         </motion.section>
 
         {/* Architectural transition divider */}
-        <div aria-hidden="true" className="relative flex items-center justify-center">
+        <div
+          ref={dividerRef}
+          aria-hidden="true"
+          className="relative flex items-center justify-center"
+        >
           <div className="h-[1px] w-full bg-[#dfe4ec]" />
-          <span className="absolute flex h-5 w-5 items-center justify-center bg-[#f7f8fa]">
+          <motion.span
+            style={{y: dividerOrnamentY}}
+            className="absolute flex h-5 w-5 items-center justify-center bg-[#f7f8fa] will-change-transform"
+          >
             <span className="h-1.5 w-1.5 rotate-45 border border-[#28018a]/65 bg-[#f7f8fa]" />
-          </span>
+          </motion.span>
         </div>
 
         {/* Experiment Laboratory */}

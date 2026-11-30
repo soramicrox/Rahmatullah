@@ -1,7 +1,9 @@
-import {motion} from 'motion/react';
+import {useRef} from 'react';
+import {motion, useScroll, useTransform} from 'motion/react';
 import {ArrowDown, ArrowRight} from 'lucide-react';
 import {HomePortraitFrame} from './home/HomePortraitFrame';
 import {HomeQuoteSection} from './home/HomeQuoteSection';
+import {useEditorialViewport} from '../hooks/useEditorialLayout';
 import '../styles/home/home.css';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
@@ -13,6 +15,23 @@ const GUIDING_THEMES = [
 ] as const;
 
 export function HomeView() {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const {parallaxScale} = useEditorialViewport();
+
+  const {scrollYProgress} = useScroll({
+    target: rootRef,
+    offset: ['start start', 'end start'],
+  });
+
+  const gridY = useTransform(
+    scrollYProgress,
+    (p) => Math.round(p * 16 * parallaxScale * 100) / 100,
+  );
+  const glowY = useTransform(
+    scrollYProgress,
+    (p) => Math.round(p * 10 * parallaxScale * 100) / 100,
+  );
+
   const scrollToReflection = () => {
     const target = document.getElementById('home-reflection');
     if (target) {
@@ -21,15 +40,17 @@ export function HomeView() {
   };
 
   return (
-    <div className="home-editorial-root">
+    <div ref={rootRef} className="home-editorial-root">
       {/* Subtle architectural surface atmosphere scoped to Home */}
-      <div
+      <motion.div
         aria-hidden="true"
-        className="home-editorial-grid pointer-events-none absolute inset-x-0 top-0 h-[760px]"
+        style={{y: gridY}}
+        className="home-editorial-grid pointer-events-none absolute inset-x-0 top-0 h-[760px] will-change-transform"
       />
-      <div
+      <motion.div
         aria-hidden="true"
-        className="home-editorial-glow pointer-events-none absolute inset-0"
+        style={{y: glowY}}
+        className="home-editorial-glow pointer-events-none absolute inset-0 will-change-transform"
       />
 
       <div className="relative z-10 mx-auto max-w-7xl px-6 sm:px-12 lg:px-16">
@@ -154,7 +175,7 @@ export function HomeView() {
 
             {/* Right column: Portrait frame */}
             <div className="flex justify-center lg:col-span-5 lg:justify-end">
-              <HomePortraitFrame />
+              <HomePortraitFrame parallaxScale={parallaxScale} />
             </div>
           </div>
         </section>
@@ -168,7 +189,7 @@ export function HomeView() {
         </div>
 
         {/* Scroll-triggered quote section */}
-        <HomeQuoteSection />
+        <HomeQuoteSection parallaxScale={parallaxScale} />
       </div>
     </div>
   );

@@ -1,10 +1,27 @@
-import {motion} from 'motion/react';
+import {useRef} from 'react';
+import {motion, useScroll, useTransform} from 'motion/react';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
-export function HomeQuoteSection() {
+interface HomeQuoteSectionProps {
+  parallaxScale?: number;
+}
+
+export function HomeQuoteSection({parallaxScale = 1}: HomeQuoteSectionProps) {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const {scrollYProgress} = useScroll({
+    target: sectionRef,
+    offset: ['start end', 'end start'],
+  });
+
+  const quoteMarkY = useTransform(
+    scrollYProgress,
+    (p) => Math.round((0.5 - p) * 12 * parallaxScale * 100) / 100,
+  );
+
   return (
     <section
+      ref={sectionRef}
       id="home-reflection"
       aria-label="Personal quote"
       className="scroll-mt-24 pt-14 pb-20 sm:pt-20 sm:pb-28 lg:pt-24 lg:pb-32"
@@ -27,12 +44,9 @@ export function HomeQuoteSection() {
         />
 
         <motion.div
-          initial={{opacity: 0, scale: 0.92}}
-          whileInView={{opacity: 1, scale: 1}}
-          viewport={{once: true, amount: 0.3}}
-          transition={{duration: 0.45, delay: 0.08, ease: EASE_OUT_CUBIC}}
+          style={{y: quoteMarkY}}
           aria-hidden="true"
-          className="mx-auto mb-5 font-[var(--font-display)] text-5xl leading-none font-bold text-[#28018a]/20 select-none transition-colors duration-200 group-hover:text-[#28018a]/35"
+          className="mx-auto mb-5 font-[var(--font-display)] text-5xl leading-none font-bold text-[#28018a]/20 select-none will-change-transform transition-colors duration-200 group-hover:text-[#28018a]/35"
         >
           &ldquo;
         </motion.div>

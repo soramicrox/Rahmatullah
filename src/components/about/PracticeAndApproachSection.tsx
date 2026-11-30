@@ -9,10 +9,10 @@ export function PracticeAndApproachSection() {
       {/* Section 04: What I Do */}
       <section
         aria-label="What I Do"
-        className="border-t border-[#dfe4ec] py-14 sm:py-18"
+        className="border-t border-[#dfe4ec] py-12 sm:py-14"
       >
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
-          <div className="lg:col-span-4">
+        <div className="space-y-7">
+          <div className="max-w-xl">
             <span className="font-mono text-xs font-semibold text-[#28018a]">
               Chapter 03 · Practice
             </span>
@@ -29,7 +29,7 @@ export function PracticeAndApproachSection() {
             whileInView={{opacity: 1, y: 0}}
             viewport={{once: true, amount: 0.2}}
             transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-            className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:col-span-8"
+            className="grid grid-cols-1 gap-6 md:grid-cols-2"
           >
             {WHAT_I_DO.map((item) => {
               const Icon = item.icon;
@@ -65,10 +65,10 @@ export function PracticeAndApproachSection() {
       {/* Section 05: My Approach — Editorial Numbered Narrative Manifest (distinct from Skills) */}
       <section
         aria-label="My Approach"
-        className="border-t border-[#dfe4ec] py-14 sm:py-18"
+        className="border-t border-[#dfe4ec] py-12 sm:py-14"
       >
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
-          <div className="lg:col-span-4">
+        <div className="space-y-7">
+          <div className="max-w-xl">
             <span className="font-mono text-xs font-semibold text-[#28018a]">
               Chapter 04 · Perspective
             </span>
@@ -85,7 +85,7 @@ export function PracticeAndApproachSection() {
             whileInView={{opacity: 1, y: 0}}
             viewport={{once: true, amount: 0.15}}
             transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-            className="divide-y divide-[#dfe4ec] border-y border-[#dfe4ec] lg:col-span-8"
+            className="divide-y divide-[#dfe4ec] border-y border-[#dfe4ec]"
           >
             {APPROACH_PRINCIPLES.map((item) => {
               const PrincipleIcon = item.icon;
