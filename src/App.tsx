@@ -41,7 +41,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex min-h-screen flex-col bg-[#f7f8fa] text-[#1e2430]">
+      <div className="flex min-h-screen flex-col bg-[var(--color-background)] text-[var(--color-text-primary)]">
         {!isEmulatorOpen && (
           <TopNav activeSection={activeSection} onSelectSection={handleSelectSection} />
         )}

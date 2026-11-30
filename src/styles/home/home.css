@@ -6,8 +6,8 @@
 
 .home-editorial-grid {
   background-image:
-    linear-gradient(to right, rgba(15, 36, 71, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 36, 71, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgba(20, 33, 61, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 33, 61, 0.05) 1px, transparent 1px);
   background-size: 64px 64px;
   mask-image: radial-gradient(ellipse 75% 60% at 62% 28%, rgba(0, 0, 0, 0.9) 0%, transparent 78%);
   -webkit-mask-image: radial-gradient(ellipse 75% 60% at 62% 28%, rgba(0, 0, 0, 0.9) 0%, transparent 78%);
@@ -15,16 +15,16 @@
 
 .home-editorial-glow {
   background:
-    radial-gradient(circle at 78% 22%, rgba(40, 1, 138, 0.065) 0%, rgba(40, 1, 138, 0) 48%),
-    radial-gradient(circle at 18% 68%, rgba(15, 36, 71, 0.04) 0%, rgba(15, 36, 71, 0) 44%);
+    radial-gradient(circle at 78% 22%, rgba(255, 176, 32, 0.075) 0%, rgba(255, 176, 32, 0) 48%),
+    radial-gradient(circle at 18% 68%, rgba(20, 33, 61, 0.045) 0%, rgba(20, 33, 61, 0) 44%);
 }
 
 .home-portrait-sheen {
   background: linear-gradient(
     115deg,
     transparent 20%,
-    rgba(255, 255, 255, 0.22) 48%,
-    rgba(255, 255, 255, 0.04) 56%,
+    rgba(247, 244, 238, 0.26) 48%,
+    rgba(247, 244, 238, 0.05) 56%,
     transparent 75%
   );
   transform: translateX(-115%);

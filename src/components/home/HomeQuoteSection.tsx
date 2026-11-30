@@ -31,27 +31,27 @@ export function HomeQuoteSection({parallaxScale = 1}: HomeQuoteSectionProps) {
         whileInView={{opacity: 1, y: 0}}
         viewport={{once: true, amount: 0.25}}
         transition={{duration: 0.65, ease: EASE_OUT_CUBIC}}
-        className="group relative mx-auto max-w-4xl rounded-2xl border border-[#dfe4ec] bg-white/75 px-6 py-12 text-center shadow-[0_8px_30px_rgba(15,36,71,0.03)] transition-[border-color,box-shadow,background-color] duration-200 ease-out hover:border-[#28018a]/30 hover:bg-white hover:shadow-[0_14px_38px_rgba(40,1,138,0.06)] sm:px-12 sm:py-16 lg:px-16"
+        className="group relative mx-auto max-w-4xl rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/90 px-6 py-12 text-center shadow-[0_8px_30px_rgba(20,33,61,0.04)] transition-[border-color,box-shadow,background-color] duration-200 ease-out hover:border-[var(--color-navy)]/30 hover:bg-[var(--color-surface)] hover:shadow-[0_14px_38px_rgba(20,33,61,0.07)] sm:px-12 sm:py-16 lg:px-16"
       >
         {/* Subtle corner hairlines */}
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-3 left-3 h-3 w-3 border-t border-l border-[#28018a]/35 transition-colors duration-200 group-hover:border-[#28018a]"
+          className="pointer-events-none absolute top-3 left-3 h-3 w-3 border-t border-l border-[var(--color-amber)]/75 transition-colors duration-200 group-hover:border-[var(--color-amber)]"
         />
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute right-3 bottom-3 h-3 w-3 border-r border-b border-[#28018a]/35 transition-colors duration-200 group-hover:border-[#28018a]"
+          className="pointer-events-none absolute right-3 bottom-3 h-3 w-3 border-r border-b border-[var(--color-amber)]/75 transition-colors duration-200 group-hover:border-[var(--color-amber)]"
         />
 
         <motion.div
           style={{y: quoteMarkY}}
           aria-hidden="true"
-          className="mx-auto mb-5 font-[var(--font-display)] text-5xl leading-none font-bold text-[#28018a]/20 select-none will-change-transform transition-colors duration-200 group-hover:text-[#28018a]/35"
+          className="mx-auto mb-5 font-[var(--font-display)] text-5xl leading-none font-bold text-[var(--color-amber)]/55 select-none will-change-transform transition-colors duration-200 group-hover:text-[var(--color-amber)]/85"
         >
           &ldquo;
         </motion.div>
 
-        <blockquote className="font-[var(--font-display)] text-[clamp(1.32rem,2.5vw,2.05rem)] font-medium leading-[1.52] tracking-[-0.015em] text-[#0f2447] text-balance">
+        <blockquote className="font-[var(--font-display)] text-[clamp(1.32rem,2.5vw,2.05rem)] font-medium leading-[1.52] tracking-[-0.015em] text-[var(--color-navy)] text-balance">
           &ldquo;I believe that who we become matters just as much as what we achieve. Every experience is a lesson, every challenge is an opportunity, and every step forward is part of a journey that never truly ends.&rdquo;
         </blockquote>
 
@@ -60,11 +60,11 @@ export function HomeQuoteSection({parallaxScale = 1}: HomeQuoteSectionProps) {
           whileInView={{opacity: 1, y: 0}}
           viewport={{once: true, amount: 0.3}}
           transition={{duration: 0.5, delay: 0.16, ease: EASE_OUT_CUBIC}}
-          className="mt-9 flex items-center justify-center gap-3 text-sm font-medium text-[#4b5565]"
+          className="mt-9 flex items-center justify-center gap-3 text-sm font-medium text-[var(--color-navy)]"
         >
-          <span aria-hidden="true" className="h-[1px] w-7 bg-[#28018a]/40" />
-          <span className="tracking-[0.01em] text-[#0f2447]">Rahmatullah</span>
-          <span aria-hidden="true" className="h-[1px] w-7 bg-[#28018a]/40" />
+          <span aria-hidden="true" className="h-[1.5px] w-7 bg-[var(--color-amber)]" />
+          <span className="tracking-[0.01em] text-[var(--color-navy)]">Rahmatullah</span>
+          <span aria-hidden="true" className="h-[1.5px] w-7 bg-[var(--color-amber)]" />
         </motion.div>
       </motion.div>
     </section>

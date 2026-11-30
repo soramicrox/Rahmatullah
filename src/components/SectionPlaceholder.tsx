@@ -25,17 +25,20 @@ export function SectionPlaceholder({section, onBackHome}: SectionPlaceholderProp
       className="mx-auto max-w-7xl px-6 pt-5 pb-20 sm:px-12 sm:pt-28 sm:pb-28 lg:px-16 lg:pt-32"
     >
       <div className="max-w-xl">
-        <div aria-hidden="true" className="mb-6 h-[2px] w-8 bg-[#0f2447]" />
-        <h1 className="font-[var(--font-display)] text-3xl font-bold tracking-[-0.02em] text-[#0f2447] sm:text-4xl">
+        <div aria-hidden="true" className="mb-6 flex items-center gap-2">
+          <span className="h-[2px] w-8 bg-[var(--color-navy)]" />
+          <span className="h-[2px] w-2.5 bg-[var(--color-amber)]" />
+        </div>
+        <h1 className="font-[var(--font-display)] text-3xl font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-4xl">
           {section}
         </h1>
-        <p className="mt-4 text-base leading-[1.65] text-[#2a3240] sm:text-lg">
+        <p className="mt-4 text-base leading-[1.65] text-[var(--color-text-secondary)] sm:text-lg">
           {SECTION_SUMMARIES[section]}
         </p>
         <button
           type="button"
           onClick={onBackHome}
-          className="mt-8 inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[11px] px-4 py-2.5 text-[15px] font-medium text-[#0f2447] transition-all duration-[250ms] ease-out hover:bg-[#28018a] hover:text-[#FFFFFF]"
+          className="mt-8 inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-[11px] bg-[var(--color-amber)] px-4 py-2.5 text-[15px] font-semibold text-[var(--color-navy)] transition-colors duration-[250ms] ease-out hover:bg-[var(--color-amber-hover)]"
         >
           <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
           <span>Back to Home</span>

@@ -15,17 +15,19 @@ export function Footer({dark = false}: FooterProps) {
     >
       <div
         className={`mx-auto flex max-w-7xl justify-center border-t py-10 ${
-          dark ? 'border-white/10' : 'border-[#dfe4ec]'
+          dark ? 'border-white/10' : 'border-[var(--color-border)]'
         }`}
       >
         <p
           className={`text-center text-[15px] font-medium ${
-            dark ? 'text-slate-400' : 'text-[#1e2430]'
+            dark ? 'text-slate-400' : 'text-[var(--color-text-secondary)]'
           }`}
         >
           &copy; {currentYear}{' '}
           <span
-            className={`font-semibold ${dark ? 'text-violet-300' : 'text-[#0f2447]'}`}
+            className={`font-semibold ${
+              dark ? 'text-[var(--color-amber)]' : 'text-[var(--color-navy)]'
+            }`}
           >
             Rahmatullah
           </span>

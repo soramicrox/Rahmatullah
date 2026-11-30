@@ -3,19 +3,48 @@
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --color-canvas: #f7f8fa;
-  --color-surface: #eef1f5;
-  --color-border-subtle: #dfe4ec;
-  --color-navy: #0f2447;
-  --color-navy-muted: #394d70;
-  --color-ink: #1e2430;
-  --color-ink-muted: #4b5565;
+  --color-canvas: #F1ECE3;
+  --color-surface: #F7F4EE;
+  --color-surface-muted: #E6DFD3;
+  --color-border-subtle: rgba(20, 33, 61, 0.14);
+  --color-navy: #14213D;
+  --color-navy-muted: rgba(20, 33, 61, 0.72);
+  --color-amber: #FFB020;
+  --color-ink: #14213D;
+  --color-ink-muted: rgba(20, 33, 61, 0.68);
+}
+
+:root {
+  --color-linen: #F1ECE3;
+  --color-linen-soft: #F7F4EE;
+  --color-linen-deep: #E6DFD3;
+  --color-navy: #14213D;
+  --color-navy-hover: #1D2F54;
+  --color-amber: #FFB020;
+  --color-amber-hover: #ECA014;
+  --color-amber-soft: rgba(255, 176, 32, 0.16);
+
+  --color-background: var(--color-linen);
+  --color-surface: var(--color-linen-soft);
+  --color-surface-muted: var(--color-linen-deep);
+  --color-surface-strong: var(--color-navy);
+
+  --color-text-primary: var(--color-navy);
+  --color-text-secondary: rgba(20, 33, 61, 0.82);
+  --color-text-muted: rgba(20, 33, 61, 0.68);
+
+  --color-accent: var(--color-amber);
+  --color-border: rgba(20, 33, 61, 0.14);
+  --color-border-strong: rgba(20, 33, 61, 0.24);
+
+  --color-hover: rgba(20, 33, 61, 0.07);
+  --color-focus: var(--color-amber);
 }
 
 @layer base {
   html {
-    background-color: #f7f8fa;
-    color: #1e2430;
+    background-color: var(--color-background);
+    color: var(--color-text-primary);
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     overflow-x: clip;
@@ -24,8 +53,8 @@
   }
 
   body {
-    background-color: #f7f8fa;
-    color: #1e2430;
+    background-color: var(--color-background);
+    color: var(--color-text-primary);
     min-height: 100vh;
     overflow-x: clip;
   }
@@ -35,13 +64,14 @@
   }
 
   ::selection {
-    background-color: rgba(15, 36, 71, 0.12);
-    color: #0f2447;
+    background-color: rgba(255, 176, 32, 0.3);
+    color: var(--color-navy);
   }
 
   :focus-visible {
-    outline: 2px solid #28018a;
+    outline: 2px solid var(--color-focus);
     outline-offset: 3px;
+    box-shadow: 0 0 0 4px rgba(20, 33, 61, 0.2);
     border-radius: 11px;
   }
 }
@@ -117,7 +147,7 @@ a[aria-label*="netlify" i] {
 
   .mobile-nav-link[data-pressed="true"]:not([aria-current="page"]),
   .mobile-nav-link:active:not([aria-current="page"]) {
-    background-color: rgba(40, 1, 138, 0.08);
+    background-color: var(--color-hover);
   }
 
   .mobile-nav-pill-track {

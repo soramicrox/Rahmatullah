@@ -5,8 +5,8 @@
 
 .projects-editorial-grid {
   background-image:
-    linear-gradient(to right, rgba(15, 36, 71, 0.045) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 36, 71, 0.045) 1px, transparent 1px);
+    linear-gradient(to right, rgba(20, 33, 61, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 33, 61, 0.048) 1px, transparent 1px);
   background-size: 60px 60px;
   mask-image: radial-gradient(
     ellipse 78% 58% at 54% 16%,
@@ -22,13 +22,14 @@
 
 .projects-editorial-glow {
   background:
-    radial-gradient(circle at 82% 10%, rgba(15, 36, 71, 0.045) 0%, rgba(15, 36, 71, 0) 46%),
-    radial-gradient(circle at 12% 54%, rgba(15, 36, 71, 0.03) 0%, rgba(15, 36, 71, 0) 42%);
+    radial-gradient(circle at 82% 10%, rgba(255, 176, 32, 0.068) 0%, rgba(255, 176, 32, 0) 46%),
+    radial-gradient(circle at 12% 54%, rgba(20, 33, 61, 0.04) 0%, rgba(20, 33, 61, 0) 42%);
 }
 
 .projects-editorial-root :focus-visible {
-  outline: 2px solid #0f2447;
+  outline: 2px solid var(--color-focus);
   outline-offset: 3px;
+  box-shadow: 0 0 0 4px rgba(20, 33, 61, 0.2);
   border-radius: 11px;
 }
 

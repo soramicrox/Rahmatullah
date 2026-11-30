@@ -36,7 +36,7 @@ export function TypographyLab({
 
   return (
     <article
-      className={`flex min-w-0 flex-col justify-between rounded-2xl border border-[#dfe4ec] bg-white shadow-[0_2px_16px_rgba(15,36,71,0.03)] transition-colors duration-200 hover:border-[#28018a]/35 ${
+      className={`flex min-w-0 flex-col justify-between rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[0_2px_16px_rgba(20,33,61,0.04)] transition-colors duration-200 hover:border-[var(--color-navy)]/35 ${
         isFocused ? 'p-5 sm:p-8' : 'p-6'
       }`}
     >
@@ -46,23 +46,23 @@ export function TypographyLab({
           {!isFocused && (
             <div className="mb-3 flex items-center justify-between gap-3">
               <div>
-                <span className="font-mono text-[11px] font-semibold text-[#28018a] tabular-nums">
+                <span className="font-mono text-[11px] font-semibold text-[var(--color-navy)]/75 tabular-nums">
                   02 · Type Specimen
                 </span>
-                <h3 className="mt-0.5 font-[var(--font-display)] text-lg font-semibold text-[#0f2447]">
+                <h3 className="mt-0.5 font-[var(--font-display)] text-lg font-semibold text-[var(--color-navy)]">
                   Typography Lab
                 </h3>
               </div>
-              <Type className="h-4 w-4 shrink-0 text-[#28018a]" strokeWidth={1.75} />
+              <Type className="h-4 w-4 shrink-0 text-[var(--color-navy)]" strokeWidth={1.75} />
             </div>
           )}
 
           <div
-            className={`playground-stage-grid flex flex-col justify-between overflow-hidden rounded-xl border border-[#dfe4ec] bg-[#f7f8fa] ${
+            className={`playground-stage-grid flex flex-col justify-between overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-linen)] ${
               isFocused ? 'min-h-[220px] p-6 sm:min-h-[260px]' : 'min-h-[126px] p-4'
             }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[#4b5565]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-[var(--color-text-muted)]">
               <span>{activeFont.label}</span>
               <span className="font-mono tabular-nums">
                 {state.fontSize}px · {state.fontWeight}
@@ -71,7 +71,7 @@ export function TypographyLab({
 
             <div className="my-auto flex items-center justify-center py-4 text-center">
               <p
-                className="w-full break-words text-[#0f2447] transition-all duration-150"
+                className="w-full break-words text-[var(--color-navy)] transition-all duration-150"
                 style={{
                   fontFamily: activeFont.value,
                   fontSize: `${state.fontSize}px`,
@@ -83,7 +83,7 @@ export function TypographyLab({
               </p>
             </div>
 
-            <div className="flex items-center justify-between border-t border-[#dfe4ec]/80 pt-2.5 text-[11px] text-[#4b5565]">
+            <div className="flex items-center justify-between border-t border-[var(--color-border)] pt-2.5 text-[11px] text-[var(--color-text-muted)]">
               <span>Specimen live render</span>
               <span className="font-mono tabular-nums">
                 {state.sampleText.length}/42
@@ -96,30 +96,30 @@ export function TypographyLab({
         <div className={isFocused ? 'flex flex-col justify-between lg:col-span-5' : ''}>
           <div>
             {isFocused && (
-              <div className="mb-4 border-b border-[#eef1f5] pb-4">
+              <div className="mb-4 border-b border-[var(--color-border)] pb-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-semibold text-[#28018a] tabular-nums">
+                  <span className="font-mono text-xs font-semibold text-[var(--color-navy)]/75 tabular-nums">
                     Experiment 02 · Type Specimen
                   </span>
-                  <Type className="h-4 w-4 text-[#28018a]" strokeWidth={1.75} />
+                  <Type className="h-4 w-4 text-[var(--color-navy)]" strokeWidth={1.75} />
                 </div>
-                <h3 className="mt-1.5 font-[var(--font-display)] text-xl font-bold text-[#0f2447]">
+                <h3 className="mt-1.5 font-[var(--font-display)] text-xl font-bold text-[var(--color-navy)]">
                   Typography Lab
                 </h3>
-                <p className="mt-1 text-sm leading-relaxed text-[#4b5565]">
+                <p className="mt-1 text-sm leading-relaxed text-[var(--color-text-muted)]">
                   Adjust typeface, size, and weight to test hierarchy in real time.
                 </p>
               </div>
             )}
 
             {!isFocused && (
-              <p className="mb-3 text-sm leading-relaxed text-[#4b5565]">
+              <p className="mb-3 text-sm leading-relaxed text-[var(--color-text-muted)]">
                 Adjust typeface, size, and weight to test hierarchy in real time.
               </p>
             )}
 
             <label className="block">
-              <span className="mb-1.5 block text-xs font-medium text-[#4b5565]">
+              <span className="mb-1.5 block text-xs font-medium text-[var(--color-text-muted)]">
                 Preview text
               </span>
               <input
@@ -129,12 +129,12 @@ export function TypographyLab({
                 maxLength={42}
                 aria-label="Sample preview text"
                 placeholder="Write sample text..."
-                className="w-full rounded-[10px] border border-[#dfe4ec] bg-white px-3 py-2 text-xs text-[#1e2430] transition-colors focus:border-[#28018a] focus:outline-none sm:text-sm"
+                className="w-full rounded-[10px] border border-[var(--color-border)] bg-[var(--color-linen)] px-3 py-2 text-xs text-[var(--color-navy)] transition-colors focus:border-[var(--color-navy)] focus:outline-none sm:text-sm"
               />
             </label>
 
             <div className="mt-3.5">
-              <span className="mb-1.5 block text-xs font-medium text-[#4b5565]">
+              <span className="mb-1.5 block text-xs font-medium text-[var(--color-text-muted)]">
                 Typeface
               </span>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -148,8 +148,8 @@ export function TypographyLab({
                       aria-pressed={isSelected}
                       className={`min-h-[38px] cursor-pointer rounded-[10px] px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-200 ${
                         isSelected
-                          ? 'bg-[#28018a] text-white'
-                          : 'bg-[#f7f8fa] text-[#2a3240] hover:bg-[#28018a] hover:text-white'
+                          ? 'bg-[var(--color-amber)] font-semibold text-[var(--color-navy)]'
+                          : 'bg-[var(--color-linen)] text-[var(--color-navy)] hover:bg-[var(--color-navy)] hover:text-[var(--color-linen)]'
                       }`}
                     >
                       {font.label}
@@ -160,11 +160,11 @@ export function TypographyLab({
             </div>
           </div>
 
-          <div className="mt-4 space-y-3 border-t border-[#eef1f5] pt-4">
+          <div className="mt-4 space-y-3 border-t border-[var(--color-border)] pt-4">
             <div className="flex items-center justify-between gap-3">
               <label
                 htmlFor={`type-size-slider-${layout}`}
-                className="text-xs font-medium text-[#4b5565]"
+                className="text-xs font-medium text-[var(--color-text-muted)]"
               >
                 Size
               </label>
@@ -177,9 +177,9 @@ export function TypographyLab({
                 onChange={(e) =>
                   onChange({...state, fontSize: Number(e.target.value)})
                 }
-                className="h-1.5 flex-1 cursor-pointer accent-[#28018a]"
+                className="h-1.5 flex-1 cursor-pointer accent-[var(--color-navy)]"
               />
-              <span className="w-11 text-right font-mono text-xs font-medium text-[#0f2447] tabular-nums">
+              <span className="w-11 text-right font-mono text-xs font-medium text-[var(--color-navy)] tabular-nums">
                 {state.fontSize}px
               </span>
             </div>
@@ -195,8 +195,8 @@ export function TypographyLab({
                     aria-pressed={isSelected}
                     className={`min-h-[38px] cursor-pointer rounded-[10px] px-2 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-200 ${
                       isSelected
-                        ? 'bg-[#28018a] text-white'
-                        : 'bg-[#f7f8fa] text-[#2a3240] hover:bg-[#28018a] hover:text-white'
+                        ? 'bg-[var(--color-amber)] font-semibold text-[var(--color-navy)]'
+                        : 'bg-[var(--color-linen)] text-[var(--color-navy)] hover:bg-[var(--color-navy)] hover:text-[var(--color-linen)]'
                     }`}
                   >
                     {weight.label}

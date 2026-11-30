@@ -54,7 +54,7 @@ export function TopNav({activeSection, onSelectSection}: TopNavProps) {
   }, [activeIndex]);
 
   return (
-    <header className="relative z-40 w-full border-b border-[#E1DFE9] bg-[#F2F1F8] sm:fixed sm:inset-x-0 sm:top-0 sm:border-[#dfe4ec]/80 sm:bg-[#f7f8fa]/90 sm:backdrop-blur-md">
+    <header className="relative z-40 w-full border-b border-[var(--color-border)] bg-[var(--color-linen)] sm:fixed sm:inset-x-0 sm:top-0 sm:bg-[#F1ECE3]/92 sm:backdrop-blur-md">
       <div className="mx-auto max-w-7xl px-1.5 sm:px-12 lg:px-16">
         <nav aria-label="Main navigation" className="py-1.5 sm:py-3.5">
           <div className="relative sm:static">
@@ -66,7 +66,7 @@ export function TopNav({activeSection, onSelectSection}: TopNavProps) {
               {NAV_ITEMS.map((item, index) => (
                 <div
                   key={item}
-                  className={index > 0 ? 'border-l border-[#E1DFE9]' : undefined}
+                  className={index > 0 ? 'border-l border-[var(--color-border)]' : undefined}
                 />
               ))}
             </div>
@@ -80,7 +80,7 @@ export function TopNav({activeSection, onSelectSection}: TopNavProps) {
             >
               <span
                 ref={pillRef}
-                className="mobile-nav-pill-surface h-full w-full rounded-[11px] bg-[#28018A] shadow-[0_2px_10px_rgba(40,1,138,0.2)]"
+                className="mobile-nav-pill-surface h-full w-full rounded-[11px] border-b-2 border-[var(--color-amber)] bg-[var(--color-navy)] shadow-[0_2px_10px_rgba(20,33,61,0.22)]"
               />
             </div>
 
@@ -107,8 +107,8 @@ export function TopNav({activeSection, onSelectSection}: TopNavProps) {
                       aria-current={isActive ? 'page' : undefined}
                       className={`mobile-nav-link group relative flex min-h-[48px] w-full touch-manipulation flex-col items-center justify-center gap-1 rounded-[11px] px-0.5 py-1.5 text-[10.5px] leading-tight tracking-[-0.015em] whitespace-nowrap min-[390px]:text-[11px] sm:inline-flex sm:min-h-0 sm:w-auto sm:flex-row sm:justify-start sm:gap-2 sm:px-4 sm:py-2 sm:text-[15px] sm:leading-normal sm:font-medium sm:tracking-[-0.01em] sm:transition-all sm:duration-[250ms] sm:ease-out ${
                         isActive
-                          ? 'font-semibold text-[#FFFFFF] sm:bg-[#28018a] sm:font-medium sm:text-[#FFFFFF]'
-                          : 'font-medium text-[#0F2447] hover:text-[#28018a] sm:text-[#2a3240] sm:hover:bg-[#28018a] sm:hover:text-[#FFFFFF]'
+                          ? 'font-semibold text-[var(--color-linen)] sm:border-b-2 sm:border-[var(--color-amber)] sm:bg-[var(--color-navy)] sm:font-medium sm:text-[var(--color-linen)] sm:shadow-[0_4px_12px_rgba(20,33,61,0.16)]'
+                          : 'font-medium text-[var(--color-navy)] hover:text-[var(--color-navy)] sm:hover:bg-[var(--color-hover)] sm:hover:text-[var(--color-navy)]'
                       }`}
                     >
                       <Icon
@@ -116,15 +116,15 @@ export function TopNav({activeSection, onSelectSection}: TopNavProps) {
                         strokeWidth={1.75}
                         className={`mobile-nav-icon h-[17px] w-[17px] shrink-0 sm:h-[17px] sm:w-[17px] sm:transition-colors sm:duration-[250ms] sm:ease-out ${
                           isActive
-                            ? 'mobile-nav-icon-active text-[#FFFFFF] sm:text-[#FFFFFF]'
-                            : 'text-[#0F2447] group-hover:text-[#28018a] sm:text-[#28018a] sm:group-hover:text-[#FFFFFF]'
+                            ? 'mobile-nav-icon-active text-[var(--color-linen)] sm:text-[var(--color-linen)]'
+                            : 'text-[var(--color-navy)] sm:text-[var(--color-navy)]'
                         }`}
                       />
                       <span
                         className={`mobile-nav-label whitespace-nowrap sm:truncate ${
                           isActive
-                            ? 'mobile-nav-label-active text-[#FFFFFF] sm:text-[#FFFFFF]'
-                            : 'text-[#0F2447] sm:text-inherit'
+                            ? 'mobile-nav-label-active text-[var(--color-linen)] sm:text-[var(--color-linen)]'
+                            : 'text-[var(--color-navy)] sm:text-inherit'
                         }`}
                       >
                         {item}

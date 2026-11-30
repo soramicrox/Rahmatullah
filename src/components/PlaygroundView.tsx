@@ -175,16 +175,16 @@ export function PlaygroundView() {
           initial={{opacity: 0, y: 8}}
           animate={{opacity: 1, y: 0}}
           transition={{duration: 0.4, ease: EASE_OUT_CUBIC}}
-          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[#dfe4ec]/90 pt-5 pb-4 text-xs font-medium text-[#4b5565] sm:pt-24 sm:pb-4 lg:pt-28"
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--color-border)] pt-5 pb-4 text-xs font-medium text-[var(--color-text-muted)] sm:pt-24 sm:pb-4 lg:pt-28"
         >
           <div className="flex items-center gap-2.5">
-            <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-[#28018a]" />
-            <span className="font-mono tracking-[0.06em] text-[#0f2447]">
+            <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-[var(--color-amber)]" />
+            <span className="font-mono tracking-[0.06em] text-[var(--color-navy)]">
               EXPERIMENTAL SPACE / 002
             </span>
           </div>
 
-          <span className="font-mono text-xs text-[#4b5565] tabular-nums">
+          <span className="font-mono text-xs text-[var(--color-text-muted)] tabular-nums">
             06 Interactive Experiments
           </span>
         </motion.div>
@@ -205,13 +205,13 @@ export function PlaygroundView() {
                 aria-hidden="true"
                 className="mb-6 flex items-center gap-2 will-change-transform sm:mb-7"
               >
-                <span className="h-[2px] w-10 bg-[#0f2447]" />
-                <span className="h-[2px] w-3 bg-[#28018a]" />
+                <span className="h-[2px] w-10 bg-[var(--color-navy)]" />
+                <span className="h-[2px] w-3 bg-[var(--color-amber)]" />
               </motion.div>
-              <h1 className="font-[var(--font-display)] text-[clamp(2.25rem,4.6vw,3.9rem)] font-bold leading-[1.08] tracking-[-0.028em] text-[#0f2447] text-balance">
-                A Space to Experiment<span className="text-[#28018a]">.</span>
+              <h1 className="font-[var(--font-display)] text-[clamp(2.25rem,4.6vw,3.9rem)] font-bold leading-[1.08] tracking-[-0.028em] text-[var(--color-navy)] text-balance">
+                A Space to Experiment<span className="text-[var(--color-amber)]">.</span>
               </h1>
-              <p className="mt-5 max-w-[56ch] text-base leading-[1.7] text-[#2a3240] sm:text-lg lg:text-[1.15rem]">
+              <p className="mt-5 max-w-[56ch] text-base leading-[1.7] text-[var(--color-text-secondary)] sm:text-lg lg:text-[1.15rem]">
                 A collection of interactive experiments, creative tools, and digital
                 explorations. Built out of curiosity, driven by experimentation.
               </p>
@@ -221,10 +221,10 @@ export function PlaygroundView() {
               <button
                 type="button"
                 onClick={handleExploreClick}
-                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[#28018a] px-5 py-2.5 text-sm font-medium whitespace-nowrap text-white shadow-[0_6px_18px_rgba(40,1,138,0.18)] transition-[background-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:bg-[#1e016b] hover:shadow-[0_10px_24px_rgba(40,1,138,0.24)]"
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[11px] bg-[var(--color-amber)] px-5 py-2.5 text-sm font-semibold whitespace-nowrap text-[var(--color-navy)] shadow-[0_6px_18px_rgba(20,33,61,0.14)] transition-[background-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:bg-[var(--color-amber-hover)] hover:shadow-[0_10px_24px_rgba(20,33,61,0.18)]"
               >
                 <span>Explore the Playground</span>
-                <ArrowDown className="h-4 w-4" strokeWidth={1.75} />
+                <ArrowDown className="h-4 w-4" strokeWidth={1.85} />
               </button>
             </div>
           </div>
@@ -236,12 +236,12 @@ export function PlaygroundView() {
           aria-hidden="true"
           className="relative flex items-center justify-center"
         >
-          <div className="h-[1px] w-full bg-[#dfe4ec]" />
+          <div className="h-[1px] w-full bg-[var(--color-border)]" />
           <motion.span
             style={{y: dividerOrnamentY}}
-            className="absolute flex h-5 w-5 items-center justify-center bg-[#f7f8fa] will-change-transform"
+            className="absolute flex h-5 w-5 items-center justify-center bg-[var(--color-linen)] will-change-transform"
           >
-            <span className="h-1.5 w-1.5 rotate-45 border border-[#28018a]/65 bg-[#f7f8fa]" />
+            <span className="h-1.5 w-1.5 rotate-45 border border-[var(--color-navy)]/50 bg-[var(--color-amber)]" />
           </motion.span>
         </div>
 
@@ -254,17 +254,19 @@ export function PlaygroundView() {
           {/* Workspace Header & Layout Mode Switcher */}
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <h2 className="font-[var(--font-display)] text-xl font-bold tracking-[-0.02em] text-[#0f2447] sm:text-2xl">
+              <h2 className="font-[var(--font-display)] text-xl font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-2xl">
                 Interactive Laboratory
               </h2>
-              <p className="mt-1 text-sm text-[#4b5565]">
+              <p className="mt-1 text-sm text-[var(--color-text-muted)]">
                 {viewMode === 'focused' ? (
                   <>
                     Active module:{' '}
-                    <span className="font-mono font-semibold text-[#28018a] tabular-nums">
+                    <span className="font-mono font-semibold text-[var(--color-navy)] tabular-nums">
                       {activeMeta.number}
                     </span>{' '}
-                    <span className="font-medium text-[#0f2447]">{activeMeta.title}</span>
+                    <span className="font-medium text-[var(--color-navy)] underline decoration-[var(--color-amber)] decoration-2 underline-offset-4">
+                      {activeMeta.title}
+                    </span>
                   </>
                 ) : (
                   'Viewing all six interactive modules simultaneously.'
@@ -274,23 +276,23 @@ export function PlaygroundView() {
 
             <div className="flex flex-wrap items-center gap-2.5">
               {viewMode === 'focused' && (
-                <div className="inline-flex items-center gap-1 rounded-[11px] border border-[#dfe4ec] bg-white p-1">
+                <div className="inline-flex items-center gap-1 rounded-[11px] border border-[var(--color-border)] bg-[var(--color-surface)] p-1">
                   <button
                     type="button"
                     onClick={() => handleStepExperiment(-1)}
                     aria-label="Previous experiment"
-                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] text-[#0f2447] transition-colors hover:bg-[#f7f8fa] hover:text-[#28018a]"
+                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--color-navy)] transition-colors hover:bg-[var(--color-hover)]"
                   >
                     <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
                   </button>
-                  <span className="px-2 font-mono text-xs font-medium text-[#4b5565] tabular-nums">
+                  <span className="px-2 font-mono text-xs font-medium text-[var(--color-text-muted)] tabular-nums">
                     {activeMeta.number} / 06
                   </span>
                   <button
                     type="button"
                     onClick={() => handleStepExperiment(1)}
                     aria-label="Next experiment"
-                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] text-[#0f2447] transition-colors hover:bg-[#f7f8fa] hover:text-[#28018a]"
+                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--color-navy)] transition-colors hover:bg-[var(--color-hover)]"
                   >
                     <ChevronRight className="h-4 w-4" strokeWidth={1.75} />
                   </button>
@@ -300,7 +302,7 @@ export function PlaygroundView() {
               <div
                 role="group"
                 aria-label="Experiment display mode"
-                className="inline-flex rounded-[11px] border border-[#dfe4ec] bg-white p-1"
+                className="inline-flex rounded-[11px] border border-[var(--color-border)] bg-[var(--color-surface)] p-1"
               >
                 <button
                   type="button"
@@ -308,8 +310,8 @@ export function PlaygroundView() {
                   aria-pressed={viewMode === 'focused'}
                   className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-[8px] px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors duration-200 ${
                     viewMode === 'focused'
-                      ? 'bg-[#28018a] text-white'
-                      : 'text-[#2a3240] hover:text-[#28018a]'
+                      ? 'bg-[var(--color-amber)] font-semibold text-[var(--color-navy)]'
+                      : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-navy)]'
                   }`}
                 >
                   <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -321,8 +323,8 @@ export function PlaygroundView() {
                   aria-pressed={viewMode === 'all'}
                   className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-[8px] px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors duration-200 ${
                     viewMode === 'all'
-                      ? 'bg-[#28018a] text-white'
-                      : 'text-[#2a3240] hover:text-[#28018a]'
+                      ? 'bg-[var(--color-amber)] font-semibold text-[var(--color-navy)]'
+                      : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-navy)]'
                   }`}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -351,15 +353,15 @@ export function PlaygroundView() {
                     onClick={() => setActiveId(exp.id)}
                     className={`group flex min-h-[68px] cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-left transition-all duration-200 sm:min-h-[82px] sm:gap-3.5 sm:p-4 ${
                       isSelected
-                        ? 'border-[#28018a] bg-white shadow-[0_8px_24px_rgba(40,1,138,0.08)]'
-                        : 'border-[#dfe4ec] bg-white/75 hover:border-[#28018a]/40 hover:bg-white'
+                        ? 'border-[var(--color-navy)] bg-[var(--color-surface)] shadow-[0_8px_24px_rgba(20,33,61,0.09)]'
+                        : 'border-[var(--color-border)] bg-[var(--color-surface)]/75 hover:border-[var(--color-navy)]/35 hover:bg-[var(--color-surface)]'
                     }`}
                   >
                     <span
                       className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] transition-colors duration-200 sm:h-9 sm:w-9 sm:rounded-[10px] ${
                         isSelected
-                          ? 'bg-[#28018a] text-white'
-                          : 'bg-[#f7f8fa] text-[#28018a] group-hover:bg-[#28018a]/10'
+                          ? 'bg-[var(--color-amber)] text-[var(--color-navy)]'
+                          : 'bg-[var(--color-surface-muted)] text-[var(--color-navy)] group-hover:bg-[var(--color-navy)] group-hover:text-[var(--color-linen)]'
                       }`}
                     >
                       <Icon className="h-4 w-4" strokeWidth={1.75} />
@@ -367,16 +369,16 @@ export function PlaygroundView() {
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-mono text-[10px] font-semibold text-[#28018a] tabular-nums sm:text-[11px]">
+                        <span className="truncate font-mono text-[10px] font-semibold text-[var(--color-navy)]/75 tabular-nums sm:text-[11px]">
                           {exp.number}
                           <span className="hidden sm:inline"> · {exp.category}</span>
                         </span>
                       </div>
-                      <p className="mt-0.5 truncate font-[var(--font-display)] text-xs font-semibold text-[#0f2447] sm:text-sm">
+                      <p className="mt-0.5 truncate font-[var(--font-display)] text-xs font-semibold text-[var(--color-navy)] sm:text-sm">
                         <span className="sm:hidden">{exp.shortTitle}</span>
                         <span className="hidden sm:inline">{exp.title}</span>
                       </p>
-                      <p className="mt-0.5 hidden text-xs text-[#4b5565] sm:line-clamp-1 sm:block">
+                      <p className="mt-0.5 hidden text-xs text-[var(--color-text-muted)] sm:line-clamp-1 sm:block">
                         {exp.description}
                       </p>
                     </div>
@@ -413,30 +415,32 @@ export function PlaygroundView() {
         {/* Currently Exploring Section */}
         <section
           aria-label="Currently Exploring"
-          className="border-t border-[#dfe4ec] py-14 sm:py-20"
+          className="border-t border-[var(--color-border)] py-14 sm:py-20"
         >
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
             <div className="lg:col-span-4">
-              <span className="font-mono text-xs font-semibold text-[#28018a]">
+              <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-[var(--color-navy)]">
+                <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-[var(--color-amber)]" />
                 Ongoing Focus
               </span>
-              <h2 className="mt-2 font-[var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[#0f2447]">
+              <h2 className="mt-2 font-[var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[var(--color-navy)]">
                 Currently Exploring
               </h2>
-              <p className="mt-2 text-sm leading-relaxed text-[#4b5565]">
+              <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-muted)]">
                 Ideas don&apos;t always need to be finished to be worth exploring.
               </p>
             </div>
 
             <div className="lg:col-span-8">
-              <ul className="divide-y divide-[#dfe4ec] border-y border-[#dfe4ec]">
+              <ul className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
                 {CURRENTLY_EXPLORING.map((topic, index) => (
                   <li
                     key={topic}
-                    className="flex items-center justify-between gap-4 py-4.5 text-[15px] font-medium text-[#1e2430] sm:text-base"
+                    className="flex items-center justify-between gap-4 py-4.5 text-[15px] font-medium text-[var(--color-navy)] sm:text-base"
                   >
                     <div className="flex items-center gap-4">
-                      <span className="font-mono text-xs font-semibold text-[#28018a] tabular-nums">
+                      <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-[var(--color-navy)] tabular-nums">
+                        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
                         0{index + 1}
                       </span>
                       <span>{topic}</span>

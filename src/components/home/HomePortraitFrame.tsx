@@ -41,24 +41,24 @@ export function HomePortraitFrame({parallaxScale = 1}: HomePortraitFrameProps) {
         style={{y: bracketsY}}
         className="pointer-events-none absolute inset-0 will-change-transform"
       >
-        <span className="absolute -top-2 -left-2 h-4 w-4 border-t-[1.5px] border-l-[1.5px] border-[#28018a]/50" />
-        <span className="absolute -top-2 -right-2 h-4 w-4 border-t-[1.5px] border-r-[1.5px] border-[#0f2447]/35" />
-        <span className="absolute -right-2 -bottom-2 h-4 w-4 border-r-[1.5px] border-b-[1.5px] border-[#28018a]/50" />
-        <span className="absolute -bottom-2 -left-2 h-4 w-4 border-b-[1.5px] border-l-[1.5px] border-[#0f2447]/35" />
+        <span className="absolute -top-2 -left-2 h-4 w-4 border-t-[1.5px] border-l-[1.5px] border-[var(--color-amber)]" />
+        <span className="absolute -top-2 -right-2 h-4 w-4 border-t-[1.5px] border-r-[1.5px] border-[var(--color-navy)]/45" />
+        <span className="absolute -right-2 -bottom-2 h-4 w-4 border-r-[1.5px] border-b-[1.5px] border-[var(--color-amber)]" />
+        <span className="absolute -bottom-2 -left-2 h-4 w-4 border-b-[1.5px] border-l-[1.5px] border-[var(--color-navy)]/45" />
       </motion.div>
 
       {/* Outer gallery mat (r_outer = 22px, p-2.5 = 10px -> r_inner = 12px) */}
       <motion.div
         style={{y: cardY}}
-        className="home-portrait-card group relative rounded-[22px] border border-[#dce2eb] bg-white/85 p-2.5 shadow-[0_14px_38px_rgba(15,36,71,0.06)] transition-[border-color,box-shadow] duration-200 ease-out hover:border-[#28018a]/35 hover:shadow-[0_18px_44px_rgba(40,1,138,0.09)] will-change-transform"
+        className="home-portrait-card group relative rounded-[22px] border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5 shadow-[0_14px_38px_rgba(20,33,61,0.07)] transition-[border-color,box-shadow] duration-200 ease-out hover:border-[var(--color-navy)]/30 hover:shadow-[0_18px_44px_rgba(20,33,61,0.11)] will-change-transform"
       >
-        <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[#eef1f5]">
+        <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[var(--color-surface-muted)]">
           {imageError ? (
-            <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#eef1f5] to-[#e4e9f2]">
-              <div className="flex h-16 w-16 items-center justify-center rounded-full border border-[#d3dae6] bg-[#f7f8fa] text-[#394d70]">
+            <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[var(--color-linen)] to-[var(--color-surface-muted)]">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full border border-[var(--color-border-strong)] bg-[var(--color-surface)] text-[var(--color-navy)]">
                 <User className="h-7 w-7" strokeWidth={1.5} />
               </div>
-              <span className="mt-3.5 text-sm font-medium tracking-[0.01em] text-[#394d70]">
+              <span className="mt-3.5 text-sm font-medium tracking-[0.01em] text-[var(--color-navy)]">
                 Rahmatullah
               </span>
             </div>
@@ -87,10 +87,10 @@ export function HomePortraitFrame({parallaxScale = 1}: HomePortraitFrameProps) {
         </div>
 
         {/* Clean unboxed editorial caption */}
-        <figcaption className="mt-3 flex items-center justify-between px-1.5 pb-1 text-xs font-medium text-[#4b5565]">
-          <span className="tracking-[0.01em] text-[#0f2447]">Rahmatullah</span>
-          <span className="flex items-center gap-2 text-[#4b5565]">
-            <span aria-hidden="true" className="h-[1px] w-6 bg-[#28018a]/40 transition-[width] duration-200 group-hover:w-9 group-hover:bg-[#28018a]" />
+        <figcaption className="mt-3 flex items-center justify-between px-1.5 pb-1 text-xs font-medium text-[var(--color-text-muted)]">
+          <span className="tracking-[0.01em] text-[var(--color-navy)]">Rahmatullah</span>
+          <span className="flex items-center gap-2 text-[var(--color-text-muted)]">
+            <span aria-hidden="true" className="h-[1.5px] w-6 bg-[var(--color-amber)]/75 transition-[width] duration-200 group-hover:w-9 group-hover:bg-[var(--color-amber)]" />
             <span>Portrait</span>
           </span>
         </figcaption>

@@ -44,16 +44,16 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
           initial={{opacity: 0, y: 8}}
           animate={{opacity: 1, y: 0}}
           transition={{duration: 0.4, ease: EASE_OUT_CUBIC}}
-          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[#dfe4ec]/90 pt-5 pb-4 text-xs font-medium text-[#4b5565] sm:pt-24 sm:pb-4 lg:pt-28"
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--color-border)] pt-5 pb-4 text-xs font-medium text-[var(--color-text-muted)] sm:pt-24 sm:pb-4 lg:pt-28"
         >
           <div className="flex items-center gap-2.5">
-            <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-[#28018a]" />
-            <span className="font-mono tracking-[0.06em] text-[#0f2447]">
+            <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-[var(--color-amber)]" />
+            <span className="font-mono tracking-[0.06em] text-[var(--color-navy)]">
               CAPABILITIES / 004
             </span>
           </div>
 
-          <span className="text-xs text-[#4b5565]">
+          <span className="text-xs text-[var(--color-text-muted)]">
             Capability &amp; Technology Profile
           </span>
         </motion.div>
@@ -69,14 +69,14 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-end">
             <div className="lg:col-span-7">
               <div aria-hidden="true" className="mb-6 flex items-center gap-2 sm:mb-7">
-                <span className="h-[2px] w-10 bg-[#0f2447]" />
-                <span className="h-[2px] w-3 bg-[#28018a]" />
+                <span className="h-[2px] w-10 bg-[var(--color-navy)]" />
+                <span className="h-[2px] w-3 bg-[var(--color-amber)]" />
               </div>
 
-              <h1 className="font-[var(--font-display)] text-[clamp(2.25rem,4.6vw,3.9rem)] font-bold leading-[1.08] tracking-[-0.028em] text-[#0f2447] text-balance">
-                Skills &amp; Expertise<span className="text-[#28018a]">.</span>
+              <h1 className="font-[var(--font-display)] text-[clamp(2.25rem,4.6vw,3.9rem)] font-bold leading-[1.08] tracking-[-0.028em] text-[var(--color-navy)] text-balance">
+                Skills &amp; Expertise<span className="text-[var(--color-amber)]">.</span>
               </h1>
-              <p className="mt-5 max-w-[54ch] text-base leading-[1.7] text-[#2a3240] sm:text-lg lg:text-[1.15rem]">
+              <p className="mt-5 max-w-[54ch] text-base leading-[1.7] text-[var(--color-text-secondary)] sm:text-lg lg:text-[1.15rem]">
                 A combination of technical knowledge, creative thinking, and continuous
                 learning.
               </p>
@@ -85,7 +85,7 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
             {/* Quiet section index jump links */}
             <nav
               aria-label="Skills profile sections"
-              className="border-t border-[#dfe4ec] pt-5 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8"
+              className="border-t border-[var(--color-border)] pt-5 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8"
             >
               <ul className="space-y-2.5">
                 {PROFILE_ANCHORS.map((anchor) => (
@@ -93,17 +93,19 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
                     <button
                       type="button"
                       onClick={() => scrollToTarget(anchor.targetId)}
-                      className="group flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-left text-sm font-medium text-[#0f2447] transition-colors hover:text-[#28018a]"
+                      className="group flex w-full cursor-pointer items-center justify-between gap-3 py-1 text-left text-sm font-medium text-[var(--color-navy)] transition-colors hover:text-[var(--color-navy)]"
                     >
                       <span className="flex items-center gap-2.5">
-                        <span className="font-mono text-xs font-semibold text-[#28018a] tabular-nums">
+                        <span className="font-mono text-xs font-semibold text-[var(--color-navy)] tabular-nums">
                           {anchor.index}
                         </span>
-                        <span>{anchor.label}</span>
+                        <span className="transition-[text-decoration-color] group-hover:underline group-hover:decoration-[var(--color-amber)] group-hover:decoration-2 group-hover:underline-offset-4">
+                          {anchor.label}
+                        </span>
                       </span>
                       <span
                         aria-hidden="true"
-                        className="h-[1px] w-5 bg-[#dfe4ec] transition-all duration-200 group-hover:w-8 group-hover:bg-[#28018a]"
+                        className="h-[1px] w-5 bg-[var(--color-border)] transition-all duration-200 group-hover:w-8 group-hover:bg-[var(--color-amber)]"
                       />
                     </button>
                   </li>
@@ -115,9 +117,9 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
 
         {/* Architectural transition divider */}
         <div aria-hidden="true" className="relative flex items-center justify-center">
-          <div className="h-[1px] w-full bg-[#dfe4ec]" />
-          <span className="absolute flex h-5 w-5 items-center justify-center bg-[#f7f8fa]">
-            <span className="h-1.5 w-1.5 rotate-45 border border-[#28018a]/65 bg-[#f7f8fa]" />
+          <div className="h-[1px] w-full bg-[var(--color-border)]" />
+          <span className="absolute flex h-5 w-5 items-center justify-center bg-[var(--color-linen)]">
+            <span className="h-1.5 w-1.5 rotate-45 border border-[var(--color-navy)]/50 bg-[var(--color-amber)]" />
           </span>
         </div>
 

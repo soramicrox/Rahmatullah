@@ -6,8 +6,8 @@
 
 .skills-profile-grid {
   background-image:
-    linear-gradient(to right, rgba(15, 36, 71, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(15, 36, 71, 0.04) 1px, transparent 1px);
+    linear-gradient(to right, rgba(20, 33, 61, 0.048) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(20, 33, 61, 0.048) 1px, transparent 1px);
   background-size: 60px 60px;
   mask-image: radial-gradient(ellipse 78% 58% at 54% 16%, rgba(0, 0, 0, 0.85) 0%, transparent 80%);
   -webkit-mask-image: radial-gradient(ellipse 78% 58% at 54% 16%, rgba(0, 0, 0, 0.85) 0%, transparent 80%);
@@ -15,8 +15,8 @@
 
 .skills-profile-glow {
   background:
-    radial-gradient(circle at 80% 12%, rgba(40, 1, 138, 0.055) 0%, rgba(40, 1, 138, 0) 46%),
-    radial-gradient(circle at 12% 52%, rgba(15, 36, 71, 0.035) 0%, rgba(15, 36, 71, 0) 42%);
+    radial-gradient(circle at 80% 12%, rgba(255, 176, 32, 0.068) 0%, rgba(255, 176, 32, 0) 46%),
+    radial-gradient(circle at 12% 52%, rgba(20, 33, 61, 0.04) 0%, rgba(20, 33, 61, 0) 42%);
 }
 
 @media (prefers-reduced-motion: reduce) {

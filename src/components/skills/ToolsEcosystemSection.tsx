@@ -8,17 +8,18 @@ export function ToolsEcosystemSection() {
     <section
       id="skills-tools"
       aria-label="Tools and Technologies"
-      className="scroll-mt-24 border-t border-[#dfe4ec] py-14 sm:py-18"
+      className="scroll-mt-24 border-t border-[var(--color-border)] py-14 sm:py-18"
     >
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
         <div className="lg:col-span-4">
-          <span className="font-mono text-xs font-semibold text-[#28018a]">
+          <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-[var(--color-navy)]">
+            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
             Working Stack
           </span>
-          <h2 className="mt-1.5 font-[var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[#0f2447]">
+          <h2 className="mt-1.5 font-[var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[var(--color-navy)]">
             Tools &amp; Technologies
           </h2>
-          <p className="mt-2.5 text-sm leading-[1.65] text-[#4b5565]">
+          <p className="mt-2.5 text-sm leading-[1.65] text-[var(--color-text-muted)]">
             Everyday tools used across web builds, visual editing, and administrative work.
           </p>
         </div>
@@ -33,13 +34,13 @@ export function ToolsEcosystemSection() {
           {TOOL_CLUSTERS.map((cluster) => (
             <div
               key={cluster.id}
-              className="rounded-2xl border border-[#dfe4ec] bg-white p-5 shadow-[0_2px_12px_rgba(15,36,71,0.025)] sm:p-6"
+              className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 shadow-[0_2px_12px_rgba(20,33,61,0.03)] sm:p-6"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eef1f5] pb-3">
-                <h3 className="font-[var(--font-display)] text-sm font-semibold text-[#0f2447]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border)] pb-3">
+                <h3 className="font-[var(--font-display)] text-sm font-semibold text-[var(--color-navy)]">
                   {cluster.title}
                 </h3>
-                <span className="font-mono text-[11px] text-[#4b5565] tabular-nums">
+                <span className="font-mono text-[11px] text-[var(--color-text-muted)] tabular-nums">
                   {String(cluster.tools.length).padStart(2, '0')} tools
                 </span>
               </div>
@@ -50,12 +51,12 @@ export function ToolsEcosystemSection() {
                   return (
                     <div
                       key={tool.name}
-                      className="group flex items-center gap-3 rounded-xl border border-[#eef1f5] bg-[#f7f8fa]/70 px-3.5 py-2.5 transition-colors duration-200 hover:border-[#28018a]/35 hover:bg-white"
+                      className="group flex items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-linen)]/75 px-3.5 py-2.5 transition-colors duration-200 hover:border-[var(--color-navy)]/35 hover:bg-[var(--color-surface)]"
                     >
-                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-white text-[#28018a] shadow-[0_1px_3px_rgba(15,36,71,0.05)] transition-colors duration-200 group-hover:bg-[#28018a] group-hover:text-white">
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[var(--color-surface)] text-[var(--color-navy)] shadow-[0_1px_3px_rgba(20,33,61,0.06)] transition-colors duration-200 group-hover:bg-[var(--color-amber)] group-hover:text-[var(--color-navy)]">
                         <ToolIcon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                       </span>
-                      <span className="text-sm font-medium text-[#0f2447]">
+                      <span className="text-sm font-medium text-[var(--color-navy)]">
                         {tool.name}
                       </span>
                     </div>
