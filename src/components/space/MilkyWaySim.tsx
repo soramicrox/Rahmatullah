@@ -99,6 +99,15 @@ interface MilkyWaySimProps {
 
 type GalaxyCameraPreset = 'elevated' | 'face-on' | 'edge-on';
 
+type NavTransitionStatus = 'flying' | 'focused' | 'manual' | 'cancelled';
+
+interface GalaxyNavigationFeedback {
+  targetName: string;
+  targetCategory: string;
+  status: NavTransitionStatus;
+  hasActiveTarget: boolean;
+}
+
 type ObservatoryCategoryId =
   | 'structure'
   | 'stars'
@@ -798,6 +807,98 @@ function classifyStarFromRgb(
 
 const MAX_CONCURRENT_LABELS_POOL = 12;
 
+function getLandmarkCategoryLabel(lm: GalacticLandmark): string {
+  if (lm.tone === 'core') return 'Pusat Galaksi · Lubang Hitam';
+  if (lm.tone === 'arm') return 'Lengan Spiral';
+  if (lm.tone === 'nebula') return 'Nebula';
+  return 'Gugus Bintang';
+}
+
+function getStarSystemCategoryLabel(sys: FeaturedStarSystem): string {
+  if (sys.isSun) return 'Tata Surya';
+  if (sys.binaryStar) return 'Bintang Ganda';
+  if (sys.planets.some((p) => p.habitableZone)) {
+    return 'Sistem Eksoplanet · Layak Huni';
+  }
+  return 'Sistem Eksoplanet';
+}
+
+function tokenizeSearchQuery(query: string): string[] {
+  return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function buildLandmarkSearchMeta(lm: GalacticLandmark): {
+  primary: string;
+  secondary: string;
+  category: string;
+} {
+  const category = getLandmarkCategoryLabel(lm);
+  const aliases =
+    lm.id === 'sgr-a'
+      ? 'sgr a* black hole supermasif pusat bima sakti galactic center'
+      : lm.id === 'arm-orion'
+        ? 'orion arm local arm cabang lokal matahari'
+        : lm.tone === 'nebula'
+          ? 'nebula awan gas'
+          : lm.tone === 'cluster'
+            ? 'gugus bintang cluster halo'
+            : 'lengan spiral struktur galaksi';
+  return {
+    primary: `${lm.label} ${lm.sublabel ?? ''}`.toLowerCase(),
+    secondary: `${lm.regionNote ?? ''} ${lm.description ?? ''} ${aliases}`.toLowerCase(),
+    category: category.toLowerCase(),
+  };
+}
+
+function buildStarSystemSearchMeta(sys: FeaturedStarSystem): {
+  primary: string;
+  secondary: string;
+  category: string;
+  planetNames: string[];
+} {
+  const category = getStarSystemCategoryLabel(sys);
+  const planetNames = sys.planets.map((p) => p.name);
+  const planetText = sys.planets.map((p) => `${p.name} ${p.type}`).join(' ');
+  const aliases = sys.isSun
+    ? 'sun solar system bumi planet tata surya layak huni'
+    : `${sys.binaryStar ? `${sys.binaryStar.name} binary 2 matahari` : ''} ${
+        sys.planets.some((p) => p.habitableZone) ? 'habitable zone layak huni' : ''
+      }`;
+  return {
+    primary: sys.name.toLowerCase(),
+    secondary: `${sys.spectralType} ${sys.region} ${sys.distanceFromSunLy} ${planetText} ${sys.description} ${aliases}`.toLowerCase(),
+    category: category.toLowerCase(),
+    planetNames,
+  };
+}
+
+function scoreCatalogSearchMatch(
+  rawQuery: string,
+  title: string,
+  category: string,
+  primary: string,
+  secondary: string,
+): number {
+  const tokens = tokenizeSearchQuery(rawQuery);
+  if (tokens.length === 0) return 0;
+  const combined = `${primary} ${category} ${secondary}`;
+  for (const tok of tokens) {
+    if (!combined.includes(tok)) return 0;
+  }
+  const q = tokens.join(' ');
+  const titleLower = title.toLowerCase();
+  if (titleLower === q) return 1000;
+  if (titleLower.startsWith(q)) return 880;
+  const titleWords = titleLower.split(/[\s()*/·-]+/).filter(Boolean);
+  if (tokens.every((t) => titleWords.some((w) => w.startsWith(t)))) return 800;
+  if (titleLower.includes(q)) return 720;
+  if (tokens.every((t) => primary.includes(t))) return 640;
+  if (tokens.every((t) => category.includes(t))) return 520;
+  if (tokens.every((t) => `${primary} ${category}`.includes(t))) return 460;
+  if (tokens.every((t) => secondary.includes(t))) return 320;
+  return 220;
+}
+
 export function MilkyWaySim({
   onBackToModes,
   onEnterSolarSystem,
@@ -811,6 +912,7 @@ export function MilkyWaySim({
   const leaderLineRefs = useRef<Array<SVGLineElement | null>>([]);
   const leaderDotRefs = useRef<Array<SVGCircleElement | null>>([]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const navFeedbackRef = useRef<HTMLDivElement | null>(null);
 
   const cameraApiRef = useRef<{
     zoomBy: (factor: number) => void;
@@ -878,6 +980,11 @@ export function MilkyWaySim({
   );
   const [mwInspectorCollapsed, setMwInspectorCollapsed] = useState(false);
   const [mwLoadingTextureName, setMwLoadingTextureName] = useState<string | null>(null);
+  const [navFeedback, setNavFeedback] =
+    useState<GalaxyNavigationFeedback | null>(null);
+  const [lastSelectedCatalogKey, setLastSelectedCatalogKey] = useState<
+    string | null
+  >(null);
 
   const hudVisibleRef = useRef(hudVisible);
   const hasExternalHudToggleRef = useRef(Boolean(onToggleHud));
@@ -2981,12 +3088,89 @@ export function MilkyWaySim({
     let warpTriggered = false;
     let currentViewShiftX = 0;
     let currentViewShiftY = 0;
+    let desiredMinDistance = 4.5;
+    let navTargetName = '';
+    let navTargetCategory = '';
+    let navHasActiveTarget = false;
+    let navLastSyncedKey = '';
+    let navCancelTimer: number | null = null;
     const prevLockedStarPos = new THREE.Vector3();
     const prevLockedOrdPos = new THREE.Vector3();
     const prevLockedLandmarkPos = new THREE.Vector3();
     const prevLockedLocalPos = new THREE.Vector3();
     const tmpLocalBodyWorldPos = new THREE.Vector3();
     const targetPresetCam = new THREE.Vector3(0, 201, 430);
+
+    const syncNavFeedback = (status: NavTransitionStatus | null) => {
+      if (navCancelTimer !== null) {
+        window.clearTimeout(navCancelTimer);
+        navCancelTimer = null;
+      }
+      const next: GalaxyNavigationFeedback | null =
+        status && navTargetName
+          ? {
+              targetName: navTargetName,
+              targetCategory: navTargetCategory,
+              status,
+              hasActiveTarget: navHasActiveTarget,
+            }
+          : null;
+      const nextKey = next
+        ? `${next.targetName}|${next.targetCategory}|${next.status}|${next.hasActiveTarget ? '1' : '0'}`
+        : '';
+      if (nextKey !== navLastSyncedKey) {
+        navLastSyncedKey = nextKey;
+        labelContextDirtyRef.current = true;
+        startTransition(() => {
+          if (!disposed) {
+            setNavFeedback(next);
+          }
+        });
+      }
+      if (status === 'cancelled') {
+        navCancelTimer = window.setTimeout(() => {
+          navCancelTimer = null;
+          if (disposed || navHasActiveTarget || flightMode !== 'none') return;
+          navTargetName = '';
+          navTargetCategory = '';
+          syncNavFeedback(null);
+        }, 1800);
+      }
+    };
+
+    const beginFlight = (
+      targetMinDist: number,
+      targetName: string,
+      targetCategory: string,
+      hasActiveTarget: boolean,
+    ) => {
+      desiredMinDistance = targetMinDist;
+      const currentOrbitDist = camera.position.distanceTo(controls.target);
+      controls.minDistance = Math.min(
+        targetMinDist,
+        Math.max(0.16, currentOrbitDist * 0.92),
+      );
+      navTargetName = targetName;
+      navTargetCategory = targetCategory;
+      navHasActiveTarget = hasActiveTarget;
+      syncNavFeedback('flying');
+    };
+
+    const finalizeFlightArrival = () => {
+      flightMode = 'none';
+      const currentOrbitDist = camera.position.distanceTo(controls.target);
+      controls.minDistance = Math.min(
+        desiredMinDistance,
+        Math.max(0.16, currentOrbitDist * 0.96),
+      );
+      if (navHasActiveTarget) {
+        syncNavFeedback('focused');
+      } else {
+        navTargetName = '';
+        navTargetCategory = '';
+        syncNavFeedback(null);
+      }
+    };
 
     const setPresetCoordinates = (preset: GalaxyCameraPreset, out: THREE.Vector3) => {
       if (preset === 'face-on') {
@@ -3088,7 +3272,13 @@ export function MilkyWaySim({
 
     const cancelCameraFlight = () => {
       if (flightMode !== 'warp_to_solar') {
+        const wasFlying = flightMode !== 'none';
         flightMode = 'none';
+        if (navHasActiveTarget) {
+          syncNavFeedback('manual');
+        } else if (wasFlying) {
+          syncNavFeedback('cancelled');
+        }
       }
     };
     controls.addEventListener('start', cancelCameraFlight);
@@ -3096,6 +3286,10 @@ export function MilkyWaySim({
     const triggerSolarWarp = () => {
       if (warpTriggered) return;
       warpTriggered = true;
+      navHasActiveTarget = false;
+      navTargetName = '';
+      navTargetCategory = '';
+      syncNavFeedback(null);
       warpingToSolarRef.current = true;
       setWarpingToSolar(true);
       window.setTimeout(() => {
@@ -3163,6 +3357,7 @@ export function MilkyWaySim({
     cameraApiRef.current = {
       zoomBy: (factor: number) => {
         spaceAudio.playZoom(factor < 1 ? 'in' : 'out', 120);
+        const wasFlying = flightMode !== 'none';
         flightMode = 'none';
         tmpOffset.copy(camera.position).sub(controls.target);
         const currentLen = tmpOffset.length();
@@ -3173,61 +3368,88 @@ export function MilkyWaySim({
         tmpOffset.setLength(nextLen);
         camera.position.copy(controls.target).add(tmpOffset);
         controls.update();
+        if (navHasActiveTarget) {
+          syncNavFeedback('manual');
+        } else if (wasFlying) {
+          syncNavFeedback('cancelled');
+        }
       },
       resetView: () => {
         spaceAudio.playReset();
         cameraPresetRef.current = 'elevated';
         setCameraPreset('elevated');
+        setLastSelectedCatalogKey(null);
         setPresetCoordinates('elevated', targetPresetCam);
         flightMode = 'reset';
         lockedStarIdx = null;
         lockedOrdinaryStarIdx = null;
         lockedLandmarkIdx = null;
         lockedLocalTarget = null;
-        controls.minDistance = 4.5;
+        beginFlight(4.5, 'Overview · Elevated', 'Perspektif Galaksi', false);
         setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(null, true);
       },
       focusOverview: () => {
         spaceAudio.playReset();
         const preset = cameraPresetRef.current;
+        const presetLabel =
+          preset === 'face-on'
+            ? 'Overview · Face-on'
+            : preset === 'edge-on'
+              ? 'Overview · Edge-on'
+              : 'Overview · Elevated';
+        setLastSelectedCatalogKey(null);
         setPresetCoordinates(preset, targetPresetCam);
         flightMode = 'preset';
         lockedStarIdx = null;
         lockedOrdinaryStarIdx = null;
         lockedLandmarkIdx = null;
         lockedLocalTarget = null;
-        controls.minDistance = 4.5;
+        beginFlight(4.5, presetLabel, 'Perspektif Galaksi', false);
         setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(null, true);
       },
       setCameraPreset: (preset: GalaxyCameraPreset) => {
         spaceAudio.playPresetSelect('variant');
+        const presetLabel =
+          preset === 'face-on'
+            ? 'Overview · Face-on'
+            : preset === 'edge-on'
+              ? 'Overview · Edge-on'
+              : 'Overview · Elevated';
         cameraPresetRef.current = preset;
         setCameraPreset(preset);
+        setLastSelectedCatalogKey(null);
         setPresetCoordinates(preset, targetPresetCam);
         flightMode = 'preset';
         lockedStarIdx = null;
         lockedOrdinaryStarIdx = null;
         lockedLandmarkIdx = null;
         lockedLocalTarget = null;
-        controls.minDistance = 4.5;
+        beginFlight(4.5, presetLabel, 'Perspektif Galaksi', false);
         setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(null, true);
       },
       focusSun: () => {
         spaceAudio.playSelectObject('sun');
+        const sunSys = FEATURED_STAR_SYSTEMS[SUN_INDEX];
         flightStarIdx = SUN_INDEX;
         lockedStarIdx = SUN_INDEX;
         lockedOrdinaryStarIdx = null;
         lockedLandmarkIdx = null;
         lockedLocalTarget = null;
-        controls.minDistance = 1.6;
+        setLastSelectedCatalogKey(`star:${sunSys.id}`);
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'orion_then_sun';
+        beginFlight(
+          1.6,
+          sunSys.name,
+          getStarSystemCategoryLabel(sunSys),
+          true,
+        );
         setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(
-          {kind: 'featured', system: FEATURED_STAR_SYSTEMS[SUN_INDEX]},
+          {kind: 'featured', system: sunSys},
           true,
         );
       },
@@ -3240,6 +3462,10 @@ export function MilkyWaySim({
         lockedLocalTarget = null;
         featNodes[SUN_INDEX].getWorldPosition(prevLockedStarPos);
         flightMode = 'warp_to_solar';
+        navHasActiveTarget = false;
+        navTargetName = '';
+        navTargetCategory = '';
+        syncNavFeedback(null);
         setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(
           {kind: 'featured', system: FEATURED_STAR_SYSTEMS[SUN_INDEX]},
@@ -3248,17 +3474,19 @@ export function MilkyWaySim({
       },
       focusFeaturedStar: (starIdx: number) => {
         spaceAudio.playSelectObject('sun');
+        const sys = FEATURED_STAR_SYSTEMS[starIdx];
         flightStarIdx = starIdx;
         lockedStarIdx = starIdx;
         lockedOrdinaryStarIdx = null;
         lockedLandmarkIdx = null;
         lockedLocalTarget = null;
-        controls.minDistance = 1.6;
+        setLastSelectedCatalogKey(`star:${sys.id}`);
         featNodes[starIdx].getWorldPosition(prevLockedStarPos);
         flightMode = 'focus_star';
+        beginFlight(1.6, sys.name, getStarSystemCategoryLabel(sys), true);
         setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(
-          {kind: 'featured', system: FEATURED_STAR_SYSTEMS[starIdx]},
+          {kind: 'featured', system: sys},
           true,
         );
       },
@@ -3275,9 +3503,10 @@ export function MilkyWaySim({
         lockedOrdinaryStarIdx = null;
         lockedLocalTarget = null;
         lockedLandmarkIdx = dynIdx;
+        setLastSelectedCatalogKey(`lm:${lm.id}`);
         lmNodes[dynIdx].getWorldPosition(prevLockedLandmarkPos);
-        controls.minDistance = 10.0;
         flightMode = 'focus_landmark';
+        beginFlight(10.0, lm.label, getLandmarkCategoryLabel(lm), true);
         setMwLoadingTextureName(null);
         scheduleLocalBodyPanelUpdate(null, {kind: 'landmark', landmark: lm});
       },
@@ -3286,7 +3515,16 @@ export function MilkyWaySim({
         lockedOrdinaryStarIdx = null;
         lockedLandmarkIdx = null;
         lockedLocalTarget = null;
-        controls.minDistance = 4.5;
+        desiredMinDistance = 4.5;
+        controls.minDistance = Math.min(
+          4.5,
+          Math.max(0.16, camera.position.distanceTo(controls.target) * 0.92),
+        );
+        navHasActiveTarget = false;
+        navTargetName = '';
+        navTargetCategory = '';
+        syncNavFeedback(null);
+        setLastSelectedCatalogKey(null);
         setMwLoadingTextureName(null);
         scheduleStarPanelUpdate(null, true);
         if (
@@ -3294,7 +3532,8 @@ export function MilkyWaySim({
           flightMode === 'focus_ordinary_star' ||
           flightMode === 'focus_landmark' ||
           flightMode === 'orion_then_sun' ||
-          flightMode === 'focus_local_body'
+          flightMode === 'focus_local_body' ||
+          flightMode === 'focus_sgr_a'
         ) {
           flightMode = 'none';
         }
@@ -3315,8 +3554,13 @@ export function MilkyWaySim({
         lockedLocalTarget = {kind: 'planet', idx: planetIdx};
         getLockedLocalTargetWorldPos(prevLockedLocalPos);
         const worldR = getLockedLocalWorldRadius();
-        controls.minDistance = Math.max(0.24, worldR * 2.05);
         flightMode = 'focus_local_body';
+        beginFlight(
+          Math.max(0.24, worldR * 2.05),
+          spec.name,
+          `Planet · ${sys.name}`,
+          true,
+        );
         const pSlot = localPlanetSlots[planetIdx];
         setMwLoadingTextureName(pSlot?.active && !pSlot.mapsLoaded ? spec.name : null);
         scheduleLocalBodyPanelUpdate(
@@ -3348,8 +3592,13 @@ export function MilkyWaySim({
         lockedLocalTarget = {kind: 'moon', idx: moonIdx};
         getLockedLocalTargetWorldPos(prevLockedLocalPos);
         const worldR = getLockedLocalWorldRadius();
-        controls.minDistance = Math.max(0.18, worldR * 2.2);
         flightMode = 'focus_local_body';
+        beginFlight(
+          Math.max(0.18, worldR * 2.2),
+          moon.name,
+          `Satelit Alami · ${moon.parentName}`,
+          true,
+        );
         const mSlot = localMoonSlots[moonIdx];
         if (mSlot?.active && !mSlot.mapsLoaded) {
           if (sys.isSun && getRealSolarSystemBodyConfig(moon.name)) {
@@ -3413,8 +3662,13 @@ export function MilkyWaySim({
         lockedLocalTarget = {kind: 'asteroid', idx: astIdx};
         getLockedLocalTargetWorldPos(prevLockedLocalPos);
         const worldR = getLockedLocalWorldRadius();
-        controls.minDistance = Math.max(0.16, worldR * 2.2);
         flightMode = 'focus_local_body';
+        beginFlight(
+          Math.max(0.16, worldR * 2.2),
+          asteroid.name,
+          `Asteroid · ${sys.name}`,
+          true,
+        );
         const aSlot = localAsteroidSlots[astIdx];
         if (aSlot?.active && !aSlot.mapsLoaded) {
           triggerAuxHydration(
@@ -3450,7 +3704,6 @@ export function MilkyWaySim({
         selectedLocalBodyRef.current = null;
         hasInspectorOpenRef.current = Boolean(selectedStarRef.current !== null);
         mwInspectorCollapsedRef.current = false;
-        controls.minDistance = 1.6;
         setMwLoadingTextureName(null);
         const seq = ++panelUpdateSeq;
         window.requestAnimationFrame(() => {
@@ -3461,8 +3714,10 @@ export function MilkyWaySim({
           });
         });
         if (starIdx !== null) {
+          const sys = FEATURED_STAR_SYSTEMS[starIdx];
           flightStarIdx = starIdx;
           flightMode = 'focus_star';
+          beginFlight(1.6, sys.name, getStarSystemCategoryLabel(sys), true);
         }
       },
       focusSgrA: () => {
@@ -3471,8 +3726,14 @@ export function MilkyWaySim({
         lockedOrdinaryStarIdx = null;
         lockedLandmarkIdx = null;
         lockedLocalTarget = null;
-        controls.minDistance = 8.0;
+        setLastSelectedCatalogKey('lm:sgr-a');
         flightMode = 'focus_sgr_a';
+        beginFlight(
+          8.0,
+          'Sagittarius A*',
+          'Pusat Galaksi · Lubang Hitam',
+          true,
+        );
         const seq = ++panelUpdateSeq;
         selectedStarRef.current = null;
         selectedLocalBodyRef.current = {kind: 'sgrA'};
@@ -3587,9 +3848,10 @@ export function MilkyWaySim({
           lockedStarIdx = null;
           lockedLocalTarget = null;
           lockedOrdinaryStarIdx = sIdx;
+          setLastSelectedCatalogKey(null);
           getOrdinaryStarWorldPos(sIdx, prevLockedOrdPos);
-          controls.minDistance = 2.0;
           flightMode = 'focus_ordinary_star';
+          beginFlight(2.0, info.name, info.spectralType, true);
           spaceAudio.playSelectObject('sun');
           scheduleStarPanelUpdate(info, true);
         }
@@ -4385,10 +4647,13 @@ export function MilkyWaySim({
         tmpDesiredCam.copy(targetPresetCam);
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
-        if (tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 1.2) {
+        if (
+          tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 1.2 &&
+          tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.8
+        ) {
           controls.target.copy(tmpDesiredTarget);
           camera.position.copy(tmpDesiredCam);
-          flightMode = 'none';
+          finalizeFlightArrival();
         }
       } else if (flightMode === 'focus_sgr_a') {
         const dampAlpha = 1 - Math.exp(-5.0 * Math.max(0.016, dt));
@@ -4398,15 +4663,27 @@ export function MilkyWaySim({
           56,
         );
         tmpDesiredTarget.set(0, 0, 0);
-        tmpDesiredCam.set(0, sgrStandOff * 0.38, sgrStandOff * 0.92);
+        const horizLen = Math.hypot(camera.position.x, camera.position.z);
+        if (horizLen > 28) {
+          tmpDesiredCam.set(
+            (camera.position.x / horizLen) * sgrStandOff * 0.92,
+            sgrStandOff * 0.38,
+            (camera.position.z / horizLen) * sgrStandOff * 0.92,
+          );
+        } else {
+          tmpDesiredCam.set(0, sgrStandOff * 0.38, sgrStandOff * 0.92);
+        }
         controls.target.lerp(tmpDesiredTarget, dampAlpha);
         camera.position.lerp(tmpDesiredCam, dampAlpha);
-        if (tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.7) {
-          flightMode = 'none';
+        if (
+          tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.7 &&
+          tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.45
+        ) {
+          finalizeFlightArrival();
         }
       } else if (flightMode === 'focus_landmark') {
         if (lockedLandmarkIdx === null || !lmNodes[lockedLandmarkIdx]) {
-          flightMode = 'none';
+          finalizeFlightArrival();
         } else {
           lmNodes[lockedLandmarkIdx].getWorldPosition(tmpHostWorldPos);
           prevLockedLandmarkPos.copy(tmpHostWorldPos);
@@ -4435,12 +4712,12 @@ export function MilkyWaySim({
             tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.8 &&
             tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.5
           ) {
-            flightMode = 'none';
+            finalizeFlightArrival();
           }
         }
       } else if (flightMode === 'focus_local_body') {
         if (!getLockedLocalTargetWorldPos(tmpLocalBodyWorldPos)) {
-          flightMode = 'none';
+          finalizeFlightArrival();
         } else {
           prevLockedLocalPos.copy(tmpLocalBodyWorldPos);
           const worldR = getLockedLocalWorldRadius();
@@ -4480,7 +4757,7 @@ export function MilkyWaySim({
           ) {
             controls.target.copy(tmpDesiredTarget);
             camera.position.copy(tmpDesiredCam);
-            flightMode = 'none';
+            finalizeFlightArrival();
           }
         }
       } else if (flightMode === 'focus_star') {
@@ -4509,11 +4786,11 @@ export function MilkyWaySim({
           tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.65 &&
           tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.45
         ) {
-          flightMode = 'none';
+          finalizeFlightArrival();
         }
       } else if (flightMode === 'focus_ordinary_star') {
         if (lockedOrdinaryStarIdx === null) {
-          flightMode = 'none';
+          finalizeFlightArrival();
         } else {
           getOrdinaryStarWorldPos(lockedOrdinaryStarIdx, tmpHostWorldPos);
           prevLockedOrdPos.copy(tmpHostWorldPos);
@@ -4535,7 +4812,7 @@ export function MilkyWaySim({
             tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.7 &&
             tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.45
           ) {
-            flightMode = 'none';
+            finalizeFlightArrival();
           }
         }
       } else if (flightMode === 'orion_then_sun') {
@@ -4564,10 +4841,10 @@ export function MilkyWaySim({
         camera.position.lerp(tmpDesiredCam, dampAlpha);
 
         if (
-          distToSun <= stage2StandOff + 8 &&
-          tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.8
+          tmpCamDelta.copy(camera.position).distanceTo(tmpDesiredCam) < 0.85 &&
+          tmpCamDelta.copy(controls.target).distanceTo(tmpDesiredTarget) < 0.6
         ) {
-          flightMode = 'none';
+          finalizeFlightArrival();
         }
       } else if (flightMode === 'warp_to_solar') {
         const sunNode = featNodes[SUN_INDEX];
@@ -4646,6 +4923,14 @@ export function MilkyWaySim({
           lastTelemetryElev = nextElev;
           lastTelemetryDist = nextDist;
           setCameraTelemetry({elevDeg: nextElev, camDistUnits: nextDist});
+        }
+      }
+
+      if (controls.minDistance < desiredMinDistance) {
+        const orbitR = camera.position.distanceTo(controls.target);
+        const safeCap = Math.min(desiredMinDistance, Math.max(0.16, orbitR * 0.9));
+        if (safeCap > controls.minDistance) {
+          controls.minDistance = safeCap;
         }
       }
 
@@ -4823,6 +5108,22 @@ export function MilkyWaySim({
             }
           }
 
+          // 6. Active Navigation Feedback Pill (G3)
+          if (navFeedbackRef.current) {
+            const cRect = container.getBoundingClientRect();
+            const nfRect = navFeedbackRef.current.getBoundingClientRect();
+            if (nfRect.width > 4 && nfRect.height > 4) {
+              const nfBox: LabelRect = {
+                x: nfRect.left - cRect.left,
+                y: nfRect.top - cRect.top,
+                w: nfRect.width,
+                h: nfRect.height,
+              };
+              hudExclusionRects.push(nfBox);
+              if (mobile) touchExclusionRects.push(nfBox);
+            }
+          }
+
           const camDistFromCenter = camera.position.length();
           const orbitDist = camera.position.distanceTo(controls.target);
           const effectiveZoomDist = Math.min(camDistFromCenter, orbitDist * 1.15);
@@ -4880,11 +5181,17 @@ export function MilkyWaySim({
           if (sunEl) {
             const sunSys = FEATURED_STAR_SYSTEMS[SUN_INDEX];
             const isSunSelected = activeStarId === 'sun';
-            const isSunSearchMatch =
-              hasActiveSearch &&
-              `${sunSys.name} tata surya matahari ${sunSys.region}`
-                .toLowerCase()
-                .includes(activeSearch);
+            const sunMeta = buildStarSystemSearchMeta(sunSys);
+            const sunSearchScore = hasActiveSearch
+              ? scoreCatalogSearchMatch(
+                  activeSearch,
+                  sunSys.name,
+                  sunMeta.category,
+                  sunMeta.primary,
+                  sunMeta.secondary,
+                )
+              : 0;
+            const isSunSearchMatch = sunSearchScore > 0;
             sunNode.getWorldPosition(tmpHostWorldPos);
             const distToSunCam = camera.position.distanceTo(tmpHostWorldPos);
             const proj = projectToScreen(tmpHostWorldPos, tmpWorldPos, cw, ch);
@@ -4894,7 +5201,9 @@ export function MilkyWaySim({
               const basePrio = isSunSelected
                 ? 1000
                 : isSunSearchMatch
-                  ? 795
+                  ? sunSearchScore >= 640
+                    ? 805
+                    : 735
                   : 720 - quantizeDistance(distToSunCam, 45) * 0.05;
               labelCandidates.push({
                 id: 'sun',
@@ -4932,11 +5241,17 @@ export function MilkyWaySim({
             }
             const distToCam = camera.position.distanceTo(tmpHostWorldPos);
             const isSelectedLm = activeLandmarkId === lm.id;
-            const isSearchMatch =
-              hasActiveSearch &&
-              `${lm.label} ${lm.sublabel ?? ''} ${lm.regionNote ?? ''}`
-                .toLowerCase()
-                .includes(activeSearch);
+            const lmMeta = buildLandmarkSearchMeta(lm);
+            const lmSearchScore = hasActiveSearch
+              ? scoreCatalogSearchMatch(
+                  activeSearch,
+                  lm.label,
+                  lmMeta.category,
+                  lmMeta.primary,
+                  lmMeta.secondary,
+                )
+              : 0;
+            const isSearchMatch = lmSearchScore > 0;
             const lmId = `lm:${lm.id}`;
             const wasVisible = prevVisibleLabelIds.has(lmId);
             const distSlack = wasVisible ? 35 : 0;
@@ -4979,7 +5294,7 @@ export function MilkyWaySim({
               } else if (lm.tone === 'core') {
                 basePrio = 860;
               } else if (isSearchMatch) {
-                basePrio = 790;
+                basePrio = lmSearchScore >= 640 ? 800 : 725;
               } else if (lm.tone === 'nebula') {
                 basePrio = (isMajorNebula ? 625 : 545) - qDist * 0.06;
               } else if (lm.tone === 'arm') {
@@ -5034,11 +5349,17 @@ export function MilkyWaySim({
             hostNode.getWorldPosition(tmpHostWorldPos);
             const distToStar = camera.position.distanceTo(tmpHostWorldPos);
             const isSelectedStar = activeStarId === sys.id;
-            const isSearchMatch =
-              hasActiveSearch &&
-              `${sys.name} ${sys.region} ${sys.spectralType}`
-                .toLowerCase()
-                .includes(activeSearch);
+            const starMeta = buildStarSystemSearchMeta(sys);
+            const starSearchScore = hasActiveSearch
+              ? scoreCatalogSearchMatch(
+                  activeSearch,
+                  sys.name,
+                  starMeta.category,
+                  starMeta.primary,
+                  starMeta.secondary,
+                )
+              : 0;
+            const isSearchMatch = starSearchScore > 0;
             const starId = `star:${sys.id}`;
             const wasVisible = prevVisibleLabelIds.has(starId);
             const distSlack = wasVisible ? 32 : 0;
@@ -5080,7 +5401,9 @@ export function MilkyWaySim({
               let basePrio = isSelectedStar
                 ? 1000
                 : isSearchMatch
-                  ? 785
+                  ? starSearchScore >= 640
+                    ? 785
+                    : 685
                   : sys.isPriorityExoplanet
                     ? (zoomRegime === 'out' ? 405 : 445) - qStarDist * 0.14
                     : 265 - quantizeDistance(distToStar, 30) * 0.16;
@@ -5470,6 +5793,7 @@ export function MilkyWaySim({
     return () => {
       disposed = true;
       if (timerId !== null) window.clearTimeout(timerId);
+      if (navCancelTimer !== null) window.clearTimeout(navCancelTimer);
       window.cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -5507,6 +5831,7 @@ export function MilkyWaySim({
         subtitle: string;
         categoryLabel: string;
         accentColor: string;
+        matchNote?: string;
       }
     | {
         key: string;
@@ -5517,6 +5842,7 @@ export function MilkyWaySim({
         subtitle: string;
         categoryLabel: string;
         accentColor: string;
+        matchNote?: string;
       };
 
   const featuredIndexMap = new Map<string, number>();
@@ -5553,7 +5879,7 @@ export function MilkyWaySim({
       starIdx: featuredIndexMap.get(sys.id) ?? 0,
       system: sys,
       title: sys.name,
-      subtitle: `${sys.distanceFromSunLy} · ${sys.planets.length} planet${hzCount > 0 ? ` · ${hzCount} layak huni` : ''}`,
+      subtitle: `${sys.region} · ${sys.distanceFromSunLy} · ${sys.planets.length} planet${hzCount > 0 ? ` (${hzCount} layak huni)` : ''}`,
       categoryLabel,
       accentColor: sys.color,
     };
@@ -5564,7 +5890,7 @@ export function MilkyWaySim({
     structure: GALACTIC_LANDMARKS.filter(
       (lm) => lm.tone === 'core' || lm.tone === 'arm',
     ).map((lm) =>
-      toLandmarkListItem(lm, lm.tone === 'core' ? 'Pusat Galaksi' : 'Lengan Spiral'),
+      toLandmarkListItem(lm, getLandmarkCategoryLabel(lm)),
     ),
     stars: FEATURED_STAR_SYSTEMS.map((sys) =>
       toFeaturedListItem(sys, sys.isSun ? 'Tata Surya' : sys.spectralType),
@@ -5582,7 +5908,7 @@ export function MilkyWaySim({
     ),
     special: [
       ...GALACTIC_LANDMARKS.filter((lm) => lm.id === 'sgr-a').map((lm) =>
-        toLandmarkListItem(lm, 'Lubang Hitam'),
+        toLandmarkListItem(lm, 'Pusat Galaksi · Lubang Hitam'),
       ),
       ...FEATURED_STAR_SYSTEMS.filter(
         (sys) =>
@@ -5593,7 +5919,7 @@ export function MilkyWaySim({
         toFeaturedListItem(
           sys,
           sys.isSun
-            ? 'Sistem Matahari'
+            ? 'Tata Surya'
             : sys.binaryStar
               ? 'Bintang Ganda'
               : 'Zona Layak Huni',
@@ -5602,32 +5928,85 @@ export function MilkyWaySim({
     ],
   };
 
-  const allSearchableItems: ObservatoryListItem[] = [
-    ...GALACTIC_LANDMARKS.map((lm) =>
-      toLandmarkListItem(
-        lm,
-        lm.tone === 'core'
-          ? 'Pusat Galaksi'
-          : lm.tone === 'arm'
-            ? 'Struktur Galaksi'
-            : lm.tone === 'nebula'
-              ? 'Nebula'
-              : 'Gugus Bintang',
-      ),
-    ),
-    ...FEATURED_STAR_SYSTEMS.map((sys) =>
-      toFeaturedListItem(sys, sys.isSun ? 'Tata Surya' : 'Sistem Bintang'),
-    ),
-  ];
+  const allSearchableItems: ObservatoryListItem[] = (() => {
+    const seen = new Set<string>();
+    const list: ObservatoryListItem[] = [];
+    for (const lm of GALACTIC_LANDMARKS) {
+      const item = toLandmarkListItem(lm, getLandmarkCategoryLabel(lm));
+      if (!seen.has(item.key)) {
+        seen.add(item.key);
+        list.push(item);
+      }
+    }
+    for (const sys of FEATURED_STAR_SYSTEMS) {
+      const item = toFeaturedListItem(sys, getStarSystemCategoryLabel(sys));
+      if (!seen.has(item.key)) {
+        seen.add(item.key);
+        list.push(item);
+      }
+    }
+    return list;
+  })();
 
-  const displayedCatalogItems = normalizedSearch
-    ? allSearchableItems.filter((item) => {
-        const hay =
-          item.itemKind === 'landmark'
-            ? `${item.title} ${item.subtitle} ${item.categoryLabel} ${item.landmark.description ?? ''}`
-            : `${item.title} ${item.subtitle} ${item.categoryLabel} ${item.system.region} ${item.system.description}`;
-        return hay.toLowerCase().includes(normalizedSearch);
-      })
+  const displayedCatalogItems: ObservatoryListItem[] = normalizedSearch
+    ? (() => {
+        const tokens = tokenizeSearchQuery(normalizedSearch);
+        const scored: Array<{item: ObservatoryListItem; score: number}> = [];
+        for (const item of allSearchableItems) {
+          if (item.itemKind === 'landmark') {
+            const meta = buildLandmarkSearchMeta(item.landmark);
+            const score = scoreCatalogSearchMatch(
+              normalizedSearch,
+              item.title,
+              meta.category,
+              meta.primary,
+              meta.secondary,
+            );
+            if (score > 0) {
+              scored.push({item, score});
+            }
+          } else {
+            const meta = buildStarSystemSearchMeta(item.system);
+            const score = scoreCatalogSearchMatch(
+              normalizedSearch,
+              item.title,
+              meta.category,
+              meta.primary,
+              meta.secondary,
+            );
+            if (score > 0) {
+              let matchNote: string | undefined;
+              const matchedPlanet = item.system.planets.find((p) =>
+                tokens.every((t) => p.name.toLowerCase().includes(t)),
+              );
+              if (
+                matchedPlanet &&
+                !tokens.every((t) => item.title.toLowerCase().includes(t))
+              ) {
+                matchNote = `Planet: ${matchedPlanet.name}`;
+              } else if (
+                item.system.binaryStar &&
+                tokens.every((t) =>
+                  item.system.binaryStar!.name.toLowerCase().includes(t),
+                ) &&
+                !tokens.every((t) => item.title.toLowerCase().includes(t))
+              ) {
+                matchNote = `Pasangan: ${item.system.binaryStar.name}`;
+              } else if (
+                !tokens.every((t) => item.title.toLowerCase().includes(t))
+              ) {
+                matchNote = item.system.spectralType;
+              }
+              scored.push({
+                item: matchNote ? {...item, matchNote} : item,
+                score,
+              });
+            }
+          }
+        }
+        scored.sort((a, b) => b.score - a.score);
+        return scored.map((entry) => entry.item);
+      })()
     : categoryItems[activeCategory];
 
   const hasActiveInspector = Boolean(selectedLocalBody || selectedStar);
@@ -5652,6 +6031,7 @@ export function MilkyWaySim({
   };
 
   const handleSelectCatalogItem = (item: ObservatoryListItem) => {
+    setLastSelectedCatalogKey(item.key);
     if (isMobileUi) {
       setLeftPanelOpen(false);
     }
@@ -5722,9 +6102,18 @@ export function MilkyWaySim({
           (selectedLocalBody?.kind === 'sgrA' && lm.id === 'sgr-a');
         const isSearchMatch =
           normalizedSearch.length >= 2 &&
-          `${lm.label} ${lm.sublabel ?? ''} ${lm.regionNote ?? ''}`
-            .toLowerCase()
-            .includes(normalizedSearch);
+          (() => {
+            const meta = buildLandmarkSearchMeta(lm);
+            return (
+              scoreCatalogSearchMatch(
+                normalizedSearch,
+                lm.label,
+                meta.category,
+                meta.primary,
+                meta.secondary,
+              ) > 0
+            );
+          })();
 
         const badgeStyle =
           lm.tone === 'core'
@@ -5790,9 +6179,18 @@ export function MilkyWaySim({
           selectedStar?.kind === 'featured' && selectedStar.system.id === sys.id;
         const isSearchMatch =
           normalizedSearch.length >= 2 &&
-          `${sys.name} ${sys.region} ${sys.spectralType}`
-            .toLowerCase()
-            .includes(normalizedSearch);
+          (() => {
+            const meta = buildStarSystemSearchMeta(sys);
+            return (
+              scoreCatalogSearchMatch(
+                normalizedSearch,
+                sys.name,
+                meta.category,
+                meta.primary,
+                meta.secondary,
+              ) > 0
+            );
+          })();
         const starTierStyle = sys.isPriorityExoplanet
           ? 'border-sky-300/38 bg-[#060b18]/90 px-2 py-0.5 text-[11px] font-semibold text-slate-100 shadow hover:border-amber-300 hover:bg-[#131e40]'
           : 'border-white/20 bg-[#060b18]/82 px-1.5 py-0.5 text-[11px] font-medium text-slate-200/90 shadow-sm hover:border-sky-300/70 hover:bg-[#101a38]';
@@ -5847,7 +6245,19 @@ export function MilkyWaySim({
           selectedStar?.kind === 'featured' && selectedStar.system.isSun
             ? 'z-20 ring-1 ring-sky-300/85'
             : normalizedSearch.length >= 2 &&
-                'matahari tata surya sun'.includes(normalizedSearch)
+                (() => {
+                  const sunSys = FEATURED_STAR_SYSTEMS[SUN_INDEX];
+                  const meta = buildStarSystemSearchMeta(sunSys);
+                  return (
+                    scoreCatalogSearchMatch(
+                      normalizedSearch,
+                      sunSys.name,
+                      meta.category,
+                      meta.primary,
+                      meta.secondary,
+                    ) > 0
+                  );
+                })()
               ? 'z-[15] ring-1 ring-indigo-300/80'
               : 'z-10'
         } ${hudVisible && layerVisibility.labels ? '' : 'hidden'}`}
@@ -5856,11 +6266,85 @@ export function MilkyWaySim({
         <span>Matahari (Tata Surya)</span>
       </button>
 
+      {/* Compact Non-Obstructive Galaxy Navigation Feedback Indicator (Stage G3) */}
+      {hudVisible &&
+        !warpingToSolar &&
+        navFeedback &&
+        !(isMobileUi && !isMobileLandscape && leftPanelOpen) && (
+          <div
+            ref={navFeedbackRef}
+            role="status"
+            aria-live="polite"
+            className={`pointer-events-auto fixed z-[34] flex items-center gap-2 rounded-xl border border-sky-300/25 bg-[#060b18]/92 px-2.5 py-1.5 text-[11px] text-slate-100 shadow-xl backdrop-blur-md ${
+              isMobileUi
+                ? isMobileLandscape
+                  ? 'top-11 left-2 max-w-[min(54vw,360px)]'
+                  : 'top-12 left-1/2 max-w-[calc(100vw-16px)] -translate-x-1/2'
+                : leftPanelOpen && hasActiveInspector
+                  ? 'top-16 left-1/2 max-w-[min(36vw,340px)] -translate-x-1/2'
+                  : 'top-16 left-1/2 max-w-[min(90vw,440px)] -translate-x-1/2'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                navFeedback.status === 'flying'
+                  ? 'animate-pulse bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]'
+                  : navFeedback.status === 'focused'
+                    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]'
+                    : navFeedback.status === 'manual'
+                      ? 'bg-amber-300'
+                      : 'bg-slate-400'
+              }`}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate font-bold text-white">
+                  {navFeedback.targetName}
+                </span>
+                <span className="hidden shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[9.5px] font-semibold text-sky-200 sm:inline">
+                  {navFeedback.targetCategory}
+                </span>
+              </div>
+              <p className="truncate text-[10px] text-slate-300">
+                <span className="sm:hidden">{navFeedback.targetCategory} · </span>
+                <span>
+                  {navFeedback.status === 'flying'
+                    ? navFeedback.hasActiveTarget
+                      ? 'Menuju objek...'
+                      : 'Mengatur perspektif...'
+                    : navFeedback.status === 'focused'
+                      ? 'Fokus aktif · Bebas orbit & zoom'
+                      : navFeedback.status === 'manual'
+                        ? 'Kontrol manual · Fokus aktif'
+                        : 'Transisi dihentikan'}
+                </span>
+              </p>
+            </div>
+            {navFeedback.hasActiveTarget && (
+              <button
+                type="button"
+                onClick={() => cameraApiRef.current?.focusOverview()}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-white/[0.08] px-2 py-1 text-[10px] font-semibold text-sky-200 transition-colors hover:border-sky-300/60 hover:bg-[#14234c] hover:text-white"
+              >
+                <Compass className="h-3 w-3" />
+                <span>Overview</span>
+              </button>
+            )}
+          </div>
+        )}
+
       {/* Visible Texture Loading Indicator */}
       {hudVisible && mwLoadingTextureName && (
         <div
           className={`pointer-events-none fixed left-1/2 z-[70] -translate-x-1/2 ${
-            isMobileUi ? 'top-12' : 'top-16'
+            isMobileUi
+              ? navFeedback
+                ? 'top-24'
+                : 'top-12'
+              : navFeedback
+                ? 'top-28'
+                : 'top-16'
           }`}
         >
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/45 bg-[#060b18]/94 px-3 py-1 text-[11px] font-semibold text-sky-200 shadow-xl">
@@ -6032,14 +6516,26 @@ export function MilkyWaySim({
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari bintang, nebula, lengan..."
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && displayedCatalogItems.length > 0) {
+                    e.preventDefault();
+                    handleSelectCatalogItem(displayedCatalogItems[0]);
+                  } else if (e.key === 'Escape' && searchQuery) {
+                    e.preventDefault();
+                    setSearchQuery('');
+                  }
+                }}
+                placeholder="Cari objek, kategori, planet..."
                 aria-label="Cari objek di Galaksi Bima Sakti"
                 className="w-full rounded-xl border border-white/15 bg-[#0a1228] py-1.5 pr-7 pl-8 text-xs text-white placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
+                  onClick={() => {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  }}
                   aria-label="Bersihkan pencarian"
                   className="absolute right-2 inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded text-slate-400 hover:text-white"
                 >
@@ -6101,23 +6597,49 @@ export function MilkyWaySim({
                             ? 'Gugus Bintang'
                             : 'Objek Khusus & Layak Huni'}
                 </span>
+                {normalizedSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="cursor-pointer font-semibold text-sky-300 normal-case hover:text-sky-200"
+                  >
+                    Reset cari
+                  </button>
+                )}
               </div>
 
               {displayedCatalogItems.length === 0 ? (
-                <p className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-[11px] text-slate-400">
-                  Tidak ada objek yang cocok dengan &ldquo;{searchQuery}&rdquo;.
-                </p>
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-3 text-[11px] text-slate-300">
+                  <p>
+                    Tidak ditemukan objek astronomi untuk &ldquo;{searchQuery}&rdquo;.
+                  </p>
+                  <p className="mt-1 text-[10px] text-slate-400">
+                    Coba nama objek (mis. Sagittarius A*, Carina, Orion, Kepler-452) atau kategori (Nebula, Gugus, Bintang Ganda).
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      searchInputRef.current?.focus();
+                    }}
+                    className="mt-2 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/15 px-2.5 py-1 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25"
+                  >
+                    <X className="h-3 w-3" />
+                    <span>Bersihkan Pencarian</span>
+                  </button>
+                </div>
               ) : (
                 <ul className="space-y-1">
                   {displayedCatalogItems.map((item) => {
                     const isActive =
-                      item.itemKind === 'featured'
+                      lastSelectedCatalogKey === item.key ||
+                      (item.itemKind === 'featured'
                         ? selectedStar?.kind === 'featured' &&
                           selectedStar.system.id === item.system.id
                         : (selectedLocalBody?.kind === 'landmark' &&
                             selectedLocalBody.landmark.id === item.landmark.id) ||
                           (selectedLocalBody?.kind === 'sgrA' &&
-                            item.landmark.id === 'sgr-a');
+                            item.landmark.id === 'sgr-a'));
                     return (
                       <li key={item.key}>
                         <button
@@ -6125,7 +6647,7 @@ export function MilkyWaySim({
                           onClick={() => handleSelectCatalogItem(item)}
                           className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition-colors ${
                             isActive
-                              ? 'border-sky-400/70 bg-[#14234c] text-white'
+                              ? 'border-sky-400/75 bg-[#14234c] text-white ring-1 ring-sky-400/45'
                               : 'border-white/10 bg-white/[0.04] text-slate-200 hover:border-sky-300/35 hover:bg-white/[0.09]'
                           }`}
                         >
@@ -6139,12 +6661,22 @@ export function MilkyWaySim({
                                 {item.title}
                               </span>
                             </div>
-                            <p className="mt-0.5 truncate pl-3.5 text-[10px] text-slate-400">
-                              {item.categoryLabel} · {item.subtitle}
+                            <p className="mt-0.5 truncate pl-3.5 text-[10px] font-medium text-sky-200/85">
+                              {item.categoryLabel}
+                            </p>
+                            <p className="truncate pl-3.5 text-[10px] text-slate-400">
+                              {item.subtitle}
+                              {item.matchNote ? ` · ${item.matchNote}` : ''}
                             </p>
                           </div>
-                          <span className="shrink-0 text-[10px] font-semibold text-sky-300">
-                            Fokus →
+                          <span
+                            className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                              isActive
+                                ? 'bg-sky-500/25 text-sky-100'
+                                : 'text-sky-300'
+                            }`}
+                          >
+                            {isActive ? 'Aktif' : 'Fokus →'}
                           </span>
                         </button>
                       </li>
