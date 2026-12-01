@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+﻿import {useCallback, useEffect, useState} from 'react';
 import {ArrowRight, Eye, EyeOff, Orbit, RotateCw, Smartphone, Sun, X} from 'lucide-react';
 import {MilkyWaySim} from './MilkyWaySim';
 import {SolarSystemSim} from './SolarSystemSim';
@@ -45,9 +45,10 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
   });
 
   useEffect(() => {
+    spaceAudio.cancelPendingShutdown();
     preloadPrioritySpaceTextures(detectLikelyMobile() ? 2 : 4);
     return () => {
-      spaceAudio.shutdown();
+      spaceAudio.scheduleShutdown(90);
     };
   }, []);
 
@@ -168,7 +169,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="SPACE EMULATOR - Jelajahi Bima Sakti"
+      aria-label="SPACE EMULATOR - Jelajahi Bima Sakti" onPointerDownCapture={() => spaceAudio.unlockOnGesture()}
       className="fixed inset-0 z-50 overflow-hidden bg-[#04060e] text-white"
     >
       {/* Reserved Top-Right Shell Control Cluster (Audio, Hide/Show HUD, Keluar) */}
@@ -278,7 +279,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
         </div>
       )}
 
-      {/* Mode Selection Screen — Launch Chamber */}
+      {/* Mode Selection Screen â€” Launch Chamber */}
       {mode === 'select' && (
         <div
           className={`relative flex h-full w-full flex-col items-center overflow-y-auto overscroll-contain bg-[linear-gradient(160deg,#040712_0%,#080d20_52%,#110d2a_100%)] ${
@@ -349,7 +350,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
                     : 'mt-8 grid-cols-1 gap-6 md:grid-cols-2 lg:mt-10 lg:gap-7'
               }`}
             >
-              {/* CARD 01 — GALAXY EXPLORER */}
+              {/* CARD 01 â€” GALAXY EXPLORER */}
               <button
                 type="button"
                 onClick={() => {
@@ -447,7 +448,7 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
                 </div>
               </button>
 
-              {/* CARD 02 — SOLAR SYSTEM SIMULATOR */}
+              {/* CARD 02 â€” SOLAR SYSTEM SIMULATOR */}
               <button
                 type="button"
                 onClick={() => {
@@ -598,3 +599,4 @@ export function SpaceEmulatorModal({onClose}: SpaceEmulatorModalProps) {
     </div>
   );
 }
+
