@@ -26,6 +26,22 @@
     radial-gradient(circle at 12% 54%, rgba(20, 33, 61, 0.04) 0%, rgba(20, 33, 61, 0) 42%);
 }
 
+@keyframes voidTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.15);
+  }
+}
+
+.void-star {
+  animation: voidTwinkle var(--twinkle-duration, 4s) ease-in-out infinite;
+  animation-delay: var(--twinkle-delay, 0s);
+}
+
 .projects-editorial-root :focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 3px;
@@ -36,5 +52,10 @@
 @media (prefers-reduced-motion: reduce) {
   .projects-editorial-root * {
     scroll-behavior: auto;
+  }
+
+  .void-star {
+    animation: none;
+    opacity: 0.6;
   }
 }
