@@ -47,7 +47,7 @@ export default function App() {
           ) : activeSection === 'Playground' ? (
             <PlaygroundView />
           ) : activeSection === 'Projects' ? (
-            <ProjectsView />
+            <ProjectsView onSelectSection={handleSelectSection} />
           ) : activeSection === 'Skills' ? (
             <SkillsView onSelectSection={handleSelectSection} />
           ) : activeSection === 'About' ? (

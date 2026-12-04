@@ -26,43 +26,43 @@ export interface GddHighlight {
 }
 
 export const FLAGSHIP_PROJECT = {
-  badge: 'FLAGSHIP PROJECT • v0.2 CONCEPT',
+  badge: 'PLAYABLE 3D WEBGL • v1.0 SOLAR SYSTEM',
   title: 'Echoes of the Void',
   tagline: 'Explore the Unknown. Discover the Infinite.',
   description:
-    'A cinematic 3D space exploration experience built for the web. Designed to open like a true PC title—moving from a dedicated launch sequence and loading screen into an atmospheric orbital main menu.',
-  tags: ['Space Exploration', 'Three.js / WebGL', 'Cinematic UI', 'In Development'],
+    'A playable 3D space exploration experience built directly for the web. Launch through a real asset-loading sequence into a NASA-textured orbital menu, customize 4 GLB vessels with multi-tone liveries, and pilot freely across 11 Solar System bodies.',
+  tags: ['Three.js WebGL', 'NASA Textures', '4 GLB Ships', 'Flight & Photo Mode'],
   specs: [
-    {label: 'Genre', value: 'Space Exploration'},
-    {label: 'Concept', value: 'v0.2 Front-End'},
-    {label: 'Modes', value: 'Free Roam & Expedition'},
+    {label: 'Engine', value: 'Three.js WebGL'},
+    {label: 'Fleet', value: '4 GLB + Liveries'},
+    {label: 'Map 01', value: '11 NASA Bodies'},
   ],
 } as const;
 
 export const GDD_HIGHLIGHTS: GddHighlight[] = [
   {
     code: '01',
-    title: 'Opening & Loading Flow',
+    title: 'Opening & Loading Sequence',
     summary:
-      'Triggered from the Projects LAUNCH button into a dedicated space loading screen with ship flyby animation, progress telemetry, and seamless transition.',
+      'Fullscreen landscape gateway triggered by LAUNCH with real THREE.LoadingManager progress, moving starfield, and MP3 space ambience.',
   },
   {
     code: '02',
-    title: 'Cinematic Orbital Main Menu',
+    title: 'NASA Earth Main Menu & Hangar',
     summary:
-      'Large rotating Earth curving on the left, angled starship with visible cockpit astronaut, distant Sun behind a translucent right-hand glass menu.',
+      'Day-twilight-night NASA Earth with Rayleigh scattering, distance-LOD Sun, 4 interactive GLB ships, and multi-tone aerospace liveries.',
   },
   {
     code: '03',
-    title: 'Exploration Modes',
+    title: 'Solar System Flight & Living Space',
     summary:
-      'Two core modes planned: Free Roam (unrestricted solar system sandbox) and Expedition (planetary scanning, ice moons, and signal investigations).',
+      'Full 6DOF touch/keyboard flight across Sol to Neptune with InstancedMesh asteroid belt, satellites, comets, and uncatchable hyperdrive vessels.',
   },
   {
     code: '04',
-    title: 'Systems, HUD & Photo Mode',
+    title: 'Scanner, Warp & Photo Mode',
     summary:
-      'Spacecraft-inspired Settings (Graphics, Audio, Controls, HUD), Cockpit/Third-Person/Free camera views, Scanner telemetry, and minimal Photo Mode.',
+      'Proximity telemetry scanner unlocking NASA planetary data in Codex, instant hyperdrive Warp, 3 camera views, and PNG Photo Mode capture.',
   },
 ];
 
@@ -73,7 +73,7 @@ export const OTHER_PROJECTS: OtherProjectItem[] = [
     badge: 'LIVE • BUILT IN TERMUX',
     title: 'Editorial Portfolio & Interactive Lab',
     description:
-      'A responsive personal web space featuring an editorial design system and six interactive browser experiments—built and maintained directly from Termux.',
+      'A responsive personal web space featuring an editorial design system and six interactive browser experiments—built, styled, and deployed directly from Termux.',
     tags: ['React 19', 'TypeScript', 'Tailwind v4', 'Motion'],
     status: 'live',
     actionLabel: 'Open Playground',
@@ -85,7 +85,7 @@ export const OTHER_PROJECTS: OtherProjectItem[] = [
     badge: 'PLANNED • IN IDEATION',
     title: 'IT Workflow & Web Utility Tools',
     description:
-      'Upcoming lightweight web utility focused on practical troubleshooting notes, structured documentation, and Supabase-backed persistence.',
+      'Upcoming lightweight web utility focused on practical troubleshooting documentation, hardware logs, and Supabase-backed persistence.',
     tags: ['IT Support', 'Supabase', 'Web Tools'],
     status: 'planned',
   },
@@ -94,23 +94,30 @@ export const OTHER_PROJECTS: OtherProjectItem[] = [
 export const VOID_ROADMAP: RoadmapStep[] = [
   {
     step: '01',
-    title: 'Game Opening & Main Menu GDD (v0.2)',
+    title: 'Game Opening & UI Architecture (GDD v0.2)',
     status: 'Completed',
     description:
-      'Defined visual composition, opening sequence, transparent HUD navigation, exploration modes, and system settings architecture.',
+      'Designed fullscreen entry flow, loading screen telemetry, translucent orbital menu composition, and 4-category Systems matrix.',
   },
   {
     step: '02',
-    title: '3D Loading Screen & Orbital Main Menu',
-    status: 'In Progress',
+    title: '3D Orbital Main Menu, 4 GLB Ships & Liveries',
+    status: 'Completed',
     description:
-      'Implementing WebGL Earth rotation, atmospheric glow, starship orbit scene, ambient audio trigger, and functional Systems menu.',
+      'Integrated NASA Blue Marble day/night shaders, real MP3 spatial audio, 4 swappable GLB spacecraft, and multi-tone aerospace liveries.',
   },
   {
     step: '03',
-    title: 'Free Roam Flight, Scanner & Photo Mode',
-    status: 'Planned',
+    title: 'Solar System Free Roam, Scanner & Photo Mode',
+    status: 'Completed',
     description:
-      'Adding spacecraft controls (keyboard & touch), planetary telemetry scanner, warp navigation, and cinematic Photo Mode.',
+      'Built playable 11-body Solar System, InstancedMesh asteroid belt, multi-touch camera gestures, gapless boost audio, Warp, and PNG capture.',
+  },
+  {
+    step: '04',
+    title: 'Planetary Surface Landing & Expedition Storyline',
+    status: 'In Progress',
+    description:
+      'Planned walkable lunar/Martian landing zones using character avatars alongside guided multi-step Expedition beacon missions.',
   },
 ];

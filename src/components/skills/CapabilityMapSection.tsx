@@ -107,7 +107,7 @@ export function CapabilityMapSection() {
         <motion.article
           initial={{opacity: 0, y: 12}}
           whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.2}}
+          viewport={{once: true, amount: 0.05}}
           transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
           className="relative mt-7 overflow-hidden rounded-2xl bg-[var(--color-navy)] p-6 text-[var(--color-linen)] shadow-[0_14px_34px_rgba(20,33,61,0.16)] sm:p-8 lg:p-10"
         >
@@ -149,7 +149,7 @@ export function CapabilityMapSection() {
           <motion.article
             initial={{opacity: 0, y: 12}}
             whileInView={{opacity: 1, y: 0}}
-            viewport={{once: true, amount: 0.15}}
+            viewport={{once: true, amount: 0.05}}
             transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
             className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_2px_14px_rgba(20,33,61,0.035)] transition-colors duration-200 hover:border-[var(--color-navy)]/30 sm:p-8"
           >
@@ -207,7 +207,7 @@ export function CapabilityMapSection() {
                   key={group.title}
                   initial={{opacity: 0, y: 12}}
                   whileInView={{opacity: 1, y: 0}}
-                  viewport={{once: true, amount: 0.15}}
+                  viewport={{once: true, amount: 0.05}}
                   transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
                   className="flex min-w-0 flex-col rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_2px_14px_rgba(20,33,61,0.035)] transition-colors duration-200 hover:border-[var(--color-navy)]/30 sm:p-7"
                 >

@@ -28,7 +28,7 @@ export function PracticeAndApproachSection() {
           <motion.div
             initial={{opacity: 0, y: 12}}
             whileInView={{opacity: 1, y: 0}}
-            viewport={{once: true, amount: 0.2}}
+            viewport={{once: true, amount: 0.05}}
             transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
             className="grid grid-cols-1 gap-6 md:grid-cols-2"
           >
@@ -86,7 +86,7 @@ export function PracticeAndApproachSection() {
           <motion.ol
             initial={{opacity: 0, y: 12}}
             whileInView={{opacity: 1, y: 0}}
-            viewport={{once: true, amount: 0.15}}
+            viewport={{once: true, amount: 0.05}}
             transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
             className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]"
           >
