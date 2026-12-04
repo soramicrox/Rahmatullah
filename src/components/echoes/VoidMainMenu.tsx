@@ -16,8 +16,14 @@ import {type MenuPanelType, VoidSystemsModal} from './VoidSystemsModal';
 
 interface VoidMainMenuProps {
   settings: EchoesSettings;
+  selectedShipId: string;
+  selectedLiveryId: string;
+  shipYawOffsetDeg: number;
   hasSaveData: boolean;
   isMuted: boolean;
+  onSelectShip: (id: string) => void;
+  onSelectLivery: (id: string) => void;
+  onChangeYaw: (deg: number) => void;
   onToggleMute: () => void;
   onUpdateSettings: (next: EchoesSettings) => void;
   onStartMission: (mode: 'Free Roam' | 'Expedition') => void;
@@ -26,23 +32,26 @@ interface VoidMainMenuProps {
 
 export function VoidMainMenu({
   settings,
+  selectedShipId,
+  selectedLiveryId,
+  shipYawOffsetDeg,
   hasSaveData,
   isMuted,
+  onSelectShip,
+  onSelectLivery,
+  onChangeYaw,
   onToggleMute,
   onUpdateSettings,
   onStartMission,
   onExit,
 }: VoidMainMenuProps) {
   const [activePanel, setActivePanel] = useState<MenuPanelType>(null);
-  const [missionBanner, setMissionBanner] = useState<string | null>(null);
+  
 
   const triggerMission = (mode: 'Free Roam' | 'Expedition') => {
+    voidAudio.playWarp();
     setActivePanel(null);
     onStartMission(mode);
-    setMissionBanner(
-      `${mode.toUpperCase()} SEQUENCE LOCKED IN — Phase 3 Flight Controls coming next!`,
-    );
-    window.setTimeout(() => setMissionBanner(null), 4000);
   };
 
   const menuItems = [
@@ -64,32 +73,47 @@ export function VoidMainMenu({
       id: 'exploration',
       label: 'EXPLORATION MODE',
       Icon: Compass,
-      onClick: () => setActivePanel('exploration'),
+      onClick: () => {
+        voidAudio.playClick();
+        setActivePanel('exploration');
+      },
     },
     {
       id: 'codex',
       label: 'STAR MAP / CODEX',
       Icon: Database,
-      onClick: () => setActivePanel('codex'),
+      onClick: () => {
+        voidAudio.playClick();
+        setActivePanel('codex');
+      },
     },
     {
       id: 'hangar',
       label: 'SHIP HANGAR / FLEET',
       Icon: Shield,
-      onClick: () => setActivePanel('hangar'),
+      onClick: () => {
+        voidAudio.playClick();
+        setActivePanel('hangar');
+      },
     },
     {
       id: 'settings',
       label: 'SYSTEMS / SETTINGS',
       Icon: Settings,
-      onClick: () => setActivePanel('settings'),
+      onClick: () => {
+        voidAudio.playClick();
+        setActivePanel('settings');
+      },
     },
     {
       id: 'exit',
       label: 'EXIT / ABORT MISSION',
       Icon: LogOut,
       danger: true,
-      onClick: onExit,
+      onClick: () => {
+        voidAudio.playClose();
+        onExit();
+      },
     },
   ];
 
@@ -103,10 +127,10 @@ export function VoidMainMenu({
       {/* Left Side Telemetry & Quick Mute */}
       <div className="flex h-full flex-col justify-between">
         {settings.hud.showHud ? (
-          <div className="pointer-events-auto inline-flex items-center gap-2 self-start rounded-lg border border-white/10 bg-[#040914]/45 px-2.5 py-1.5 backdrop-blur-md">
+          <div className="pointer-events-auto inline-flex items-center gap-2 self-start rounded-lg border border-white/10 bg-[#040914]/55 px-2.5 py-1.5">
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#FFB020]" />
-            <span className="font-mono text-[9px] tracking-[0.12em] text-white/75 uppercase [@media(min-height:640px)]:text-[10px]">
-              ORBITAL LINK // TERRA-01
+            <span className="font-mono text-[9px] tracking-[0.12em] text-white/80 uppercase [@media(min-height:640px)]:text-[10px]">
+              ORBITAL LINK // {selectedShipId.toUpperCase()}
             </span>
           </div>
         ) : (
@@ -114,15 +138,7 @@ export function VoidMainMenu({
         )}
 
         <div className="flex flex-col gap-2">
-          {missionBanner && (
-            <motion.div
-              initial={{opacity: 0, y: 8}}
-              animate={{opacity: 1, y: 0}}
-              className="pointer-events-auto max-w-xs rounded-lg border border-[#FFB020]/45 bg-[#071020]/85 px-3 py-2 font-mono text-[10px] text-[#FFD074] shadow-lg backdrop-blur-md"
-            >
-              {missionBanner}
-            </motion.div>
-          )}
+          
 
           <button
             type="button"
@@ -131,7 +147,7 @@ export function VoidMainMenu({
               onToggleMute();
             }}
             aria-label={isMuted ? 'Unmute ambient audio' : 'Mute ambient audio'}
-            className="pointer-events-auto inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-[#040914]/45 px-2.5 py-1.5 font-mono text-[10px] text-white/80 backdrop-blur-md transition hover:border-white/35 hover:text-white"
+            className="pointer-events-auto inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-[#040914]/55 px-2.5 py-1.5 font-mono text-[10px] text-white/80 transition hover:border-white/35 hover:text-white"
           >
             {isMuted ? (
               <VolumeX className="h-3 w-3 text-white/50" />
@@ -143,12 +159,12 @@ export function VoidMainMenu({
         </div>
       </div>
 
-      {/* Right Translucent Menu Panel (Height-aware so ALL 7 items fit on mobile landscape!) */}
+      {/* Right Translucent Menu Panel */}
       <motion.aside
         initial={{opacity: 0, x: 20}}
         animate={{opacity: 1, x: 0}}
         transition={{duration: 0.7, delay: 0.15}}
-        className="pointer-events-auto flex max-h-[calc(100vh-1rem)] w-full max-w-[270px] flex-col justify-between overflow-y-auto rounded-2xl border border-white/12 p-3.5 shadow-[0_16px_48px_rgba(0,0,0,0.45)] bg-[#040914]/60 [@media(min-height:640px)]:max-w-[355px] [@media(min-height:640px)]:p-6"
+        className="pointer-events-auto flex max-h-[calc(100vh-1rem)] w-full max-w-[270px] flex-col justify-between overflow-y-auto rounded-2xl border border-white/12 bg-[#040914]/55 p-3.5 shadow-[0_16px_48px_rgba(0,0,0,0.45)] [@media(min-height:640px)]:max-w-[355px] [@media(min-height:640px)]:p-6"
       >
         <div className="border-b border-white/12 pb-2 [@media(min-height:640px)]:pb-3.5">
           <p className="font-mono text-[8px] tracking-[0.2em] text-[#FFB020] uppercase [@media(min-height:640px)]:text-[10px]">
@@ -176,7 +192,6 @@ export function VoidMainMenu({
               }}
               onClick={() => {
                 if (disabled) return;
-                voidAudio.playClick();
                 onClick();
               }}
               className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1 text-left font-mono text-[10px] tracking-[0.06em] transition-all duration-200 [@media(min-height:640px)]:rounded-xl [@media(min-height:640px)]:px-3.5 [@media(min-height:640px)]:py-2.5 [@media(min-height:640px)]:text-xs ${
@@ -207,6 +222,12 @@ export function VoidMainMenu({
       <VoidSystemsModal
         panel={activePanel}
         settings={settings}
+        selectedShipId={selectedShipId}
+        selectedLiveryId={selectedLiveryId}
+        shipYawOffsetDeg={shipYawOffsetDeg}
+        onSelectShip={onSelectShip}
+        onSelectLivery={onSelectLivery}
+        onChangeYaw={onChangeYaw}
         onUpdateSettings={onUpdateSettings}
         onSelectMode={triggerMission}
         onClose={() => setActivePanel(null)}

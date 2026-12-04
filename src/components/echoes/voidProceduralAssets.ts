@@ -192,15 +192,113 @@ export function createAtmosphereMaterial(sunDir: THREE.Vector3): THREE.ShaderMat
   });
 }
 
-export function createSunSurfaceMaterial(): THREE.ShaderMaterial {
+export function createSunSurfaceMaterial(glareNear = 99999.0, glareFar = 99999.0): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    uniforms: {uTime: {value: 0}},
+    uniforms: {
+      uTime: {value: 0},
+      uGlareNear: {value: glareNear},
+      uGlareFar: {value: glareFar},
+    },
     vertexShader: `
       varying vec3 vNormal;
       varying vec3 vViewPos;
       varying vec3 vPos;
       void main() {
-        vPos = position;
+        vPos = normalize(position);
+        vNormal = normalize(normalMatrix * normal);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mv.xyz;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uGlareNear;
+      uniform float uGlareFar;
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      varying vec3 vPos;
+
+      float hash3(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(
+            mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+            mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x),
+            f.y
+          ),
+          mix(
+            mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+            mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x),
+            f.y
+          ),
+          f.z
+        );
+      }
+
+      float fbm(vec3 p) {
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise3(p);
+          p = p * 2.15 + vec3(1.7, 9.2, 4.3);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 q = vPos * 6.5 + vec3(uTime * 0.06, -uTime * 0.04, uTime * 0.05);
+        float n1 = fbm(q);
+        float n2 = fbm(vPos * 14.0 - vec3(uTime * 0.09) + n1 * 1.4);
+        float heat = clamp(n1 * 0.62 + n2 * 0.48, 0.0, 1.0);
+
+        float ndotv = clamp(dot(normalize(vNormal), normalize(vViewPos)), 0.0, 1.0);
+        float limb = pow(ndotv, 0.45);
+
+        vec3 sunspot = vec3(0.55, 0.14, 0.02);
+        vec3 deepPlasma = vec3(0.96, 0.36, 0.04);
+        vec3 brightGold = vec3(1.0, 0.72, 0.18);
+        vec3 incandescent = vec3(1.0, 0.94, 0.68);
+        vec3 coreWhite = vec3(1.0, 0.99, 0.92);
+
+        vec3 col = mix(sunspot, deepPlasma, smoothstep(0.18, 0.42, heat));
+        col = mix(col, brightGold, smoothstep(0.40, 0.65, heat));
+        col = mix(col, incandescent, smoothstep(0.62, 0.85, heat));
+        col = mix(col, coreWhite, smoothstep(0.84, 0.98, heat));
+
+        // Realistic stellar limb darkening
+        col *= (0.58 + 0.55 * limb);
+        col = mix(col, coreWhite, pow(ndotv, 2.8) * 0.42);
+        col += vec3(1.0, 0.38, 0.06) * pow(1.0 - ndotv, 3.5) * 0.45;
+
+        // Distance-based LOD Glare: far away = blinding white-gold star; close up = plasma details emerge smoothly!
+        float camDist = length(vViewPos);
+        float glareFactor = uGlareNear > 50000.0 ? 1.0 : smoothstep(uGlareNear, uGlareFar, camDist);
+        vec3 distantStarCol = mix(vec3(1.0, 0.72, 0.22), vec3(1.0, 0.99, 0.92), pow(ndotv, 0.45));
+        col = mix(col * 1.15, distantStarCol * 1.55, glareFactor);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+export function createSolarCoronaRimMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {uTime: {value: 0}},
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      void main() {
         vNormal = normalize(normalMatrix * normal);
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vViewPos = -mv.xyz;
@@ -211,18 +309,57 @@ export function createSunSurfaceMaterial(): THREE.ShaderMaterial {
       uniform float uTime;
       varying vec3 vNormal;
       varying vec3 vViewPos;
-      varying vec3 vPos;
       void main() {
-        float n = sin(vPos.x * 6.0 + uTime * 0.8) * cos(vPos.y * 6.0 - uTime * 0.6) * sin(vPos.z * 6.0 + uTime * 0.5);
-        float rim = clamp(dot(vNormal, normalize(vViewPos)), 0.0, 1.0);
-        vec3 core = vec3(1.0, 0.98, 0.92);
-        vec3 mid = vec3(1.0, 0.8, 0.36);
-        vec3 edge = vec3(0.95, 0.45, 0.1);
-        vec3 col = mix(edge, mid, smoothstep(0.0, 0.55, rim + n * 0.08));
-        col = mix(col, core, smoothstep(0.5, 0.95, rim + n * 0.05));
-        gl_FragColor = vec4(col * 1.5, 1.0);
+        // BackSide normals point outward, so dot(N, V) is 0 at outer edge and negative inward!
+        float d = max(0.0, -dot(normalize(vNormal), normalize(vViewPos)));
+        float glow = pow(clamp(d / 0.68, 0.0, 1.0), 3.2);
+        float shimmer = 0.92 + 0.08 * sin(uTime * 2.2);
+        vec3 col = mix(vec3(1.0, 0.35, 0.05), vec3(1.0, 0.82, 0.38), glow);
+        gl_FragColor = vec4(col, 1.0) * glow * 1.05 * shimmer;
       }
     `,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  });
+}
+
+export function createSolarProminenceMaterial(seed = 0): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: {value: 0},
+      uSeed: {value: seed},
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      uniform float uTime;
+      uniform float uSeed;
+      void main() {
+        vUv = uv;
+        vec3 pos = position;
+        float surge = sin(uTime * 1.2 + uSeed) * 0.12;
+        pos *= (1.0 + max(0.0, surge) * sin(uv.x * 3.14159));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uTime;
+      uniform float uSeed;
+      void main() {
+        float erupt = 0.45 + 0.55 * sin(uTime * 0.9 + uSeed * 2.1);
+        float arcFade = sin(vUv.x * 3.14159);
+        float flow = 0.6 + 0.4 * sin(vUv.x * 12.0 - uTime * 2.8 + uSeed);
+        vec3 col = mix(vec3(1.0, 0.25, 0.02), vec3(1.0, 0.8, 0.28), arcFade * flow);
+        float alpha = pow(arcFade, 1.8) * erupt * flow * 0.65;
+        gl_FragColor = vec4(col * 1.25, alpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
   });
 }
 

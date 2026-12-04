@@ -1,9 +1,11 @@
-import {useEffect, useRef} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
+import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type {EchoesSettings} from './echoesSettings';
+import {createRacingLiveryTexture, ensurePlanarUVs} from './liveryGenerator';
+import {SHIP_CATALOG, SHIP_LIVERIES} from './shipCatalog';
 import {
   createAtmosphereMaterial,
-  createNoMansSkyFighter,
   createRealisticCloudMaterial,
   createRealisticEarthMaterial,
   createSpaceEnvironment,
@@ -13,23 +15,44 @@ import {
 
 interface VoidMenuCanvasProps {
   settings: EchoesSettings;
+  selectedShipId: string;
+  selectedLiveryId: string;
+  shipYawOffsetDeg: number;
   onLoadProgress: (pct: number) => void;
   onSceneReady: () => void;
 }
 
 export function VoidMenuCanvas({
   settings,
+  selectedShipId,
+  selectedLiveryId,
+  shipYawOffsetDeg,
   onLoadProgress,
   onSceneReady,
 }: VoidMenuCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const settingsRef = useRef(settings);
+  const yawOffsetRef = useRef(shipYawOffsetDeg);
+  const liveryRef = useRef(selectedLiveryId);
   const onProgressRef = useRef(onLoadProgress);
   const onReadyRef = useRef(onSceneReady);
+
+  const shipAnchorRef = useRef<THREE.Group | null>(null);
+  const currentShipObjRef = useRef<THREE.Object3D | null>(null);
+  const generatedTexturesRef = useRef<THREE.Texture[]>([]);
+  const [anchorReady, setAnchorReady] = useState(false);
 
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    yawOffsetRef.current = shipYawOffsetDeg;
+  }, [shipYawOffsetDeg]);
+
+  useEffect(() => {
+    liveryRef.current = selectedLiveryId;
+  }, [selectedLiveryId]);
 
   useEffect(() => {
     onProgressRef.current = onLoadProgress;
@@ -38,6 +61,138 @@ export function VoidMenuCanvas({
   useEffect(() => {
     onReadyRef.current = onSceneReady;
   }, [onSceneReady]);
+
+  const disposeGeneratedLiveryTextures = () => {
+    generatedTexturesRef.current.forEach((t) => t.dispose());
+    generatedTexturesRef.current = [];
+  };
+
+  const applyMaterialsAndLivery = (obj: THREE.Object3D, liveryId: string) => {
+    disposeGeneratedLiveryTextures();
+    const livery = SHIP_LIVERIES.find((l) => l.id === liveryId) ?? SHIP_LIVERIES[0];
+    const isCustomLivery = livery.id !== 'original';
+
+    let sharedBlankLiveryTex: THREE.CanvasTexture | null = null;
+    if (isCustomLivery) {
+      sharedBlankLiveryTex = createRacingLiveryTexture(livery, null);
+      generatedTexturesRef.current.push(sharedBlankLiveryTex);
+    }
+
+    obj.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.frustumCulled = false;
+
+      if (isCustomLivery) {
+        ensurePlanarUVs(child.geometry);
+      }
+
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+
+      mats.forEach((mat) => {
+        if (!mat) return;
+        const std = mat as THREE.MeshStandardMaterial;
+        const matName = (mat.name || '').toLowerCase();
+
+        // Cache original material properties once on first load
+        if (!mat.userData.cachedOriginals) {
+          mat.userData.cachedOriginals = true;
+          mat.userData.origColor =
+            'color' in std && std.color instanceof THREE.Color ? std.color.clone() : null;
+          mat.userData.origMap = 'map' in std ? std.map : null;
+          mat.userData.origEmissive =
+            'emissive' in std && std.emissive instanceof THREE.Color
+              ? std.emissive.clone()
+              : null;
+        }
+
+        const origMap = mat.userData.origMap as THREE.Texture | null;
+        const origColor = mat.userData.origColor as THREE.Color | null;
+        const origEmissive = mat.userData.origEmissive as THREE.Color | null;
+
+        const isGlass = matName.includes('glass') || matName.includes('canopy');
+        const isEngine =
+          matName.includes('emmision') ||
+          matName.includes('emission') ||
+          matName.includes('motor') ||
+          matName.includes('engine');
+        const isSensor = matName.includes('sensores');
+        const isTrim =
+          matName === 'phong1' ||
+          matName.includes('aile_2') ||
+          matName.includes('f_wings') ||
+          matName === 'material.004';
+
+        if (isGlass) {
+          mat.transparent = true;
+          mat.opacity = 0.42;
+          if ('roughness' in std) std.roughness = 0.08;
+          if ('metalness' in std) std.metalness = 0.25;
+        } else if (isEngine || isSensor) {
+          if ('emissive' in std && std.emissive instanceof THREE.Color) {
+            if (isCustomLivery) {
+              std.emissive.set(isSensor ? livery.accentHex : livery.secondaryHex);
+            } else if (origEmissive && origEmissive.getHex() !== 0) {
+              std.emissive.copy(origEmissive);
+            } else {
+              std.emissive.set(isSensor ? '#38BDF8' : '#22D3EE');
+            }
+            std.emissiveIntensity = isSensor ? 1.8 : 2.5;
+          }
+          if (!origMap && 'color' in std) {
+            std.color.set('#1E293B');
+          }
+        } else if (isCustomLivery) {
+          if (isTrim) {
+            // Secondary trim parts get crisp metallic secondary/accent finish
+            if ('map' in std) std.map = null;
+            if ('color' in std) std.color.set(livery.secondaryHex);
+            if ('metalness' in std) std.metalness = 0.65;
+            if ('roughness' in std) std.roughness = 0.25;
+          } else if (origMap && origMap.image) {
+            try {
+              const composited = createRacingLiveryTexture(
+                livery,
+                origMap.image as CanvasImageSource,
+              );
+              generatedTexturesRef.current.push(composited);
+              std.map = composited;
+              if ('color' in std) std.color.set('#FFFFFF');
+            } catch {
+              if ('color' in std && livery.primaryHex) std.color.set(livery.primaryHex);
+            }
+          } else {
+            if ('map' in std) std.map = sharedBlankLiveryTex;
+            if ('color' in std) std.color.set('#FFFFFF');
+            if ('metalness' in std) std.metalness = 0.55;
+            if ('roughness' in std) std.roughness = 0.28;
+          }
+        } else {
+          // Restore Factory Stock
+          if ('map' in std) std.map = origMap;
+          if (matName === 'blanco') {
+            std.color.set('#DCE4EE');
+            std.metalness = 0.65;
+            std.roughness = 0.28;
+          } else if (matName === 'blinn1') {
+            std.color.set('#334155');
+            std.metalness = 0.78;
+            std.roughness = 0.26;
+          } else if (matName === 'phong1') {
+            std.color.set('#94A3B8');
+            std.metalness = 0.72;
+            std.roughness = 0.22;
+          } else if (origColor && 'color' in std) {
+            std.color.copy(origColor);
+          }
+        }
+
+        if ('envMapIntensity' in std) {
+          std.envMapIntensity = 1.45;
+        }
+        mat.needsUpdate = true;
+      });
+    });
+  };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -67,29 +222,31 @@ export function VoidMenuCanvas({
       Math.min(window.devicePixelRatio || 1, isHigh ? 2 : isLow ? 1 : 1.5),
     );
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.74 + (initial.graphics.brightness / 100) * 0.52;
+    renderer.toneMappingExposure = 0.68 + (initial.graphics.brightness / 100) * 0.42;
     container.appendChild(renderer.domElement);
 
-    // Space HDRI Environment Map so the heavy fighter's metallic hull & canopy gleam!
     const envTex = createSpaceEnvironment(renderer);
     scene.environment = envTex;
 
-    // Dramatic day-twilight-night Sun angle + upper-right visible Sun
     const sunWorldPos = new THREE.Vector3(3.9, 3.25, -28);
     const sunDir = new THREE.Vector3(0.88, 0.28, -0.38).normalize();
 
-    const sunLight = new THREE.DirectionalLight('#FFF3DC', 3.4);
+    const sunLight = new THREE.DirectionalLight('#FFF3DC', 3.6);
     sunLight.position.copy(sunDir).multiplyScalar(30);
     scene.add(sunLight);
 
-    const earthBounceLight = new THREE.DirectionalLight('#38BDF8', 0.75);
-    earthBounceLight.position.set(-12, -4, 8);
+    const earthBounceLight = new THREE.DirectionalLight('#38BDF8', 0.95);
+    earthBounceLight.position.set(-10, -4, 10);
     scene.add(earthBounceLight);
 
-    const ambientLight = new THREE.AmbientLight('#162036', 0.45);
+    const rimFillLight = new THREE.DirectionalLight('#E2E8F0', 0.35);
+    rimFillLight.position.set(2, 6, 12);
+    scene.add(rimFillLight);
+
+    const ambientLight = new THREE.AmbientLight('#1E293B', 0.42);
     scene.add(ambientLight);
 
-    // 1. Deep Starfield
+    // Starfield
     const starCount = isHigh ? 2200 : isLow ? 750 : 1300;
     const starPositions = new Float32Array(starCount * 3);
     const starColors = new Float32Array(starCount * 3);
@@ -118,15 +275,14 @@ export function VoidMenuCanvas({
     const starField = new THREE.Points(starGeo, starMat);
     scene.add(starField);
 
-    // 2. Real Sun
+    // Sun
     const sunGroup = new THREE.Group();
     sunGroup.position.copy(sunWorldPos);
     scene.add(sunGroup);
 
     const sunCoreGeo = new THREE.SphereGeometry(1.15, 36, 36);
     const sunSurfaceMat = createSunSurfaceMaterial();
-    const sunCore = new THREE.Mesh(sunCoreGeo, sunSurfaceMat);
-    sunGroup.add(sunCore);
+    sunGroup.add(new THREE.Mesh(sunCoreGeo, sunSurfaceMat));
 
     const {coronaTex, flareTex} = createSunCoronaTextures();
     const sunInnerCorona = new THREE.Sprite(
@@ -166,7 +322,7 @@ export function VoidMenuCanvas({
     anamorphicFlare.scale.set(22, 1.35, 1);
     sunGroup.add(anamorphicFlare);
 
-    // 3. Photorealistic NASA Earth with Rayleigh Scattering Surface Haze
+    // NASA Earth
     const loadingManager = new THREE.LoadingManager();
     loadingManager.onProgress = (_url, loaded, total) => {
       if (total > 0) {
@@ -206,18 +362,17 @@ export function VoidMenuCanvas({
 
     const atmoGeo = new THREE.SphereGeometry(5.65, 64, 64);
     const atmoMat = createAtmosphereMaterial(sunDir);
-    const atmoMesh = new THREE.Mesh(atmoGeo, atmoMat);
-    earthGroup.add(atmoMesh);
+    earthGroup.add(new THREE.Mesh(atmoGeo, atmoMat));
 
-    // 4. Grand Heavy Starfighter orbiting Earth toward the Sun
-    const {shipRoot, hullGroup, beaconMat, wingStrobeMat, thrusterGlowMat, panelTex, engineGlowTex, redGlowTex, updateShipVfx} =
-      createNoMansSkyFighter();
-    shipRoot.position.set(-0.65, -0.22, 3.25);
-    shipRoot.lookAt(new THREE.Vector3(6.8, 2.2, -6.2));
-    shipRoot.scale.setScalar(0.72);
-    hullGroup.rotation.z = -0.42;
-    hullGroup.rotation.x = 0.14;
+    const shipRoot = new THREE.Group();
+    shipRoot.position.set(-0.78, -0.25, 3.15);
+    shipRoot.lookAt(new THREE.Vector3(7.0, 2.2, -6.2));
     scene.add(shipRoot);
+
+    const shipAnchor = new THREE.Group();
+    shipRoot.add(shipAnchor);
+    shipAnchorRef.current = shipAnchor;
+    setAnchorReady(true);
 
     loadingManager.onLoad = () => {
       renderer.compile(scene, camera);
@@ -252,15 +407,14 @@ export function VoidMenuCanvas({
       animId = window.requestAnimationFrame(animate);
       const live = settingsRef.current;
 
-      if (live.graphics.fpsLimit > 0) {
-        const minDelta = 1000 / live.graphics.fpsLimit;
-        if (now - lastFrameTime < minDelta) return;
+      if (live.graphics.fpsLimit === 30) {
+        if (now - lastFrameTime < 31) return;
       }
       lastFrameTime = now;
 
       const elapsed = clock.getElapsedTime();
 
-      renderer.toneMappingExposure = 0.74 + (live.graphics.brightness / 100) * 0.52;
+      renderer.toneMappingExposure = 0.68 + (live.graphics.brightness / 100) * 0.42;
       starField.visible = live.graphics.particles;
       sunInnerCorona.visible = live.graphics.bloom;
       sunOuterHalo.visible = live.graphics.bloom;
@@ -273,23 +427,15 @@ export function VoidMenuCanvas({
       camera.position.y = 0.25 - currentPointer.y * 0.14;
       camera.lookAt(-0.35, 0.05, 0);
 
-      // Slow Earth & cloud rotation + surface cloud-shadow drift
       earthMesh.rotation.y += 0.00038;
       cloudMesh.rotation.y += 0.00056;
-      earthMat.uniforms.cloudOffset.value = (cloudMesh.rotation.y - earthMesh.rotation.y) / (Math.PI * 2);
+      earthMat.uniforms.cloudOffset.value =
+        (cloudMesh.rotation.y - earthMesh.rotation.y) / (Math.PI * 2);
 
-      // Orbital bob & roll
-      shipRoot.position.y = -0.22 + Math.sin(elapsed * 0.9) * 0.085;
-      hullGroup.rotation.z = -0.48 + Math.sin(elapsed * 0.65) * 0.038;
-      updateShipVfx(elapsed);
-      hullGroup.rotation.x = Math.cos(elapsed * 0.75) * 0.025;
-
-      const blink = Math.sin(elapsed * 3.4) > 0.78 ? 1 : 0.16;
-      beaconMat.color.setHex(blink > 0.5 ? 0xffb020 : 0x452a05);
-      const strobe = Math.sin(elapsed * 4.2 + 1.1) > 0.84 ? 1 : 0.15;
-      wingStrobeMat.color.setHex(strobe > 0.5 ? 0x38bdf8 : 0x0c344a);
-      const pulse = 0.78 + Math.sin(elapsed * 6.5) * 0.22;
-      thrusterGlowMat.color.setRGB(0.22 * pulse, 0.74 * pulse, 0.97 * pulse);
+      shipRoot.position.y = -0.25 + Math.sin(elapsed * 0.9) * 0.085;
+      shipAnchor.rotation.y = (yawOffsetRef.current * Math.PI) / 180;
+      shipAnchor.rotation.z = -0.34 + Math.sin(elapsed * 0.65) * 0.035;
+      shipAnchor.rotation.x = 0.12 + Math.cos(elapsed * 0.75) * 0.02;
 
       starField.rotation.y = elapsed * 0.004;
       renderer.render(scene, camera);
@@ -300,7 +446,11 @@ export function VoidMenuCanvas({
       window.cancelAnimationFrame(animId);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('resize', handleResize);
-      [dayTex, specTex, cloudTex, nightTex, coronaTex, flareTex, panelTex, engineGlowTex, redGlowTex, envTex].forEach((t) =>
+      setAnchorReady(false);
+      shipAnchorRef.current = null;
+      currentShipObjRef.current = null;
+      disposeGeneratedLiveryTextures();
+      [dayTex, specTex, cloudTex, nightTex, coronaTex, flareTex, envTex].forEach((t) =>
         t.dispose(),
       );
       [earthGeo, cloudGeo, atmoGeo, sunCoreGeo, starGeo].forEach((g) => g.dispose());
@@ -311,6 +461,60 @@ export function VoidMenuCanvas({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!anchorReady || !shipAnchorRef.current) return;
+
+    let cancelled = false;
+    const shipDef = SHIP_CATALOG.find((s) => s.id === selectedShipId) ?? SHIP_CATALOG[0];
+    const loader = new GLTFLoader();
+
+    loader.load(
+      shipDef.path,
+      (gltf) => {
+        if (cancelled || !shipAnchorRef.current) return;
+
+        while (shipAnchorRef.current.children.length > 0) {
+          shipAnchorRef.current.remove(shipAnchorRef.current.children[0]);
+        }
+
+        const model = gltf.scene;
+        model.updateMatrixWorld(true);
+
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        const center = box.getCenter(new THREE.Vector3());
+        const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+        const scale = 3.5 / maxDim;
+
+        model.scale.setScalar(scale);
+        model.position.set(-center.x * scale, -center.y * scale, -center.z * scale);
+
+        applyMaterialsAndLivery(model, liveryRef.current);
+
+        const wrapper = new THREE.Group();
+        wrapper.add(model);
+        shipAnchorRef.current.add(wrapper);
+        currentShipObjRef.current = wrapper;
+      },
+      undefined,
+      (err) => {
+        console.error('Failed to load GLB:', shipDef.path, err);
+      },
+    );
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedShipId, anchorReady]);
+
+  useEffect(() => {
+    if (currentShipObjRef.current) {
+      applyMaterialsAndLivery(currentShipObjRef.current, selectedLiveryId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLiveryId]);
 
   return <div ref={containerRef} className="absolute inset-0 h-full w-full" />;
 }

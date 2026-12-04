@@ -7,10 +7,11 @@ import {
   Monitor,
   RotateCcw,
   Rocket,
-  Shield,
   Volume2,
   X,
 } from 'lucide-react';
+import {VoidHangarPanel} from './VoidHangarPanel';
+import {SOLAR_SYSTEM_BODIES, loadDiscoveredIds} from './solarSystemData';
 import {
   DEFAULT_ECHOES_SETTINGS,
   type EchoesSettings,
@@ -22,6 +23,12 @@ export type MenuPanelType = 'exploration' | 'codex' | 'hangar' | 'settings' | nu
 interface VoidSystemsModalProps {
   panel: MenuPanelType;
   settings: EchoesSettings;
+  selectedShipId: string;
+  selectedLiveryId: string;
+  shipYawOffsetDeg: number;
+  onSelectShip: (id: string) => void;
+  onSelectLivery: (id: string) => void;
+  onChangeYaw: (deg: number) => void;
   onUpdateSettings: (next: EchoesSettings) => void;
   onSelectMode: (mode: 'Free Roam' | 'Expedition') => void;
   onClose: () => void;
@@ -30,6 +37,12 @@ interface VoidSystemsModalProps {
 export function VoidSystemsModal({
   panel,
   settings,
+  selectedShipId,
+  selectedLiveryId,
+  shipYawOffsetDeg,
+  onSelectShip,
+  onSelectLivery,
+  onChangeYaw,
   onUpdateSettings,
   onSelectMode,
   onClose,
@@ -59,7 +72,7 @@ export function VoidSystemsModal({
     },
     hangar: {
       eyebrow: 'Fleet Telemetry // Ship Hangar',
-      title: 'Aegis-IV Explorer (Active Vessel)',
+      title: 'Fleet Hangar & Customization',
     },
     settings: {
       eyebrow: 'Ship Computer // Systems & Settings',
@@ -146,47 +159,49 @@ export function VoidSystemsModal({
               )}
 
               {panel === 'codex' && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {[
-                    {name: 'Terra (Earth)', type: 'Terrestrial • Inhabited', dist: '0.00 AU', status: 'In Orbit'},
-                    {name: 'Sol (Yellow Dwarf)', type: 'G2V Main-Sequence Star', dist: '1.00 AU', status: 'Telemetry Active'},
-                    {name: 'Cryo-Moon Vespera', type: 'Subsurface Ice Moon', dist: 'Sector Locked', status: 'Undiscovered'},
-                    {name: 'Unknown Anomaly #07', type: 'Deep Space Signal', dist: 'Sector Locked', status: 'Undiscovered'},
-                  ].map((entry) => (
-                    <div
-                      key={entry.name}
-                      className="rounded-xl border border-white/10 bg-white/[0.04] p-4"
-                    >
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-sm font-bold text-white">{entry.name}</h4>
-                        <span className="font-mono text-[10px] text-[#FFB020]">{entry.status}</span>
-                      </div>
-                      <p className="mt-1 text-xs text-white/65">{entry.type}</p>
-                      <p className="mt-2 font-mono text-[11px] text-sky-300/80">Dist: {entry.dist}</p>
-                    </div>
-                  ))}
+                <div>
+                  <p className="mb-3 font-mono text-[10px] tracking-[0.12em] text-white/55 uppercase">
+                    Map 01: The Solar System (Scan objects in flight to unlock full data)
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {SOLAR_SYSTEM_BODIES.map((body) => {
+                      const unlocked = loadDiscoveredIds().includes(body.id);
+                      return (
+                        <div
+                          key={body.id}
+                          className="rounded-xl border border-white/10 bg-white/[0.04] p-4"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-sm font-bold text-white">{body.name}</h4>
+                            <span
+                              className={`font-mono text-[10px] ${
+                                unlocked ? 'text-emerald-400' : 'text-[#FFB020]'
+                              }`}
+                            >
+                              {unlocked ? 'SCANNED' : 'UNSCANNED'}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-white/65">{body.classification}</p>
+                          <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-sky-300/80">
+                            <span>Dist: {body.distanceAU}</span>
+                            <span>{unlocked ? body.sizeLabel : 'Scan Required'}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
               {panel === 'hangar' && (
-                <div>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                    {[
-                      {label: 'Hull Class', val: 'Light Orbital Recon'},
-                      {label: 'Propulsion', val: 'Twin Ion Thrusters'},
-                      {label: 'Cockpit Optics', val: 'Panoramic HUD Canopy'},
-                    ].map((spec) => (
-                      <div key={spec.label} className="rounded-xl border border-white/10 bg-white/[0.04] p-4">
-                        <p className="font-mono text-[10px] text-white/50 uppercase">{spec.label}</p>
-                        <p className="mt-1 text-sm font-semibold text-white">{spec.val}</p>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-4 flex items-center gap-2 rounded-xl border border-sky-400/25 bg-sky-400/10 p-3.5 text-xs text-sky-200">
-                    <Shield className="h-4 w-4 shrink-0 text-sky-400" />
-                    <span>Additional ship liveries &amp; thruster upgrades will unlock in Phase 2.</span>
-                  </div>
-                </div>
+                <VoidHangarPanel
+                  selectedShipId={selectedShipId}
+                  selectedLiveryId={selectedLiveryId}
+                  shipYawOffsetDeg={shipYawOffsetDeg}
+                  onSelectShip={onSelectShip}
+                  onSelectLivery={onSelectLivery}
+                  onChangeYaw={onChangeYaw}
+                />
               )}
 
               {panel === 'settings' && (
@@ -397,27 +412,93 @@ export function VoidSystemsModal({
                             className="w-40 accent-[#FFB020]"
                           />
                         </div>
-                        <div className="flex items-center justify-between">
-                          <span>Invert Y-Axis</span>
-                          <button
-                            type="button"
-                            onClick={() =>
+                        <div className="flex items-center justify-between gap-4">
+                          <span>Joystick Steering Sensitivity ({settings.controls.joystickSensitivity}%)</span>
+                          <input
+                            type="range"
+                            min={10}
+                            max={100}
+                            value={settings.controls.joystickSensitivity}
+                            onChange={(e) =>
                               onUpdateSettings({
                                 ...settings,
                                 controls: {
                                   ...settings.controls,
-                                  invertY: !settings.controls.invertY,
+                                  joystickSensitivity: Number(e.target.value),
                                 },
                               })
                             }
-                            className={`cursor-pointer rounded-md px-3 py-1 font-mono ${
-                              settings.controls.invertY
-                                ? 'bg-[#FFB020] font-bold text-[#14213D]'
-                                : 'bg-white/10 text-white/75'
-                            }`}
-                          >
-                            {settings.controls.invertY ? 'ON' : 'OFF'}
-                          </button>
+                            className="w-40 accent-[#FFB020]"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span>Flight Pitch Control (Tuas Naik/Turun)</span>
+                            <p className="text-[10px] text-white/45">
+                              {settings.controls.invertY
+                                ? 'Aircraft Style: Pull Down = Climb Up'
+                                : 'Arcade Style: Push Up = Climb Up'}
+                            </p>
+                          </div>
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  ...settings,
+                                  controls: {...settings.controls, invertY: false},
+                                })
+                              }
+                              className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[10px] ${
+                                !settings.controls.invertY
+                                  ? 'bg-[#FFB020] font-bold text-[#14213D]'
+                                  : 'bg-white/10 text-white/75'
+                              }`}
+                            >
+                              Arcade
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  ...settings,
+                                  controls: {...settings.controls, invertY: true},
+                                })
+                              }
+                              className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[10px] ${
+                                settings.controls.invertY
+                                  ? 'bg-[#FFB020] font-bold text-[#14213D]'
+                                  : 'bg-white/10 text-white/75'
+                              }`}
+                            >
+                              Aircraft (Invert Y)
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>Virtual Joystick Size</span>
+                          <div className="flex gap-1.5">
+                            {(['normal', 'large', 'xl'] as const).map((sz) => (
+                              <button
+                                key={sz}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateSettings({
+                                    ...settings,
+                                    controls: {...settings.controls, joystickSize: sz},
+                                  })
+                                }
+                                className={`cursor-pointer rounded-md px-2.5 py-1 font-mono text-[10px] uppercase ${
+                                  settings.controls.joystickSize === sz
+                                    ? 'bg-[#FFB020] font-bold text-[#14213D]'
+                                    : 'bg-white/10 text-white/75'
+                                }`}
+                              >
+                                {sz}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                         <div className="flex items-center justify-between">
                           <span>Touch / Virtual Joystick</span>

@@ -15,8 +15,10 @@ export interface EchoesSettings {
   };
   controls: {
     sensitivity: number;
+    joystickSensitivity: number;
     invertY: boolean;
     touchJoystick: boolean;
+    joystickSize: 'normal' | 'large' | 'xl';
   };
   hud: {
     showHud: boolean;
@@ -42,8 +44,10 @@ export const DEFAULT_ECHOES_SETTINGS: EchoesSettings = {
   },
   controls: {
     sensitivity: 50,
+    joystickSensitivity: 40,
     invertY: false,
     touchJoystick: true,
+    joystickSize: 'large',
   },
   hud: {
     showHud: true,
@@ -83,7 +87,6 @@ type SfxKey =
   | 'click'
   | 'close'
   | 'scanner'
-  | 'warp'
   | 'boost'
   | 'discovery'
   | 'shutter';
@@ -93,7 +96,6 @@ const SFX_PATHS: Record<SfxKey, string> = {
   click: '/audio/ui_click.mp3',
   close: '/audio/ui_click_tutup.mp3',
   scanner: '/audio/ui_scanner.mp3',
-  warp: '/audio/ui_warp_hyperdrive.mp3',
   boost: '/audio/thruster_boost.mp3',
   discovery: '/audio/space_discovery.mp3',
   shutter: '/audio/kamera_shutter.mp3',
@@ -101,6 +103,7 @@ const SFX_PATHS: Record<SfxKey, string> = {
 
 class VoidAudioEngine {
   private bgm: HTMLAudioElement | null = null;
+  private bgmTrack: 'menu' | 'flight' = 'menu';
   private sfxBank: Partial<Record<SfxKey, HTMLAudioElement>> = {};
   private volumes = {
     music: 0.6,
@@ -109,22 +112,46 @@ class VoidAudioEngine {
     radar: 0.7,
   };
   private started = false;
+  private boostCtx: AudioContext | null = null;
+  private boostBuffer: AudioBuffer | null = null;
+  private boostLoopRange: {start: number; end: number} | null = null;
+  private boostSource: AudioBufferSourceNode | null = null;
+  private boostGain: GainNode | null = null;
+  private boostLoading = false;
 
   private ensureInit() {
     if (this.started) return;
     this.started = true;
 
-    const bgm = new Audio('/audio/space_backsound.mp3');
+    const bgm = new Audio(this.bgmTrack === 'flight' ? '/audio/space_discovery.mp3' : '/audio/space_backsound.mp3');
     bgm.loop = true;
     bgm.preload = 'auto';
     bgm.volume = this.volumes.music * 0.7;
     this.bgm = bgm;
 
+    void this.preloadGaplessBoost();
     (['hover', 'click', 'close'] as SfxKey[]).forEach((key) => {
       const audio = new Audio(SFX_PATHS[key]);
       audio.preload = 'auto';
       this.sfxBank[key] = audio;
     });
+  }
+
+  setMusicMode(mode: 'menu' | 'flight', settings: EchoesSettings) {
+    if (this.bgmTrack === mode && this.bgm) return;
+    this.bgmTrack = mode;
+    if (this.bgm) {
+      this.bgm.pause();
+      this.bgm.currentTime = 0;
+      this.bgm.src = mode === 'flight' ? '/audio/space_discovery.mp3' : '/audio/space_backsound.mp3';
+      this.bgm.load();
+      this.bgm.volume = this.volumes.music * 0.65;
+      if (this.volumes.music > 0.01) {
+        void this.bgm.play().catch(() => {});
+      }
+    } else {
+      this.start(settings);
+    }
   }
 
   start(settings: EchoesSettings) {
@@ -193,15 +220,142 @@ class VoidAudioEngine {
   }
 
   playWarp() {
-    this.playSfx('warp', this.volumes.sfx * 0.9);
+    this.playClose();
+  }
+
+  private async preloadGaplessBoost() {
+    if (this.boostBuffer || this.boostLoading) return;
+    this.boostLoading = true;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this.boostCtx) {
+        this.boostCtx = new AudioCtx();
+      }
+      const res = await fetch(SFX_PATHS.boost);
+      const arr = await res.arrayBuffer();
+      const buf = await this.boostCtx.decodeAudioData(arr);
+      this.boostBuffer = buf;
+
+      // Auto-detect steady loud region to skip intro/outro silence & fade-out!
+      const data = buf.getChannelData(0);
+      let maxAmp = 0;
+      for (let i = 0; i < data.length; i += 8) {
+        const a = Math.abs(data[i]);
+        if (a > maxAmp) maxAmp = a;
+      }
+      const thresh = maxAmp * 0.2;
+      let firstIdx = 0;
+      let lastIdx = data.length - 1;
+      for (let i = 0; i < data.length; i++) {
+        if (Math.abs(data[i]) >= thresh) {
+          firstIdx = i;
+          break;
+        }
+      }
+      for (let i = data.length - 1; i >= 0; i--) {
+        if (Math.abs(data[i]) >= thresh) {
+          lastIdx = i;
+          break;
+        }
+      }
+      const sr = buf.sampleRate;
+      const activeStart = firstIdx / sr;
+      const activeEnd = lastIdx / sr;
+      const span = activeEnd - activeStart;
+      if (span > 0.45) {
+        this.boostLoopRange = {
+          start: activeStart + span * 0.14,
+          end: activeEnd - span * 0.14,
+        };
+      } else {
+        this.boostLoopRange = {start: 0, end: buf.duration};
+      }
+    } catch {
+      // Fallback to HTML5 Audio if decode fails
+    } finally {
+      this.boostLoading = false;
+    }
+  }
+
+  startBoost() {
+    this.ensureInit();
+    if (this.volumes.engine <= 0.01) return;
+
+    // Sample-accurate gapless Web Audio loop when decoded
+    if (this.boostCtx && this.boostBuffer) {
+      if (this.boostCtx.state === 'suspended') {
+        void this.boostCtx.resume();
+      }
+      if (this.boostSource) return;
+      const src = this.boostCtx.createBufferSource();
+      src.buffer = this.boostBuffer;
+      src.loop = true;
+      if (this.boostLoopRange) {
+        src.loopStart = this.boostLoopRange.start;
+        src.loopEnd = this.boostLoopRange.end;
+      }
+
+      const gain = this.boostCtx.createGain();
+      const now = this.boostCtx.currentTime;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(Math.min(1, this.volumes.engine * 0.85), now + 0.08);
+
+      src.connect(gain);
+      gain.connect(this.boostCtx.destination);
+      src.start(0, this.boostLoopRange?.start ?? 0);
+      this.boostSource = src;
+      this.boostGain = gain;
+      return;
+    }
+
+    // Immediate fallback while buffer decodes
+    void this.preloadGaplessBoost();
+    let audio = this.sfxBank.boost;
+    if (!audio) {
+      audio = new Audio(SFX_PATHS.boost);
+      this.sfxBank.boost = audio;
+    }
+    audio.loop = true;
+    audio.volume = Math.min(1, this.volumes.engine * 0.8);
+    if (audio.paused) {
+      audio.currentTime = 0;
+      void audio.play().catch(() => {});
+    }
+  }
+
+  stopBoost() {
+    if (this.boostSource && this.boostGain && this.boostCtx) {
+      const src = this.boostSource;
+      const gain = this.boostGain;
+      const now = this.boostCtx.currentTime;
+      try {
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(gain.gain.value, now);
+        gain.gain.linearRampToValueAtTime(0.0001, now + 0.12);
+        src.stop(now + 0.13);
+      } catch {
+        // Ignore
+      }
+      this.boostSource = null;
+      this.boostGain = null;
+    }
+    const audio = this.sfxBank.boost;
+    if (audio) {
+      audio.pause();
+      audio.currentTime = 0;
+    }
   }
 
   playBoost() {
-    this.playSfx('boost', this.volumes.engine * 0.85);
+    this.startBoost();
   }
 
   playDiscovery() {
-    this.playSfx('discovery', this.volumes.music * 0.85);
+    // Space discovery is a full music track now used for Flight BGM; use crisp scanner chime instead
+    this.playScanner();
   }
 
   playShutter() {
@@ -209,6 +363,13 @@ class VoidAudioEngine {
   }
 
   stop() {
+    this.stopBoost();
+    if (this.boostCtx) {
+      void this.boostCtx.close().catch(() => {});
+      this.boostCtx = null;
+      this.boostBuffer = null;
+      this.boostLoading = false;
+    }
     if (this.bgm) {
       this.bgm.pause();
       this.bgm.currentTime = 0;

@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {AnimatePresence} from 'motion/react';
 import {
   type EchoesSettings,
@@ -9,6 +9,14 @@ import {
 import {VoidLoadingScreen} from './VoidLoadingScreen';
 import {VoidMenuCanvas} from './VoidMenuCanvas';
 import {VoidMainMenu} from './VoidMainMenu';
+import {
+  type CameraViewMode,
+  type FlightInputState,
+  type FlightTelemetry,
+  VoidFlightCanvas,
+} from './VoidFlightCanvas';
+import {VoidFlightHud} from './VoidFlightHud';
+import {SHIP_CATALOG} from './shipCatalog';
 
 type OrientationScreen = ScreenOrientation & {
   lock?: (orientation: 'landscape' | 'portrait') => Promise<void>;
@@ -57,11 +65,50 @@ interface EchoesExperienceProps {
 
 export function EchoesExperience({onExit}: EchoesExperienceProps) {
   const [settings, setSettings] = useState<EchoesSettings>(() => loadEchoesSettings());
-  const [phase, setPhase] = useState<'loading' | 'menu'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'menu' | 'playing'>('loading');
+  const [missionMode, setMissionMode] = useState<'Free Roam' | 'Expedition'>('Free Roam');
+  const [cameraMode, setCameraMode] = useState<CameraViewMode>('third-person');
+  const [isPhotoMode, setIsPhotoMode] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
+  const [telemetry, setTelemetry] = useState<FlightTelemetry | null>(null);
+  const [trafficAlert, setTrafficAlert] = useState<string | null>(null);
+  const [warpRequest, setWarpRequest] = useState<{id: string; seq: number} | null>(null);
+  const [photoCaptureSeq, setPhotoCaptureSeq] = useState(0);
+  const flightInputRef = useRef<FlightInputState>({
+    pitch: 0,
+    yaw: 0,
+    thrust: false,
+    boost: false,
+    brake: false,
+    reverse: false,
+  });
   const [assetProgress, setAssetProgress] = useState(0);
   const [displayProgress, setDisplayProgress] = useState(0);
   const [sceneReady, setSceneReady] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+
+  const [selectedShipId, setSelectedShipId] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('eov_ship_id') || 'hyperion';
+    } catch {
+      return 'hyperion';
+    }
+  });
+  const [selectedLiveryId, setSelectedLiveryId] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem('eov_livery_id') || 'original';
+    } catch {
+      return 'original';
+    }
+  });
+  const [shipYawOffsetDeg, setShipYawOffsetDeg] = useState<number>(() => {
+    try {
+      return Number(window.localStorage.getItem('eov_ship_yaw') || 0);
+    } catch {
+      return 0;
+    }
+  });
+
   const [hasSaveData, setHasSaveData] = useState(() => {
     try {
       return Boolean(window.localStorage.getItem(SAVE_KEY));
@@ -83,7 +130,6 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Smoothly catch up displayProgress to real Three.js asset loading progress
   useEffect(() => {
     if (phase !== 'loading') return;
 
@@ -112,6 +158,37 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     setSceneReady(true);
   }, []);
 
+  const handleSelectShip = (id: string) => {
+    setSelectedShipId(id);
+    const def = SHIP_CATALOG.find((s) => s.id === id);
+    const nextYaw = def ? def.defaultYawDeg : 0;
+    setShipYawOffsetDeg(nextYaw);
+    try {
+      window.localStorage.setItem('eov_ship_id', id);
+      window.localStorage.setItem('eov_ship_yaw', String(nextYaw));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleSelectLivery = (id: string) => {
+    setSelectedLiveryId(id);
+    try {
+      window.localStorage.setItem('eov_livery_id', id);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleChangeYaw = (deg: number) => {
+    setShipYawOffsetDeg(deg);
+    try {
+      window.localStorage.setItem('eov_ship_yaw', String(deg));
+    } catch {
+      // Ignore
+    }
+  };
+
   const handleUpdateSettings = (next: EchoesSettings) => {
     setSettings(next);
     saveEchoesSettings(next);
@@ -134,7 +211,28 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     }
   };
 
+  const handleCycleCamera = useCallback(() => {
+    setCameraMode((prev) =>
+      prev === 'third-person' ? 'cockpit' : prev === 'cockpit' ? 'free' : 'third-person',
+    );
+  }, []);
+
+  useEffect(() => {
+    if (isMuted) return;
+    voidAudio.setMusicMode(phase === 'playing' ? 'flight' : 'menu', settings);
+  }, [phase, isMuted, settings]);
+
+  const handleTrafficAlert = useCallback((msg: string) => {
+    setTrafficAlert(msg);
+    window.setTimeout(() => setTrafficAlert(null), 2800);
+  }, []);
+
   const handleStartMission = (mode: 'Free Roam' | 'Expedition') => {
+    setMissionMode(mode);
+    setIsPaused(false);
+    setIsPhotoMode(false);
+    setCameraMode('third-person');
+    setPhase('playing');
     try {
       window.localStorage.setItem(SAVE_KEY, JSON.stringify({mode, timestamp: Date.now()}));
       setHasSaveData(true);
@@ -151,17 +249,72 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
 
   return (
     <div className="fixed inset-0 z-[100] overflow-hidden bg-[#02040A] text-white select-none">
-      <VoidMenuCanvas
-        settings={settings}
-        onLoadProgress={handleLoadProgress}
-        onSceneReady={handleSceneReady}
-      />
+      {phase !== 'playing' ? (
+        <VoidMenuCanvas
+          settings={settings}
+          selectedShipId={selectedShipId}
+          selectedLiveryId={selectedLiveryId}
+          shipYawOffsetDeg={shipYawOffsetDeg}
+          onLoadProgress={handleLoadProgress}
+          onSceneReady={handleSceneReady}
+        />
+      ) : (
+        <>
+          <VoidFlightCanvas
+            settings={settings}
+            selectedShipId={selectedShipId}
+            selectedLiveryId={selectedLiveryId}
+            shipYawOffsetDeg={shipYawOffsetDeg}
+            cameraMode={cameraMode}
+            isPhotoMode={isPhotoMode}
+            isPaused={isPaused}
+            inputRef={flightInputRef}
+            warpRequest={warpRequest}
+            photoCaptureSeq={photoCaptureSeq}
+            onTelemetry={setTelemetry}
+            onTrafficAlert={handleTrafficAlert}
+          />
+          <VoidFlightHud
+            missionMode={missionMode}
+            settings={settings}
+            selectedShipId={selectedShipId}
+            selectedLiveryId={selectedLiveryId}
+            shipYawOffsetDeg={shipYawOffsetDeg}
+            cameraMode={cameraMode}
+            isPhotoMode={isPhotoMode}
+            isPaused={isPaused}
+            telemetry={telemetry}
+            trafficAlert={trafficAlert}
+            inputRef={flightInputRef}
+            onCycleCamera={handleCycleCamera}
+            onTogglePhotoMode={() => setIsPhotoMode((prev) => !prev)}
+            onCapturePhoto={() => setPhotoCaptureSeq((s) => s + 1)}
+            onSetPaused={setIsPaused}
+            onWarpTo={(id) => setWarpRequest((prev) => ({id, seq: (prev?.seq ?? 0) + 1}))}
+            onUpdateSettings={handleUpdateSettings}
+            onSelectShip={handleSelectShip}
+            onSelectLivery={handleSelectLivery}
+            onChangeYaw={handleChangeYaw}
+            onReturnToMenu={() => {
+              setIsPaused(false);
+              setIsPhotoMode(false);
+              setPhase('menu');
+            }}
+          />
+        </>
+      )}
 
       {phase === 'menu' && (
         <VoidMainMenu
           settings={settings}
+          selectedShipId={selectedShipId}
+          selectedLiveryId={selectedLiveryId}
+          shipYawOffsetDeg={shipYawOffsetDeg}
           hasSaveData={hasSaveData}
           isMuted={isMuted}
+          onSelectShip={handleSelectShip}
+          onSelectLivery={handleSelectLivery}
+          onChangeYaw={handleChangeYaw}
           onToggleMute={handleToggleMute}
           onUpdateSettings={handleUpdateSettings}
           onStartMission={handleStartMission}
