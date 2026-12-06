@@ -20,6 +20,7 @@ interface VoidMainMenuProps {
   selectedLiveryId: string;
   shipYawOffsetDeg: number;
   hasSaveData: boolean;
+  savedLocationLabel: string | null;
   isMuted: boolean;
   onSelectShip: (id: string) => void;
   onSelectLivery: (id: string) => void;
@@ -27,6 +28,7 @@ interface VoidMainMenuProps {
   onToggleMute: () => void;
   onUpdateSettings: (next: EchoesSettings) => void;
   onStartMission: (mode: 'Free Roam' | 'Expedition') => void;
+  onResumeMission: () => void;
   onExit: () => void;
 }
 
@@ -36,6 +38,7 @@ export function VoidMainMenu({
   selectedLiveryId,
   shipYawOffsetDeg,
   hasSaveData,
+  savedLocationLabel,
   isMuted,
   onSelectShip,
   onSelectLivery,
@@ -43,9 +46,11 @@ export function VoidMainMenu({
   onToggleMute,
   onUpdateSettings,
   onStartMission,
+  onResumeMission,
   onExit,
 }: VoidMainMenuProps) {
   const [activePanel, setActivePanel] = useState<MenuPanelType>(null);
+  const [confirmNewGame, setConfirmNewGame] = useState(false);
   
 
   const triggerMission = (mode: 'Free Roam' | 'Expedition') => {
@@ -60,14 +65,24 @@ export function VoidMainMenu({
       label: 'CONTINUE / RESUME JOURNEY',
       Icon: Play,
       disabled: !hasSaveData,
-      onClick: () => triggerMission('Free Roam'),
+      onClick: () => {
+        voidAudio.playWarp();
+        onResumeMission();
+      },
     },
     {
       id: 'newgame',
       label: 'NEW GAME / LAUNCH',
       Icon: Rocket,
       accent: true,
-      onClick: () => triggerMission('Free Roam'),
+      onClick: () => {
+        if (hasSaveData) {
+          voidAudio.playClick();
+          setConfirmNewGame(true);
+        } else {
+          triggerMission('Free Roam');
+        }
+      },
     },
     {
       id: 'exploration',
@@ -218,6 +233,54 @@ export function VoidMainMenu({
           <span>THREE.JS NASA PBR</span>
         </div>
       </motion.aside>
+
+      {confirmNewGame && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-[#02050D]/80 p-4"
+          onClick={() => setConfirmNewGame(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[#FFB020]/35 bg-[#081224]/95 p-5 text-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="font-mono text-[10px] tracking-[0.14em] text-[#FFB020] uppercase">
+              Save Protection
+            </p>
+            <h3 className="mt-1 font-[var(--font-display)] text-lg font-bold">
+              Start a New Journey?
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-white/75">
+              Your saved position{' '}
+              {savedLocationLabel && (
+                <span className="font-mono text-sky-300">({savedLocationLabel})</span>
+              )}{' '}
+              will be overwritten and reset to Earth orbit.
+            </p>
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  voidAudio.playClose();
+                  setConfirmNewGame(false);
+                }}
+                className="cursor-pointer rounded-xl border border-white/20 bg-white/5 px-4 py-2 font-mono text-[11px] font-semibold text-white hover:bg-white/15"
+              >
+                CANCEL
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmNewGame(false);
+                  triggerMission('Free Roam');
+                }}
+                className="cursor-pointer rounded-xl bg-[#FFB020] px-4 py-2 font-mono text-[11px] font-bold text-[#14213D] hover:bg-amber-400"
+              >
+                NEW GAME
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <VoidSystemsModal
         panel={activePanel}

@@ -6,6 +6,14 @@ import {
   saveEchoesSettings,
   voidAudio,
 } from './echoesSettings';
+import {SHIP_CATALOG} from './shipCatalog';
+import {
+  loadVoidSavePoint,
+  saveVoidSavePoint,
+  SOLAR_SYSTEM_BODIES,
+  type VoidSavePoint,
+} from './solarSystemData';
+import {CHARACTER_CATALOG} from './surfaceWorldData';
 import {VoidLoadingScreen} from './VoidLoadingScreen';
 import {VoidMenuCanvas} from './VoidMenuCanvas';
 import {VoidMainMenu} from './VoidMainMenu';
@@ -16,7 +24,8 @@ import {
   VoidFlightCanvas,
 } from './VoidFlightCanvas';
 import {VoidFlightHud} from './VoidFlightHud';
-import {SHIP_CATALOG} from './shipCatalog';
+import {type SurfaceInputState, VoidSurfaceCanvas} from './VoidSurfaceCanvas';
+import {VoidSurfaceHud} from './VoidSurfaceHud';
 
 type OrientationScreen = ScreenOrientation & {
   lock?: (orientation: 'landscape' | 'portrait') => Promise<void>;
@@ -57,23 +66,34 @@ export async function exitGameFullscreen() {
   }
 }
 
-const SAVE_KEY = 'echoes_of_the_void_save_v02';
-
 interface EchoesExperienceProps {
   onExit: () => void;
 }
 
 export function EchoesExperience({onExit}: EchoesExperienceProps) {
   const [settings, setSettings] = useState<EchoesSettings>(() => loadEchoesSettings());
-  const [phase, setPhase] = useState<'loading' | 'menu' | 'playing'>('loading');
+  const [phase, setPhase] = useState<'loading' | 'menu' | 'playing' | 'surface'>('loading');
   const [missionMode, setMissionMode] = useState<'Free Roam' | 'Expedition'>('Free Roam');
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('third-person');
   const [isPhotoMode, setIsPhotoMode] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+
   const [telemetry, setTelemetry] = useState<FlightTelemetry | null>(null);
   const [trafficAlert, setTrafficAlert] = useState<string | null>(null);
   const [warpRequest, setWarpRequest] = useState<{id: string; seq: number} | null>(null);
   const [photoCaptureSeq, setPhotoCaptureSeq] = useState(0);
+  const [surfaceScanSeq, setSurfaceScanSeq] = useState(0);
+
+  const [landedBodyId, setLandedBodyId] = useState<string>('moon');
+  const [orbitReturnBodyId, setOrbitReturnBodyId] = useState<string | null>(null);
+  const [surfaceCoords, setSurfaceCoords] = useState({x: 0, z: 4, alt: 0, nearShip: true});
+  const [resumeFlightTransform, setResumeFlightTransform] = useState<{
+    pos: [number, number, number];
+    quat: [number, number, number, number];
+  } | null>(null);
+  const [resumeSurfaceXZ, setResumeSurfaceXZ] = useState<[number, number] | null>(null);
+  const [savePoint, setSavePoint] = useState<VoidSavePoint | null>(() => loadVoidSavePoint());
+
   const flightInputRef = useRef<FlightInputState>({
     pitch: 0,
     yaw: 0,
@@ -82,6 +102,14 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     brake: false,
     reverse: false,
   });
+
+  const surfaceInputRef = useRef<SurfaceInputState>({
+    moveX: 0,
+    moveY: 0,
+    sprint: false,
+    jetpack: false,
+  });
+
   const [assetProgress, setAssetProgress] = useState(0);
   const [displayProgress, setDisplayProgress] = useState(0);
   const [sceneReady, setSceneReady] = useState(false);
@@ -108,14 +136,20 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
       return 0;
     }
   });
-
-  const [hasSaveData, setHasSaveData] = useState(() => {
+  const [selectedCharId, setSelectedCharId] = useState<string>(() => {
     try {
-      return Boolean(window.localStorage.getItem(SAVE_KEY));
+      return window.localStorage.getItem('eov_char_id') || 'aether';
     } catch {
-      return false;
+      return 'aether';
     }
   });
+
+  const hasSaveData = Boolean(savePoint);
+  const savedLocationLabel = savePoint
+    ? savePoint.phase === 'surface'
+      ? `Surface: ${SOLAR_SYSTEM_BODIES.find((b) => b.id === savePoint.bodyId)?.name ?? savePoint.bodyId}`
+      : `Space Orbit`
+    : null;
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -129,6 +163,11 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (isMuted) return;
+    voidAudio.setMusicMode(phase === 'playing' || phase === 'surface' ? 'flight' : 'menu', settings);
+  }, [phase, isMuted, settings]);
 
   useEffect(() => {
     if (phase !== 'loading') return;
@@ -189,6 +228,19 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     }
   };
 
+  const handleCycleCharacter = useCallback(() => {
+    setSelectedCharId((prev) => {
+      const idx = CHARACTER_CATALOG.findIndex((c) => c.id === prev);
+      const next = CHARACTER_CATALOG[(idx + 1) % CHARACTER_CATALOG.length].id;
+      try {
+        window.localStorage.setItem('eov_char_id', next);
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
+
   const handleUpdateSettings = (next: EchoesSettings) => {
     setSettings(next);
     saveEchoesSettings(next);
@@ -217,11 +269,6 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     );
   }, []);
 
-  useEffect(() => {
-    if (isMuted) return;
-    voidAudio.setMusicMode(phase === 'playing' ? 'flight' : 'menu', settings);
-  }, [phase, isMuted, settings]);
-
   const handleTrafficAlert = useCallback((msg: string) => {
     setTrafficAlert(msg);
     window.setTimeout(() => setTrafficAlert(null), 2800);
@@ -229,15 +276,38 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
 
   const handleStartMission = (mode: 'Free Roam' | 'Expedition') => {
     setMissionMode(mode);
+    setOrbitReturnBodyId(null);
+    setResumeFlightTransform(null);
+    setResumeSurfaceXZ(null);
     setIsPaused(false);
     setIsPhotoMode(false);
     setCameraMode('third-person');
     setPhase('playing');
-    try {
-      window.localStorage.setItem(SAVE_KEY, JSON.stringify({mode, timestamp: Date.now()}));
-      setHasSaveData(true);
-    } catch {
-      // Ignore
+    const fresh: VoidSavePoint = {mode, phase: 'playing', timestamp: Date.now()};
+    saveVoidSavePoint(fresh);
+    setSavePoint(fresh);
+  };
+
+  const handleResumeMission = () => {
+    const sp = loadVoidSavePoint();
+    if (!sp) {
+      handleStartMission('Free Roam');
+      return;
+    }
+    setMissionMode(sp.mode);
+    setOrbitReturnBodyId(null);
+    setIsPaused(false);
+    setIsPhotoMode(false);
+    if (sp.phase === 'surface' && sp.bodyId) {
+      setLandedBodyId(sp.bodyId);
+      setResumeSurfaceXZ(sp.surfaceXZ ?? [0, 4]);
+      setPhase('surface');
+    } else {
+      setResumeFlightTransform(
+        sp.shipPos && sp.shipQuat ? {pos: sp.shipPos, quat: sp.shipQuat} : null,
+      );
+      setCameraMode('third-person');
+      setPhase('playing');
     }
   };
 
@@ -249,7 +319,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
 
   return (
     <div className="fixed inset-0 z-[100] overflow-hidden bg-[#02040A] text-white select-none">
-      {phase !== 'playing' ? (
+      {phase === 'loading' || phase === 'menu' ? (
         <VoidMenuCanvas
           settings={settings}
           selectedShipId={selectedShipId}
@@ -258,6 +328,68 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
           onLoadProgress={handleLoadProgress}
           onSceneReady={handleSceneReady}
         />
+      ) : phase === 'surface' ? (
+        <>
+          <VoidSurfaceCanvas
+            bodyId={landedBodyId}
+            settings={settings}
+            selectedShipId={selectedShipId}
+            selectedLiveryId={selectedLiveryId}
+            shipYawOffsetDeg={shipYawOffsetDeg}
+            selectedCharId={selectedCharId}
+            isPhotoMode={isPhotoMode}
+            isPaused={isPaused}
+            inputRef={surfaceInputRef}
+            photoCaptureSeq={photoCaptureSeq}
+            scanSeq={surfaceScanSeq}
+            initialXZ={resumeSurfaceXZ}
+            onUpdateCoords={(x, z, alt, nearShip) => {
+              setSurfaceCoords({x, z, alt, nearShip});
+              const sp: VoidSavePoint = {
+                mode: missionMode,
+                phase: 'surface',
+                bodyId: landedBodyId,
+                surfaceXZ: [x, z],
+                timestamp: Date.now(),
+              };
+              saveVoidSavePoint(sp);
+              setSavePoint(sp);
+            }}
+          />
+          <VoidSurfaceHud
+            bodyId={landedBodyId}
+            settings={settings}
+            selectedShipId={selectedShipId}
+            selectedLiveryId={selectedLiveryId}
+            shipYawOffsetDeg={shipYawOffsetDeg}
+            selectedCharId={selectedCharId}
+            isPhotoMode={isPhotoMode}
+            isPaused={isPaused}
+            coords={surfaceCoords}
+            inputRef={surfaceInputRef}
+            onCycleCharacter={handleCycleCharacter}
+            onTogglePhotoMode={() => setIsPhotoMode((prev) => !prev)}
+            onCapturePhoto={() => setPhotoCaptureSeq((s) => s + 1)}
+            onTriggerScan={() => setSurfaceScanSeq((s) => s + 1)}
+            onSetPaused={setIsPaused}
+            onTakeOff={() => {
+              setOrbitReturnBodyId(landedBodyId);
+              setIsPaused(false);
+              setIsPhotoMode(false);
+              setCameraMode('third-person');
+              setPhase('playing');
+            }}
+            onUpdateSettings={handleUpdateSettings}
+            onSelectShip={handleSelectShip}
+            onSelectLivery={handleSelectLivery}
+            onChangeYaw={handleChangeYaw}
+            onReturnToMenu={() => {
+              setIsPaused(false);
+              setIsPhotoMode(false);
+              setPhase('menu');
+            }}
+          />
+        </>
       ) : (
         <>
           <VoidFlightCanvas
@@ -269,10 +401,23 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
             isPhotoMode={isPhotoMode}
             isPaused={isPaused}
             inputRef={flightInputRef}
+            startBodyId={orbitReturnBodyId}
+            initialTransform={resumeFlightTransform}
             warpRequest={warpRequest}
             photoCaptureSeq={photoCaptureSeq}
             onTelemetry={setTelemetry}
             onTrafficAlert={handleTrafficAlert}
+            onSaveFlightPose={(pos, quat) => {
+              const sp: VoidSavePoint = {
+                mode: missionMode,
+                phase: 'playing',
+                shipPos: pos,
+                shipQuat: quat,
+                timestamp: Date.now(),
+              };
+              saveVoidSavePoint(sp);
+              setSavePoint(sp);
+            }}
           />
           <VoidFlightHud
             missionMode={missionMode}
@@ -295,6 +440,12 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
             onSelectShip={handleSelectShip}
             onSelectLivery={handleSelectLivery}
             onChangeYaw={handleChangeYaw}
+            onLandOnSurface={(bId) => {
+              setLandedBodyId(bId);
+              setIsPaused(false);
+              setIsPhotoMode(false);
+              setPhase('surface');
+            }}
             onReturnToMenu={() => {
               setIsPaused(false);
               setIsPhotoMode(false);
@@ -317,7 +468,9 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
           onChangeYaw={handleChangeYaw}
           onToggleMute={handleToggleMute}
           onUpdateSettings={handleUpdateSettings}
+          savedLocationLabel={savedLocationLabel}
           onStartMission={handleStartMission}
+          onResumeMission={handleResumeMission}
           onExit={() => void handleAbort()}
         />
       )}

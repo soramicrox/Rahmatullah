@@ -46,10 +46,13 @@ interface VoidFlightCanvasProps {
   isPhotoMode: boolean;
   isPaused: boolean;
   inputRef: React.MutableRefObject<FlightInputState>;
+  startBodyId?: string | null;
+  initialTransform?: {pos: [number, number, number]; quat: [number, number, number, number]} | null;
   warpRequest: {id: string; seq: number} | null;
   photoCaptureSeq: number;
   onTelemetry: (data: FlightTelemetry) => void;
   onTrafficAlert?: (msg: string) => void;
+  onSaveFlightPose?: (pos: [number, number, number], quat: [number, number, number, number], nearestName: string) => void;
 }
 
 export function VoidFlightCanvas({
@@ -61,10 +64,13 @@ export function VoidFlightCanvas({
   isPhotoMode,
   isPaused,
   inputRef,
+  startBodyId,
+  initialTransform,
   warpRequest,
   photoCaptureSeq,
   onTelemetry,
   onTrafficAlert,
+  onSaveFlightPose,
 }: VoidFlightCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const settingsRef = useRef(settings);
@@ -74,6 +80,8 @@ export function VoidFlightCanvas({
   const yawOffsetRef = useRef(shipYawOffsetDeg);
   const onTelemetryRef = useRef(onTelemetry);
   const onTrafficAlertRef = useRef(onTrafficAlert);
+  const onSavePoseRef = useRef(onSaveFlightPose);
+  useEffect(() => { onSavePoseRef.current = onSaveFlightPose; }, [onSaveFlightPose]);
   useEffect(() => { onTrafficAlertRef.current = onTrafficAlert; }, [onTrafficAlert]);
 
   const playerShipRef = useRef<THREE.Group | null>(null);
@@ -435,8 +443,23 @@ export function VoidFlightCanvas({
 
     // Player Ship Root (starts in clean orbit near Earth looking toward Moon/Mars)
     const playerRoot = new THREE.Group();
-    playerRoot.position.set(14075, 22, 8488);
-    playerRoot.lookAt(new THREE.Vector3(14200, 0, 8400));
+    const spawnBody = startBodyId ? SOLAR_SYSTEM_BODIES.find((b) => b.id === startBodyId) : null;
+    if (initialTransform && !spawnBody) {
+      playerRoot.position.set(...initialTransform.pos);
+      playerRoot.quaternion.set(...initialTransform.quat);
+    } else if (spawnBody) {
+      const bPos = new THREE.Vector3(...spawnBody.position);
+      const toSun = spawnBody.isSun
+        ? new THREE.Vector3(0.7, 0.25, 0.65).normalize()
+        : new THREE.Vector3(0, 0, 0).sub(bPos).normalize();
+      const angled = toSun.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.65).normalize();
+      const dist = spawnBody.radius * 1.9 + 28;
+      playerRoot.position.copy(bPos).add(angled.multiplyScalar(dist)).add(new THREE.Vector3(0, spawnBody.radius * 0.25, 0));
+      playerRoot.lookAt(bPos);
+    } else {
+      playerRoot.position.set(14075, 22, 8488);
+      playerRoot.lookAt(new THREE.Vector3(14200, 0, 8400));
+    }
     scene.add(playerRoot);
     playerShipRef.current = playerRoot;
 
@@ -819,6 +842,11 @@ const flightVfx = createFlightVfxRig();
           canScan: minSurfaceDist < nearest.radius * 2.2 + 55,
           bodyDistances,
         });
+        onSavePoseRef.current?.(
+          [playerRoot.position.x, playerRoot.position.y, playerRoot.position.z],
+          [playerRoot.quaternion.x, playerRoot.quaternion.y, playerRoot.quaternion.z, playerRoot.quaternion.w],
+          nearest.name,
+        );
       }
     };
     animId = window.requestAnimationFrame(animate);

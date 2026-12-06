@@ -204,3 +204,33 @@ export function saveDiscoveredId(id: string): string[] {
   }
   return current;
 }
+
+export interface VoidSavePoint {
+  mode: 'Free Roam' | 'Expedition';
+  phase: 'playing' | 'surface';
+  bodyId?: string;
+  shipPos?: [number, number, number];
+  shipQuat?: [number, number, number, number];
+  surfaceXZ?: [number, number];
+  timestamp: number;
+}
+
+const SAVE_POINT_KEY = 'echoes_of_the_void_savepoint_v1';
+
+export function loadVoidSavePoint(): VoidSavePoint | null {
+  try {
+    const raw = window.localStorage.getItem(SAVE_POINT_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as VoidSavePoint;
+  } catch {
+    return null;
+  }
+}
+
+export function saveVoidSavePoint(data: VoidSavePoint) {
+  try {
+    window.localStorage.setItem(SAVE_POINT_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore
+  }
+}

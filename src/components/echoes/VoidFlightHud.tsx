@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {type EchoesSettings, voidAudio} from './echoesSettings';
+import {isBodyLandable} from './surfaceWorldData';
 import {
   loadDiscoveredIds,
   saveDiscoveredId,
@@ -45,6 +46,7 @@ interface VoidFlightHudProps {
   onSelectShip: (id: string) => void;
   onSelectLivery: (id: string) => void;
   onChangeYaw: (deg: number) => void;
+  onLandOnSurface: (bodyId: string) => void;
   onReturnToMenu: () => void;
 }
 
@@ -69,6 +71,7 @@ export function VoidFlightHud({
   onSelectShip,
   onSelectLivery,
   onChangeYaw,
+  onLandOnSurface,
   onReturnToMenu,
 }: VoidFlightHudProps) {
   const [showNavModal, setShowNavModal] = useState(false);
@@ -413,6 +416,23 @@ export function VoidFlightHud({
                   <Scan className="h-3.5 w-3.5" />
                   <span>{scanPulse ? 'SCANNING...' : 'SCAN OBJECT'}</span>
                 </button>
+              )}
+              {isBodyLandable(nearest.id) ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    voidAudio.stopBoost();
+                    voidAudio.playWarp();
+                    onLandOnSurface(nearest.id);
+                  }}
+                  className="mt-1.5 inline-flex w-full cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-lg border border-emerald-400/60 bg-emerald-500/20 py-1.5 font-mono text-[10px] font-bold text-emerald-300 hover:bg-emerald-500 hover:text-[#04140E]"
+                >
+                  <span>LAND ON SURFACE</span>
+                </button>
+              ) : (
+                <p className="mt-1.5 text-center font-mono text-[8px] text-white/45">
+                  Orbital Scan Only (No Solid Surface)
+                </p>
               )}
             </div>
           )}
