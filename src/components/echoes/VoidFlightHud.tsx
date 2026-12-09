@@ -18,15 +18,18 @@ import {
 import {type EchoesSettings, voidAudio} from './echoesSettings';
 import {isBodyLandable} from './surfaceWorldData';
 import {
+  ALL_CELESTIAL_BODIES,
+  getBodiesForSector,
   loadDiscoveredIds,
   saveDiscoveredId,
-  SOLAR_SYSTEM_BODIES,
+  type SectorId,
 } from './solarSystemData';
 import type {CameraViewMode, FlightInputState, FlightTelemetry} from './VoidFlightCanvas';
 import {type MenuPanelType, VoidSystemsModal} from './VoidSystemsModal';
 
 interface VoidFlightHudProps {
   missionMode: 'Free Roam' | 'Expedition';
+  activeSector: SectorId;
   settings: EchoesSettings;
   selectedShipId: string;
   selectedLiveryId: string;
@@ -42,6 +45,7 @@ interface VoidFlightHudProps {
   onCapturePhoto: () => void;
   onSetPaused: (paused: boolean) => void;
   onWarpTo: (bodyId: string) => void;
+  onSwitchSectorAndWarp: (sector: SectorId, bodyId: string) => void;
   onUpdateSettings: (next: EchoesSettings) => void;
   onSelectShip: (id: string) => void;
   onSelectLivery: (id: string) => void;
@@ -52,6 +56,7 @@ interface VoidFlightHudProps {
 
 export function VoidFlightHud({
   missionMode,
+  activeSector,
   settings,
   selectedShipId,
   selectedLiveryId,
@@ -67,6 +72,7 @@ export function VoidFlightHud({
   onCapturePhoto,
   onSetPaused,
   onWarpTo,
+  onSwitchSectorAndWarp,
   onUpdateSettings,
   onSelectShip,
   onSelectLivery,
@@ -75,6 +81,7 @@ export function VoidFlightHud({
   onReturnToMenu,
 }: VoidFlightHudProps) {
   const [showNavModal, setShowNavModal] = useState(false);
+  const [navSectorTab, setNavSectorTab] = useState<SectorId>(activeSector);
   const [settingsPanel, setSettingsPanel] = useState<MenuPanelType>(null);
   const [cruiseActive, setCruiseActive] = useState(false);
   const [boostActive, setBoostActive] = useState(false);
@@ -287,7 +294,7 @@ export function VoidFlightHud({
             <div className="pointer-events-auto absolute top-3 left-3 z-20 flex flex-col gap-1.5 sm:top-4 sm:left-4">
               <div className="rounded-xl border border-white/12 bg-[#040914]/75 px-3 py-1.5">
                 <p className="font-mono text-[9px] tracking-[0.12em] text-[#FFB020] uppercase">
-                  {missionMode} • {selectedShipId.toUpperCase()}
+                  {activeSector === 'exo' ? 'SECTOR 02' : 'SECTOR 01'} • {missionMode} • {selectedShipId.toUpperCase()}
                 </p>
                 <p className="mt-0.5 font-mono text-xs font-bold text-white tabular-nums">
                   {telemetry?.speedKms ?? 0} KM/S
@@ -299,7 +306,7 @@ export function VoidFlightHud({
 
               {missionMode === 'Expedition' && (
                 <div className="rounded-lg border border-sky-400/25 bg-[#040914]/75 px-2.5 py-1 font-mono text-[9px] text-sky-200">
-                  EXPEDITION: {discoveredIds.length}/{SOLAR_SYSTEM_BODIES.length} Scanned
+                  EXPEDITION: {discoveredIds.length}/{ALL_CELESTIAL_BODIES.length} Scanned
                 </div>
               )}
             </div>
@@ -311,6 +318,7 @@ export function VoidFlightHud({
               type="button"
               onClick={() => {
                 voidAudio.playClick();
+                setNavSectorTab(activeSector);
                 setShowNavModal(true);
               }}
               className="inline-flex cursor-pointer touch-manipulation items-center gap-1.5 rounded-xl border border-[#FFB020]/65 bg-[#040914]/85 px-3 py-2 font-mono text-[10px] font-semibold text-[#FFD074] hover:bg-[#FFB020] hover:text-[#14213D]"
@@ -417,7 +425,24 @@ export function VoidFlightHud({
                   <span>{scanPulse ? 'SCANNING...' : 'SCAN OBJECT'}</span>
                 </button>
               )}
-              {isBodyLandable(nearest.id) ? (
+              {nearest.isWormhole ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    voidAudio.stopBoost();
+                    voidAudio.playWarp();
+                    setWarpFlash(true);
+                    onSwitchSectorAndWarp(
+                      activeSector === 'solar' ? 'exo' : 'solar',
+                      activeSector === 'solar' ? 'elysia-prime' : 'earth',
+                    );
+                    window.setTimeout(() => setWarpFlash(false), 650);
+                  }}
+                  className="mt-1.5 inline-flex w-full cursor-pointer touch-manipulation items-center justify-center gap-1.5 rounded-lg border border-purple-400/70 bg-purple-500/25 py-1.5 font-mono text-[10px] font-bold text-purple-200 hover:bg-purple-500 hover:text-white"
+                >
+                  <span>ENTER WORMHOLE → {activeSector === 'solar' ? 'SECTOR 02' : 'SECTOR 01'}</span>
+                </button>
+              ) : isBodyLandable(nearest.id) ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -431,7 +456,7 @@ export function VoidFlightHud({
                 </button>
               ) : (
                 <p className="mt-1.5 text-center font-mono text-[8px] text-white/45">
-                  Orbital Scan Only (No Solid Surface)
+                  {nearest.id === 'earth' ? 'Protected Biosphere • Orbital Scan Only' : 'Orbital Scan Only (No Solid Surface)'}
                 </p>
               )}
             </div>
@@ -572,9 +597,9 @@ export function VoidFlightHud({
               <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
                 <div>
                   <p className="font-mono text-[10px] tracking-[0.14em] text-[#FFB020] uppercase">
-                    Hyperdrive Computer // Map 01
+                    Hyperdrive Computer // Star Chart
                   </p>
-                  <h3 className="text-lg font-bold text-white">Solar System Warp Destinations</h3>
+                  <h3 className="text-lg font-bold text-white">Select Warp Destination</h3>
                 </div>
                 <button
                   type="button"
@@ -588,8 +613,32 @@ export function VoidFlightHud({
                 </button>
               </div>
 
+              <div className="flex gap-2 border-b border-white/10 px-4 py-2.5">
+                {[
+                  {id: 'solar' as const, label: 'SECTOR 01: SOLAR SYSTEM'},
+                  {id: 'exo' as const, label: 'SECTOR 02: DEEP SPACE EXOPLANETS'},
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      voidAudio.playClick();
+                      setNavSectorTab(tab.id);
+                    }}
+                    className={`cursor-pointer rounded-lg px-3 py-1.5 font-mono text-[10px] font-bold transition ${
+                      navSectorTab === tab.id
+                        ? 'bg-[#FFB020] text-[#14213D]'
+                        : 'bg-white/5 text-white/70 hover:bg-white/15'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
               <div className="grid grid-cols-1 gap-2.5 overflow-y-auto p-4 sm:grid-cols-2">
-                {SOLAR_SYSTEM_BODIES.map((body) => {
+                {getBodiesForSector(navSectorTab).map((body) => {
+                  const sameSector = navSectorTab === activeSector;
                   const dist = telemetry?.bodyDistances[body.id] ?? 0;
                   const scanned = discoveredIds.includes(body.id);
                   return (
@@ -600,16 +649,27 @@ export function VoidFlightHud({
                       <div className="min-w-0">
                         <p className="truncate text-sm font-bold text-white">{body.name}</p>
                         <p className="font-mono text-[10px] text-white/55">
-                          {body.distanceAU} • {dist}u away{' '}
+                          {body.distanceAU} • {sameSector ? `${dist}u away` : 'Wormhole Jump'}{' '}
                           {scanned && <span className="text-emerald-400">• SCANNED</span>}
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleTriggerWarp(body.id)}
+                        onClick={() => {
+                          if (sameSector) {
+                            handleTriggerWarp(body.id);
+                          } else {
+                            voidAudio.playWarp();
+                            setShowNavModal(false);
+                            setCruiseActive(false);
+                            setWarpFlash(true);
+                            onSwitchSectorAndWarp(navSectorTab, body.id);
+                            window.setTimeout(() => setWarpFlash(false), 650);
+                          }
+                        }}
                         className="shrink-0 cursor-pointer rounded-lg bg-[#FFB020] px-3 py-1.5 font-mono text-[10px] font-bold text-[#14213D] hover:bg-amber-400"
                       >
-                        WARP
+                        {sameSector ? 'WARP' : 'JUMP'}
                       </button>
                     </div>
                   );

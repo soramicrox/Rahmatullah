@@ -1,5 +1,8 @@
+export type SectorId = 'solar' | 'exo';
+
 export interface CelestialBodyDef {
   id: string;
+  sector: SectorId;
   name: string;
   classification: string;
   distanceAU: string;
@@ -11,17 +14,21 @@ export interface CelestialBodyDef {
   description: string;
   texturePath?: string;
   ringTexturePath?: string;
+  exoPalette?: [string, string, string];
   atmosphereColor?: string;
   isSun?: boolean;
+  isStarColor?: string;
   isEarth?: boolean;
   isMoon?: boolean;
   hasRing?: boolean;
   isAnomaly?: boolean;
+  isWormhole?: boolean;
 }
 
 export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   {
     id: 'sol',
+    sector: 'solar',
     name: 'Sol (The Sun)',
     classification: 'G2V Yellow Dwarf Star',
     distanceAU: '0.00 AU',
@@ -36,6 +43,7 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   },
   {
     id: 'mercury',
+    sector: 'solar',
     name: 'Mercury',
     classification: 'Terrestrial Planet',
     distanceAU: '0.39 AU',
@@ -49,6 +57,7 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   },
   {
     id: 'venus',
+    sector: 'solar',
     name: 'Venus',
     classification: 'Terrestrial Planet',
     distanceAU: '0.72 AU',
@@ -63,21 +72,23 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   },
   {
     id: 'earth',
+    sector: 'solar',
     name: 'Earth (Terra)',
-    classification: 'Terrestrial Biosphere',
+    classification: 'Protected Biosphere • Orbital Only',
     distanceAU: '1.00 AU',
     position: [14200, 0, 8400],
     radius: 68,
     temperature: '15°C (Mean)',
     sizeLabel: '12,742 km',
     composition: '78% N2, 21% O2, Liquid H2O & Silicate Crust',
-    description: 'Homeworld of humanity with rich oceans, swirling weather systems, and active cities.',
+    description: 'Homeworld of humanity. Landing restricted—orbital observation & scan active.',
     texturePath: '/textures/earth_day.jpg',
     atmosphereColor: '#60B6FF',
     isEarth: true,
   },
   {
     id: 'moon',
+    sector: 'solar',
     name: 'The Moon (Luna)',
     classification: 'Natural Satellite',
     distanceAU: '1.00 AU',
@@ -92,6 +103,7 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   },
   {
     id: 'mars',
+    sector: 'solar',
     name: 'Mars',
     classification: 'Terrestrial Planet',
     distanceAU: '1.52 AU',
@@ -106,6 +118,7 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   },
   {
     id: 'jupiter',
+    sector: 'solar',
     name: 'Jupiter',
     classification: 'Gas Giant',
     distanceAU: '5.20 AU',
@@ -120,6 +133,7 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   },
   {
     id: 'saturn',
+    sector: 'solar',
     name: 'Saturn',
     classification: 'Ringed Gas Giant',
     distanceAU: '9.58 AU',
@@ -136,6 +150,7 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   },
   {
     id: 'uranus',
+    sector: 'solar',
     name: 'Uranus',
     classification: 'Ice Giant',
     distanceAU: '19.2 AU',
@@ -150,6 +165,7 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
   },
   {
     id: 'neptune',
+    sector: 'solar',
     name: 'Neptune',
     classification: 'Ice Giant',
     distanceAU: '30.1 AU',
@@ -163,20 +179,111 @@ export const SOLAR_SYSTEM_BODIES: CelestialBodyDef[] = [
     atmosphereColor: '#3B82F6',
   },
   {
-    id: 'voyager-signal',
-    name: 'Deep Space Beacon (Kuiper Edge)',
-    classification: 'Unidentified Probe Signal',
+    id: 'kuiper-wormhole',
+    sector: 'solar',
+    name: 'Kuiper Wormhole Gate',
+    classification: 'Interstellar Einstein-Rosen Bridge',
     distanceAU: '38.4 AU',
     position: [-78000, 1200, -60000],
-    radius: 16,
-    temperature: '-230°C (Ambient)',
-    sizeLabel: '1.4 km Relay',
-    composition: 'Gold-Plated Alloy & Resonant Deep-Space Beacon',
-    description: 'Faint telemetry relay echoing from the outer edge of the Solar System.',
-    atmosphereColor: '#22D3EE',
-    isAnomaly: true,
+    radius: 42,
+    temperature: 'Space-Time Anomaly',
+    sizeLabel: '84 km Aperture',
+    composition: 'Gravitational Singularity Gateway to Sector 02',
+    description: 'Fly close or engage gateway to cross into uncharted Deep Space Exoplanets.',
+    atmosphereColor: '#A855F7',
+    isWormhole: true,
   },
 ];
+
+export const EXOPLANET_SECTOR_BODIES: CelestialBodyDef[] = [
+  {
+    id: 'vega-prime-star',
+    sector: 'exo',
+    name: 'Vega-IX (Blue Supergiant)',
+    classification: 'B-Type Luminous Blue Star',
+    distanceAU: '0.00 LY',
+    position: [0, 0, 0],
+    radius: 1650,
+    temperature: '14,200°C (Photosphere)',
+    sizeLabel: '3,850,000 km',
+    composition: 'Ionized Hydrogen, Helium & Stellar Plasma',
+    description: 'Blazing blue-white supergiant illuminating the Carina Nebula sector.',
+    atmosphereColor: '#38BDF8',
+    isSun: true,
+    isStarColor: '#38BDF8',
+  },
+  {
+    id: 'elysia-prime',
+    sector: 'exo',
+    name: 'Elysia Prime',
+    classification: 'Ancient Sanctuary Exoplanet',
+    distanceAU: '4.2 LY',
+    position: [11800, 120, 7600],
+    radius: 82,
+    temperature: '19°C (Temperate)',
+    sizeLabel: '14,900 km',
+    composition: 'Oxygen-Rich Air, Emerald Meadows & Ancient Ruins',
+    description: 'Lush uncharted world filled with forgotten stone keeps, lakes, and dense flora.',
+    exoPalette: ['#2563EB', '#4D9E3A', '#F8FAFC'],
+    atmosphereColor: '#67E8F9',
+  },
+  {
+    id: 'nyxia-crystal',
+    sector: 'exo',
+    name: 'Nyxia Crystal',
+    classification: 'Bioluminescent Crystal World',
+    distanceAU: '7.8 LY',
+    position: [-16500, -380, 12400],
+    radius: 64,
+    temperature: '-24°C (Aurora Night)',
+    sizeLabel: '11,200 km',
+    composition: 'Neon Methane Mist, Quartz Silicates & Crystal Flora',
+    description: 'Twilight exoplanet glowing with magenta-cyan crystal spires and aurora skies.',
+    exoPalette: ['#4C1D95', '#06B6D4', '#F472B6'],
+    ringTexturePath: '/textures/saturn_ring.png',
+    atmosphereColor: '#C084FC',
+    hasRing: true,
+  },
+  {
+    id: 'pyroclast',
+    sector: 'exo',
+    name: 'Pyroclast IV',
+    classification: 'Volcanic Magma Exoplanet',
+    distanceAU: '11.4 LY',
+    position: [22400, 420, -16800],
+    radius: 56,
+    temperature: '680°C (Magma Crust)',
+    sizeLabel: '9,840 km',
+    composition: 'Basalt Obsidian Plates & Molten Silicate Rivers',
+    description: 'Tectonically violent world fractured by glowing rivers of liquid magma.',
+    exoPalette: ['#1C1917', '#EA580C', '#FACC15'],
+    atmosphereColor: '#FB923C',
+  },
+  {
+    id: 'ancient-halo-gate',
+    sector: 'exo',
+    name: 'Solar Return Wormhole',
+    classification: 'Return Space-Time Aperture',
+    distanceAU: '15.2 LY',
+    position: [-26500, 620, -21000],
+    radius: 42,
+    temperature: 'Space-Time Anomaly',
+    sizeLabel: '84 km Aperture',
+    composition: 'Stabilized Wormhole Anchor back to Solar System',
+    description: 'Return portal linking Deep Space Sector 02 back to Earth & the Solar System.',
+    atmosphereColor: '#38BDF8',
+    isWormhole: true,
+  },
+];
+
+export const ALL_CELESTIAL_BODIES: CelestialBodyDef[] = [
+  ...SOLAR_SYSTEM_BODIES,
+  ...EXOPLANET_SECTOR_BODIES,
+];
+
+export function getBodiesForSector(sector: SectorId): CelestialBodyDef[] {
+  return sector === 'exo' ? EXOPLANET_SECTOR_BODIES : SOLAR_SYSTEM_BODIES;
+}
 
 export const DISCOVERY_STORAGE_KEY = 'echoes_of_the_void_codex_nasa_v1';
 
@@ -207,6 +314,7 @@ export function saveDiscoveredId(id: string): string[] {
 
 export interface VoidSavePoint {
   mode: 'Free Roam' | 'Expedition';
+  sector: SectorId;
   phase: 'playing' | 'surface';
   bodyId?: string;
   shipPos?: [number, number, number];
@@ -221,7 +329,8 @@ export function loadVoidSavePoint(): VoidSavePoint | null {
   try {
     const raw = window.localStorage.getItem(SAVE_POINT_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as VoidSavePoint;
+    const parsed = JSON.parse(raw) as VoidSavePoint;
+    return {...parsed, sector: parsed.sector ?? 'solar'};
   } catch {
     return null;
   }

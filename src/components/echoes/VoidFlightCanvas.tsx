@@ -1,4 +1,4 @@
-import {useEffect, useRef} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type {EchoesSettings} from './echoesSettings';
@@ -6,7 +6,16 @@ import {SHIP_CATALOG} from './shipCatalog';
 import {createFlightVfxRig} from './flightVfxRig';
 import {createSpaceLivingWorld} from './spaceLivingWorld';
 import {applyShipLivery} from './shipLiveryHelper';
-import {type CelestialBodyDef, SOLAR_SYSTEM_BODIES} from './solarSystemData';
+import {
+  buildDeepSpaceNebulaSector,
+  createRealisticExoplanetMaterial,
+  createWormholeGateMesh,
+} from './exoSpaceAssets';
+import {
+  type CelestialBodyDef,
+  getBodiesForSector,
+  type SectorId,
+} from './solarSystemData';
 import {
   createAtmosphereMaterial,
   createRealisticCloudMaterial,
@@ -39,6 +48,7 @@ export interface FlightTelemetry {
 
 interface VoidFlightCanvasProps {
   settings: EchoesSettings;
+  activeSector: SectorId;
   selectedShipId: string;
   selectedLiveryId: string;
   shipYawOffsetDeg: number;
@@ -53,10 +63,12 @@ interface VoidFlightCanvasProps {
   onTelemetry: (data: FlightTelemetry) => void;
   onTrafficAlert?: (msg: string) => void;
   onSaveFlightPose?: (pos: [number, number, number], quat: [number, number, number, number], nearestName: string) => void;
+  onSwitchSector?: (nextSector: SectorId) => void;
 }
 
 export function VoidFlightCanvas({
   settings,
+  activeSector,
   selectedShipId,
   selectedLiveryId,
   shipYawOffsetDeg,
@@ -71,8 +83,10 @@ export function VoidFlightCanvas({
   onTelemetry,
   onTrafficAlert,
   onSaveFlightPose,
+  onSwitchSector,
 }: VoidFlightCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [shipLoaded, setShipLoaded] = useState(false);
   const settingsRef = useRef(settings);
   const cameraModeRef = useRef(cameraMode);
   const isPhotoRef = useRef(isPhotoMode);
@@ -81,6 +95,10 @@ export function VoidFlightCanvas({
   const onTelemetryRef = useRef(onTelemetry);
   const onTrafficAlertRef = useRef(onTrafficAlert);
   const onSavePoseRef = useRef(onSaveFlightPose);
+  const onSwitchSectorRef = useRef(onSwitchSector);
+  const activeSectorRef = useRef(activeSector);
+  useEffect(() => { onSwitchSectorRef.current = onSwitchSector; }, [onSwitchSector]);
+  useEffect(() => { activeSectorRef.current = activeSector; }, [activeSector]);
   useEffect(() => { onSavePoseRef.current = onSaveFlightPose; }, [onSaveFlightPose]);
   useEffect(() => { onTrafficAlertRef.current = onTrafficAlert; }, [onTrafficAlert]);
 
@@ -120,7 +138,7 @@ export function VoidFlightCanvas({
   // Handle Hyperdrive Warp Request
   useEffect(() => {
     if (!warpRequest || !playerShipRef.current) return;
-    const target = SOLAR_SYSTEM_BODIES.find((b) => b.id === warpRequest.id);
+    const target = getBodiesForSector(activeSectorRef.current).find((b) => b.id === warpRequest.id);
     if (!target) return;
 
     const targetPos = new THREE.Vector3(...target.position);
@@ -189,11 +207,12 @@ export function VoidFlightCanvas({
     scene.environment = envTex;
 
     // Sunlight radiating from Sol (-140, 12, -160) + subtle directional fill
-    const solDef = SOLAR_SYSTEM_BODIES[0];
+    const sectorBodies = getBodiesForSector(activeSector);
+    const solDef = sectorBodies[0];
     const solPos = new THREE.Vector3(...solDef.position);
     const sunDir = solPos.clone().normalize();
 
-    const sunPointLight = new THREE.PointLight('#FFF5E0', 3.4, 0, 0);
+    const sunPointLight = new THREE.PointLight(solDef.isStarColor ? '#D8F3FF' : '#FFF5E0', 3.4, 0, 0);
     sunPointLight.position.copy(solPos);
     scene.add(sunPointLight);
 
@@ -254,7 +273,8 @@ export function VoidFlightCanvas({
     let sunStarFlareMat: THREE.SpriteMaterial | null = null;
     let prominenceGroup: THREE.Group | null = null;
 
-    SOLAR_SYSTEM_BODIES.forEach((body) => {
+    const wormholes: Array<{pos: THREE.Vector3; radius: number; update: (dt: number, elapsed: number) => void; disposables: {dispose: () => void}[]}> = [];
+    sectorBodies.forEach((body) => {
       const group = new THREE.Group();
       group.position.set(...body.position);
       scene.add(group);
@@ -268,6 +288,9 @@ export function VoidFlightCanvas({
         planetRotators.push({mesh: sunMesh, speed: 0.00012});
 
         // Outer glowing solar corona rim (never covers the boiling surface!)
+        if (body.isStarColor && sunStarGlareMat) {
+          sunStarGlareMat.color.set(body.isStarColor);
+        }
         const coronaRim = new THREE.Mesh(
           new THREE.SphereGeometry(body.radius * 1.35, 48, 48),
           solarCoronaMat,
@@ -318,6 +341,19 @@ export function VoidFlightCanvas({
           loopMesh.rotateZ(f * 0.8);
           prominenceGroup.add(loopMesh);
         }
+        return;
+      }
+
+      if (body.isWormhole) {
+        const wh = createWormholeGateMesh(body.radius, body.atmosphereColor ?? '#A855F7');
+        wh.group.lookAt(0, 0, 0);
+        group.add(wh.group);
+        wormholes.push({
+          pos: new THREE.Vector3(...body.position),
+          radius: body.radius,
+          update: wh.update,
+          disposables: wh.disposables,
+        });
         return;
       }
 
@@ -376,6 +412,65 @@ export function VoidFlightCanvas({
             createAtmosphereMaterial(earthToSunDir),
           ),
         );
+        return;
+      }
+
+      // Procedural 3D FBM + NASA Cloud Shader for Sector 02 Exoplanets!
+      if (body.exoPalette) {
+        const exoSunDir = solPos.clone().sub(group.position).normalize();
+        const exoCloudTex = texLoader.load('/textures/earth_clouds.png');
+        exoCloudTex.wrapS = THREE.RepeatWrapping;
+        loadedTextures.push(exoCloudTex);
+
+        const exoMat = createRealisticExoplanetMaterial(body.id, exoSunDir, exoCloudTex);
+        const exoMesh = new THREE.Mesh(new THREE.SphereGeometry(body.radius, 64, 64), exoMat);
+        group.add(exoMesh);
+        planetRotators.push({mesh: exoMesh, speed: 0.0004});
+
+        if (body.id !== 'pyroclast') {
+          const exoCloudMesh = new THREE.Mesh(
+            new THREE.SphereGeometry(body.radius * 1.014, 48, 48),
+            createRealisticCloudMaterial(exoCloudTex, exoSunDir),
+          );
+          group.add(exoCloudMesh);
+          planetRotators.push({mesh: exoCloudMesh, speed: 0.00058});
+        }
+
+        if (body.atmosphereColor) {
+          const atmoMat = createAtmosphereMaterial(exoSunDir);
+          atmoMat.uniforms.dayColor.value = new THREE.Color(body.atmosphereColor);
+          group.add(new THREE.Mesh(new THREE.SphereGeometry(body.radius * 1.05, 48, 48), atmoMat));
+        }
+
+        if (body.hasRing && body.ringTexturePath) {
+          const ringTex = texLoader.load(body.ringTexturePath);
+          ringTex.colorSpace = THREE.SRGBColorSpace;
+          loadedTextures.push(ringTex);
+          const innerR = body.radius * 1.32;
+          const outerR = body.radius * 2.25;
+          const ringGeo = new THREE.RingGeometry(innerR, outerR, 72);
+          const posAttr = ringGeo.attributes.position;
+          const uvAttr = ringGeo.attributes.uv;
+          for (let i = 0; i < posAttr.count; i++) {
+            const x = posAttr.getX(i);
+            const y = posAttr.getY(i);
+            uvAttr.setXY(i, (Math.sqrt(x * x + y * y) - innerR) / (outerR - innerR), 0.5);
+          }
+          const ringMesh = new THREE.Mesh(
+            ringGeo,
+            new THREE.MeshBasicMaterial({
+              map: ringTex,
+              color: '#D8B4FE',
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.72,
+              depthWrite: false,
+            }),
+          );
+          ringMesh.rotation.x = Math.PI / 2 - 0.35;
+          ringMesh.rotation.y = 0.25;
+          group.add(ringMesh);
+        }
         return;
       }
 
@@ -443,7 +538,7 @@ export function VoidFlightCanvas({
 
     // Player Ship Root (starts in clean orbit near Earth looking toward Moon/Mars)
     const playerRoot = new THREE.Group();
-    const spawnBody = startBodyId ? SOLAR_SYSTEM_BODIES.find((b) => b.id === startBodyId) : null;
+    const spawnBody = startBodyId ? sectorBodies.find((b) => b.id === startBodyId) : null;
     if (initialTransform && !spawnBody) {
       playerRoot.position.set(...initialTransform.pos);
       playerRoot.quaternion.set(...initialTransform.quat);
@@ -456,6 +551,9 @@ export function VoidFlightCanvas({
       const dist = spawnBody.radius * 1.9 + 28;
       playerRoot.position.copy(bPos).add(angled.multiplyScalar(dist)).add(new THREE.Vector3(0, spawnBody.radius * 0.25, 0));
       playerRoot.lookAt(bPos);
+    } else if (activeSector === 'exo') {
+      playerRoot.position.set(11520, 45, 7800);
+      playerRoot.lookAt(new THREE.Vector3(11800, 120, 7600));
     } else {
       playerRoot.position.set(14075, 22, 8488);
       playerRoot.lookAt(new THREE.Vector3(14200, 0, 8400));
@@ -472,12 +570,15 @@ export function VoidFlightCanvas({
 const flightVfx = createFlightVfxRig();
     vfxBankGroup.add(flightVfx.rigGroup);
 
-    const earthDef = SOLAR_SYSTEM_BODIES.find((b) => b.isEarth);
+    const earthDef = sectorBodies.find((b) => b.isEarth || b.id === "elysia-prime");
     const earthVec = earthDef ? new THREE.Vector3(...earthDef.position) : new THREE.Vector3(14200, 0, 8400);
     const livingWorld = createSpaceLivingWorld(scene, earthVec);
+    const deepNebula = activeSector === 'exo' ? buildDeepSpaceNebulaSector(scene) : null;
 
     // Load Player Selected GLB Ship
     const shipDef = SHIP_CATALOG.find((s) => s.id === selectedShipId) ?? SHIP_CATALOG[0];
+    setShipLoaded(false);
+    const flightSafetyTimer = window.setTimeout(() => setShipLoaded(true), 6000);
     const gltfLoader = new GLTFLoader();
     gltfLoader.load(shipDef.path, (gltf) => {
       if (!shipAlignRef.current) return;
@@ -497,6 +598,9 @@ const flightVfx = createFlightVfxRig();
       wrapper.add(model);
       shipAlignRef.current.add(wrapper);
       currentShipObjRef.current = wrapper;
+      setShipLoaded(true);
+    }, undefined, () => {
+      setShipLoaded(true);
     });
 
     // Universal Multi-Touch Camera Orbit, Pinch-to-Zoom, Wheel Zoom & Double-Tap Reset
@@ -659,6 +763,8 @@ const flightVfx = createFlightVfxRig();
       }
 
       livingWorld.update(dt, elapsed, playerRoot.position, (msg) => onTrafficAlertRef.current?.(msg));
+      deepNebula?.update(dt);
+      for (const wh of wormholes) wh.update(dt, elapsed);
 
       // Rotate planets gently
       planetRotators.forEach((p) => {
@@ -709,8 +815,14 @@ const flightVfx = createFlightVfxRig();
         playerRoot.position.addScaledVector(velocityRef.current, dt);
 
         // Planetary Surface / Low-Orbit Collision Prevention (never clip inside planets!)
-        for (const body of SOLAR_SYSTEM_BODIES) {
+        for (const body of sectorBodies) {
           const bPos = new THREE.Vector3(...body.position);
+          if (body.isWormhole) {
+            if (elapsed > 3.5 && playerRoot.position.distanceTo(bPos) < body.radius + 18) {
+              onSwitchSectorRef.current?.(activeSectorRef.current === 'solar' ? 'exo' : 'solar');
+            }
+            continue;
+          }
           const minSafeRadius = body.radius + (body.isSun ? 320 : 8.5);
           const dist = playerRoot.position.distanceTo(bPos);
           if (dist < minSafeRadius) {
@@ -821,11 +933,11 @@ const flightVfx = createFlightVfxRig();
       if (now - lastTelemetryTime > 260) {
         lastTelemetryTime = now;
         const shipPos = playerRoot.position;
-        let nearest = SOLAR_SYSTEM_BODIES[0];
+        let nearest = sectorBodies[0];
         let minSurfaceDist = Infinity;
         const bodyDistances: Record<string, number> = {};
 
-        for (const body of SOLAR_SYSTEM_BODIES) {
+        for (const body of sectorBodies) {
           const distCenter = shipPos.distanceTo(new THREE.Vector3(...body.position));
           const surfaceDist = Math.max(0, distCenter - body.radius);
           bodyDistances[body.id] = Math.round(surfaceDist);
@@ -852,6 +964,7 @@ const flightVfx = createFlightVfxRig();
     animId = window.requestAnimationFrame(animate);
 
     return () => {
+      window.clearTimeout(flightSafetyTimer);
       window.cancelAnimationFrame(animId);
       domEl.removeEventListener('pointerdown', handlePointerDown);
       domEl.removeEventListener('pointermove', handlePointerMove);
@@ -874,6 +987,8 @@ const flightVfx = createFlightVfxRig();
       loadedTextures.forEach((t) => t.dispose());
       solarCoronaMat.dispose();
       prominenceMats.forEach((m) => m.dispose());
+      deepNebula?.disposables.forEach((d) => d.dispose());
+      wormholes.forEach((w) => w.disposables.forEach((d) => d.dispose()));
       livingWorld.dispose();
       flightVfx.dispose();
       envTex.dispose();
@@ -887,7 +1002,7 @@ const flightVfx = createFlightVfxRig();
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedShipId]);
+  }, [selectedShipId, activeSector]);
 
   useEffect(() => {
     if (currentShipObjRef.current) {
@@ -895,5 +1010,17 @@ const flightVfx = createFlightVfxRig();
     }
   }, [selectedLiveryId]);
 
-  return <div ref={containerRef} className="absolute inset-0 h-full w-full touch-none" />;
+  return (
+    <div className="relative h-full w-full">
+      <div ref={containerRef} className="absolute inset-0 h-full w-full touch-none" />
+      {!shipLoaded && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#02040A]/85 text-white">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-sky-400/30 border-t-[#FFB020]" />
+          <p className="mt-3 font-mono text-xs tracking-[0.16em] text-[#FFB020] uppercase">
+            Initializing Vessel &amp; Solar System...
+          </p>
+        </div>
+      )}
+    </div>
+  );
 }

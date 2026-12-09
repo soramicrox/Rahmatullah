@@ -41,6 +41,9 @@ export function VoidMenuCanvas({
   const currentShipObjRef = useRef<THREE.Object3D | null>(null);
   const generatedTexturesRef = useRef<THREE.Texture[]>([]);
   const [anchorReady, setAnchorReady] = useState(false);
+  const texturesReadyRef = useRef(false);
+  const shipReadyRef = useRef(false);
+  const readyNotifiedRef = useRef(false);
 
   useEffect(() => {
     settingsRef.current = settings;
@@ -374,11 +377,30 @@ export function VoidMenuCanvas({
     shipAnchorRef.current = shipAnchor;
     setAnchorReady(true);
 
+    const tryNotifyReady = () => {
+      if (readyNotifiedRef.current) return;
+      if (texturesReadyRef.current && shipReadyRef.current) {
+        readyNotifiedRef.current = true;
+        renderer.compile(scene, camera);
+        renderer.render(scene, camera);
+        onProgressRef.current(100);
+        onReadyRef.current();
+      }
+    };
     loadingManager.onLoad = () => {
-      renderer.compile(scene, camera);
-      renderer.render(scene, camera);
-      onProgressRef.current(100);
-      onReadyRef.current();
+      texturesReadyRef.current = true;
+      onProgressRef.current(shipReadyRef.current ? 100 : 88);
+      tryNotifyReady();
+    };
+    const menuReadyTimeout = window.setTimeout(() => {
+      texturesReadyRef.current = true;
+      shipReadyRef.current = true;
+      tryNotifyReady();
+    }, 7000);
+    // Expose tryNotifyReady on anchor for GLB loader
+    shipAnchor.userData.onShipLoaded = () => {
+      shipReadyRef.current = true;
+      tryNotifyReady();
     };
 
     const targetPointer = {x: 0, y: 0};
@@ -443,6 +465,7 @@ export function VoidMenuCanvas({
     animId = window.requestAnimationFrame(animate);
 
     return () => {
+      window.clearTimeout(menuReadyTimeout);
       window.cancelAnimationFrame(animId);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('resize', handleResize);
@@ -496,10 +519,14 @@ export function VoidMenuCanvas({
         wrapper.add(model);
         shipAnchorRef.current.add(wrapper);
         currentShipObjRef.current = wrapper;
+        const cb = shipAnchorRef.current.userData.onShipLoaded as (() => void) | undefined;
+        cb?.();
       },
       undefined,
       (err) => {
         console.error('Failed to load GLB:', shipDef.path, err);
+        const cb = shipAnchorRef.current?.userData.onShipLoaded as (() => void) | undefined;
+        cb?.();
       },
     );
 

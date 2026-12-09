@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import {VoidHangarPanel} from './VoidHangarPanel';
-import {SOLAR_SYSTEM_BODIES, loadDiscoveredIds} from './solarSystemData';
+import {ALL_CELESTIAL_BODIES, loadDiscoveredIds} from './solarSystemData';
 import {
   DEFAULT_ECHOES_SETTINGS,
   type EchoesSettings,
@@ -161,10 +161,10 @@ export function VoidSystemsModal({
               {panel === 'codex' && (
                 <div>
                   <p className="mb-3 font-mono text-[10px] tracking-[0.12em] text-white/55 uppercase">
-                    Map 01: The Solar System (Scan objects in flight to unlock full data)
+                    Sector 01 & Sector 02 Astronomical Database (Scan objects in flight to unlock)
                   </p>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {SOLAR_SYSTEM_BODIES.map((body) => {
+                    {ALL_CELESTIAL_BODIES.map((body) => {
                       const unlocked = loadDiscoveredIds().includes(body.id);
                       return (
                         <div

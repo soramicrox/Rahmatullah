@@ -10,7 +10,9 @@ export interface SurfaceProfile {
   rockColor: string;
   waterColor?: string;
   waterLevel?: number;
+  isLava?: boolean;
   hasTrees?: boolean;
+  hasCrystals?: boolean;
   gravityG: number;
   craterStrength: number;
   hillHeight: number;
@@ -19,6 +21,7 @@ export interface SurfaceProfile {
 }
 
 export const SURFACE_PROFILES: Record<string, SurfaceProfile> = {
+  // Sector 01: Realistic Rocky Solar System Worlds (No Earth surface!)
   moon: {
     bodyId: 'moon',
     skyColor: '#02040A',
@@ -50,24 +53,6 @@ export const SURFACE_PROFILES: Record<string, SurfaceProfile> = {
     hillHeight: 22,
     hasStars: false,
   },
-  earth: {
-    bodyId: 'earth',
-    skyColor: '#3B82D6',
-    fogColor: '#8BC4F9',
-    fogDensity: 0.0018,
-    groundTint: '#5E9F69',
-    lowColor: '#D6C296', // Sandy shoreline
-    midColor: '#4D8B55', // Lush grassy plains
-    peakColor: '#94A3B8', // Rocky mountain ridges
-    rockColor: '#57534E',
-    waterColor: '#1D6FA5',
-    waterLevel: -3.6,
-    hasTrees: true,
-    gravityG: 1.0,
-    craterStrength: 0,
-    hillHeight: 24,
-    hasStars: false,
-  },
   mercury: {
     bodyId: 'mercury',
     skyColor: '#03050C',
@@ -83,35 +68,61 @@ export const SURFACE_PROFILES: Record<string, SurfaceProfile> = {
     hillHeight: 14,
     hasStars: true,
   },
-  venus: {
-    bodyId: 'venus',
-    skyColor: '#926018',
-    fogColor: '#B47B26',
-    fogDensity: 0.0046,
-    groundTint: '#D99B26',
-    lowColor: '#78350F',
-    midColor: '#B45309',
-    peakColor: '#F59E0B',
-    rockColor: '#451A03',
-    gravityG: 0.9,
-    craterStrength: 1.5,
-    hillHeight: 20,
+
+  // Sector 02: Uncharted Fantasy Exoplanets!
+  'elysia-prime': {
+    bodyId: 'elysia-prime',
+    skyColor: '#4B96E8',
+    fogColor: '#BCE4FA',
+    fogDensity: 0.0018,
+    groundTint: '#6CC43B',
+    lowColor: '#D6C296',
+    midColor: '#6CC43B',
+    peakColor: '#94A3B8',
+    rockColor: '#57534E',
+    waterColor: '#2584D4',
+    waterLevel: -3.6,
+    hasTrees: true,
+    gravityG: 0.85,
+    craterStrength: 0,
+    hillHeight: 24,
     hasStars: false,
   },
-  'voyager-signal': {
-    bodyId: 'voyager-signal',
-    skyColor: '#020612',
-    fogColor: '#0B172A',
+  'nyxia-crystal': {
+    bodyId: 'nyxia-crystal',
+    skyColor: '#1E0B36',
+    fogColor: '#4C1D95',
     fogDensity: 0.0022,
-    groundTint: '#BAE6FD',
-    lowColor: '#0369A1',
-    midColor: '#7DD3FC',
-    peakColor: '#F0F9FF',
-    rockColor: '#0284C7',
-    gravityG: 0.12,
-    craterStrength: 4.0,
-    hillHeight: 18,
+    groundTint: '#4C1D95',
+    lowColor: '#1E1B4B',
+    midColor: '#5B21B6',
+    peakColor: '#38BDF8',
+    rockColor: '#312E81',
+    waterColor: '#06B6D4',
+    waterLevel: -3.8,
+    hasCrystals: true,
+    gravityG: 0.62,
+    craterStrength: 2.0,
+    hillHeight: 20,
     hasStars: true,
+  },
+  pyroclast: {
+    bodyId: 'pyroclast',
+    skyColor: '#2A0A04',
+    fogColor: '#7C2D12',
+    fogDensity: 0.0028,
+    groundTint: '#292524',
+    lowColor: '#1C1917',
+    midColor: '#292524',
+    peakColor: '#57534E',
+    rockColor: '#1C1917',
+    waterColor: '#F97316',
+    waterLevel: -3.4,
+    isLava: true,
+    gravityG: 1.15,
+    craterStrength: 4.5,
+    hillHeight: 26,
+    hasStars: false,
   },
 };
 

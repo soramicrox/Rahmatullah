@@ -11,9 +11,10 @@ import {
   User,
   X,
   Scan,
+  Sparkles,
 } from 'lucide-react';
 import {type EchoesSettings, voidAudio} from './echoesSettings';
-import {SOLAR_SYSTEM_BODIES} from './solarSystemData';
+import {ALL_CELESTIAL_BODIES} from './solarSystemData';
 import {CHARACTER_CATALOG, SURFACE_PROFILES} from './surfaceWorldData';
 import type {SurfaceInputState} from './VoidSurfaceCanvas';
 import {type MenuPanelType, VoidSystemsModal} from './VoidSystemsModal';
@@ -33,6 +34,7 @@ interface VoidSurfaceHudProps {
   onTogglePhotoMode: () => void;
   onCapturePhoto: () => void;
   onTriggerScan: () => void;
+  onSummonBlackHole: () => void;
   onSetPaused: (paused: boolean) => void;
   onTakeOff: () => void;
   onUpdateSettings: (next: EchoesSettings) => void;
@@ -57,6 +59,7 @@ export function VoidSurfaceHud({
   onTogglePhotoMode,
   onCapturePhoto,
   onTriggerScan,
+  onSummonBlackHole,
   onSetPaused,
   onTakeOff,
   onUpdateSettings,
@@ -104,6 +107,11 @@ export function VoidSurfaceHud({
         onTogglePhotoMode();
         return;
       }
+      if (e.code === 'KeyG' && !e.repeat) {
+        voidAudio.playWarp();
+        onSummonBlackHole();
+        return;
+      }
       if (e.code === 'Space' && !e.repeat) voidAudio.startBoost();
       keys.add(e.code);
       syncKeys();
@@ -120,7 +128,7 @@ export function VoidSurfaceHud({
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
     };
-  }, [inputRef, isPaused, isPhotoMode, jetpackOn, onSetPaused, onTogglePhotoMode]);
+  }, [inputRef, isPaused, isPhotoMode, jetpackOn, onSetPaused, onSummonBlackHole, onTogglePhotoMode]);
 
   const updateJoystick = (clientX: number, clientY: number) => {
     const el = joyBaseRef.current;
@@ -160,7 +168,7 @@ export function VoidSurfaceHud({
     inputRef.current.moveY = 0;
   };
 
-  const body = SOLAR_SYSTEM_BODIES.find((b) => b.id === bodyId);
+  const body = ALL_CELESTIAL_BODIES.find((b) => b.id === bodyId);
   const profile = SURFACE_PROFILES[bodyId] ?? SURFACE_PROFILES.moon;
   const charDef = CHARACTER_CATALOG.find((c) => c.id === selectedCharId) ?? CHARACTER_CATALOG[0];
 
@@ -306,6 +314,18 @@ export function VoidSurfaceHud({
 
           {/* BOTTOM-RIGHT: Sprint & Jetpack Jump */}
           <div className="pointer-events-auto absolute right-3 bottom-3 z-20 flex items-end gap-2 sm:right-4 sm:bottom-4">
+            <button
+              type="button"
+              onClick={() => {
+                voidAudio.playWarp();
+                onSummonBlackHole();
+              }}
+              className="flex h-12 w-16 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border border-purple-400/60 bg-[#0D081D]/85 font-mono text-[9px] font-bold text-purple-300 shadow-[0_0_16px_rgba(168,85,247,0.3)] transition active:bg-purple-500 active:text-white"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>VOID</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {

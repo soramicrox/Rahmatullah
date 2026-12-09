@@ -8,9 +8,10 @@ import {
 } from './echoesSettings';
 import {SHIP_CATALOG} from './shipCatalog';
 import {
+  ALL_CELESTIAL_BODIES,
   loadVoidSavePoint,
   saveVoidSavePoint,
-  SOLAR_SYSTEM_BODIES,
+  type SectorId,
   type VoidSavePoint,
 } from './solarSystemData';
 import {CHARACTER_CATALOG} from './surfaceWorldData';
@@ -73,6 +74,7 @@ interface EchoesExperienceProps {
 export function EchoesExperience({onExit}: EchoesExperienceProps) {
   const [settings, setSettings] = useState<EchoesSettings>(() => loadEchoesSettings());
   const [phase, setPhase] = useState<'loading' | 'menu' | 'playing' | 'surface'>('loading');
+  const [activeSector, setActiveSector] = useState<SectorId>('solar');
   const [missionMode, setMissionMode] = useState<'Free Roam' | 'Expedition'>('Free Roam');
   const [cameraMode, setCameraMode] = useState<CameraViewMode>('third-person');
   const [isPhotoMode, setIsPhotoMode] = useState(false);
@@ -83,6 +85,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
   const [warpRequest, setWarpRequest] = useState<{id: string; seq: number} | null>(null);
   const [photoCaptureSeq, setPhotoCaptureSeq] = useState(0);
   const [surfaceScanSeq, setSurfaceScanSeq] = useState(0);
+  const [blackHoleSeq, setBlackHoleSeq] = useState(0);
 
   const [landedBodyId, setLandedBodyId] = useState<string>('moon');
   const [orbitReturnBodyId, setOrbitReturnBodyId] = useState<string | null>(null);
@@ -147,7 +150,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
   const hasSaveData = Boolean(savePoint);
   const savedLocationLabel = savePoint
     ? savePoint.phase === 'surface'
-      ? `Surface: ${SOLAR_SYSTEM_BODIES.find((b) => b.id === savePoint.bodyId)?.name ?? savePoint.bodyId}`
+      ? `Surface: ${ALL_CELESTIAL_BODIES.find((b) => b.id === savePoint.bodyId)?.name ?? savePoint.bodyId}`
       : `Space Orbit`
     : null;
 
@@ -276,6 +279,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
 
   const handleStartMission = (mode: 'Free Roam' | 'Expedition') => {
     setMissionMode(mode);
+    setActiveSector('solar');
     setOrbitReturnBodyId(null);
     setResumeFlightTransform(null);
     setResumeSurfaceXZ(null);
@@ -283,7 +287,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     setIsPhotoMode(false);
     setCameraMode('third-person');
     setPhase('playing');
-    const fresh: VoidSavePoint = {mode, phase: 'playing', timestamp: Date.now()};
+    const fresh: VoidSavePoint = {mode, sector: 'solar', phase: 'playing', timestamp: Date.now()};
     saveVoidSavePoint(fresh);
     setSavePoint(fresh);
   };
@@ -295,6 +299,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
       return;
     }
     setMissionMode(sp.mode);
+    setActiveSector(sp.sector ?? 'solar');
     setOrbitReturnBodyId(null);
     setIsPaused(false);
     setIsPhotoMode(false);
@@ -342,11 +347,13 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
             inputRef={surfaceInputRef}
             photoCaptureSeq={photoCaptureSeq}
             scanSeq={surfaceScanSeq}
+            blackHoleSeq={blackHoleSeq}
             initialXZ={resumeSurfaceXZ}
             onUpdateCoords={(x, z, alt, nearShip) => {
               setSurfaceCoords({x, z, alt, nearShip});
               const sp: VoidSavePoint = {
                 mode: missionMode,
+                sector: activeSector,
                 phase: 'surface',
                 bodyId: landedBodyId,
                 surfaceXZ: [x, z],
@@ -371,6 +378,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
             onTogglePhotoMode={() => setIsPhotoMode((prev) => !prev)}
             onCapturePhoto={() => setPhotoCaptureSeq((s) => s + 1)}
             onTriggerScan={() => setSurfaceScanSeq((s) => s + 1)}
+            onSummonBlackHole={() => setBlackHoleSeq((s) => s + 1)}
             onSetPaused={setIsPaused}
             onTakeOff={() => {
               setOrbitReturnBodyId(landedBodyId);
@@ -394,6 +402,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
         <>
           <VoidFlightCanvas
             settings={settings}
+            activeSector={activeSector}
             selectedShipId={selectedShipId}
             selectedLiveryId={selectedLiveryId}
             shipYawOffsetDeg={shipYawOffsetDeg}
@@ -407,9 +416,16 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
             photoCaptureSeq={photoCaptureSeq}
             onTelemetry={setTelemetry}
             onTrafficAlert={handleTrafficAlert}
+            onSwitchSector={(nextSec) => {
+              voidAudio.playWarp();
+              setOrbitReturnBodyId(nextSec === 'exo' ? 'elysia-prime' : 'earth');
+              setResumeFlightTransform(null);
+              setActiveSector(nextSec);
+            }}
             onSaveFlightPose={(pos, quat) => {
               const sp: VoidSavePoint = {
                 mode: missionMode,
+                sector: activeSector,
                 phase: 'playing',
                 shipPos: pos,
                 shipQuat: quat,
@@ -421,6 +437,7 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
           />
           <VoidFlightHud
             missionMode={missionMode}
+            activeSector={activeSector}
             settings={settings}
             selectedShipId={selectedShipId}
             selectedLiveryId={selectedLiveryId}
@@ -436,6 +453,11 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
             onCapturePhoto={() => setPhotoCaptureSeq((s) => s + 1)}
             onSetPaused={setIsPaused}
             onWarpTo={(id) => setWarpRequest((prev) => ({id, seq: (prev?.seq ?? 0) + 1}))}
+            onSwitchSectorAndWarp={(nextSec, bodyId) => {
+              setOrbitReturnBodyId(bodyId);
+              setResumeFlightTransform(null);
+              setActiveSector(nextSec);
+            }}
             onUpdateSettings={handleUpdateSettings}
             onSelectShip={handleSelectShip}
             onSelectLivery={handleSelectLivery}

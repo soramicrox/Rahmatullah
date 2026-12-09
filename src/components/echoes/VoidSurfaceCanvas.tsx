@@ -5,6 +5,7 @@ import type {EchoesSettings} from './echoesSettings';
 import {SHIP_CATALOG} from './shipCatalog';
 import {applyShipLivery} from './shipLiveryHelper';
 import {createJetpackVfxRig, setupLoadedCharacter} from './surfaceCharacterHelper';
+import {createSurfaceBlackHoleSystem} from './surfaceBlackHole';
 import {buildSurfaceEnvironment, getTerrainHeight} from './surfaceTerrainBuilder';
 import {CHARACTER_CATALOG, SURFACE_PROFILES} from './surfaceWorldData';
 import {createSpaceEnvironment} from './voidProceduralAssets';
@@ -28,6 +29,7 @@ interface VoidSurfaceCanvasProps {
   inputRef: React.MutableRefObject<SurfaceInputState>;
   photoCaptureSeq: number;
   scanSeq: number;
+  blackHoleSeq: number;
   initialXZ?: [number, number] | null;
   onUpdateCoords?: (x: number, z: number, alt: number, nearShip: boolean) => void;
 }
@@ -44,6 +46,7 @@ export function VoidSurfaceCanvas({
   inputRef,
   photoCaptureSeq,
   scanSeq,
+  blackHoleSeq,
   initialXZ,
   onUpdateCoords,
 }: VoidSurfaceCanvasProps) {
@@ -66,12 +69,32 @@ export function VoidSurfaceCanvas({
     active: boolean;
   } | null>(null);
   const playerPosRef = useRef(new THREE.Vector3(0, 0, 4));
+  const charHeadingRef = useRef(0);
+  const bhSystemRef = useRef<{summon: (pos: THREE.Vector3) => void} | null>(null);
+  const bodyProfileRef = useRef(SURFACE_PROFILES[bodyId] ?? SURFACE_PROFILES.moon);
+  const [isUnderwater, setIsUnderwater] = useState(false);
   const [anchorReady, setAnchorReady] = useState(false);
+  const [charLoaded, setCharLoaded] = useState(false);
 
   useEffect(() => { settingsRef.current = settings; }, [settings]);
   useEffect(() => { isPausedRef.current = isPaused; }, [isPaused]);
   useEffect(() => { isPhotoRef.current = isPhotoMode; }, [isPhotoMode]);
   useEffect(() => { onCoordsRef.current = onUpdateCoords; }, [onUpdateCoords]);
+
+  useEffect(() => {
+    bodyProfileRef.current = SURFACE_PROFILES[bodyId] ?? SURFACE_PROFILES.moon;
+  }, [bodyId]);
+
+  useEffect(() => {
+    if (blackHoleSeq === 0 || !bhSystemRef.current) return;
+    const h = charHeadingRef.current;
+    const sx = playerPosRef.current.x + Math.sin(h) * 14;
+    const sz = playerPosRef.current.z + Math.cos(h) * 14;
+    const gy = getTerrainHeight(sx, sz, bodyProfileRef.current);
+    const wl = bodyProfileRef.current.waterLevel;
+    const sy = (wl !== undefined ? Math.max(gy, wl) : gy) + 3.8;
+    bhSystemRef.current.summon(new THREE.Vector3(sx, sy, sz));
+  }, [blackHoleSeq]);
 
   useEffect(() => {
     if (scanSeq === 0 || !scanRingRef.current) return;
@@ -109,7 +132,8 @@ export function VoidSurfaceCanvas({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(profile.skyColor);
-    scene.fog = new THREE.FogExp2(profile.fogColor, profile.fogDensity);
+    const fogHex = bodyId === 'elysia-prime' ? '#BCE4FA' : profile.fogColor;
+    scene.fog = new THREE.FogExp2(fogHex, profile.fogDensity);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(
@@ -129,7 +153,9 @@ export function VoidSurfaceCanvas({
       Math.min(window.devicePixelRatio || 1, isHigh ? 2 : isLow ? 1 : 1.5),
     );
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.78 + (initial.graphics.brightness / 100) * 0.42;
+    renderer.toneMappingExposure = 0.8 + (initial.graphics.brightness / 100) * 0.42;
+    renderer.shadowMap.enabled = !isLow;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
@@ -137,13 +163,26 @@ export function VoidSurfaceCanvas({
     scene.environment = envTex;
 
     const sunDir = new THREE.Vector3(0.65, 0.55, -0.52).normalize();
-    const sunLight = new THREE.DirectionalLight('#FFF5E0', 2.6);
-    sunLight.position.copy(sunDir).multiplyScalar(250);
+    const sunLight = new THREE.DirectionalLight('#FFF8E7', 2.1);
+    sunLight.position.copy(sunDir).multiplyScalar(220);
+    sunLight.castShadow = !isLow;
+    sunLight.shadow.mapSize.set(isHigh ? 2048 : 1024, isHigh ? 2048 : 1024);
+    sunLight.shadow.camera.near = 20;
+    sunLight.shadow.camera.far = 420;
+    const d = 110;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0005;
     scene.add(sunLight);
-    scene.add(new THREE.HemisphereLight(profile.fogColor, '#0F172A', 0.8));
+    scene.add(sunLight.target);
+    scene.add(new THREE.HemisphereLight(bodyId === 'elysia-prime' ? '#D6F0FF' : profile.fogColor, bodyId === 'elysia-prime' ? '#6BB846' : '#1E293B', bodyId === 'elysia-prime' ? 1.45 : 0.85));
 
-    const env = buildSurfaceEnvironment(scene, profile, bodyId, isLow, sunDir);
+    const env = buildSurfaceEnvironment(scene, profile, bodyId, initial.graphics.quality, sunDir);
     scanRingRef.current = env.scanRing;
+    const bhSystem = createSurfaceBlackHoleSystem(scene, profile, isLow, env.destructibles);
+    bhSystemRef.current = bhSystem;
 
     // Colossal 22-meter Parked Spaceship on Landing Pad
     const loader = new GLTFLoader();
@@ -165,6 +204,9 @@ export function VoidSurfaceCanvas({
       model.scale.setScalar(scale);
       model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
       applyShipLivery(model, selectedLiveryId, parkedTextures);
+      model.traverse((c) => {
+        if (c instanceof THREE.Mesh) { c.castShadow = !isLow; c.receiveShadow = !isLow; }
+      });
       shipParkGroup.add(model);
     });
 
@@ -264,6 +306,7 @@ export function VoidSurfaceCanvas({
     let verticalVel = 0;
     let hoverAlt = 0;
     let walkBlend = 0;
+    let wasUnderwater = false;
     const clock = new THREE.Clock();
 
     const animate = (now: number) => {
@@ -274,7 +317,30 @@ export function VoidSurfaceCanvas({
       lastTime = now;
       const elapsed = clock.getElapsedTime();
 
+      const bhState = bhSystem.update(dt, elapsed, camera.position);
+      if (env.grassMat) {
+        env.grassMat.uniforms.uBhPos.value.copy(bhState.pos);
+        env.grassMat.uniforms.uBhPower.value = bhState.power;
+        env.grassMat.uniforms.uScorchPos.value.copy(bhState.scorchPos);
+        env.grassMat.uniforms.uScorchPower.value = bhState.scorchPower;
+      }
+
       env.beaconOrb.rotation.y += dt * 1.4;
+      if (env.windmillHub) env.windmillHub.rotation.z -= dt * 0.85;
+      if (env.flagMesh) env.flagMesh.rotation.y = Math.sin(elapsed * 4.5) * 0.22;
+      if (env.skyMat) env.skyMat.uniforms.uTime.value = elapsed;
+      if (env.waterMat) env.waterMat.uniforms.uTime.value = elapsed;
+      if (env.grassMat) env.grassMat.uniforms.uTime.value = elapsed;
+      env.updateGrassOrigin?.(playerRoot.position.x, playerRoot.position.z);
+      charHeadingRef.current = charAnchor.rotation.y;
+
+      // Keep crisp sun shadow box tracking around player
+      if (!isLow) {
+        const sx = Math.round(playerRoot.position.x / 4) * 4;
+        const sz = Math.round(playerRoot.position.z / 4) * 4;
+        sunLight.target.position.set(sx, 0, sz);
+        sunLight.position.set(sx, 0, sz).addScaledVector(sunDir, 220);
+      }
 
       if (scanRingRef.current?.active) {
         const sr = scanRingRef.current;
@@ -368,9 +434,7 @@ export function VoidSurfaceCanvas({
         hoverAlt = Math.min(45, hoverAlt);
 
         const groundY = getTerrainHeight(playerRoot.position.x, playerRoot.position.z, profile);
-        const minSurface =
-          profile.waterLevel !== undefined ? Math.max(groundY, profile.waterLevel - 0.25) : groundY;
-        playerRoot.position.y = minSurface + hoverAlt;
+        playerRoot.position.y = groundY + hoverAlt;
         playerPosRef.current.copy(playerRoot.position);
       }
 
@@ -390,6 +454,23 @@ export function VoidSurfaceCanvas({
 
       camera.position.set(camX, camY, camZ);
       camera.lookAt(playerRoot.position.x, playerRoot.position.y + 1.25, playerRoot.position.z);
+
+      // Deep Blue Underwater Atmosphere & Fog when camera dives below water surface!
+      const under = !profile.isLava && profile.waterLevel !== undefined && camY < profile.waterLevel;
+      const sceneFog = scene.fog as THREE.FogExp2;
+      if (under) {
+        sceneFog.color.set('#084B78');
+        sceneFog.density = 0.036;
+        (scene.background as THREE.Color).set('#06385B');
+      } else {
+        sceneFog.color.set(fogHex);
+        sceneFog.density = profile.fogDensity;
+        (scene.background as THREE.Color).set(profile.skyColor);
+      }
+      if (under !== wasUnderwater) {
+        wasUnderwater = under;
+        setIsUnderwater(under);
+      }
 
       renderer.render(scene, camera);
 
@@ -426,6 +507,8 @@ export function VoidSurfaceCanvas({
       cameraRef.current = null;
       scanRingRef.current = null;
       parkedTextures.forEach((t) => t.dispose());
+      bhSystemRef.current = null;
+      bhSystem.dispose();
       jetpackVfx.dispose();
       env.disposables.forEach((d) => d.dispose());
       envTex.dispose();
@@ -438,6 +521,9 @@ export function VoidSurfaceCanvas({
   useEffect(() => {
     if (!anchorReady || !charAnchorRef.current) return;
     let cancelled = false;
+    setCharLoaded(false);
+    const safetyTimer = window.setTimeout(() => { if (!cancelled) setCharLoaded(true); }, 6000);
+    const isLow = settingsRef.current.graphics.quality === 'low';
     const charDef = CHARACTER_CATALOG.find((c) => c.id === selectedCharId) ?? CHARACTER_CATALOG[0];
     const loader = new GLTFLoader();
 
@@ -455,13 +541,33 @@ export function VoidSurfaceCanvas({
       const {mixer, idleBones} = setupLoadedCharacter(model, gltf.animations || [], charDef.id);
       idleBonesRef.current = idleBones;
       mixerRef.current = mixer;
+      model.traverse((c) => { if (c instanceof THREE.Mesh) c.castShadow = !isLow; });
       charAnchorRef.current.add(model);
+      setCharLoaded(true);
+    }, undefined, () => {
+      if (!cancelled) setCharLoaded(true);
     });
 
     return () => {
       cancelled = true;
+      window.clearTimeout(safetyTimer);
     };
   }, [selectedCharId, anchorReady]);
 
-  return <div ref={containerRef} className="absolute inset-0 h-full w-full touch-none" />;
+  return (
+    <div className="relative h-full w-full">
+      <div ref={containerRef} className="absolute inset-0 h-full w-full touch-none" />
+      {isUnderwater && (
+        <div className="pointer-events-none absolute inset-0 z-10 bg-[#0A4D7A]/38" />
+      )}
+      {!charLoaded && (
+        <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#03060C]/90 text-white">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-sky-400/30 border-t-[#FFB020]" />
+          <p className="mt-3 font-mono text-xs tracking-[0.16em] text-[#FFB020] uppercase">
+            Deploying Surface &amp; Exo-Suit...
+          </p>
+        </div>
+      )}
+    </div>
+  );
 }
