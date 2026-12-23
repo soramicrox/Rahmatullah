@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import {createGlowSpriteTexture} from './surfaceAtmosphere';
+import {createNormalFromCanvas} from './surfaceProceduralPbr';
 
 export function createLeafClusterTexture(): THREE.CanvasTexture {
   const size = 256;
@@ -8,11 +10,11 @@ export function createLeafClusterTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, size, size);
 
-  // Draw 55 crisp pointed oval leaves instead of big paper circles!
+  // Richer painterly leaf clusters with subtle dark-core AO & crisp pointed silhouettes
   const shades = ['#A3E635', '#84CC16', '#65A30D', '#4D7C0F', '#BEF264'];
-  for (let i = 0; i < 55; i++) {
+  for (let i = 0; i < 64; i++) {
     const ang = i * 2.39996;
-    const dist = Math.sqrt(i / 55) * 92;
+    const dist = Math.sqrt(i / 64) * 94;
     const lx = 128 + Math.cos(ang) * dist;
     const ly = 128 + Math.sin(ang) * dist;
     const rot = ang + (i % 3) * 0.5;
@@ -22,9 +24,14 @@ export function createLeafClusterTexture(): THREE.CanvasTexture {
     ctx.save();
     ctx.translate(lx, ly);
     ctx.rotate(rot);
-    ctx.fillStyle = shades[i % shades.length];
+    ctx.fillStyle = dist < 34 ? '#3F6212' : shades[i % shades.length];
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Crisp central leaf highlight vein
+    ctx.fillStyle = 'rgba(255,255,220,0.2)';
+    ctx.beginPath();
+    ctx.ellipse(rx * 0.15, -ry * 0.15, rx * 0.55, ry * 0.25, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -34,13 +41,13 @@ export function createLeafClusterTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createStoneWallTexture(): THREE.CanvasTexture {
+function createStoneWallPbr() {
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#6B7280';
+  ctx.fillStyle = '#525964';
   ctx.fillRect(0, 0, size, size);
 
   for (let row = 0; row < 8; row++) {
@@ -51,26 +58,40 @@ function createStoneWallTexture(): THREE.CanvasTexture {
       const shade = 148 + ((row * 19 + col * 37) % 42);
       ctx.fillStyle = `rgb(${shade}, ${shade - 4}, ${shade - 10})`;
       ctx.fillRect(x + 3, y + 3, 58, 26);
+      // Subtle top bevel highlight
+      ctx.fillStyle = 'rgba(255,255,255,0.14)';
+      ctx.fillRect(x + 4, y + 4, 56, 4);
+      // Bottom contact shadow inside stone block
+      ctx.fillStyle = 'rgba(0,0,0,0.16)';
+      ctx.fillRect(x + 4, y + 24, 56, 4);
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 4);
-  return tex;
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(2, 4);
+  const normalMap = createNormalFromCanvas(c, 3.0, 2, 4);
+  return {map, normalMap};
 }
 
-function createTimberWallTexture(): THREE.CanvasTexture {
+function createTimberWallPbr() {
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#F5F0E6';
+  ctx.fillStyle = '#F3ECE0';
   ctx.fillRect(0, 0, size, size);
 
-  // Crisp timber beams + diagonal braces
+  // Subtle stucco grain on plaster panels
+  for (let i = 0; i < 420; i++) {
+    const x = (((Math.sin(i * 12.9898) * 43758.5453) % 1) + 1) % 1 * size;
+    const y = (((Math.sin(i * 78.233) * 43758.5453) % 1) + 1) % 1 * size;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(120,100,80,0.06)' : 'rgba(255,255,255,0.1)';
+    ctx.fillRect(x, y, 6, 4);
+  }
+
   ctx.fillStyle = '#5B3E2B';
   ctx.fillRect(0, 0, size, 18);
   ctx.fillRect(0, 124, size, 16);
@@ -88,29 +109,37 @@ function createTimberWallTexture(): THREE.CanvasTexture {
   ctx.lineTo(128, 12);
   ctx.stroke();
 
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const normalMap = createNormalFromCanvas(c, 2.2, 1, 1);
+  return {map, normalMap};
 }
 
-function createRoofTileTexture(): THREE.CanvasTexture {
+function createRoofTilePbr() {
   const size = 256;
   const c = document.createElement('canvas');
   c.width = size;
   c.height = size;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#B84A39';
+  ctx.fillStyle = '#9E3728';
   ctx.fillRect(0, 0, size, size);
   for (let y = 0; y < size; y += 22) {
-    ctx.fillStyle = y % 44 === 0 ? '#963527' : '#C95644';
+    ctx.fillStyle = y % 44 === 0 ? '#8E3023' : '#C95644';
     ctx.fillRect(0, y, size, 18);
+    ctx.fillStyle = 'rgba(255,215,190,0.15)';
+    ctx.fillRect(0, y + 1, size, 3);
+    for (let x = ((y / 22) % 2) * 16; x < size; x += 32) {
+      ctx.fillStyle = 'rgba(40,12,8,0.28)';
+      ctx.fillRect(x, y, 2, 18);
+    }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  return tex;
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3, 3);
+  const normalMap = createNormalFromCanvas(c, 2.6, 3, 3);
+  return {map, normalMap};
 }
 
 function createGableRoofGeometry(width: number, height: number, length: number) {
@@ -134,28 +163,38 @@ export function buildSmallMagicSettlement(
   isLow: boolean,
   disposables: {dispose: () => void}[],
 ) {
-  const stoneTex = createStoneWallTexture();
-  const timberTex = createTimberWallTexture();
-  const roofTex = createRoofTileTexture();
+  const stonePbr = createStoneWallPbr();
+  const timberPbr = createTimberWallPbr();
+  const roofPbr = createRoofTilePbr();
+  const warmGlowTex = createGlowSpriteTexture(
+    'rgba(255,244,196,0.92)',
+    'rgba(251,191,36,0.48)',
+    'rgba(245,158,11,0.0)',
+  );
 
   const stoneMat = new THREE.MeshStandardMaterial({
-    map: stoneTex,
-    bumpMap: stoneTex,
-    bumpScale: 0.18,
-    roughness: 0.9,
+    map: stonePbr.map,
+    normalMap: stonePbr.normalMap,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.88,
   });
-  const timberMat = new THREE.MeshStandardMaterial({map: timberTex, roughness: 0.85});
+  const timberMat = new THREE.MeshStandardMaterial({
+    map: timberPbr.map,
+    normalMap: timberPbr.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.84,
+  });
   const roofMat = new THREE.MeshStandardMaterial({
-    map: roofTex,
-    bumpMap: roofTex,
-    bumpScale: 0.12,
-    roughness: 0.82,
+    map: roofPbr.map,
+    normalMap: roofPbr.normalMap,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughness: 0.8,
   });
   const woodMat = new THREE.MeshStandardMaterial({color: '#5C3D28', roughness: 0.9});
   const windowMat = new THREE.MeshStandardMaterial({
-    color: '#FDE68A',
+    color: '#FFFBEB',
     emissive: '#F59E0B',
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 1.15,
   });
   const darkDoorMat = new THREE.MeshStandardMaterial({color: '#2E1E14', roughness: 0.95});
   const sailMat = new THREE.MeshStandardMaterial({
@@ -168,12 +207,32 @@ export function buildSmallMagicSettlement(
     roughness: 0.7,
     side: THREE.DoubleSide,
   });
+  const glowSpriteMat = new THREE.SpriteMaterial({
+    map: warmGlowTex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    opacity: 0.52,
+  });
+  const groundGlowMat = new THREE.MeshBasicMaterial({
+    map: warmGlowTex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    opacity: 0.28,
+  });
   const gableRoofGeo = createGableRoofGeometry(6.2, 2.7, 5.2);
+  const groundGlowGeo = new THREE.PlaneGeometry(5.8, 5.8);
+  groundGlowGeo.rotateX(-Math.PI / 2);
 
   disposables.push(
-    stoneTex,
-    timberTex,
-    roofTex,
+    stonePbr.map,
+    stonePbr.normalMap,
+    timberPbr.map,
+    timberPbr.normalMap,
+    roofPbr.map,
+    roofPbr.normalMap,
+    warmGlowTex,
     stoneMat,
     timberMat,
     roofMat,
@@ -182,12 +241,15 @@ export function buildSmallMagicSettlement(
     darkDoorMat,
     sailMat,
     flagMat,
+    glowSpriteMat,
+    groundGlowMat,
     gableRoofGeo,
+    groundGlowGeo,
   );
 
   const hutItems: Array<{mesh: THREE.Group; baseScale: number; active: boolean}> = [];
 
-  // 1. Square Stone Castle Watchtower (Small Magic style!)
+  // 1. Square Stone Castle Watchtower
   const towerX = 48;
   const towerZ = -26;
   const tower = new THREE.Group();
@@ -206,7 +268,6 @@ export function buildSmallMagicSettlement(
   tBody.receiveShadow = !isLow;
   tower.add(tBody);
 
-  // Stone doorway + arrow-slit windows
   const tDoor = new THREE.Mesh(new THREE.BoxGeometry(1.6, 2.8, 0.25), darkDoorMat);
   tDoor.position.set(0, 1.5, 2.85);
   tower.add(tDoor);
@@ -217,7 +278,6 @@ export function buildSmallMagicSettlement(
     tower.add(slit);
   });
 
-  // Overhanging crenellated parapet crown
   const tCrown = new THREE.Mesh(new THREE.BoxGeometry(6.6, 1.5, 6.6), stoneMat);
   tCrown.position.y = 13.6;
   tCrown.castShadow = !isLow;
@@ -283,7 +343,7 @@ export function buildSmallMagicSettlement(
   scene.add(mill);
   hutItems.push({mesh: mill, baseScale: 1, active: true});
 
-  // 3. Proper Half-Timbered Cottages with Overhanging Triangular Gable Roofs!
+  // 3. Half-Timbered Cottages with PBR normals + warm window glow & baked ground bounce!
   const cottageCoords = [
     {x: 34, z: -12, rot: -0.65, s: 1.0},
     {x: 56, z: -4, rot: -1.1, s: 0.92},
@@ -315,7 +375,16 @@ export function buildSmallMagicSettlement(
       const win = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.2), windowMat);
       win.position.set(wx, 2.55, 2.16);
       cGroup.add(win);
+      // Cheap baked window glow halo (zero PointLight cost!)
+      const halo = new THREE.Sprite(glowSpriteMat);
+      halo.position.set(wx, 2.55, 2.42);
+      halo.scale.set(2.2, 2.2, 1);
+      cGroup.add(halo);
     });
+
+    const groundGlow = new THREE.Mesh(groundGlowGeo, groundGlowMat);
+    groundGlow.position.set(0, 0.26, 3.8);
+    cGroup.add(groundGlow);
 
     const roof = new THREE.Mesh(gableRoofGeo, roofMat);
     roof.position.y = 3.82;

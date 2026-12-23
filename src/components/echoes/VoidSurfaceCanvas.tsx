@@ -1,14 +1,23 @@
 import {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
+import {EffectComposer} from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import {OutputPass} from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {RenderPass} from 'three/examples/jsm/postprocessing/RenderPass.js';
+import {UnrealBloomPass} from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type {EchoesSettings} from './echoesSettings';
 import {SHIP_CATALOG} from './shipCatalog';
 import {applyShipLivery} from './shipLiveryHelper';
+import {
+  createAmbientParticleSystem,
+  createContactShadowTexture,
+  createFootstepDustSystem,
+  createPlanetEnvironment,
+} from './surfaceAtmosphere';
 import {createJetpackVfxRig, setupLoadedCharacter} from './surfaceCharacterHelper';
 import {createSurfaceBlackHoleSystem} from './surfaceBlackHole';
 import {buildSurfaceEnvironment, getTerrainHeight} from './surfaceTerrainBuilder';
 import {CHARACTER_CATALOG, SURFACE_PROFILES} from './surfaceWorldData';
-import {createSpaceEnvironment} from './voidProceduralAssets';
 
 export interface SurfaceInputState {
   moveX: number;
@@ -57,6 +66,7 @@ export function VoidSurfaceCanvas({
   const onCoordsRef = useRef(onUpdateCoords);
 
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const composerRef = useRef<EffectComposer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const charAnchorRef = useRef<THREE.Group | null>(null);
@@ -114,7 +124,11 @@ export function VoidSurfaceCanvas({
     const scene = sceneRef.current;
     const camera = cameraRef.current;
     if (!renderer || !scene || !camera) return;
-    renderer.render(scene, camera);
+    if (composerRef.current && settingsRef.current.graphics.bloom) {
+      composerRef.current.render();
+    } else {
+      renderer.render(scene, camera);
+    }
     const link = document.createElement('a');
     link.download = `echoes-surface-${bodyId}-${Date.now()}.png`;
     link.href = renderer.domElement.toDataURL('image/png');
@@ -159,30 +173,54 @@ export function VoidSurfaceCanvas({
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    const envTex = createSpaceEnvironment(renderer);
+    const sunDir = new THREE.Vector3(0.65, 0.55, -0.52).normalize();
+    const envTex = createPlanetEnvironment(renderer, profile, bodyId, sunDir);
     scene.environment = envTex;
 
-    const sunDir = new THREE.Vector3(0.65, 0.55, -0.52).normalize();
-    const sunLight = new THREE.DirectionalLight('#FFF8E7', 2.1);
+    const sunLight = new THREE.DirectionalLight('#FFF8E7', 2.15);
     sunLight.position.copy(sunDir).multiplyScalar(220);
     sunLight.castShadow = !isLow;
     sunLight.shadow.mapSize.set(isHigh ? 2048 : 1024, isHigh ? 2048 : 1024);
     sunLight.shadow.camera.near = 20;
     sunLight.shadow.camera.far = 420;
-    const d = 110;
+    const d = isHigh ? 90 : 78;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.04;
     scene.add(sunLight);
     scene.add(sunLight.target);
-    scene.add(new THREE.HemisphereLight(bodyId === 'elysia-prime' ? '#D6F0FF' : profile.fogColor, bodyId === 'elysia-prime' ? '#6BB846' : '#1E293B', bodyId === 'elysia-prime' ? 1.45 : 0.85));
+    scene.add(new THREE.HemisphereLight(bodyId === 'elysia-prime' ? '#D6F0FF' : profile.fogColor, bodyId === 'elysia-prime' ? '#6BB846' : '#1E293B', bodyId === 'elysia-prime' ? 1.4 : 0.88));
+
+    // Half-resolution selective bloom (mobile-safe: high threshold so only glowing embers/crystals/sun/orb bloom!)
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    if (!isLow) {
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      composer = new EffectComposer(renderer);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isHigh ? 1.5 : 1));
+      composer.setSize(cw, ch);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(cw * 0.5)), Math.max(1, Math.floor(ch * 0.5))),
+        profile.isLava || profile.hasCrystals ? 0.42 : 0.28,
+        0.45,
+        0.92,
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+      composerRef.current = composer;
+    }
 
     const env = buildSurfaceEnvironment(scene, profile, bodyId, initial.graphics.quality, sunDir);
     scanRingRef.current = env.scanRing;
     const bhSystem = createSurfaceBlackHoleSystem(scene, profile, isLow, env.destructibles);
     bhSystemRef.current = bhSystem;
+    const ambientParticles = createAmbientParticleSystem(scene, profile, bodyId, initial.graphics.quality);
+    const footDust = createFootstepDustSystem(scene, profile, bodyId);
 
     // Colossal 22-meter Parked Spaceship on Landing Pad
     const loader = new GLTFLoader();
@@ -228,6 +266,19 @@ export function VoidSurfaceCanvas({
 
     const jetpackVfx = createJetpackVfxRig();
     charAnchor.add(jetpackVfx.rig);
+
+    const contactShadowTex = createContactShadowTexture();
+    const contactShadowGeo = new THREE.PlaneGeometry(2.1, 2.1);
+    contactShadowGeo.rotateX(-Math.PI / 2);
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.72,
+    });
+    const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+    contactShadow.position.set(sx, getTerrainHeight(sx, sz, profile) + 0.08, sz);
+    scene.add(contactShadow);
 
     const camState = {
       yaw: 0,
@@ -286,9 +337,15 @@ export function VoidSurfaceCanvas({
     };
     const onResize = () => {
       if (!container) return;
-      camera.aspect = container.clientWidth / Math.max(1, container.clientHeight);
+      const cw = container.clientWidth;
+      const ch = Math.max(1, container.clientHeight);
+      camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setSize(cw, ch);
+      if (composer) composer.setSize(cw, ch);
+      if (bloomPass) {
+        bloomPass.resolution.set(Math.max(1, Math.floor(cw * 0.5)), Math.max(1, Math.floor(ch * 0.5)));
+      }
     };
 
     domEl.addEventListener('pointerdown', onPtrDown);
@@ -307,6 +364,8 @@ export function VoidSurfaceCanvas({
     let hoverAlt = 0;
     let walkBlend = 0;
     let wasUnderwater = false;
+    let wasAirborne = false;
+    let dustStepTimer = 0;
     const clock = new THREE.Clock();
 
     const animate = (now: number) => {
@@ -328,10 +387,9 @@ export function VoidSurfaceCanvas({
       env.beaconOrb.rotation.y += dt * 1.4;
       if (env.windmillHub) env.windmillHub.rotation.z -= dt * 0.85;
       if (env.flagMesh) env.flagMesh.rotation.y = Math.sin(elapsed * 4.5) * 0.22;
-      if (env.skyMat) env.skyMat.uniforms.uTime.value = elapsed;
-      if (env.waterMat) env.waterMat.uniforms.uTime.value = elapsed;
-      if (env.grassMat) env.grassMat.uniforms.uTime.value = elapsed;
-      env.updateGrassOrigin?.(playerRoot.position.x, playerRoot.position.z);
+      env.updateEnvironmentShaders(elapsed, playerRoot.position);
+      ambientParticles.update(elapsed, playerRoot.position, live.graphics.particles);
+      footDust.update(dt);
       charHeadingRef.current = charAnchor.rotation.y;
 
       // Keep crisp sun shadow box tracking around player
@@ -434,8 +492,28 @@ export function VoidSurfaceCanvas({
         hoverAlt = Math.min(45, hoverAlt);
 
         const groundY = getTerrainHeight(playerRoot.position.x, playerRoot.position.z, profile);
+        const nowAirborne = hoverAlt > 0.35;
+        if (wasAirborne && !nowAirborne && live.graphics.particles) {
+          footDust.spawn(playerRoot.position.x, groundY, playerRoot.position.z, 8, 1.55);
+        }
+        wasAirborne = nowAirborne;
+
+        if (!nowAirborne && moveMag > 0.25 && live.graphics.particles) {
+          dustStepTimer += dt * (inp.sprint ? 1.65 : 1.0);
+          if (dustStepTimer > 0.24) {
+            dustStepTimer = 0;
+            footDust.spawn(playerRoot.position.x, groundY, playerRoot.position.z, 2, 0.85);
+          }
+        }
+
         playerRoot.position.y = groundY + hoverAlt;
         playerPosRef.current.copy(playerRoot.position);
+
+        // Grounded contact blob shadow softens & shrinks gracefully as player lifts off
+        contactShadow.position.set(playerRoot.position.x, groundY + 0.08, playerRoot.position.z);
+        const altFade = Math.max(0.15, 1.0 - hoverAlt * 0.08);
+        contactShadow.scale.setScalar(1.0 + hoverAlt * 0.07);
+        contactShadowMat.opacity = 0.72 * altFade;
       }
 
       const camLerp = 1 - Math.exp(-12 * dt);
@@ -472,7 +550,11 @@ export function VoidSurfaceCanvas({
         setIsUnderwater(under);
       }
 
-      renderer.render(scene, camera);
+      if (composer && live.graphics.bloom) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       if (now - lastHudEmit > 250 && onCoordsRef.current) {
         lastHudEmit = now;
@@ -502,6 +584,7 @@ export function VoidSurfaceCanvas({
       window.removeEventListener('resize', onResize);
       setAnchorReady(false);
       charAnchorRef.current = null;
+      composerRef.current = null;
       rendererRef.current = null;
       sceneRef.current = null;
       cameraRef.current = null;
@@ -509,6 +592,12 @@ export function VoidSurfaceCanvas({
       parkedTextures.forEach((t) => t.dispose());
       bhSystemRef.current = null;
       bhSystem.dispose();
+      ambientParticles.dispose();
+      footDust.dispose();
+      contactShadowGeo.dispose();
+      contactShadowMat.dispose();
+      contactShadowTex.dispose();
+      composer?.dispose();
       jetpackVfx.dispose();
       env.disposables.forEach((d) => d.dispose());
       envTex.dispose();
@@ -558,7 +647,13 @@ export function VoidSurfaceCanvas({
     <div className="relative h-full w-full">
       <div ref={containerRef} className="absolute inset-0 h-full w-full touch-none" />
       {isUnderwater && (
-        <div className="pointer-events-none absolute inset-0 z-10 bg-[#0A4D7A]/38" />
+        <div
+          className="pointer-events-none absolute inset-0 z-10"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 30%, rgba(14,116,144,0.18) 0%, rgba(6,56,91,0.52) 68%, rgba(2,24,42,0.72) 100%)',
+          }}
+        />
       )}
       {!charLoaded && (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#03060C]/90 text-white">

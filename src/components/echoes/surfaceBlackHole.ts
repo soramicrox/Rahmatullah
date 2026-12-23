@@ -424,8 +424,8 @@ export function createSurfaceBlackHoleSystem(
           destructibles.treeData.trunks.setMatrixAt(p.index, dummy.matrix);
           for (let bi = 0; bi < 16; bi++) {
             const la = (bi / 16) * Math.PI * 2;
-            const rad = bi < 4 ? 0.55 : 1.55;
-            const ly = bi < 4 ? 3.5 : 2.3 + (bi % 3) * 0.45;
+            const rad = bi < 4 ? 0.6 : 1.72;
+            const ly = bi < 4 ? 5.25 : 4.05 + (bi % 3) * 0.48;
             dummy.position.set(
               p.pos.x + Math.cos(la) * rad * curScale,
               p.pos.y + ly * curScale,

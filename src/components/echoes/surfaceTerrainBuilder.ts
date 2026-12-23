@@ -1,8 +1,26 @@
 import * as THREE from 'three';
 import {
+  createAuroraSkyRibbons,
+  createGlowSpriteTexture,
+  createSkyLandmarks,
+  createVolumetricBeam,
+} from './surfaceAtmosphere';
+import {
+  createCrystalClusterGeometry,
+  createDisplacedRockGeometry,
+  createFlowMapTexture,
+  createFractalTrunkGeometry,
+  createGroundDetailPbr,
+  createSphericalLeafCardGeometry,
+} from './surfaceProceduralPbr';
+import {
+  createCrystalShaderMaterial,
+  createLavaFlowMaterial,
   createSurfaceSkyMaterial,
   createSurfaceWaterMaterial,
   createWindGrassMaterial,
+  patchLeafStandardMaterial,
+  patchTerrainStandardMaterial,
 } from './surfaceShaders';
 import {
   buildSmallMagicSettlement,
@@ -51,54 +69,25 @@ function getDirtPathMask(x: number, z: number): number {
   return Math.max(path1, path2);
 }
 
-function createNaturalGroundTexture(): THREE.CanvasTexture {
-  const size = 1024;
-  const c = document.createElement('canvas');
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, size, size);
-
-  for (let i = 0; i < 160; i++) {
-    const x = (((Math.sin(i * 12.9898) * 43758.5453) % 1) + 1) % 1 * size;
-    const y = (((Math.sin(i * 78.233) * 43758.5453) % 1) + 1) % 1 * size;
-    const r = 36 + (i % 64);
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    g.addColorStop(0, i % 2 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.04)');
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(18, 18);
-  return tex;
-}
-
 function createGrassTuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
-  const angles = [0, 1.45];
+  const angles = [0, 1.05, 2.15];
   for (let idx = 0; idx < angles.length; idx++) {
     const a = angles[idx];
     const c = Math.cos(a);
     const s = Math.sin(a);
-    const ox = (idx - 0.5) * 0.12;
-    const oz = ((idx % 2) - 0.5) * 0.12;
-    const w = 0.13;
-    const h = 0.48 + (idx % 2) * 0.16;
-    const lean = 0.12;
+    const ox = (idx - 1) * 0.09;
+    const oz = ((idx % 2) - 0.5) * 0.09;
+    const w = 0.11;
+    const h = 0.44 + (idx % 2) * 0.18;
+    const lean = 0.11;
     positions.push(
       ox - w * c, 0, oz - w * s,
       ox + w * c, 0, oz + w * s,
-      ox - w * 0.15 * c + lean * s, h, oz - w * 0.15 * s + lean * c,
+      ox - w * 0.1 * c + lean * s, h, oz - w * 0.1 * s + lean * c,
       ox + w * c, 0, oz + w * s,
-      ox + w * 0.15 * c + lean * s, h, oz + w * 0.15 * s + lean * c,
-      ox - w * 0.15 * c + lean * s, h, oz - w * 0.15 * s + lean * c,
+      ox + w * 0.1 * c + lean * s, h, oz + w * 0.1 * s + lean * c,
+      ox - w * 0.1 * c + lean * s, h, oz - w * 0.1 * s + lean * c,
     );
   }
   const geo = new THREE.BufferGeometry();
@@ -118,11 +107,18 @@ export function buildSurfaceEnvironment(
   const texLoader = new THREE.TextureLoader();
   const isLow = quality === 'low';
   const isHigh = quality === 'high';
+  const hasClouds = bodyId === 'elysia-prime' || bodyId === 'venus' || bodyId === 'mars';
 
   let skyMat: THREE.ShaderMaterial | null = null;
   let waterMat: THREE.ShaderMaterial | null = null;
+  let lavaMat: THREE.ShaderMaterial | null = null;
+  let crystalMat: THREE.ShaderMaterial | null = null;
   let grassMat: THREE.ShaderMaterial | null = null;
-  let placeGrassAroundRef: ((px: number, pz: number) => void) | null = null;
+  let auroraMat: THREE.ShaderMaterial | null = null;
+  let terrainUniforms: {uSurfTime: {value: number}} | null = null;
+  let leafUniforms: {uLeafTime: {value: number}} | null = null;
+  const beamMats: THREE.ShaderMaterial[] = [];
+
   let treeDataRef: {
     trunks: THREE.InstancedMesh;
     crowns: THREE.InstancedMesh;
@@ -130,28 +126,49 @@ export function buildSurfaceEnvironment(
   } | null = null;
 
   const fogHex = bodyId === 'elysia-prime' ? '#BCE4FA' : profile.fogColor;
+  const zenithHex = bodyId === 'elysia-prime' ? '#3B8CE8' : profile.skyColor;
 
   if (!profile.hasStars) {
-    const zenithHex = bodyId === 'elysia-prime' ? '#4B96E8' : profile.skyColor;
-    skyMat = createSurfaceSkyMaterial(zenithHex, fogHex, sunDir, bodyId === 'elysia-prime' || bodyId === 'venus');
+    skyMat = createSurfaceSkyMaterial(
+      zenithHex,
+      fogHex,
+      sunDir,
+      bodyId === 'elysia-prime' || bodyId === 'venus',
+    );
     const skyGeo = new THREE.SphereGeometry(1650, 32, 20);
     scene.add(new THREE.Mesh(skyGeo, skyMat));
     disposables.push(skyGeo, skyMat);
   } else {
-    const starPos = new Float32Array(1400 * 3);
-    for (let i = 0; i < 1400; i++) {
-      const r = 950 + Math.random() * 500;
+    const starCount = isLow ? 900 : 1800;
+    const starPos = new Float32Array(starCount * 3);
+    const starCol = new Float32Array(starCount * 3);
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < starCount; i++) {
+      const r = 950 + Math.random() * 520;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(Math.random());
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPos[i * 3 + 1] = r * Math.cos(phi) + 10;
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+      tmpCol.setHSL(i % 4 === 0 ? 0.58 : i % 5 === 0 ? 0.1 : 0.62, i % 3 === 0 ? 0.45 : 0.12, 0.78 + Math.random() * 0.22);
+      starCol[i * 3] = tmpCol.r;
+      starCol[i * 3 + 1] = tmpCol.g;
+      starCol[i * 3 + 2] = tmpCol.b;
     }
     const sGeo = new THREE.BufferGeometry();
     sGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-    const sMat = new THREE.PointsMaterial({color: '#E2E8F0', size: 2.2});
+    sGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+    const sMat = new THREE.PointsMaterial({vertexColors: true, size: 2.3, sizeAttenuation: true});
     scene.add(new THREE.Points(sGeo, sMat));
     disposables.push(sGeo, sMat);
+  }
+
+  // Iconic sky landmarks (ringed gas giant, twin Mars moons, Aurora on Nyxia)
+  createSkyLandmarks(scene, bodyId, sunDir, disposables);
+  if (bodyId === 'nyxia-crystal') {
+    const aurora = createAuroraSkyRibbons(scene);
+    auroraMat = aurora.mat;
+    disposables.push(aurora.geo, aurora.mat);
   }
 
   if (profile.showEarthInSky) {
@@ -180,9 +197,9 @@ export function buildSurfaceEnvironment(
     disposables.push(eGeo, eMat, cGeo, cMat, aGeo, aMat);
   }
 
-  // Multi-Biome Vertex-Colored Terrain + Winding Dirt Footpath
+  // Multi-Biome Procedural PBR Terrain + Slope Splatting + Cloud Shadows + Caustics + Fake AO!
   const terrainSize = 1100;
-  const segs = isLow ? 72 : 128;
+  const segs = isLow ? 72 : isHigh ? 160 : 128;
   const tGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
   tGeo.rotateX(-Math.PI / 2);
 
@@ -218,31 +235,64 @@ export function buildSurfaceEnvironment(
   tGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   tGeo.computeVertexNormals();
 
-  const groundTex = createNaturalGroundTexture();
+  const groundPbr = createGroundDetailPbr(bodyId.length * 7 + 3, isLow ? 18 : 28);
   const tMat = new THREE.MeshStandardMaterial({
-    map: groundTex,
-    bumpMap: groundTex,
-    bumpScale: 0.25,
+    map: groundPbr.map,
+    normalMap: groundPbr.normalMap,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughnessMap: groundPbr.roughnessMap,
     vertexColors: true,
     roughness: 0.92,
-    metalness: 0.02,
+    metalness: 0.04,
   });
+  terrainUniforms = patchTerrainStandardMaterial(tMat, {
+    rockColorHex: profile.rockColor,
+    fogHex,
+    hasClouds: hasClouds && !isLow,
+    waterLevel: profile.waterLevel,
+    isLava: profile.isLava,
+  });
+
   const terrainMesh = new THREE.Mesh(tGeo, tMat);
   terrainMesh.receiveShadow = !isLow;
   scene.add(terrainMesh);
-  disposables.push(groundTex, tGeo, tMat);
+  disposables.push(groundPbr.map, groundPbr.normalMap, groundPbr.roughnessMap, tGeo, tMat);
 
+  // Shared Curl Flow Map for water & lava
+  let flowMap: THREE.DataTexture | null = null;
   if (profile.waterLevel !== undefined && profile.waterColor) {
-    const waterGeo = new THREE.PlaneGeometry(terrainSize, terrainSize);
+    flowMap = createFlowMapTexture(profile.isLava ? 23 : 7);
+    disposables.push(flowMap);
+
+    const waterSegs = profile.isLava ? (isLow ? 24 : 48) : 1;
+    const waterGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, waterSegs, waterSegs);
     waterGeo.rotateX(-Math.PI / 2);
+
     if (profile.isLava) {
-      const lavaMat = new THREE.MeshBasicMaterial({color: '#FF5A1F'});
+      lavaMat = createLavaFlowMaterial(
+        flowMap,
+        fogHex,
+        profile.fogDensity,
+        profile.hillHeight,
+        profile.craterStrength,
+        profile.waterLevel,
+      );
       const lavaMesh = new THREE.Mesh(waterGeo, lavaMat);
       lavaMesh.position.y = profile.waterLevel;
       scene.add(lavaMesh);
       disposables.push(waterGeo, lavaMat);
     } else {
-      waterMat = createSurfaceWaterMaterial(profile.waterColor, fogHex, profile.fogDensity, sunDir);
+      waterMat = createSurfaceWaterMaterial(
+        profile.waterColor,
+        zenithHex,
+        fogHex,
+        profile.fogDensity,
+        sunDir,
+        flowMap,
+        profile.hillHeight,
+        profile.craterStrength,
+        profile.waterLevel,
+      );
       const waterMesh = new THREE.Mesh(waterGeo, waterMat);
       waterMesh.position.y = profile.waterLevel;
       scene.add(waterMesh);
@@ -250,41 +300,64 @@ export function buildSurfaceEnvironment(
     }
   }
 
-  // Bioluminescent Alien Crystal Spires on Nyxia Crystal
+  // Iridescent Multi-Shard Bioluminescent Crystal Spires on Nyxia Crystal!
   if (profile.hasCrystals) {
-    const crysGeo = new THREE.ConeGeometry(0.95, 7.5, 5);
-    crysGeo.translate(0, 3.5, 0);
-    const crysMat = new THREE.MeshStandardMaterial({
-      color: '#38BDF8',
-      emissive: '#A855F7',
-      emissiveIntensity: 0.95,
-      roughness: 0.15,
-      metalness: 0.65,
-    });
-    const crysCount = 85;
-    const crysMesh = new THREE.InstancedMesh(crysGeo, crysMat, crysCount);
+    const crysGeo = createCrystalClusterGeometry();
+    crystalMat = createCrystalShaderMaterial(fogHex, profile.fogDensity, sunDir);
+    const crysCount = isLow ? 55 : 90;
+    const crysMesh = new THREE.InstancedMesh(crysGeo, crystalMat, crysCount);
     const cdummy = new THREE.Object3D();
+    const crystalGlowTex = createGlowSpriteTexture(
+      'rgba(186,230,253,0.9)',
+      'rgba(56,189,248,0.45)',
+      'rgba(168,85,247,0.0)',
+    );
+    const crystalGlowMat = new THREE.MeshBasicMaterial({
+      map: crystalGlowTex,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      opacity: 0.42,
+    });
+    const glowDiscGeo = new THREE.PlaneGeometry(7.2, 7.2);
+    glowDiscGeo.rotateX(-Math.PI / 2);
+    const crystalGlows = new THREE.InstancedMesh(glowDiscGeo, crystalGlowMat, crysCount);
+
     for (let i = 0; i < crysCount; i++) {
       const ang = i * 2.39996;
       const dist = 24 + ((i * 23) % 240);
       const cx = Math.cos(ang) * dist;
       const cz = Math.sin(ang) * dist;
       const cy = getTerrainHeight(cx, cz, profile);
-      const sc = 0.6 + (i % 5) * 0.35;
-      cdummy.position.set(cx, cy - 0.3, cz);
-      cdummy.rotation.set(((i % 3) - 1) * 0.18, i, ((i % 4) - 1.5) * 0.15);
-      cdummy.scale.set(sc, sc * (0.9 + (i % 3) * 0.35), sc);
+      const sc = 0.65 + (i % 5) * 0.34;
+      cdummy.position.set(cx, cy - 0.35, cz);
+      cdummy.rotation.set(((i % 3) - 1) * 0.14, i, ((i % 4) - 1.5) * 0.12);
+      cdummy.scale.set(sc, sc * (0.9 + (i % 3) * 0.32), sc);
       cdummy.updateMatrix();
       crysMesh.setMatrixAt(i, cdummy.matrix);
+
+      cdummy.position.set(cx, cy + 0.18, cz);
+      cdummy.rotation.set(0, 0, 0);
+      cdummy.scale.setScalar(sc * 0.9);
+      cdummy.updateMatrix();
+      crystalGlows.setMatrixAt(i, cdummy.matrix);
     }
     crysMesh.instanceMatrix.needsUpdate = true;
-    scene.add(crysMesh);
-    disposables.push(crysGeo, crysMat);
+    crystalGlows.instanceMatrix.needsUpdate = true;
+    scene.add(crysMesh, crystalGlows);
+    disposables.push(crysGeo, crystalMat, crystalGlowTex, crystalGlowMat, glowDiscGeo);
   }
 
-  // Rocks
-  const rockGeo = new THREE.DodecahedronGeometry(1, 1);
-  const rockMat = new THREE.MeshStandardMaterial({color: profile.rockColor, roughness: 0.94});
+  // Sculpted Displaced Rocks with Normal + Roughness PBR detail
+  const rockGeo = createDisplacedRockGeometry(bodyId === 'mars' ? 3.2 : 1.7);
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: profile.rockColor,
+    normalMap: groundPbr.normalMap,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughnessMap: groundPbr.roughnessMap,
+    roughness: 0.9,
+    metalness: 0.05,
+  });
   const rocks = new THREE.InstancedMesh(rockGeo, rockMat, 120);
   rocks.frustumCulled = false;
   rocks.castShadow = !isLow;
@@ -300,7 +373,7 @@ export function buildSurfaceEnvironment(
     const s = 0.7 + ((i * 13) % 24) * 0.14;
     const rPos = new THREE.Vector3(rx, getTerrainHeight(rx, rz, profile) + s * 0.22, rz);
     const rRot = new THREE.Euler(i, i * 0.7, 0);
-    const rScale = new THREE.Vector3(s * 1.2, s * 0.72, s);
+    const rScale = new THREE.Vector3(s * 1.25, s * 0.72, s);
     rockItems.push({pos: rPos, rot: rRot, scale: rScale, active: true});
     dummy.position.copy(rPos);
     dummy.rotation.copy(rRot);
@@ -312,21 +385,27 @@ export function buildSurfaceEnvironment(
   scene.add(rocks);
   disposables.push(rockGeo, rockMat);
 
-  // Small-Magic Style Fluffy Alpha-Leaf Trees, 20k Grass & Blue/White Wildflowers!
+  // Fractal Branching Trees + Spherical-Normal Wind/SSS Leaf Canopies + GPU-Wrapped Grass!
   if (profile.hasTrees) {
-    const trunkGeo = new THREE.CylinderGeometry(0.32, 0.56, 3.6, 7);
-    const trunkMat = new THREE.MeshStandardMaterial({color: '#734F38', roughness: 0.92});
+    const trunkGeo = createFractalTrunkGeometry();
+    const trunkMat = new THREE.MeshStandardMaterial({
+      color: '#6E4932',
+      normalMap: groundPbr.normalMap,
+      normalScale: new THREE.Vector2(0.8, 0.8),
+      roughness: 0.92,
+    });
     const leafTex = createLeafClusterTexture();
-    const crownGeo = new THREE.PlaneGeometry(2.6, 2.6);
+    const crownGeo = createSphericalLeafCardGeometry(2.85);
     const crownMat = new THREE.MeshStandardMaterial({
       map: leafTex,
       alphaTest: 0.42,
       side: THREE.DoubleSide,
-      roughness: 0.85,
+      roughness: 0.78,
     });
+    leafUniforms = patchLeafStandardMaterial(crownMat, sunDir, !isLow);
 
-    const treeCount = 110;
-    const leavesPerTree = 16;
+    const treeCount = isLow ? 75 : 115;
+    const leavesPerTree = 16; // Matches surfaceBlackHole.ts destructible indexing
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
     const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount * leavesPerTree);
     trunks.frustumCulled = false;
@@ -338,7 +417,7 @@ export function buildSurfaceEnvironment(
     const leafTint = new THREE.Color();
     let placed = 0;
 
-    for (let i = 0; i < 450 && placed < treeCount; i++) {
+    for (let i = 0; i < 480 && placed < treeCount; i++) {
       const ang = i * 2.39996;
       const dist = 48 + ((i * 17) % 320);
       const tx = Math.cos(ang) * dist;
@@ -347,7 +426,7 @@ export function buildSurfaceEnvironment(
       if (ty < -1.2 || ty > 14 || getDirtPathMask(tx, tz) > 0.2) continue;
       const sc = 0.85 + (i % 5) * 0.16;
 
-      dummy.position.set(tx, ty + 1.7 * sc, tz);
+      dummy.position.set(tx, ty - 0.12, tz);
       dummy.rotation.set(0, i, 0);
       dummy.scale.setScalar(sc);
       dummy.updateMatrix();
@@ -356,19 +435,19 @@ export function buildSurfaceEnvironment(
 
       for (let b = 0; b < leavesPerTree; b++) {
         const la = (b / leavesPerTree) * Math.PI * 2;
-        const rad = b < 4 ? 0.55 : 1.55;
-        const ly = b < 4 ? 5.1 : 3.9 + (b % 3) * 0.45;
+        const rad = b < 4 ? 0.6 : 1.72;
+        const ly = b < 4 ? 5.25 : 4.05 + (b % 3) * 0.48;
         dummy.position.set(
           tx + Math.cos(la) * rad * sc,
           ty + ly * sc,
           tz + Math.sin(la) * rad * sc,
         );
-        dummy.rotation.set((b % 3 - 1) * 0.35, la + i, (b % 2) * 0.4);
-        dummy.scale.setScalar(sc * (b < 4 ? 1.05 : 0.92));
+        dummy.rotation.set((b % 3 - 1) * 0.35, la + i, (b % 2) * 0.35);
+        dummy.scale.setScalar(sc * (b < 4 ? 1.1 : 0.94));
         dummy.updateMatrix();
         const cardIdx = placed * leavesPerTree + b;
         crowns.setMatrixAt(cardIdx, dummy.matrix);
-        leafTint.set(b < 4 ? '#9AE654' : b % 2 === 0 ? '#5CC43E' : '#459B34');
+        leafTint.set(b < 4 ? '#A3E635' : b % 2 === 0 ? '#5CC43E' : '#3F9632');
         crowns.setColorAt(cardIdx, leafTint);
       }
       placed++;
@@ -382,52 +461,35 @@ export function buildSurfaceEnvironment(
     treeDataRef = {trunks, crowns, items: treeItems};
     disposables.push(trunkGeo, trunkMat, leafTex, crownGeo, crownMat);
 
-    // 20,000 Ultra-Dense Grass Carpet around player (clears dirt path automatically!)
+    // GPU-Wrapped Interactive Grass Carpet (ZERO per-frame JS loops!)
     const grassCount = isHigh ? 20000 : isLow ? 4000 : 10000;
     const grassGeo = createGrassTuftGeometry();
-    grassMat = createWindGrassMaterial(fogHex, profile.fogDensity, sunDir);
+    const seeds = new Float32Array(grassCount * 4);
+    for (let i = 0; i < grassCount; i++) {
+      seeds[i * 4] = ((((Math.sin(i * 12.9898) * 43758.5453) % 1) + 1) % 1) * 56 - 28;
+      seeds[i * 4 + 1] = ((((Math.sin(i * 78.233) * 43758.5453) % 1) + 1) % 1) * 56 - 28;
+      seeds[i * 4 + 2] = (i * 1.73) % (Math.PI * 2);
+      seeds[i * 4 + 3] = 0.72 + (i % 5) * 0.14;
+    }
+    grassGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
+    grassMat = createWindGrassMaterial(
+      fogHex,
+      profile.fogDensity,
+      sunDir,
+      profile.hillHeight,
+      profile.craterStrength,
+      !isLow,
+    );
     const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grassCount);
     grassMesh.frustumCulled = false;
-
-    const grassSeeds = Array.from({length: grassCount}, (_, i) => ({
-      lx: (((Math.sin(i * 12.9898) * 43758.5453) % 1) + 1) % 1 * 52 - 26,
-      lz: (((Math.sin(i * 78.233) * 43758.5453) % 1) + 1) % 1 * 52 - 26,
-      rot: (i * 1.73) % (Math.PI * 2),
-      scale: 0.72 + (i % 5) * 0.13,
-    }));
-
-    const placeGrassAround = (px: number, pz: number) => {
-      const span = 52;
-      const half = 26;
-      for (let i = 0; i < grassCount; i++) {
-        const gs = grassSeeds[i];
-        const wx = px + ((((gs.lx - px) % span) + span + half) % span) - half;
-        const wz = pz + ((((gs.lz - pz) % span) + span + half) % span) - half;
-        const wy = getTerrainHeight(wx, wz, profile);
-        const valid =
-          wy > -2.1 &&
-          wy < 15.0 &&
-          getDirtPathMask(wx, wz) < 0.35 &&
-          Math.hypot(wx, wz + 24) > 15.0;
-        dummy.position.set(wx, valid ? wy - 0.04 : -999, wz);
-        dummy.rotation.set(0, gs.rot, 0);
-        dummy.scale.setScalar(valid ? gs.scale : 0.001);
-        dummy.updateMatrix();
-        grassMesh.setMatrixAt(i, dummy.matrix);
-      }
-      grassMesh.instanceMatrix.needsUpdate = true;
-    };
-
-    placeGrassAroundRef = placeGrassAround;
-    placeGrassAround(0, 4);
     scene.add(grassMesh);
     disposables.push(grassGeo, grassMat);
 
-    // Blue & White Small-Magic Meadow Wildflowers!
+    // Blue & White Wildflowers
     const flowerGeo = new THREE.CircleGeometry(0.18, 5);
     flowerGeo.rotateX(-Math.PI / 2 + 0.35);
-    const blueMat = new THREE.MeshBasicMaterial({color: '#3B82F6', side: THREE.DoubleSide});
-    const whiteMat = new THREE.MeshBasicMaterial({color: '#FFFFFF', side: THREE.DoubleSide});
+    const blueMat = new THREE.MeshBasicMaterial({color: '#60A5FA', side: THREE.DoubleSide});
+    const whiteMat = new THREE.MeshBasicMaterial({color: '#FEFCE8', side: THREE.DoubleSide});
     const blueFlowers = new THREE.InstancedMesh(flowerGeo, blueMat, 360);
     const whiteFlowers = new THREE.InstancedMesh(flowerGeo, whiteMat, 260);
     let bf = 0;
@@ -454,7 +516,7 @@ export function buildSurfaceEnvironment(
     disposables.push(flowerGeo, blueMat, whiteMat);
   }
 
-  // Settlement (Castle Tower + Red Flag + Rotating Windmill + Cottages on Earth; Outpost elsewhere)
+  // Settlement (Castle Tower + Red Flag + Rotating Windmill + PBR Cottages)
   let windmillHub: THREE.Group | null = null;
   let flagMesh: THREE.Mesh | null = null;
   const hutItems: Array<{mesh: THREE.Group; baseScale: number; active: boolean}> = [];
@@ -471,38 +533,71 @@ export function buildSurfaceEnvironment(
     flagMesh = res.flagMesh;
   }
 
-  // Landing Pad + Science Beacon
+  // Landing Pad + Volumetric Ring Beam + Glowing Science Beacon
   const padY = getTerrainHeight(0, -24, profile);
   const padMesh = new THREE.Mesh(
     new THREE.CylinderGeometry(14.5, 15.5, 0.45, 32),
-    new THREE.MeshStandardMaterial({color: '#1E293B', metalness: 0.75, roughness: 0.35}),
+    new THREE.MeshStandardMaterial({
+      color: '#1E293B',
+      metalness: 0.78,
+      roughness: 0.32,
+      normalMap: groundPbr.normalMap,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+    }),
   );
   padMesh.receiveShadow = !isLow;
   padMesh.position.set(0, padY + 0.22, -24);
   const padRing = new THREE.Mesh(
-    new THREE.RingGeometry(13.2, 14.0, 32),
+    new THREE.RingGeometry(13.2, 14.0, 48),
     new THREE.MeshBasicMaterial({color: '#38BDF8', side: THREE.DoubleSide}),
   );
   padRing.rotation.x = -Math.PI / 2;
   padRing.position.set(0, padY + 0.47, -24);
-  scene.add(padMesh, padRing);
+  const padBeam = createVolumetricBeam('#38BDF8', 14.2, 13.5, 6.2, 0.12);
+  padBeam.mesh.position.set(0, padY + 0.45, -24);
+  beamMats.push(padBeam.mat);
+  scene.add(padMesh, padRing, padBeam.mesh);
+  disposables.push(padBeam.geo, padBeam.mat);
 
   const by = getTerrainHeight(46, -95, profile);
   const beacon = new THREE.Group();
   beacon.position.set(46, by, -95);
   const pole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.18, 0.3, 8, 8),
-    new THREE.MeshStandardMaterial({color: '#EEF4FA'}),
+    new THREE.MeshStandardMaterial({color: '#EEF4FA', metalness: 0.5, roughness: 0.35}),
   );
   pole.position.y = 4;
   beacon.add(pole);
   const beaconOrb = new THREE.Mesh(
     new THREE.OctahedronGeometry(1.0, 0),
-    new THREE.MeshBasicMaterial({color: '#38BDF8'}),
+    new THREE.MeshBasicMaterial({color: '#7DD3FC'}),
   );
   beaconOrb.position.y = 8.8;
   beacon.add(beaconOrb);
+
+  const orbHaloTex = createGlowSpriteTexture(
+    'rgba(224,242,254,1)',
+    'rgba(56,189,248,0.65)',
+    'rgba(14,165,233,0)',
+  );
+  const orbHalo = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: orbHaloTex,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  orbHalo.position.y = 8.8;
+  orbHalo.scale.set(7.5, 7.5, 1);
+  beacon.add(orbHalo);
+
+  const beaconShaft = createVolumetricBeam('#38BDF8', 2.8, 0.55, 48, 0.24);
+  beaconShaft.mesh.position.y = 8.8;
+  beacon.add(beaconShaft.mesh);
+  beamMats.push(beaconShaft.mat);
   scene.add(beacon);
+  disposables.push(orbHaloTex, beaconShaft.geo, beaconShaft.mat);
 
   const scanGeo = new THREE.RingGeometry(0.8, 2.0, 64);
   scanGeo.rotateX(-Math.PI / 2);
@@ -519,13 +614,28 @@ export function buildSurfaceEnvironment(
   scene.add(scanMesh);
   disposables.push(scanGeo, scanMat);
 
-  let lastGrassX = 0;
-  let lastGrassZ = 4;
+  // Kept as no-op because grass wrapping now runs 100% on GPU!
   const updateGrassOrigin = (px: number, pz: number) => {
-    if (placeGrassAroundRef && Math.hypot(px - lastGrassX, pz - lastGrassZ) > 5) {
-      lastGrassX = px;
-      lastGrassZ = pz;
-      placeGrassAroundRef(px, pz);
+    if (grassMat) {
+      grassMat.uniforms.uPlayerPos.value.x = px;
+      grassMat.uniforms.uPlayerPos.value.z = pz;
+    }
+  };
+
+  const updateEnvironmentShaders = (elapsed: number, playerPos: THREE.Vector3) => {
+    if (skyMat) skyMat.uniforms.uTime.value = elapsed;
+    if (waterMat) waterMat.uniforms.uTime.value = elapsed;
+    if (lavaMat) lavaMat.uniforms.uTime.value = elapsed;
+    if (crystalMat) crystalMat.uniforms.uTime.value = elapsed;
+    if (auroraMat) auroraMat.uniforms.uTime.value = elapsed;
+    if (terrainUniforms) terrainUniforms.uSurfTime.value = elapsed;
+    if (leafUniforms) leafUniforms.uLeafTime.value = elapsed;
+    if (grassMat) {
+      grassMat.uniforms.uTime.value = elapsed;
+      grassMat.uniforms.uPlayerPos.value.copy(playerPos);
+    }
+    for (const bm of beamMats) {
+      bm.uniforms.uTime.value = elapsed;
     }
   };
 
@@ -538,6 +648,7 @@ export function buildSurfaceEnvironment(
     waterMat,
     grassMat,
     updateGrassOrigin,
+    updateEnvironmentShaders,
     destructibles: {rocks, rockItems, treeData: treeDataRef, hutItems},
     scanRing: {mesh: scanMesh, mat: scanMat, progress: 0, active: false},
     disposables,
