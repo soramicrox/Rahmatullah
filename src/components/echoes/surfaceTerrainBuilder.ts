@@ -71,23 +71,23 @@ function getDirtPathMask(x: number, z: number): number {
 
 function createGrassTuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
-  const angles = [0, 1.05, 2.15];
+  const angles = [0, 1.48];
   for (let idx = 0; idx < angles.length; idx++) {
     const a = angles[idx];
     const c = Math.cos(a);
     const s = Math.sin(a);
-    const ox = (idx - 1) * 0.09;
-    const oz = ((idx % 2) - 0.5) * 0.09;
-    const w = 0.11;
-    const h = 0.44 + (idx % 2) * 0.18;
+    const ox = (idx - 0.5) * 0.1;
+    const oz = ((idx % 2) - 0.5) * 0.1;
+    const w = 0.12;
+    const h = 0.46 + (idx % 2) * 0.16;
     const lean = 0.11;
     positions.push(
       ox - w * c, 0, oz - w * s,
       ox + w * c, 0, oz + w * s,
-      ox - w * 0.1 * c + lean * s, h, oz - w * 0.1 * s + lean * c,
+      ox - w * 0.12 * c + lean * s, h, oz - w * 0.12 * s + lean * c,
       ox + w * c, 0, oz + w * s,
-      ox + w * 0.1 * c + lean * s, h, oz + w * 0.1 * s + lean * c,
-      ox - w * 0.1 * c + lean * s, h, oz - w * 0.1 * s + lean * c,
+      ox + w * 0.12 * c + lean * s, h, oz + w * 0.12 * s + lean * c,
+      ox - w * 0.12 * c + lean * s, h, oz - w * 0.12 * s + lean * c,
     );
   }
   const geo = new THREE.BufferGeometry();
@@ -102,12 +102,14 @@ export function buildSurfaceEnvironment(
   bodyId: string,
   quality: 'low' | 'medium' | 'high',
   sunDir: THREE.Vector3,
+  isMobile = false,
 ) {
   const disposables: {dispose: () => void}[] = [];
   const texLoader = new THREE.TextureLoader();
   const isLow = quality === 'low';
   const isHigh = quality === 'high';
   const hasClouds = bodyId === 'elysia-prime' || bodyId === 'venus' || bodyId === 'mars';
+  const glowObjects: THREE.Object3D[] = [];
 
   let skyMat: THREE.ShaderMaterial | null = null;
   let waterMat: THREE.ShaderMaterial | null = null;
@@ -199,7 +201,7 @@ export function buildSurfaceEnvironment(
 
   // Multi-Biome Procedural PBR Terrain + Slope Splatting + Cloud Shadows + Caustics + Fake AO!
   const terrainSize = 1100;
-  const segs = isLow ? 72 : isHigh ? 160 : 128;
+  const segs = isLow ? 64 : isMobile ? 88 : isHigh ? 144 : 112;
   const tGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, segs, segs);
   tGeo.rotateX(-Math.PI / 2);
 
@@ -462,7 +464,9 @@ export function buildSurfaceEnvironment(
     disposables.push(trunkGeo, trunkMat, leafTex, crownGeo, crownMat);
 
     // GPU-Wrapped Interactive Grass Carpet (ZERO per-frame JS loops!)
-    const grassCount = isHigh ? 20000 : isLow ? 4000 : 10000;
+    const grassCount = isMobile
+      ? isLow ? 2500 : isHigh ? 6000 : 4200
+      : isHigh ? 16000 : isLow ? 4000 : 9000;
     const grassGeo = createGrassTuftGeometry();
     const seeds = new Float32Array(grassCount * 4);
     for (let i = 0; i < grassCount; i++) {
@@ -556,6 +560,7 @@ export function buildSurfaceEnvironment(
   const padBeam = createVolumetricBeam('#38BDF8', 14.2, 13.5, 6.2, 0.12);
   padBeam.mesh.position.set(0, padY + 0.45, -24);
   beamMats.push(padBeam.mat);
+  glowObjects.push(padBeam.mesh);
   scene.add(padMesh, padRing, padBeam.mesh);
   disposables.push(padBeam.geo, padBeam.mat);
 
@@ -590,10 +595,12 @@ export function buildSurfaceEnvironment(
   );
   orbHalo.position.y = 8.8;
   orbHalo.scale.set(7.5, 7.5, 1);
+  glowObjects.push(orbHalo);
   beacon.add(orbHalo);
 
-  const beaconShaft = createVolumetricBeam('#38BDF8', 2.8, 0.55, 48, 0.24);
+  const beaconShaft = createVolumetricBeam('#38BDF8', 2.8, 0.55, 48, 0.22);
   beaconShaft.mesh.position.y = 8.8;
+  glowObjects.push(beaconShaft.mesh);
   beacon.add(beaconShaft.mesh);
   beamMats.push(beaconShaft.mat);
   scene.add(beacon);
@@ -622,7 +629,8 @@ export function buildSurfaceEnvironment(
     }
   };
 
-  const updateEnvironmentShaders = (elapsed: number, playerPos: THREE.Vector3) => {
+  let lastGlowState = true;
+  const updateEnvironmentShaders = (elapsed: number, playerPos: THREE.Vector3, bloomEnabled = true) => {
     if (skyMat) skyMat.uniforms.uTime.value = elapsed;
     if (waterMat) waterMat.uniforms.uTime.value = elapsed;
     if (lavaMat) lavaMat.uniforms.uTime.value = elapsed;
@@ -636,6 +644,10 @@ export function buildSurfaceEnvironment(
     }
     for (const bm of beamMats) {
       bm.uniforms.uTime.value = elapsed;
+    }
+    if (bloomEnabled !== lastGlowState) {
+      lastGlowState = bloomEnabled;
+      for (const obj of glowObjects) obj.visible = bloomEnabled;
     }
   };
 

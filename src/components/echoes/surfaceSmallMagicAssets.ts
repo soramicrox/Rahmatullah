@@ -192,9 +192,9 @@ export function buildSmallMagicSettlement(
   });
   const woodMat = new THREE.MeshStandardMaterial({color: '#5C3D28', roughness: 0.9});
   const windowMat = new THREE.MeshStandardMaterial({
-    color: '#FFFBEB',
+    color: '#FEF3C7',
     emissive: '#F59E0B',
-    emissiveIntensity: 1.15,
+    emissiveIntensity: 0.72,
   });
   const darkDoorMat = new THREE.MeshStandardMaterial({color: '#2E1E14', roughness: 0.95});
   const sailMat = new THREE.MeshStandardMaterial({

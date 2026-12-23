@@ -16,61 +16,59 @@ export function createPlanetEnvironment(
   const envScene = new THREE.Scene();
 
   const zenith = new THREE.Color(bodyId === 'elysia-prime' ? '#4B96E8' : profile.skyColor);
-  const horizon = new THREE.Color(bodyId === 'elysia-prime' ? '#BCE4FA' : profile.fogColor);
-  const ground = new THREE.Color(profile.midColor).multiplyScalar(0.65);
+  const horizon = new THREE.Color(bodyId === 'elysia-prime' ? '#B8E0FA' : profile.fogColor);
+  const ground = new THREE.Color(profile.midColor).multiplyScalar(0.45);
+  envScene.background = horizon.clone().multiplyScalar(0.55);
 
-  const domeGeo = new THREE.SphereGeometry(20, 24, 16);
-  const domeMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uZenith: {value: zenith},
-      uHorizon: {value: horizon},
-      uGround: {value: ground},
-      uSunDir: {value: sunDir.clone().normalize()},
-    },
-    vertexShader: `
-      varying vec3 vDir;
-      void main() {
-        vDir = normalize(position);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      uniform vec3 uZenith;
-      uniform vec3 uHorizon;
-      uniform vec3 uGround;
-      uniform vec3 uSunDir;
-      varying vec3 vDir;
-      void main() {
-        vec3 d = normalize(vDir);
-        vec3 col = d.y >= 0.0
-          ? mix(uHorizon, uZenith, pow(d.y, 0.55))
-          : mix(uHorizon * 0.75, uGround, pow(-d.y, 0.45));
-        float sunDot = max(0.0, dot(d, normalize(uSunDir)));
-        col += vec3(1.0, 0.92, 0.72) * (pow(sunDot, 12.0) * 0.9 + pow(sunDot, 96.0) * 2.8);
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
+  const disposables: {dispose: () => void}[] = [];
+
+  // Upper sky hemisphere (pure MeshBasicMaterial — zero shader NaN risk inside PMREM on mobile GPUs!)
+  const skyGeo = new THREE.SphereGeometry(20, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  const skyMat = new THREE.MeshBasicMaterial({
+    color: zenith.clone().lerp(horizon, 0.35).multiplyScalar(0.75),
     side: THREE.BackSide,
   });
-  envScene.add(new THREE.Mesh(domeGeo, domeMat));
+  envScene.add(new THREE.Mesh(skyGeo, skyMat));
+  disposables.push(skyGeo, skyMat);
 
-  // Extra glowing magma bounce on Pyroclast / crystal bounce on Nyxia
-  let bounceGeo: THREE.PlaneGeometry | null = null;
-  let bounceMat: THREE.MeshBasicMaterial | null = null;
-  if (profile.isLava || profile.hasCrystals) {
-    bounceGeo = new THREE.PlaneGeometry(36, 36);
-    bounceMat = new THREE.MeshBasicMaterial({color: profile.isLava ? '#FF6A1A' : '#38BDF8', side: THREE.DoubleSide});
-    const bounce = new THREE.Mesh(bounceGeo, bounceMat);
-    bounce.rotation.x = -Math.PI / 2;
-    bounce.position.y = -8;
-    envScene.add(bounce);
+  // Lower ground bounce hemisphere
+  const gGeo = new THREE.SphereGeometry(20, 16, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5);
+  const gMat = new THREE.MeshBasicMaterial({
+    color: profile.isLava ? new THREE.Color('#B84A14') : ground,
+    side: THREE.BackSide,
+  });
+  envScene.add(new THREE.Mesh(gGeo, gMat));
+  disposables.push(gGeo, gMat);
+
+  // Soft horizon ring tint
+  const ringGeo = new THREE.CylinderGeometry(18, 18, 5, 16, 1, true);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: horizon.clone().multiplyScalar(0.8),
+    side: THREE.BackSide,
+  });
+  envScene.add(new THREE.Mesh(ringGeo, ringMat));
+  disposables.push(ringGeo, ringMat);
+
+  // Balanced gentle sun highlight sphere (no blinding HDR spike that washes out Aether's white armor)
+  const sunGeo = new THREE.SphereGeometry(2.6, 12, 12);
+  const sunMat = new THREE.MeshBasicMaterial({color: '#FFECC2'});
+  const sunMesh = new THREE.Mesh(sunGeo, sunMat);
+  sunMesh.position.copy(sunDir).normalize().multiplyScalar(14);
+  envScene.add(sunMesh);
+  disposables.push(sunGeo, sunMat);
+
+  // Subtle cyan crystal bounce on Nyxia
+  if (profile.hasCrystals) {
+    const bGeo = new THREE.SphereGeometry(4.5, 12, 8);
+    const bMat = new THREE.MeshBasicMaterial({color: '#1E6F9F'});
+    const bMesh = new THREE.Mesh(bGeo, bMat);
+    bMesh.position.set(-8, -9, -6);
+    envScene.add(bMesh);
+    disposables.push(bGeo, bMat);
   }
 
-  const envRT = pmrem.fromScene(envScene, 0.035);
-  domeGeo.dispose();
-  domeMat.dispose();
-  bounceGeo?.dispose();
-  bounceMat?.dispose();
+  const envRT = pmrem.fromScene(envScene, 0.05);
+  disposables.forEach((d) => d.dispose());
   pmrem.dispose();
   return envRT.texture;
 }
@@ -146,11 +144,11 @@ export function createVolumetricBeam(
       varying vec3 vNormal;
       varying vec3 vViewPos;
       void main() {
-        float edge = pow(abs(dot(normalize(vNormal), normalize(vViewPos))), 1.75);
+        float edge = pow(max(0.0001, abs(dot(normalize(vNormal), normalize(vViewPos)))), 1.75);
         float vFade = smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.32, 1.0, vUv.y));
         float shimmer = 0.86 + 0.14 * sin(vUv.y * 12.0 - uTime * 2.2 + vUv.x * 6.2831);
         float alpha = edge * vFade * shimmer * uOpacity;
-        gl_FragColor = vec4(uColor * 1.45, alpha);
+        gl_FragColor = vec4(uColor * 1.15, alpha);
       }
     `,
     transparent: true,
@@ -279,9 +277,9 @@ export function createAmbientParticleSystem(
       void main() {
         float d = length(gl_PointCoord - 0.5);
         if (d > 0.5) discard;
-        float soft = pow(1.0 - d * 2.0, 1.75);
+        float soft = pow(max(0.0001, 1.0 - d * 2.0), 1.75);
         vec3 col = mix(uColorA, uColorB, vMix);
-        gl_FragColor = vec4(col * 1.35, soft * vFade * uAlpha);
+        gl_FragColor = vec4(col * 1.15, soft * vFade * uAlpha);
       }
     `,
     transparent: true,
@@ -332,13 +330,13 @@ export function createAuroraSkyRibbons(scene: THREE.Scene) {
       uniform float uTime;
       void main() {
         float bands =
-          pow(0.5 + 0.5 * sin(vUv.x * 28.0 + uTime * 0.65), 2.5) * 0.65 +
-          pow(0.5 + 0.5 * sin(vUv.x * 46.0 - uTime * 0.9), 3.0) * 0.45;
+          pow(max(0.0001, 0.5 + 0.5 * sin(vUv.x * 28.0 + uTime * 0.65)), 2.5) * 0.65 +
+          pow(max(0.0001, 0.5 + 0.5 * sin(vUv.x * 46.0 - uTime * 0.9)), 3.0) * 0.45;
         float vMask = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.52, 1.0, vUv.y));
         float endFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
         vec3 col = mix(vec3(0.16, 0.95, 0.78), vec3(0.68, 0.32, 1.0), smoothstep(0.15, 0.78, vUv.y));
-        float alpha = bands * vMask * endFade * 0.46;
-        gl_FragColor = vec4(col * 1.45, alpha);
+        float alpha = bands * vMask * endFade * 0.42;
+        gl_FragColor = vec4(col * 1.15, alpha);
       }
     `,
     transparent: true,
@@ -500,7 +498,7 @@ export function createFootstepDustSystem(scene: THREE.Scene, profile: SurfacePro
         if (vLife <= 0.01) discard;
         float d = length(gl_PointCoord - 0.5);
         if (d > 0.5) discard;
-        float soft = pow(1.0 - d * 2.0, 1.5);
+        float soft = pow(max(0.0001, 1.0 - d * 2.0), 1.5);
         gl_FragColor = vec4(uColor, soft * vLife * 0.55);
       }
     `,

@@ -1,10 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
-import {EffectComposer} from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import {OutputPass} from 'three/examples/jsm/postprocessing/OutputPass.js';
-import {RenderPass} from 'three/examples/jsm/postprocessing/RenderPass.js';
-import {UnrealBloomPass} from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type {EchoesSettings} from './echoesSettings';
 import {SHIP_CATALOG} from './shipCatalog';
 import {applyShipLivery} from './shipLiveryHelper';
@@ -66,7 +62,6 @@ export function VoidSurfaceCanvas({
   const onCoordsRef = useRef(onUpdateCoords);
 
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const composerRef = useRef<EffectComposer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const charAnchorRef = useRef<THREE.Group | null>(null);
@@ -124,11 +119,7 @@ export function VoidSurfaceCanvas({
     const scene = sceneRef.current;
     const camera = cameraRef.current;
     if (!renderer || !scene || !camera) return;
-    if (composerRef.current && settingsRef.current.graphics.bloom) {
-      composerRef.current.render();
-    } else {
-      renderer.render(scene, camera);
-    }
+    renderer.render(scene, camera);
     const link = document.createElement('a');
     link.download = `echoes-surface-${bodyId}-${Date.now()}.png`;
     link.href = renderer.domElement.toDataURL('image/png');
@@ -143,6 +134,9 @@ export function VoidSurfaceCanvas({
     const initial = settingsRef.current;
     const isHigh = initial.graphics.quality === 'high';
     const isLow = initial.graphics.quality === 'low';
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(profile.skyColor);
@@ -164,10 +158,13 @@ export function VoidSurfaceCanvas({
     });
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio || 1, isHigh ? 2 : isLow ? 1 : 1.5),
+      Math.min(
+        window.devicePixelRatio || 1,
+        isLow ? 1 : isMobile ? (isHigh ? 1.35 : 1.15) : isHigh ? 2 : 1.5,
+      ),
     );
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.8 + (initial.graphics.brightness / 100) * 0.42;
+    renderer.toneMappingExposure = 0.78 + (initial.graphics.brightness / 100) * 0.36;
     renderer.shadowMap.enabled = !isLow;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
@@ -177,49 +174,47 @@ export function VoidSurfaceCanvas({
     const envTex = createPlanetEnvironment(renderer, profile, bodyId, sunDir);
     scene.environment = envTex;
 
-    const sunLight = new THREE.DirectionalLight('#FFF8E7', 2.15);
+    const sunLight = new THREE.DirectionalLight('#FFF8E7', 1.85);
     sunLight.position.copy(sunDir).multiplyScalar(220);
     sunLight.castShadow = !isLow;
-    sunLight.shadow.mapSize.set(isHigh ? 2048 : 1024, isHigh ? 2048 : 1024);
+    const shadowSize = isHigh && !isMobile ? 2048 : 1024;
+    sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     sunLight.shadow.camera.near = 20;
     sunLight.shadow.camera.far = 420;
-    const d = isHigh ? 90 : 78;
+    const d = isMobile ? 64 : isHigh ? 90 : 78;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0004;
-    sunLight.shadow.normalBias = 0.04;
+    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.normalBias = 0.05;
     scene.add(sunLight);
     scene.add(sunLight.target);
-    scene.add(new THREE.HemisphereLight(bodyId === 'elysia-prime' ? '#D6F0FF' : profile.fogColor, bodyId === 'elysia-prime' ? '#6BB846' : '#1E293B', bodyId === 'elysia-prime' ? 1.4 : 0.88));
+    scene.add(
+      new THREE.HemisphereLight(
+        bodyId === 'elysia-prime' ? '#D6F0FF' : profile.fogColor,
+        bodyId === 'elysia-prime' ? '#5CA63A' : '#1E293B',
+        bodyId === 'elysia-prime' ? 1.15 : 0.78,
+      ),
+    );
 
-    // Half-resolution selective bloom (mobile-safe: high threshold so only glowing embers/crystals/sun/orb bloom!)
-    let composer: EffectComposer | null = null;
-    let bloomPass: UnrealBloomPass | null = null;
-    if (!isLow) {
-      const cw = container.clientWidth;
-      const ch = container.clientHeight;
-      composer = new EffectComposer(renderer);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isHigh ? 1.5 : 1));
-      composer.setSize(cw, ch);
-      composer.addPass(new RenderPass(scene, camera));
-      bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(1, Math.floor(cw * 0.5)), Math.max(1, Math.floor(ch * 0.5))),
-        profile.isLava || profile.hasCrystals ? 0.42 : 0.28,
-        0.45,
-        0.92,
-      );
-      composer.addPass(bloomPass);
-      composer.addPass(new OutputPass());
-      composerRef.current = composer;
-    }
-
-    const env = buildSurfaceEnvironment(scene, profile, bodyId, initial.graphics.quality, sunDir);
+    const env = buildSurfaceEnvironment(
+      scene,
+      profile,
+      bodyId,
+      initial.graphics.quality,
+      sunDir,
+      isMobile,
+    );
     scanRingRef.current = env.scanRing;
     const bhSystem = createSurfaceBlackHoleSystem(scene, profile, isLow, env.destructibles);
     bhSystemRef.current = bhSystem;
-    const ambientParticles = createAmbientParticleSystem(scene, profile, bodyId, initial.graphics.quality);
+    const ambientParticles = createAmbientParticleSystem(
+      scene,
+      profile,
+      bodyId,
+      isMobile && isHigh ? 'medium' : initial.graphics.quality,
+    );
     const footDust = createFootstepDustSystem(scene, profile, bodyId);
 
     // Colossal 22-meter Parked Spaceship on Landing Pad
@@ -274,10 +269,14 @@ export function VoidSurfaceCanvas({
       map: contactShadowTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+      opacity: 0.68,
     });
     const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-    contactShadow.position.set(sx, getTerrainHeight(sx, sz, profile) + 0.08, sz);
+    contactShadow.renderOrder = 1;
+    contactShadow.position.set(sx, getTerrainHeight(sx, sz, profile) + 0.06, sz);
     scene.add(contactShadow);
 
     const camState = {
@@ -342,10 +341,6 @@ export function VoidSurfaceCanvas({
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
       renderer.setSize(cw, ch);
-      if (composer) composer.setSize(cw, ch);
-      if (bloomPass) {
-        bloomPass.resolution.set(Math.max(1, Math.floor(cw * 0.5)), Math.max(1, Math.floor(ch * 0.5)));
-      }
     };
 
     domEl.addEventListener('pointerdown', onPtrDown);
@@ -387,7 +382,7 @@ export function VoidSurfaceCanvas({
       env.beaconOrb.rotation.y += dt * 1.4;
       if (env.windmillHub) env.windmillHub.rotation.z -= dt * 0.85;
       if (env.flagMesh) env.flagMesh.rotation.y = Math.sin(elapsed * 4.5) * 0.22;
-      env.updateEnvironmentShaders(elapsed, playerRoot.position);
+      env.updateEnvironmentShaders(elapsed, playerRoot.position, live.graphics.bloom);
       ambientParticles.update(elapsed, playerRoot.position, live.graphics.particles);
       footDust.update(dt);
       charHeadingRef.current = charAnchor.rotation.y;
@@ -550,11 +545,7 @@ export function VoidSurfaceCanvas({
         setIsUnderwater(under);
       }
 
-      if (composer && live.graphics.bloom) {
-        composer.render();
-      } else {
-        renderer.render(scene, camera);
-      }
+      renderer.render(scene, camera);
 
       if (now - lastHudEmit > 250 && onCoordsRef.current) {
         lastHudEmit = now;
@@ -584,7 +575,6 @@ export function VoidSurfaceCanvas({
       window.removeEventListener('resize', onResize);
       setAnchorReady(false);
       charAnchorRef.current = null;
-      composerRef.current = null;
       rendererRef.current = null;
       sceneRef.current = null;
       cameraRef.current = null;
@@ -597,7 +587,6 @@ export function VoidSurfaceCanvas({
       contactShadowGeo.dispose();
       contactShadowMat.dispose();
       contactShadowTex.dispose();
-      composer?.dispose();
       jetpackVfx.dispose();
       env.disposables.forEach((d) => d.dispose());
       envTex.dispose();
@@ -611,7 +600,7 @@ export function VoidSurfaceCanvas({
     if (!anchorReady || !charAnchorRef.current) return;
     let cancelled = false;
     setCharLoaded(false);
-    const safetyTimer = window.setTimeout(() => { if (!cancelled) setCharLoaded(true); }, 6000);
+    const safetyTimer = window.setTimeout(() => { if (!cancelled) setCharLoaded(true); }, 12000);
     const isLow = settingsRef.current.graphics.quality === 'low';
     const charDef = CHARACTER_CATALOG.find((c) => c.id === selectedCharId) ?? CHARACTER_CATALOG[0];
     const loader = new GLTFLoader();
@@ -630,7 +619,12 @@ export function VoidSurfaceCanvas({
       const {mixer, idleBones} = setupLoadedCharacter(model, gltf.animations || [], charDef.id);
       idleBonesRef.current = idleBones;
       mixerRef.current = mixer;
-      model.traverse((c) => { if (c instanceof THREE.Mesh) c.castShadow = !isLow; });
+      model.traverse((c) => {
+        if (c instanceof THREE.Mesh) {
+          c.castShadow = !isLow;
+          c.receiveShadow = false;
+        }
+      });
       charAnchorRef.current.add(model);
       setCharLoaded(true);
     }, undefined, () => {
