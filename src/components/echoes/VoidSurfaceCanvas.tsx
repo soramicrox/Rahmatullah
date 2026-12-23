@@ -4,22 +4,27 @@ import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type {EchoesSettings} from './echoesSettings';
 import {SHIP_CATALOG} from './shipCatalog';
 import {applyShipLivery} from './shipLiveryHelper';
+import {createSphericalPlanetManager} from './sphericalChunkManager';
+import {alignGroupToSphere, buildSphericalLandmarks} from './sphericalLandmarks';
 import {
-  createAmbientParticleSystem,
-  createContactShadowTexture,
-  createFootstepDustSystem,
-  createPlanetEnvironment,
-} from './surfaceAtmosphere';
-import {createJetpackVfxRig, setupLoadedCharacter} from './surfaceCharacterHelper';
+  continentXZToUnitDir,
+  getSphericalElevation,
+  PLANET_RADIUS,
+  unitDirToContinentXZ,
+} from './sphericalWorldData';
 import {createSurfaceBlackHoleSystem} from './surfaceBlackHole';
-import {buildSurfaceEnvironment, getTerrainHeight} from './surfaceTerrainBuilder';
+import {createJetpackVfxRig, setupLoadedCharacter} from './surfaceCharacterHelper';
 import {CHARACTER_CATALOG, SURFACE_PROFILES} from './surfaceWorldData';
+import {createSpaceEnvironment} from './voidProceduralAssets';
 
 export interface SurfaceInputState {
   moveX: number;
   moveY: number;
   sprint: boolean;
   jetpack: boolean;
+  descend: boolean;
+  boostForward: boolean;
+  speedMultiplier: number;
 }
 
 interface VoidSurfaceCanvasProps {
@@ -65,6 +70,7 @@ export function VoidSurfaceCanvas({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const charAnchorRef = useRef<THREE.Group | null>(null);
+  const playerRootRef = useRef<THREE.Group | null>(null);
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
   const idleBonesRef = useRef<Array<{bone: THREE.Bone; quat: THREE.Quaternion}>>([]);
   const scanRingRef = useRef<{
@@ -73,43 +79,43 @@ export function VoidSurfaceCanvas({
     progress: number;
     active: boolean;
   } | null>(null);
-  const playerPosRef = useRef(new THREE.Vector3(0, 0, 4));
-  const charHeadingRef = useRef(0);
   const bhSystemRef = useRef<{summon: (pos: THREE.Vector3) => void} | null>(null);
   const bodyProfileRef = useRef(SURFACE_PROFILES[bodyId] ?? SURFACE_PROFILES.moon);
-  const [isUnderwater, setIsUnderwater] = useState(false);
+
   const [anchorReady, setAnchorReady] = useState(false);
   const [charLoaded, setCharLoaded] = useState(false);
+  const [isUnderwater, setIsUnderwater] = useState(false);
 
   useEffect(() => { settingsRef.current = settings; }, [settings]);
   useEffect(() => { isPausedRef.current = isPaused; }, [isPaused]);
   useEffect(() => { isPhotoRef.current = isPhotoMode; }, [isPhotoMode]);
   useEffect(() => { onCoordsRef.current = onUpdateCoords; }, [onUpdateCoords]);
-
   useEffect(() => {
     bodyProfileRef.current = SURFACE_PROFILES[bodyId] ?? SURFACE_PROFILES.moon;
   }, [bodyId]);
 
   useEffect(() => {
-    if (blackHoleSeq === 0 || !bhSystemRef.current) return;
-    const h = charHeadingRef.current;
-    const sx = playerPosRef.current.x + Math.sin(h) * 14;
-    const sz = playerPosRef.current.z + Math.cos(h) * 14;
-    const gy = getTerrainHeight(sx, sz, bodyProfileRef.current);
-    const wl = bodyProfileRef.current.waterLevel;
-    const sy = (wl !== undefined ? Math.max(gy, wl) : gy) + 3.8;
-    bhSystemRef.current.summon(new THREE.Vector3(sx, sy, sz));
+    if (blackHoleSeq === 0 || !bhSystemRef.current || !playerRootRef.current || !charAnchorRef.current?.parent) return;
+    const pr = playerRootRef.current;
+    const charGroup = charAnchorRef.current.parent;
+    const worldForward = new THREE.Vector3(0, 0, 1).applyQuaternion(
+      charGroup.getWorldQuaternion(new THREE.Quaternion()),
+    );
+    const spawnApprox = pr.position.clone().addScaledVector(worldForward, 14);
+    const dir = spawnApprox.normalize();
+    const elev = getSphericalElevation(dir, bodyProfileRef.current);
+    const baseElev = bodyProfileRef.current.waterColor ? Math.max(elev, 0) : elev;
+    bhSystemRef.current.summon(dir.multiplyScalar(PLANET_RADIUS + baseElev + 3.8));
   }, [blackHoleSeq]);
 
   useEffect(() => {
-    if (scanSeq === 0 || !scanRingRef.current) return;
+    if (scanSeq === 0 || !scanRingRef.current || !playerRootRef.current) return;
+    const p = playerRootRef.current.position;
+    const dir = p.clone().normalize();
     scanRingRef.current.active = true;
     scanRingRef.current.progress = 0;
-    scanRingRef.current.mesh.position.set(
-      playerPosRef.current.x,
-      playerPosRef.current.y + 0.35,
-      playerPosRef.current.z,
-    );
+    scanRingRef.current.mesh.position.copy(p).addScaledVector(dir, 0.35);
+    scanRingRef.current.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
     scanRingRef.current.mesh.visible = true;
   }, [scanSeq]);
 
@@ -134,13 +140,10 @@ export function VoidSurfaceCanvas({
     const initial = settingsRef.current;
     const isHigh = initial.graphics.quality === 'high';
     const isLow = initial.graphics.quality === 'low';
-    const isMobile =
-      typeof navigator !== 'undefined' &&
-      (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768);
+    const fogHex = bodyId === 'elysia-prime' ? '#BCE4FA' : profile.fogColor;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(profile.skyColor);
-    const fogHex = bodyId === 'elysia-prime' ? '#BCE4FA' : profile.fogColor;
     scene.fog = new THREE.FogExp2(fogHex, profile.fogDensity);
     sceneRef.current = scene;
 
@@ -148,7 +151,7 @@ export function VoidSurfaceCanvas({
       58,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.2,
-      2500,
+      3600,
     );
     cameraRef.current = camera;
 
@@ -158,71 +161,80 @@ export function VoidSurfaceCanvas({
     });
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(
-      Math.min(
-        window.devicePixelRatio || 1,
-        isLow ? 1 : isMobile ? (isHigh ? 1.35 : 1.15) : isHigh ? 2 : 1.5,
-      ),
+      Math.min(window.devicePixelRatio || 1, isHigh ? 1.5 : 1.15),
     );
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.78 + (initial.graphics.brightness / 100) * 0.36;
+    renderer.toneMappingExposure = 0.8 + (initial.graphics.brightness / 100) * 0.42;
     renderer.shadowMap.enabled = !isLow;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
-    const sunDir = new THREE.Vector3(0.65, 0.55, -0.52).normalize();
-    const envTex = createPlanetEnvironment(renderer, profile, bodyId, sunDir);
+    const envTex = createSpaceEnvironment(renderer);
     scene.environment = envTex;
 
-    const sunLight = new THREE.DirectionalLight('#FFF8E7', 1.85);
-    sunLight.position.copy(sunDir).multiplyScalar(220);
+    // Bright daytime sunlight shining over Main Continent (+Z) + soft Hemisphere bounce across globe
+    const sunDir = new THREE.Vector3(0.42, 0.48, 0.77).normalize();
+    const sunLight = new THREE.DirectionalLight('#FFF8E7', 2.15);
     sunLight.castShadow = !isLow;
-    const shadowSize = isHigh && !isMobile ? 2048 : 1024;
-    sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+    sunLight.shadow.mapSize.set(isHigh ? 2048 : 1024, isHigh ? 2048 : 1024);
     sunLight.shadow.camera.near = 20;
     sunLight.shadow.camera.far = 420;
-    const d = isMobile ? 64 : isHigh ? 90 : 78;
+    const d = 75;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.05;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.06;
     scene.add(sunLight);
     scene.add(sunLight.target);
+
     scene.add(
       new THREE.HemisphereLight(
         bodyId === 'elysia-prime' ? '#D6F0FF' : profile.fogColor,
-        bodyId === 'elysia-prime' ? '#5CA63A' : '#1E293B',
-        bodyId === 'elysia-prime' ? 1.15 : 0.78,
+        bodyId === 'elysia-prime' ? '#6BB846' : '#1E293B',
+        bodyId === 'elysia-prime' ? 1.4 : 0.95,
       ),
     );
 
-    const env = buildSurfaceEnvironment(
-      scene,
-      profile,
-      bodyId,
-      initial.graphics.quality,
-      sunDir,
-      isMobile,
-    );
-    scanRingRef.current = env.scanRing;
-    const bhSystem = createSurfaceBlackHoleSystem(scene, profile, isLow, env.destructibles);
-    bhSystemRef.current = bhSystem;
-    const ambientParticles = createAmbientParticleSystem(
-      scene,
-      profile,
-      bodyId,
-      isMobile && isHigh ? 'medium' : initial.graphics.quality,
-    );
-    const footDust = createFootstepDustSystem(scene, profile, bodyId);
+    const disposables: {dispose: () => void}[] = [envTex];
 
-    // Colossal 22-meter Parked Spaceship on Landing Pad
+    // 1. Spherical Cube-Sphere Chunk Streaming & Region-Bound Vegetation
+    const planet = createSphericalPlanetManager(scene, profile, bodyId, initial.graphics.quality, sunDir);
+
+    // 2. Structured Spherical Landmarks (Village Plaza, Keep, Old Abbey, Windmill, Bridge, Cottages)
+    const landmarks = buildSphericalLandmarks(scene, profile, isLow, disposables);
+
+    // 3. Spherical Scanner Ring
+    const scanGeo = new THREE.RingGeometry(0.8, 2.0, 64);
+    scanGeo.rotateX(-Math.PI / 2);
+    const scanMat = new THREE.MeshBasicMaterial({
+      color: '#38BDF8',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const scanMesh = new THREE.Mesh(scanGeo, scanMat);
+    scanMesh.visible = false;
+    scene.add(scanMesh);
+    scanRingRef.current = {mesh: scanMesh, mat: scanMat, progress: 0, active: false};
+    disposables.push(scanGeo, scanMat);
+
+    // 4. Spherical Black Hole System
+    const bhSystem = createSurfaceBlackHoleSystem(scene, profile, isLow, {
+      ...planet.destructibles,
+      hutItems: landmarks.hutItems,
+    });
+    bhSystemRef.current = bhSystem;
+
+    // 5. Colossal 22m Parked Spaceship aligned cleanly on Landing Pad
     const loader = new GLTFLoader();
     const shipDef = SHIP_CATALOG.find((s) => s.id === selectedShipId) ?? SHIP_CATALOG[0];
     const shipParkGroup = new THREE.Group();
-    shipParkGroup.position.set(0, env.padY + 0.45, -24);
-    shipParkGroup.rotation.y = (shipYawOffsetDeg * Math.PI) / 180 + 0.35;
+    alignGroupToSphere(shipParkGroup, landmarks.padDir, PLANET_RADIUS + landmarks.padElev + 0.2, (shipYawOffsetDeg * Math.PI) / 180 + Math.PI);
     scene.add(shipParkGroup);
 
     const parkedTextures: THREE.Texture[] = [];
@@ -243,12 +255,16 @@ export function VoidSurfaceCanvas({
       shipParkGroup.add(model);
     });
 
+    // 6. Planet-Centered Player Root (Parallel Transport Tangent Basis!)
     const sx = initialXZ ? initialXZ[0] : 0;
-    const sz = initialXZ ? initialXZ[1] : 4;
+    const sz = initialXZ ? initialXZ[1] : 30;
+    const startDir = continentXZToUnitDir(sx, sz);
+    const startElev = getSphericalElevation(startDir, profile);
+
     const playerRoot = new THREE.Group();
-    playerRoot.position.set(sx, getTerrainHeight(sx, sz, profile), sz);
-    playerPosRef.current.copy(playerRoot.position);
+    alignGroupToSphere(playerRoot, startDir, PLANET_RADIUS + Math.max(startElev, -1), 0);
     scene.add(playerRoot);
+    playerRootRef.current = playerRoot;
 
     const charAnchor = new THREE.Group();
     charAnchor.rotation.order = 'YXZ';
@@ -262,30 +278,14 @@ export function VoidSurfaceCanvas({
     const jetpackVfx = createJetpackVfxRig();
     charAnchor.add(jetpackVfx.rig);
 
-    const contactShadowTex = createContactShadowTexture();
-    const contactShadowGeo = new THREE.PlaneGeometry(2.1, 2.1);
-    contactShadowGeo.rotateX(-Math.PI / 2);
-    const contactShadowMat = new THREE.MeshBasicMaterial({
-      map: contactShadowTex,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-      opacity: 0.68,
-    });
-    const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-    contactShadow.renderOrder = 1;
-    contactShadow.position.set(sx, getTerrainHeight(sx, sz, profile) + 0.06, sz);
-    scene.add(contactShadow);
-
+    // Multi-touch Camera Orbit & Pinch Zoom inside playerRoot's local spherical tangent frame!
     const camState = {
       yaw: 0,
       pitch: 0.25,
-      distance: 6.2,
+      distance: 6.4,
       targetYaw: 0,
       targetPitch: 0.25,
-      targetDistance: 6.2,
+      targetDistance: 6.4,
     };
     const activePtrs = new Map<number, {x: number; y: number}>();
     let prevPinch: number | null = null;
@@ -312,10 +312,7 @@ export function VoidSurfaceCanvas({
       if (activePtrs.size >= 2) {
         const d = getPinch();
         if (d !== null && prevPinch !== null) {
-          camState.targetDistance = Math.max(
-            3.4,
-            Math.min(18, camState.targetDistance + (prevPinch - d) * 0.03),
-          );
+          camState.targetDistance = Math.max(3.4, Math.min(20, camState.targetDistance + (prevPinch - d) * 0.03));
         }
         prevPinch = d;
       } else {
@@ -329,18 +326,13 @@ export function VoidSurfaceCanvas({
       if (activePtrs.size < 2) prevPinch = null;
     };
     const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length === 0) {
-        activePtrs.clear();
-        prevPinch = null;
-      }
+      if (e.touches.length === 0) { activePtrs.clear(); prevPinch = null; }
     };
     const onResize = () => {
       if (!container) return;
-      const cw = container.clientWidth;
-      const ch = Math.max(1, container.clientHeight);
-      camera.aspect = cw / ch;
+      camera.aspect = container.clientWidth / Math.max(1, container.clientHeight);
       camera.updateProjectionMatrix();
-      renderer.setSize(cw, ch);
+      renderer.setSize(container.clientWidth, container.clientHeight);
     };
 
     domEl.addEventListener('pointerdown', onPtrDown);
@@ -359,9 +351,17 @@ export function VoidSurfaceCanvas({
     let hoverAlt = 0;
     let walkBlend = 0;
     let wasUnderwater = false;
-    let wasAirborne = false;
-    let dustStepTimer = 0;
     const clock = new THREE.Clock();
+
+    const prevUp = new THREE.Vector3();
+    const newUp = new THREE.Vector3();
+    const qAlign = new THREE.Quaternion();
+    const localMove = new THREE.Vector3();
+    const worldMove = new THREE.Vector3();
+    const camLocalOffset = new THREE.Vector3();
+    const camWorldOffset = new THREE.Vector3();
+    const camDir = new THREE.Vector3();
+    const lookWorld = new THREE.Vector3();
 
     const animate = (now: number) => {
       animId = window.requestAnimationFrame(animate);
@@ -371,28 +371,22 @@ export function VoidSurfaceCanvas({
       lastTime = now;
       const elapsed = clock.getElapsedTime();
 
+      if (landmarks.windmillHub) landmarks.windmillHub.rotation.z -= dt * 0.85;
+      if (landmarks.flagMesh) landmarks.flagMesh.rotation.y = Math.sin(elapsed * 4.5) * 0.22;
+      if (landmarks.antipodeOrb) landmarks.antipodeOrb.rotation.y += dt * 1.4;
+
+      if (planet.skyMat) planet.skyMat.uniforms.uTime.value = elapsed;
+      if (planet.waterMat) planet.waterMat.uniforms.uTime.value = elapsed;
+      if (planet.grassMat) planet.grassMat.uniforms.uTime.value = elapsed;
+      if (planet.midGrassMat) planet.midGrassMat.uniforms.uTime.value = elapsed;
+      if (planet.canopyMat) planet.canopyMat.uniforms.uTime.value = elapsed;
+
       const bhState = bhSystem.update(dt, elapsed, camera.position);
-      if (env.grassMat) {
-        env.grassMat.uniforms.uBhPos.value.copy(bhState.pos);
-        env.grassMat.uniforms.uBhPower.value = bhState.power;
-        env.grassMat.uniforms.uScorchPos.value.copy(bhState.scorchPos);
-        env.grassMat.uniforms.uScorchPower.value = bhState.scorchPower;
-      }
-
-      env.beaconOrb.rotation.y += dt * 1.4;
-      if (env.windmillHub) env.windmillHub.rotation.z -= dt * 0.85;
-      if (env.flagMesh) env.flagMesh.rotation.y = Math.sin(elapsed * 4.5) * 0.22;
-      env.updateEnvironmentShaders(elapsed, playerRoot.position, live.graphics.bloom);
-      ambientParticles.update(elapsed, playerRoot.position, live.graphics.particles);
-      footDust.update(dt);
-      charHeadingRef.current = charAnchor.rotation.y;
-
-      // Keep crisp sun shadow box tracking around player
-      if (!isLow) {
-        const sx = Math.round(playerRoot.position.x / 4) * 4;
-        const sz = Math.round(playerRoot.position.z / 4) * 4;
-        sunLight.target.position.set(sx, 0, sz);
-        sunLight.position.set(sx, 0, sz).addScaledVector(sunDir, 220);
+      if (planet.grassMat) {
+        planet.grassMat.uniforms.uBhPos.value.copy(bhState.pos);
+        planet.grassMat.uniforms.uBhPower.value = bhState.power;
+        planet.grassMat.uniforms.uScorchPos.value.copy(bhState.scorchPos);
+        planet.grassMat.uniforms.uScorchPower.value = bhState.scorchPower;
       }
 
       if (scanRingRef.current?.active) {
@@ -412,32 +406,37 @@ export function VoidSurfaceCanvas({
         const inp = inputRef.current;
         const moveMag = Math.hypot(inp.moveX, inp.moveY);
 
-        if (moveMag > 0.05) {
+        prevUp.copy(playerRoot.position).normalize();
+
+        const effectiveMoveX = inp.moveX;
+        const effectiveMoveY = inp.boostForward && moveMag <= 0.05 ? -1 : inp.moveY;
+        const effMag = Math.hypot(effectiveMoveX, effectiveMoveY);
+
+        if (effMag > 0.05) {
           const sinY = Math.sin(camState.yaw);
           const cosY = Math.cos(camState.yaw);
-          const worldDirX = inp.moveX * cosY + inp.moveY * sinY;
-          const worldDirZ = -inp.moveX * sinY + inp.moveY * cosY;
+          const lx = effectiveMoveX * cosY + effectiveMoveY * sinY;
+          const lz = -effectiveMoveX * sinY + effectiveMoveY * cosY;
 
-          const speed = 4.2 * (hoverAlt > 0.5 ? 1.85 : 1);
-          playerRoot.position.x = THREE.MathUtils.clamp(
-            playerRoot.position.x + worldDirX * speed * dt,
-            -460,
-            460,
-          );
-          playerRoot.position.z = THREE.MathUtils.clamp(
-            playerRoot.position.z + worldDirZ * speed * dt,
-            -460,
-            460,
-          );
+          const mult = inp.speedMultiplier || 1;
+          const boostFactor = inp.boostForward ? 2.2 : 1;
+          const speed = 4.2 * mult * boostFactor;
+          localMove.set(lx, 0, lz).multiplyScalar(speed * dt);
+          worldMove.copy(localMove).applyQuaternion(playerRoot.quaternion);
+          playerRoot.position.add(worldMove);
 
-          const targetHeading = Math.atan2(worldDirX, worldDirZ);
+          // Parallel Transport alignment onto spherical planet curvature (zero pole flip!)
+          newUp.copy(playerRoot.position).normalize();
+          qAlign.setFromUnitVectors(prevUp, newUp);
+          playerRoot.quaternion.premultiply(qAlign).normalize();
+
+          const localHeading = Math.atan2(lx, lz);
           const diff = Math.atan2(
-            Math.sin(targetHeading - charAnchor.rotation.y),
-            Math.cos(targetHeading - charAnchor.rotation.y),
+            Math.sin(localHeading - charAnchor.rotation.y),
+            Math.cos(localHeading - charAnchor.rotation.y),
           );
           charAnchor.rotation.y += diff * Math.min(1, dt * 10);
 
-          // Auto-focus behind character while moving (when finger isn't dragging cam)
           if (activePtrs.size === 0 && inp.moveY < 0.35) {
             const behindYaw = charAnchor.rotation.y + Math.PI;
             const camDiff = Math.atan2(
@@ -446,10 +445,12 @@ export function VoidSurfaceCanvas({
             );
             camState.targetYaw += camDiff * (1 - Math.exp(-2.6 * dt));
           }
+        } else {
+          newUp.copy(prevUp);
         }
 
         if (mixerRef.current) {
-          const moving = moveMag > 0.05 && hoverAlt <= 0.35;
+          const moving = effMag > 0.05 && hoverAlt <= 0.35 && (inp.speedMultiplier <= 1.5) && !inp.boostForward;
           const targetBlend = moving ? 1 : 0;
           walkBlend += (targetBlend - walkBlend) * Math.min(1, dt * 10);
 
@@ -469,14 +470,19 @@ export function VoidSurfaceCanvas({
         }
 
         const gravAccel = 22 * Math.max(0.22, profile.gravityG);
+        const fastGlide = (inp.speedMultiplier > 1.5 || inp.boostForward) && effMag > 0.05;
         if (inp.jetpack) {
-          verticalVel = Math.min(14, verticalVel + 28 * dt);
+          verticalVel = Math.min(34, verticalVel + 42 * dt);
+        } else if (inp.descend) {
+          verticalVel = Math.max(-42, verticalVel - 55 * dt);
+        } else if (fastGlide && hoverAlt > 0.5) {
+          // Auto-hover altitude lock while gliding fast across continents/oceans!
+          verticalVel *= 0.85;
         } else {
           verticalVel -= gravAccel * dt;
         }
-        jetpackVfx.update(elapsed, inp.jetpack, hoverAlt > 0.35);
-        // Subtle flight lean while jetpacking forward
-        const targetPitchLean = hoverAlt > 0.35 && moveMag > 0.05 ? 0.18 : 0;
+        jetpackVfx.update(elapsed, inp.jetpack || fastGlide, hoverAlt > 0.35);
+        const targetPitchLean = (hoverAlt > 0.35 || fastGlide) && effMag > 0.05 ? (inp.boostForward ? 0.32 : 0.2) : 0;
         charAnchor.rotation.x += (targetPitchLean - charAnchor.rotation.x) * Math.min(1, dt * 8);
 
         hoverAlt += verticalVel * dt;
@@ -484,31 +490,21 @@ export function VoidSurfaceCanvas({
           hoverAlt = 0;
           verticalVel = 0;
         }
-        hoverAlt = Math.min(45, hoverAlt);
+        hoverAlt = Math.min(260, hoverAlt);
 
-        const groundY = getTerrainHeight(playerRoot.position.x, playerRoot.position.z, profile);
-        const nowAirborne = hoverAlt > 0.35;
-        if (wasAirborne && !nowAirborne && live.graphics.particles) {
-          footDust.spawn(playerRoot.position.x, groundY, playerRoot.position.z, 8, 1.55);
-        }
-        wasAirborne = nowAirborne;
+        const groundElev = getSphericalElevation(newUp, profile);
+        playerRoot.position.copy(newUp).multiplyScalar(PLANET_RADIUS + groundElev + hoverAlt);
+      } else {
+        newUp.copy(playerRoot.position).normalize();
+      }
 
-        if (!nowAirborne && moveMag > 0.25 && live.graphics.particles) {
-          dustStepTimer += dt * (inp.sprint ? 1.65 : 1.0);
-          if (dustStepTimer > 0.24) {
-            dustStepTimer = 0;
-            footDust.spawn(playerRoot.position.x, groundY, playerRoot.position.z, 2, 0.85);
-          }
-        }
+      // Stream Cube-Sphere Chunks & Spherical Grass/Flowers around player!
+      planet.updateStreaming(playerRoot.position);
+      if (planet.skyMat) planet.skyMat.uniforms.uLocalUp.value.copy(newUp);
 
-        playerRoot.position.y = groundY + hoverAlt;
-        playerPosRef.current.copy(playerRoot.position);
-
-        // Grounded contact blob shadow softens & shrinks gracefully as player lifts off
-        contactShadow.position.set(playerRoot.position.x, groundY + 0.08, playerRoot.position.z);
-        const altFade = Math.max(0.15, 1.0 - hoverAlt * 0.08);
-        contactShadow.scale.setScalar(1.0 + hoverAlt * 0.07);
-        contactShadowMat.opacity = 0.72 * altFade;
+      if (!isLow) {
+        sunLight.target.position.copy(playerRoot.position);
+        sunLight.position.copy(playerRoot.position).addScaledVector(sunDir, 220);
       }
 
       const camLerp = 1 - Math.exp(-12 * dt);
@@ -516,20 +512,27 @@ export function VoidSurfaceCanvas({
       camState.pitch += (camState.targetPitch - camState.pitch) * camLerp;
       camState.distance += (camState.targetDistance - camState.distance) * camLerp;
 
-      const cx = Math.sin(camState.yaw) * Math.cos(camState.pitch) * camState.distance;
-      const cy = Math.sin(camState.pitch) * camState.distance + 1.55;
-      const cz = Math.cos(camState.yaw) * Math.cos(camState.pitch) * camState.distance;
+      camLocalOffset.set(
+        Math.sin(camState.yaw) * Math.cos(camState.pitch) * camState.distance,
+        Math.sin(camState.pitch) * camState.distance + 1.55,
+        Math.cos(camState.yaw) * Math.cos(camState.pitch) * camState.distance,
+      );
+      camWorldOffset.copy(camLocalOffset).applyQuaternion(playerRoot.quaternion);
+      camera.position.copy(playerRoot.position).add(camWorldOffset);
 
-      const camX = playerRoot.position.x + cx;
-      const camZ = playerRoot.position.z + cz;
-      const minCamY = getTerrainHeight(camX, camZ, profile) + 1.45;
-      const camY = Math.max(minCamY, playerRoot.position.y + cy);
+      // Keep camera cleanly above curved spherical ground!
+      camDir.copy(camera.position).normalize();
+      const camGroundR = PLANET_RADIUS + getSphericalElevation(camDir, profile) + 1.45;
+      if (camera.position.length() < camGroundR) {
+        camera.position.copy(camDir).multiplyScalar(camGroundR);
+      }
 
-      camera.position.set(camX, camY, camZ);
-      camera.lookAt(playerRoot.position.x, playerRoot.position.y + 1.25, playerRoot.position.z);
+      camera.up.copy(newUp);
+      lookWorld.copy(playerRoot.position).addScaledVector(newUp, 1.25);
+      camera.lookAt(lookWorld);
 
-      // Deep Blue Underwater Atmosphere & Fog when camera dives below water surface!
-      const under = !profile.isLava && profile.waterLevel !== undefined && camY < profile.waterLevel;
+      // Deep Blue Underwater Atmosphere when camera dives below Spherical Sea Level (R = 900)
+      const under = !profile.isLava && Boolean(profile.waterColor) && camera.position.length() < PLANET_RADIUS;
       const sceneFog = scene.fog as THREE.FogExp2;
       if (under) {
         sceneFog.color.set('#084B78');
@@ -549,13 +552,11 @@ export function VoidSurfaceCanvas({
 
       if (now - lastHudEmit > 250 && onCoordsRef.current) {
         lastHudEmit = now;
-        const distShip = Math.hypot(
-          playerRoot.position.x - shipParkGroup.position.x,
-          playerRoot.position.z - shipParkGroup.position.z,
-        );
+        const {tx, tz} = unitDirToContinentXZ(newUp);
+        const distShip = playerRoot.position.distanceTo(shipParkGroup.position);
         onCoordsRef.current(
-          Math.round(playerRoot.position.x),
-          Math.round(playerRoot.position.z),
+          Math.round(tx),
+          Math.round(tz),
           Math.round(hoverAlt),
           distShip < 32,
         );
@@ -575,21 +576,17 @@ export function VoidSurfaceCanvas({
       window.removeEventListener('resize', onResize);
       setAnchorReady(false);
       charAnchorRef.current = null;
+      playerRootRef.current = null;
       rendererRef.current = null;
       sceneRef.current = null;
       cameraRef.current = null;
       scanRingRef.current = null;
-      parkedTextures.forEach((t) => t.dispose());
       bhSystemRef.current = null;
       bhSystem.dispose();
-      ambientParticles.dispose();
-      footDust.dispose();
-      contactShadowGeo.dispose();
-      contactShadowMat.dispose();
-      contactShadowTex.dispose();
       jetpackVfx.dispose();
-      env.disposables.forEach((d) => d.dispose());
-      envTex.dispose();
+      planet.dispose();
+      parkedTextures.forEach((t) => t.dispose());
+      disposables.forEach((d) => d.dispose());
       renderer.dispose();
       if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
     };
@@ -600,7 +597,7 @@ export function VoidSurfaceCanvas({
     if (!anchorReady || !charAnchorRef.current) return;
     let cancelled = false;
     setCharLoaded(false);
-    const safetyTimer = window.setTimeout(() => { if (!cancelled) setCharLoaded(true); }, 12000);
+    const safetyTimer = window.setTimeout(() => { if (!cancelled) setCharLoaded(true); }, 6000);
     const isLow = settingsRef.current.graphics.quality === 'low';
     const charDef = CHARACTER_CATALOG.find((c) => c.id === selectedCharId) ?? CHARACTER_CATALOG[0];
     const loader = new GLTFLoader();
@@ -619,12 +616,7 @@ export function VoidSurfaceCanvas({
       const {mixer, idleBones} = setupLoadedCharacter(model, gltf.animations || [], charDef.id);
       idleBonesRef.current = idleBones;
       mixerRef.current = mixer;
-      model.traverse((c) => {
-        if (c instanceof THREE.Mesh) {
-          c.castShadow = !isLow;
-          c.receiveShadow = false;
-        }
-      });
+      model.traverse((c) => { if (c instanceof THREE.Mesh) c.castShadow = !isLow; });
       charAnchorRef.current.add(model);
       setCharLoaded(true);
     }, undefined, () => {
@@ -641,13 +633,7 @@ export function VoidSurfaceCanvas({
     <div className="relative h-full w-full">
       <div ref={containerRef} className="absolute inset-0 h-full w-full touch-none" />
       {isUnderwater && (
-        <div
-          className="pointer-events-none absolute inset-0 z-10"
-          style={{
-            background:
-              'radial-gradient(circle at 50% 30%, rgba(14,116,144,0.18) 0%, rgba(6,56,91,0.52) 68%, rgba(2,24,42,0.72) 100%)',
-          }}
-        />
+        <div className="pointer-events-none absolute inset-0 z-10 bg-[#0A4D7A]/38" />
       )}
       {!charLoaded && (
         <div className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#03060C]/90 text-white">

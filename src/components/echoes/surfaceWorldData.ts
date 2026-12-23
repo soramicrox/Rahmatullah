@@ -81,7 +81,7 @@ export const SURFACE_PROFILES: Record<string, SurfaceProfile> = {
     peakColor: '#94A3B8',
     rockColor: '#57534E',
     waterColor: '#2584D4',
-    waterLevel: -3.6,
+    waterLevel: -2.2,
     hasTrees: true,
     gravityG: 0.85,
     craterStrength: 0,

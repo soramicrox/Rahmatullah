@@ -111,6 +111,9 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     moveY: 0,
     sprint: false,
     jetpack: false,
+    descend: false,
+    boostForward: false,
+    speedMultiplier: 1,
   });
 
   const [assetProgress, setAssetProgress] = useState(0);
@@ -304,7 +307,8 @@ export function EchoesExperience({onExit}: EchoesExperienceProps) {
     setIsPaused(false);
     setIsPhotoMode(false);
     if (sp.phase === 'surface' && sp.bodyId) {
-      setLandedBodyId(sp.bodyId);
+      const safeBodyId = sp.bodyId === 'earth' ? 'elysia-prime' : sp.bodyId;
+      setLandedBodyId(safeBodyId);
       setResumeSurfaceXZ(sp.surfaceXZ ?? [0, 4]);
       setPhase('surface');
     } else {

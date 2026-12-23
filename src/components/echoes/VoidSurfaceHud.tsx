@@ -1,8 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'motion/react';
 import {
+  ArrowDown,
   ArrowUp,
   Camera,
+  Gauge,
+  Zap,
   LogOut,
   Pause,
   Play,
@@ -69,6 +72,10 @@ export function VoidSurfaceHud({
   onReturnToMenu,
 }: VoidSurfaceHudProps) {
   const [jetpackOn, setJetpackOn] = useState(false);
+  const [descendOn, setDescendOn] = useState(false);
+  const [boostOn, setBoostOn] = useState(false);
+  const SPEED_TIERS = [1, 3, 8, 18] as const;
+  const [speedIdx, setSpeedIdx] = useState(0);
   const [settingsPanel, setSettingsPanel] = useState<MenuPanelType>(null);
 
   const joyBaseRef = useRef<HTMLDivElement | null>(null);
@@ -78,6 +85,18 @@ export function VoidSurfaceHud({
   useEffect(() => {
     inputRef.current.jetpack = jetpackOn;
   }, [jetpackOn, inputRef]);
+
+  useEffect(() => {
+    inputRef.current.descend = descendOn;
+  }, [descendOn, inputRef]);
+
+  useEffect(() => {
+    inputRef.current.boostForward = boostOn;
+  }, [boostOn, inputRef]);
+
+  useEffect(() => {
+    inputRef.current.speedMultiplier = SPEED_TIERS[speedIdx];
+  }, [speedIdx, inputRef]);
 
   // PC Keyboard Walk & Jetpack
   useEffect(() => {
@@ -94,7 +113,9 @@ export function VoidSurfaceHud({
         inputRef.current.moveY = my;
       }
       inputRef.current.sprint = false;
+      inputRef.current.boostForward = keys.has('ShiftLeft') || keys.has('ShiftRight') || boostOn;
       inputRef.current.jetpack = keys.has('Space') || jetpackOn;
+      inputRef.current.descend = keys.has('KeyQ') || keys.has('ControlLeft') || descendOn;
     };
 
     const onDown = (e: KeyboardEvent) => {
@@ -112,13 +133,17 @@ export function VoidSurfaceHud({
         onSummonBlackHole();
         return;
       }
-      if (e.code === 'Space' && !e.repeat) voidAudio.startBoost();
+      if (e.code === 'KeyV' && !e.repeat) {
+        setSpeedIdx((prev) => (prev + 1) % 4);
+        return;
+      }
+      if ((e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) voidAudio.startBoost();
       keys.add(e.code);
       syncKeys();
     };
     const onUp = (e: KeyboardEvent) => {
       keys.delete(e.code);
-      if (e.code === 'Space') voidAudio.stopBoost();
+      if (e.code === 'Space' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') voidAudio.stopBoost();
       syncKeys();
     };
 
@@ -312,55 +337,112 @@ export function VoidSurfaceHud({
             </div>
           )}
 
-          {/* BOTTOM-RIGHT: Sprint & Jetpack Jump */}
-          <div className="pointer-events-auto absolute right-3 bottom-3 z-20 flex items-end gap-2 sm:right-4 sm:bottom-4">
-            <button
-              type="button"
-              onClick={() => {
-                voidAudio.playWarp();
-                onSummonBlackHole();
-              }}
-              className="flex h-12 w-16 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border border-purple-400/60 bg-[#0D081D]/85 font-mono text-[9px] font-bold text-purple-300 shadow-[0_0_16px_rgba(168,85,247,0.3)] transition active:bg-purple-500 active:text-white"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>VOID</span>
-            </button>
+          {/* BOTTOM-RIGHT: Speed Tier, Powers, Boost Glide, Down & Up Jetpack */}
+          <div className="pointer-events-auto absolute right-3 bottom-3 z-20 flex flex-col items-end gap-1.5 sm:right-4 sm:bottom-4">
+            {/* Top sub-row: Speed Tier Switcher + Void + Scan */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  voidAudio.playClick();
+                  setSpeedIdx((prev) => (prev + 1) % 4);
+                }}
+                className="flex h-10 cursor-pointer touch-manipulation items-center gap-1 rounded-xl border border-amber-400/55 bg-[#040914]/85 px-2.5 font-mono text-[10px] font-bold text-[#FFD074] active:bg-amber-400 active:text-[#14213D]"
+              >
+                <Gauge className="h-3.5 w-3.5" />
+                <span>{SPEED_TIERS[speedIdx]}X</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                voidAudio.playScanner();
-                onTriggerScan();
-              }}
-              className="flex h-12 w-16 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border border-sky-400/55 bg-[#040914]/85 font-mono text-[10px] font-bold text-sky-300 transition active:bg-sky-400 active:text-[#04101C]"
-            >
-              <Scan className="h-3.5 w-3.5" />
-              <span>SCAN</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  voidAudio.playWarp();
+                  onSummonBlackHole();
+                }}
+                className="flex h-10 w-13 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border border-purple-400/60 bg-[#0D081D]/85 font-mono text-[8px] font-bold text-purple-300 shadow-[0_0_14px_rgba(168,85,247,0.3)] active:bg-purple-500 active:text-white"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>VOID</span>
+              </button>
 
-            <button
-              type="button"
-              onPointerDown={() => {
-                voidAudio.startBoost();
-                setJetpackOn(true);
-              }}
-              onPointerUp={() => {
-                voidAudio.stopBoost();
-                setJetpackOn(false);
-              }}
-              onPointerCancel={() => {
-                voidAudio.stopBoost();
-                setJetpackOn(false);
-              }}
-              className={`flex h-14 w-18 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border font-mono text-[10px] font-bold transition ${
-                jetpackOn
-                  ? 'border-emerald-400 bg-emerald-400 text-[#04140E] shadow-[0_0_24px_rgba(52,211,153,0.65)]'
-                  : 'border-emerald-400/55 bg-[#040914]/85 text-emerald-300'
-              }`}
-            >
-              <ArrowUp className="h-4 w-4" />
-              <span>JETPACK</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  voidAudio.playScanner();
+                  onTriggerScan();
+                }}
+                className="flex h-10 w-13 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border border-sky-400/55 bg-[#040914]/85 font-mono text-[8px] font-bold text-sky-300 active:bg-sky-400 active:text-[#04101C]"
+              >
+                <Scan className="h-3 w-3" />
+                <span>SCAN</span>
+              </button>
+            </div>
+
+            {/* Bottom main flight row: BOOST GLIDE, DOWN, & UP JETPACK */}
+            <div className="flex items-end gap-1.5">
+              <button
+                type="button"
+                onPointerDown={() => {
+                  voidAudio.startBoost();
+                  setBoostOn(true);
+                }}
+                onPointerUp={() => {
+                  voidAudio.stopBoost();
+                  setBoostOn(false);
+                }}
+                onPointerCancel={() => {
+                  voidAudio.stopBoost();
+                  setBoostOn(false);
+                }}
+                className={`flex h-12 w-16 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border font-mono text-[9px] font-bold transition ${
+                  boostOn
+                    ? 'border-[#FFB020] bg-[#FFB020] text-[#14213D] shadow-[0_0_20px_rgba(255,176,32,0.6)]'
+                    : 'border-[#FFB020]/55 bg-[#040914]/85 text-[#FFD074]'
+                }`}
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span>BOOST</span>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={() => setDescendOn(true)}
+                onPointerUp={() => setDescendOn(false)}
+                onPointerCancel={() => setDescendOn(false)}
+                className={`flex h-12 w-13 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border font-mono text-[9px] font-bold transition ${
+                  descendOn
+                    ? 'border-sky-400 bg-sky-400 text-[#04101C]'
+                    : 'border-white/25 bg-[#040914]/85 text-white/85'
+                }`}
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+                <span>DOWN</span>
+              </button>
+
+              <button
+                type="button"
+                onPointerDown={() => {
+                  voidAudio.startBoost();
+                  setJetpackOn(true);
+                }}
+                onPointerUp={() => {
+                  voidAudio.stopBoost();
+                  setJetpackOn(false);
+                }}
+                onPointerCancel={() => {
+                  voidAudio.stopBoost();
+                  setJetpackOn(false);
+                }}
+                className={`flex h-14 w-16 cursor-pointer touch-manipulation flex-col items-center justify-center rounded-xl border font-mono text-[9px] font-bold transition ${
+                  jetpackOn
+                    ? 'border-emerald-400 bg-emerald-400 text-[#04140E] shadow-[0_0_24px_rgba(52,211,153,0.65)]'
+                    : 'border-emerald-400/55 bg-[#040914]/85 text-emerald-300'
+                }`}
+              >
+                <ArrowUp className="h-4 w-4" />
+                <span>UP</span>
+              </button>
+            </div>
           </div>
         </>
       )}

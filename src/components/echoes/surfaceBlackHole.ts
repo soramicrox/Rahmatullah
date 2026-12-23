@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type {SurfaceProfile} from './surfaceWorldData';
-import {getTerrainHeight} from './surfaceTerrainBuilder';
+import {getSphericalElevation, PLANET_RADIUS} from './sphericalWorldData';
 
 export interface SurfaceDestructibles {
   rocks: THREE.InstancedMesh;
@@ -32,7 +32,6 @@ export function createSurfaceBlackHoleSystem(
 ) {
   const disposables: {dispose: () => void}[] = [];
 
-  // 1. Gargantua / NASA Black Hole Group (Pearlescent White-Gold Reference!)
   const bhGroup = new THREE.Group();
   bhGroup.visible = false;
   scene.add(bhGroup);
@@ -42,7 +41,6 @@ export function createSurfaceBlackHoleSystem(
   bhGroup.add(new THREE.Mesh(coreGeo, coreMat));
   disposables.push(coreGeo, coreMat);
 
-  // Camera-Facing Gravitational Lensing Halo (thin pearlescent white-cream Einstein rings)
   const lensGeo = new THREE.RingGeometry(2.14, 4.95, 72, 1);
   const lensMat = new THREE.ShaderMaterial({
     uniforms: {uTime: {value: 0}},
@@ -63,11 +61,9 @@ export function createSurfaceBlackHoleSystem(
         float ring1 = exp(-pow((r - 2.26) * 8.5, 2.0));
         float ring2 = exp(-pow((r - 2.75) * 4.2, 2.0)) * 0.72;
         float softHalo = smoothstep(2.14, 2.55, r) * (1.0 - smoothstep(3.1, 4.9, r)) * 0.65;
-
         vec3 creamWhite = vec3(1.0, 0.98, 0.93);
         vec3 paleGold = vec3(0.96, 0.82, 0.56);
         vec3 warmBronze = vec3(0.68, 0.42, 0.18);
-
         vec3 col = mix(warmBronze, paleGold, smoothstep(4.6, 2.5, r));
         col = mix(col, creamWhite, clamp(ring1 + ring2 * 0.55, 0.0, 1.0));
         float alpha = clamp((ring1 * 1.25 + ring2 + softHalo) * streaks, 0.0, 1.0);
@@ -83,7 +79,6 @@ export function createSurfaceBlackHoleSystem(
   bhGroup.add(lensMesh);
   disposables.push(lensGeo, lensMat);
 
-  // Wide Horizontal Incandescent Accretion Disk crossing cleanly in front of sphere!
   const diskGeo = new THREE.RingGeometry(2.18, 11.2, 72, 1);
   diskGeo.rotateX(-Math.PI / 2 + 0.12);
   const diskMat = new THREE.ShaderMaterial({
@@ -104,14 +99,11 @@ export function createSurfaceBlackHoleSystem(
         float swirl1 = 0.5 + 0.5 * sin(ang * 4.0 + r * 3.8 - uTime * 8.0);
         float swirl2 = 0.5 + 0.5 * sin(ang * 9.0 - r * 7.2 - uTime * 12.5);
         float grain = swirl1 * 0.65 + swirl2 * 0.35;
-
         float innerBlaze = exp(-pow((r - 2.6) * 1.3, 2.0));
         float outerFade = smoothstep(2.18, 2.65, r) * (1.0 - smoothstep(5.5, 11.2, r));
-
         vec3 blazeWhite = vec3(1.0, 0.98, 0.92);
         vec3 goldCream = vec3(0.98, 0.80, 0.46);
         vec3 bronzeDust = vec3(0.62, 0.34, 0.12);
-
         vec3 col = mix(bronzeDust, goldCream, grain);
         col = mix(col, blazeWhite, clamp(innerBlaze * 1.1 + grain * 0.35, 0.0, 1.0));
         float alpha = outerFade * (0.38 + grain * 0.65) + innerBlaze * 0.55;
@@ -126,7 +118,6 @@ export function createSurfaceBlackHoleSystem(
   bhGroup.add(new THREE.Mesh(diskGeo, diskMat));
   disposables.push(diskGeo, diskMat);
 
-  // 800 Sparkling Golden-White Accretion Dust Grains
   const dustCount = isLow ? 300 : 800;
   const dPos = new Float32Array(dustCount * 3);
   const dAng = new Float32Array(dustCount);
@@ -148,7 +139,6 @@ export function createSurfaceBlackHoleSystem(
   bhGroup.add(new THREE.Points(dGeo, dMat));
   disposables.push(dGeo, dMat);
 
-  // 2. Water Suction Vortex Spray (appears ONLY when summoned over lake water!)
   const sprayCount = 160;
   const sPos = new Float32Array(sprayCount * 3);
   const sHeights = new Float32Array(sprayCount);
@@ -172,7 +162,6 @@ export function createSurfaceBlackHoleSystem(
   scene.add(waterSpray);
   disposables.push(sGeo, sMat);
 
-  // 3A. Land Scorched Crater Mark
   const scorchGeo = new THREE.CircleGeometry(9.5, 48);
   scorchGeo.rotateX(-Math.PI / 2);
   const scorchMat = new THREE.ShaderMaterial({
@@ -210,7 +199,6 @@ export function createSurfaceBlackHoleSystem(
   scene.add(scorchMesh);
   disposables.push(scorchGeo, scorchMat);
 
-  // 3B. Brief Water Surface Fire Ring (fizzles & extinguishes cleanly!)
   const waterFireGeo = new THREE.RingGeometry(0.4, 7.2, 48, 1);
   waterFireGeo.rotateX(-Math.PI / 2);
   const waterFireMat = new THREE.ShaderMaterial({
@@ -264,13 +252,17 @@ export function createSurfaceBlackHoleSystem(
     active = true;
     life = 0;
 
-    const gy = getTerrainHeight(pos.x, pos.z, profile);
-    isOverWaterActive = profile.waterLevel !== undefined && gy < profile.waterLevel;
-    if (isOverWaterActive && profile.waterLevel !== undefined) {
+    const upDir = pos.clone().normalize();
+    const alignQ = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), upDir);
+    const elev = getSphericalElevation(upDir, profile);
+    const hasOcean = Boolean(profile.waterColor);
+    isOverWaterActive = hasOcean && elev < 0;
+    if (isOverWaterActive) {
       scorchIsLand = false;
       scorchTimer = 0;
       scorchMesh.visible = false;
-      waterFireMesh.position.set(pos.x, profile.waterLevel + 0.14, pos.z);
+      waterFireMesh.position.copy(upDir).multiplyScalar(PLANET_RADIUS + 0.18);
+      waterFireMesh.quaternion.copy(alignQ);
       waterFireMesh.visible = true;
       waterFireTimer = 9.5;
       waterSpray.visible = true;
@@ -279,64 +271,58 @@ export function createSurfaceBlackHoleSystem(
       waterFireTimer = 0;
       waterFireMesh.visible = false;
       waterSpray.visible = false;
-      scorchMesh.position.set(pos.x, gy + 0.12, pos.z);
+      scorchMesh.position.copy(upDir).multiplyScalar(PLANET_RADIUS + elev + 0.18);
+      scorchMesh.quaternion.copy(alignQ);
       scorchMesh.visible = true;
       scorchTimer = 24.0;
     }
 
-    // Grab nearby Rocks, Trees, & Abandoned Village Huts within 34m to devour straight inward!
     const pullRadius = 34;
     destructibles.rockItems.forEach((r, idx) => {
-      if (!r.active) return;
-      if (r.pos.distanceTo(pos) < pullRadius) {
-        r.active = false;
-        activePulled.push({
-          kind: 'rock',
-          index: idx,
-          pos: r.pos.clone(),
-          vel: new THREE.Vector3(),
-          spin: new THREE.Vector3(2.5, 3.2, 1.8),
-          rot: r.rot.clone(),
-          baseScale: r.scale.x,
-          absorbed: false,
-        });
-      }
+      if (!r.active || r.pos.distanceTo(pos) >= pullRadius) return;
+      r.active = false;
+      activePulled.push({
+        kind: 'rock',
+        index: idx,
+        pos: r.pos.clone(),
+        vel: new THREE.Vector3(),
+        spin: new THREE.Vector3(2.5, 3.2, 1.8),
+        rot: r.rot.clone(),
+        baseScale: r.scale.x,
+        absorbed: false,
+      });
     });
 
     if (destructibles.treeData) {
       destructibles.treeData.items.forEach((t, idx) => {
-        if (!t.active) return;
-        if (t.pos.distanceTo(pos) < pullRadius) {
-          t.active = false;
-          activePulled.push({
-            kind: 'tree',
-            index: idx,
-            pos: t.pos.clone(),
-            vel: new THREE.Vector3(),
-            spin: new THREE.Vector3(1.6, 2.2, 1.4),
-            rot: new THREE.Euler(0, t.yaw, 0),
-            baseScale: t.scale,
-            absorbed: false,
-          });
-        }
+        if (!t.active || t.pos.distanceTo(pos) >= pullRadius) return;
+        t.active = false;
+        activePulled.push({
+          kind: 'tree',
+          index: idx,
+          pos: t.pos.clone(),
+          vel: new THREE.Vector3(),
+          spin: new THREE.Vector3(1.6, 2.2, 1.4),
+          rot: new THREE.Euler(0, t.yaw, 0),
+          baseScale: t.scale,
+          absorbed: false,
+        });
       });
     }
 
     destructibles.hutItems.forEach((h, idx) => {
-      if (!h.active) return;
-      if (h.mesh.position.distanceTo(pos) < pullRadius) {
-        h.active = false;
-        activePulled.push({
-          kind: 'hut',
-          index: idx,
-          pos: h.mesh.position.clone(),
-          vel: new THREE.Vector3(),
-          spin: new THREE.Vector3(0.9, 1.2, 0.8),
-          rot: h.mesh.rotation.clone(),
-          baseScale: h.baseScale,
-          absorbed: false,
-        });
-      }
+      if (!h.active || h.mesh.position.distanceTo(pos) >= pullRadius) return;
+      h.active = false;
+      activePulled.push({
+        kind: 'hut',
+        index: idx,
+        pos: h.mesh.position.clone(),
+        vel: new THREE.Vector3(),
+        spin: new THREE.Vector3(0.9, 1.2, 0.8),
+        rot: h.mesh.rotation.clone(),
+        baseScale: h.baseScale,
+        absorbed: false,
+      });
     });
   };
 
@@ -360,7 +346,6 @@ export function createSurfaceBlackHoleSystem(
       if (waterFireTimer <= 0) waterFireMesh.visible = false;
     }
 
-    // Update all pulled Rocks, Trees, & Village Huts (Straight direct suction + gravity drop if unabsorbed!)
     let rocksDirty = false;
     let treesDirty = false;
 
@@ -397,7 +382,9 @@ export function createSurfaceBlackHoleSystem(
             dummy.scale.setScalar(0.001);
             dummy.updateMatrix();
             destructibles.treeData.trunks.setMatrixAt(p.index, dummy.matrix);
-            for (let b = 0; b < 16; b++) destructibles.treeData.crowns.setMatrixAt(p.index * 16 + b, dummy.matrix);
+            for (let b = 0; b < 20; b++) {
+              destructibles.treeData.crowns.setMatrixAt(p.index * 20 + b, dummy.matrix);
+            }
             treesDirty = true;
           }
           activePulled.splice(i, 1);
@@ -422,29 +409,29 @@ export function createSurfaceBlackHoleSystem(
           dummy.scale.setScalar(curScale);
           dummy.updateMatrix();
           destructibles.treeData.trunks.setMatrixAt(p.index, dummy.matrix);
-          for (let bi = 0; bi < 16; bi++) {
-            const la = (bi / 16) * Math.PI * 2;
-            const rad = bi < 4 ? 0.6 : 1.72;
-            const ly = bi < 4 ? 5.25 : 4.05 + (bi % 3) * 0.48;
+          for (let bi = 0; bi < 20; bi++) {
+            const phi = Math.acos(1 - (2 * (bi + 0.5)) / 20);
+            const theta = Math.PI * (1 + Math.sqrt(5)) * bi + p.rot.y;
+            const rad = bi < 6 ? 0.65 : 1.55 + (bi % 3) * 0.25;
             dummy.position.set(
-              p.pos.x + Math.cos(la) * rad * curScale,
-              p.pos.y + ly * curScale,
-              p.pos.z + Math.sin(la) * rad * curScale,
+              p.pos.x + Math.sin(phi) * Math.cos(theta) * rad * curScale,
+              p.pos.y + (4.35 + Math.cos(phi) * 1.15) * curScale,
+              p.pos.z + Math.sin(phi) * Math.sin(theta) * rad * curScale,
             );
-            dummy.rotation.set(p.rot.x, la + p.rot.y, 0);
-            dummy.scale.setScalar(curScale * (bi < 4 ? 1.05 : 0.92));
+            dummy.rotation.set(p.rot.x, theta, 0);
+            dummy.scale.setScalar(curScale * (0.85 + (bi % 3) * 0.16));
             dummy.updateMatrix();
-            destructibles.treeData!.crowns.setMatrixAt(p.index * 16 + bi, dummy.matrix);
+            destructibles.treeData.crowns.setMatrixAt(p.index * 20 + bi, dummy.matrix);
           }
           treesDirty = true;
         }
       } else {
-        // Black hole ended: any unabsorbed object drops down immediately with real gravity!
-        const floorY = getTerrainHeight(p.pos.x, p.pos.z, profile);
-        p.vel.y -= 32 * dt;
+        const pDir = p.pos.clone().normalize();
+        const floorR = PLANET_RADIUS + getSphericalElevation(pDir, profile);
+        p.vel.addScaledVector(pDir, -32 * dt);
         p.pos.addScaledVector(p.vel, dt);
-        if (p.pos.y <= floorY) {
-          p.pos.y = floorY;
+        if (p.pos.length() <= floorR) {
+          p.pos.copy(pDir).multiplyScalar(floorR);
           activePulled.splice(i, 1);
         }
         if (p.kind === 'hut') {
@@ -495,7 +482,6 @@ export function createSurfaceBlackHoleSystem(
     lensMat.uniforms.uTime.value = elapsed;
     diskMat.uniforms.uTime.value = elapsed;
 
-    // Spin 800 golden accretion dust particles
     const pAttr = dGeo.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < dustCount; i++) {
       dRad[i] -= dt * (2.6 + (12 - dRad[i]) * 0.4);
@@ -510,23 +496,24 @@ export function createSurfaceBlackHoleSystem(
     }
     pAttr.needsUpdate = true;
 
-    // Rising Water Vortex Spray sucked straight UP from lake into the Black Hole!
-    if (isOverWaterActive && profile.waterLevel !== undefined) {
+    if (isOverWaterActive) {
       const spAttr = sGeo.getAttribute('position') as THREE.BufferAttribute;
-      const wl = profile.waterLevel;
-      const topY = bhGroup.position.y;
+      const upD = bhGroup.position.clone().normalize();
+      const refA = Math.abs(upD.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+      const tX = new THREE.Vector3().crossVectors(refA, upD).normalize();
+      const tZ = new THREE.Vector3().crossVectors(upD, tX).normalize();
+      const bhR = bhGroup.position.length();
       for (let i = 0; i < sprayCount; i++) {
         sHeights[i] += dt * (0.9 + (i % 5) * 0.15);
         sAngles[i] += dt * 4.5;
         if (sHeights[i] > 1) sHeights[i] = 0;
         const hNorm = sHeights[i];
         const r = (1 - hNorm) * 4.8 + 0.5;
-        spAttr.setXYZ(
-          i,
-          bhGroup.position.x + Math.cos(sAngles[i]) * r,
-          wl + hNorm * (topY - wl),
-          bhGroup.position.z + Math.sin(sAngles[i]) * r,
-        );
+        const curR = PLANET_RADIUS + hNorm * Math.max(1, bhR - PLANET_RADIUS);
+        const px = upD.x * curR + (tX.x * Math.cos(sAngles[i]) + tZ.x * Math.sin(sAngles[i])) * r;
+        const py = upD.y * curR + (tX.y * Math.cos(sAngles[i]) + tZ.y * Math.sin(sAngles[i])) * r;
+        const pz = upD.z * curR + (tX.z * Math.cos(sAngles[i]) + tZ.z * Math.sin(sAngles[i])) * r;
+        spAttr.setXYZ(i, px, py, pz);
       }
       spAttr.needsUpdate = true;
     }
