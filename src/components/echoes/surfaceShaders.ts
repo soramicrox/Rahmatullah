@@ -97,7 +97,7 @@ export function createSurfaceSkyMaterial(
       float cloudFbm(vec2 p) {
         float v = 0.0;
         float a = 0.5;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 4; i++) {
           v += a * surfNoise2(p);
           p = p * 2.08 + vec2(3.1, 1.7);
           a *= 0.48;
@@ -107,19 +107,19 @@ export function createSurfaceSkyMaterial(
 
       void main() {
         vec3 dir = normalize(vWorldDir);
-        float h = clamp(dir.y, 0.0, 1.0);
+        float h = clamp(dir.y, 0.0001, 1.0);
 
         // Rayleigh sky gradient + Mie golden horizon glow toward sun
         vec3 sky = mix(uHorizon, uZenith, pow(h, 0.52));
-        float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
+        float sunDot = max(0.0001, dot(dir, normalize(uSunDir)));
         float horizonBand = exp(-h * 6.5);
         vec3 mieTint = vec3(1.0, 0.86, 0.62);
-        sky = mix(sky, mix(uHorizon, mieTint, 0.45), horizonBand * pow(sunDot, 2.0) * 0.62);
+        sky = mix(sky, mix(uHorizon, mieTint, 0.45), horizonBand * pow(sunDot, 2.0) * 0.58);
 
         // Crisp sun disc + soft layered corona halo
-        sky += vec3(1.0, 0.84, 0.54) * pow(sunDot, 8.0) * 0.42;
-        sky += vec3(1.0, 0.94, 0.78) * pow(sunDot, 64.0) * 0.75;
-        sky += vec3(1.0, 0.98, 0.88) * smoothstep(0.9968, 0.9992, sunDot) * 1.9;
+        sky += vec3(1.0, 0.84, 0.54) * pow(sunDot, 8.0) * 0.36;
+        sky += vec3(1.0, 0.94, 0.78) * pow(sunDot, 64.0) * 0.58;
+        sky += vec3(1.0, 0.98, 0.88) * smoothstep(0.9968, 0.9992, sunDot) * 1.25;
 
         // Soft drifting painterly cumulus clouds with silver linings & bottom shading
         if (uHasClouds > 0.5 && dir.y > 0.03) {
@@ -128,9 +128,9 @@ export function createSurfaceSkyMaterial(
           float cLit = cloudFbm(uv + normalize(uSunDir.xz) * 0.12);
           float cloudMask = smoothstep(0.44, 0.72, c) * smoothstep(0.03, 0.22, dir.y);
           float shade = clamp(0.65 + (c - cLit) * 2.4, 0.42, 1.0);
-          float silverLining = pow(sunDot, 6.0) * (1.0 - smoothstep(0.55, 0.8, c)) * 0.55;
+          float silverLining = pow(sunDot, 6.0) * (1.0 - smoothstep(0.55, 0.8, c)) * 0.45;
           vec3 cloudShadowCol = mix(uHorizon * 0.85, vec3(0.68, 0.78, 0.92), 0.5);
-          vec3 cloudBrightCol = mix(vec3(0.96, 0.98, 1.0), vec3(1.0, 0.94, 0.82), pow(sunDot, 3.0) * 0.55);
+          vec3 cloudBrightCol = mix(vec3(0.96, 0.98, 1.0), vec3(1.0, 0.94, 0.82), pow(sunDot, 3.0) * 0.5);
           vec3 cloudCol = mix(cloudShadowCol, cloudBrightCol, shade) + vec3(1.0, 0.95, 0.82) * silverLining;
           sky = mix(sky, cloudCol, cloudMask * 0.92);
         }
@@ -236,9 +236,9 @@ export function createSurfaceWaterMaterial(
 
         // Sparkling sun reflections across flowing ripples
         vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
-        float spec = pow(max(0.0, dot(normal, halfVec)), 110.0);
-        float broadSpec = pow(max(0.0, dot(normal, halfVec)), 18.0);
-        col += vec3(1.0, 0.96, 0.84) * (spec * 1.85 + broadSpec * 0.14);
+        float spec = pow(max(0.0001, dot(normal, halfVec)), 110.0);
+        float broadSpec = pow(max(0.0001, dot(normal, halfVec)), 18.0);
+        col += vec3(1.0, 0.96, 0.84) * (spec * 1.4 + broadSpec * 0.12);
 
         // Crisp animated shoreline foam rings!
         float foamNoise = surfNoise2(p * 0.65 + flow * 0.8 + vec2(uTime * 0.4, -uTime * 0.25));
@@ -437,7 +437,7 @@ export function patchTerrainStandardMaterial(
             diffuseColor.rgb *= mix(1.0, 0.68, wetMask * 0.72);
             if (vSurfWorldPos.y < uWaterLevel) {
               float dSub = uWaterLevel - vSurfWorldPos.y;
-              float c = pow(max(0.0, sin(vSurfWorldPos.x * 1.2 + uSurfTime * 1.8) * cos(vSurfWorldPos.z * 1.3 - uSurfTime * 1.5)), 3.0);
+              float c = pow(max(0.0001, sin(vSurfWorldPos.x * 1.2 + uSurfTime * 1.8) * cos(vSurfWorldPos.z * 1.3 - uSurfTime * 1.5)), 3.0);
               diffuseColor.rgb += vec3(0.32, 0.78, 0.96) * c * (1.0 - smoothstep(0.0, 7.0, dSub)) * 0.55;
             }
           }
@@ -532,9 +532,9 @@ export function patchLeafStandardMaterial(
       .replace(
         '#include <dithering_fragment>',
         `// Subsurface scattering (translucency glow when backlit by sun)
-        vec3 _lv = normalize(cameraPosition - vLeafWorldPos);
-        float _sss = pow(clamp(dot(-_lv, normalize(uLeafSunDir)), 0.0, 1.0), 3.0);
-        gl_FragColor.rgb += vec3(0.42, 0.68, 0.14) * _sss * 0.42;
+        vec3 _lv = normalize(cameraPosition - vLeafWorldPos + vec3(0.0, 0.0001, 0.0));
+        float _sss = pow(clamp(dot(-_lv, normalize(uLeafSunDir)), 0.0001, 1.0), 3.0);
+        gl_FragColor.rgb += vec3(0.38, 0.62, 0.14) * _sss * 0.36;
         #include <dithering_fragment>`,
       );
   };
@@ -665,12 +665,12 @@ export function createWindGrassMaterial(
         vec3 rootCol = vec3(0.18, 0.42, 0.14); // Grounded fake AO at grass root
         vec3 midGreen = mix(vec3(0.38, 0.72, 0.22), vec3(0.56, 0.84, 0.28), patchVar);
         vec3 tipCol = mix(midGreen, vec3(0.76, 0.92, 0.34), vHue * 0.55);
-        vec3 col = mix(rootCol, tipCol, pow(vHeight, 0.62));
+        vec3 col = mix(rootCol, tipCol, pow(max(0.0001, vHeight), 0.62));
 
         // Subsurface translucency glow when looking toward sun
-        vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float sss = pow(clamp(dot(-viewDir, normalize(uSunDir)), 0.0, 1.0), 3.0);
-        col += vec3(0.45, 0.58, 0.14) * vHeight * (0.28 + sss * 0.65) * max(0.25, uSunDir.y);
+        vec3 viewDir = normalize(cameraPosition - vWorldPos + vec3(0.0, 0.0001, 0.0));
+        float sss = pow(clamp(dot(-viewDir, normalize(uSunDir)), 0.0001, 1.0), 3.0);
+        col += vec3(0.45, 0.58, 0.14) * vHeight * (0.28 + sss * 0.55) * max(0.25, uSunDir.y);
 
         // Synced drifting cloud shadows
         if (uHasClouds > 0.5) {
@@ -734,20 +734,20 @@ export function createCrystalShaderMaterial(
         vec3 N = normalize(vWorldNormal);
         vec3 V = normalize(cameraPosition - vWorldPos);
         float ndotv = clamp(dot(N, V), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndotv, 2.4);
+        float fresnel = pow(max(0.0001, 1.0 - ndotv), 2.4);
 
         // Thin-film iridescence cosine rainbow shift
         vec3 irid = 0.5 + 0.5 * cos(6.28318 * (ndotv * 1.15 + vLocalY * 0.55 + vec3(0.52, 0.72, 0.92)));
         vec3 baseCol = mix(vec3(0.16, 0.08, 0.42), vec3(0.12, 0.72, 0.96), vLocalY);
-        float pulse = 0.78 + 0.22 * sin(uTime * 2.2 + vWorldPos.x * 0.2 + vWorldPos.z * 0.2);
+        float pulse = 0.8 + 0.2 * sin(uTime * 2.2 + vWorldPos.x * 0.2 + vWorldPos.z * 0.2);
 
         // Inner subsurface core + crisp specular glint
         vec3 H = normalize(normalize(uSunDir) + V);
-        float spec = pow(max(0.0, dot(N, H)), 64.0);
-        vec3 col = mix(baseCol, irid, 0.42) * (0.72 + vLocalY * 0.65);
-        col += vec3(0.28, 0.92, 1.25) * fresnel * 1.15 * pulse;
-        col += vec3(0.95, 0.45, 1.2) * pow(vLocalY, 2.2) * 0.48 * pulse;
-        col += vec3(1.0, 0.96, 1.0) * spec * 1.25;
+        float spec = pow(max(0.0001, dot(N, H)), 64.0);
+        vec3 col = mix(baseCol, irid, 0.42) * (0.72 + vLocalY * 0.55);
+        col += vec3(0.26, 0.85, 1.1) * fresnel * 0.95 * pulse;
+        col += vec3(0.85, 0.42, 1.05) * pow(max(0.0001, vLocalY), 2.2) * 0.38 * pulse;
+        col += vec3(1.0, 0.96, 1.0) * spec * 1.0;
 
         float dist = length(cameraPosition - vWorldPos);
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);

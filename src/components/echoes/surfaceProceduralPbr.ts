@@ -105,7 +105,7 @@ function buildNormalTextureFromHeight(
  * tuned for mobile memory budgets (256x256 DataTextures).
  */
 export function createGroundDetailPbr(seed = 11, repeat = 26) {
-  const size = 256;
+  const size = 128;
   const heights = new Float32Array(size * size);
   const albedoData = new Uint8Array(size * size * 4);
   const roughData = new Uint8Array(size * size * 4);
@@ -114,14 +114,14 @@ export function createGroundDetailPbr(seed = 11, repeat = 26) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const coarse = periodicFbm(u, v, 4, 3, seed);
-      const fine = periodicFbm(u, v, 16, 2, seed + 41);
-      const pebble = periodicNoise(u, v, 32, seed + 93);
+      const coarse = periodicFbm(u, v, 4, 2, seed);
+      const fine = periodicFbm(u, v, 12, 2, seed + 41);
+      const pebble = periodicNoise(u, v, 24, seed + 93);
       const h = coarse * 0.55 + fine * 0.3 + pebble * 0.15;
       heights[y * size + x] = h;
 
       // Subtle neutral modulation so vertex colors + splatting stay rich
-      const shade = Math.round((0.8 + h * 0.36) * 255);
+      const shade = Math.round((0.82 + h * 0.32) * 255);
       const clamped = Math.max(0, Math.min(255, shade));
       const idx = (y * size + x) * 4;
       albedoData[idx] = clamped;
@@ -130,7 +130,7 @@ export function createGroundDetailPbr(seed = 11, repeat = 26) {
       albedoData[idx + 3] = 255;
 
       // Micro-roughness variation (crevices rougher, raised mineral facets slightly shinier)
-      const rVal = Math.round(Math.max(120, Math.min(248, 232 - h * 58)));
+      const rVal = Math.round(Math.max(130, Math.min(248, 232 - h * 52)));
       roughData[idx] = rVal;
       roughData[idx + 1] = rVal;
       roughData[idx + 2] = rVal;
@@ -147,7 +147,7 @@ export function createGroundDetailPbr(seed = 11, repeat = 26) {
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.needsUpdate = true;
 
-  const normalMap = buildNormalTextureFromHeight(heights, size, 2.8);
+  const normalMap = buildNormalTextureFromHeight(heights, size, 2.5);
   normalMap.repeat.set(repeat, repeat);
 
   const roughnessMap = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat);
@@ -165,7 +165,7 @@ export function createGroundDetailPbr(seed = 11, repeat = 26) {
  * Tileable dual-channel Flow Map (RG = normalized flow vector) used by water & lava shaders.
  */
 export function createFlowMapTexture(seed = 7): THREE.DataTexture {
-  const size = 128;
+  const size = 64;
   const data = new Uint8Array(size * size * 4);
   const eps = 1 / size;
 
@@ -174,10 +174,10 @@ export function createFlowMapTexture(seed = 7): THREE.DataTexture {
     for (let x = 0; x < size; x++) {
       const u = x / size;
       // Curl-like tangent field derived from periodic FBM gradient
-      const hL = periodicFbm(u - eps, v, 3, 3, seed);
-      const hR = periodicFbm(u + eps, v, 3, 3, seed);
-      const hD = periodicFbm(u, v - eps, 3, 3, seed);
-      const hU = periodicFbm(u, v + eps, 3, 3, seed);
+      const hL = periodicFbm(u - eps, v, 3, 2, seed);
+      const hR = periodicFbm(u + eps, v, 3, 2, seed);
+      const hD = periodicFbm(u, v - eps, 3, 2, seed);
+      const hU = periodicFbm(u, v + eps, 3, 2, seed);
 
       let fx = -(hU - hD) * 18.0 + 0.25;
       let fy = (hR - hL) * 18.0 + 0.1;
@@ -188,7 +188,7 @@ export function createFlowMapTexture(seed = 7): THREE.DataTexture {
       const idx = (y * size + x) * 4;
       data[idx] = Math.round(Math.max(0, Math.min(255, fx * 255)));
       data[idx + 1] = Math.round(Math.max(0, Math.min(255, fy * 255)));
-      data[idx + 2] = Math.round(periodicFbm(u, v, 5, 2, seed + 13) * 255);
+      data[idx + 2] = Math.round(periodicFbm(u, v, 4, 2, seed + 13) * 255);
       data[idx + 3] = 255;
     }
   }
