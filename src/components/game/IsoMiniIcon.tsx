@@ -151,6 +151,47 @@ export function IsoBuildingIcon({type}: {type: BuildingType}) {
           <ellipse cx="15" cy="11" rx="2.5" ry="4" fill="#FFD166" fillOpacity="0.65" />
         </svg>
       );
+    case 'armory':
+      return (
+        <svg viewBox="0 0 36 30" className="h-6 w-7" aria-hidden="true">
+          <polygon points="4,16 18,9 32,16 32,26 18,29 4,26" fill="#525C6D" />
+          <polygon points="18,9 32,16 32,26 18,29" fill="#374151" />
+          <polygon points="4,16 18,7 32,16 18,19" fill="#94A3B8" />
+          <path d="M12,26 v-7 l6,-3 l6,3 v7 z" fill="#1E293B" />
+          <line x1="14" y1="24" x2="22" y2="18" stroke="#F5A623" strokeWidth="1.8" />
+          <line x1="22" y1="24" x2="14" y2="18" stroke="#E2E8F0" strokeWidth="1.8" />
+        </svg>
+      );
+    case 'fletcher':
+      return (
+        <svg viewBox="0 0 36 30" className="h-6 w-7" aria-hidden="true">
+          <polygon points="5,16 18,9 30,16 30,26 18,29 5,26" fill="#B58454" />
+          <polygon points="4,16 18,6 32,16 18,18" fill="#4D7C3F" />
+          <path d="M11,24 Q18,12 11,12" fill="none" stroke="#FDE047" strokeWidth="2" />
+          <circle cx="24" cy="21" r="4" fill="#FAF8F3" stroke="#DC2626" strokeWidth="1.5" />
+          <circle cx="24" cy="21" r="1.5" fill="#DC2626" />
+        </svg>
+      );
+    case 'poleturner':
+      return (
+        <svg viewBox="0 0 36 30" className="h-6 w-7" aria-hidden="true">
+          <polygon points="5,16 18,9 30,16 30,26 18,29 5,26" fill="#A06B3E" />
+          <polygon points="4,16 18,7 32,16 18,19" fill="#784E29" />
+          <line x1="10" y1="26" x2="22" y2="10" stroke="#F3E5C5" strokeWidth="2" />
+          <line x1="15" y1="27" x2="27" y2="11" stroke="#F3E5C5" strokeWidth="2" />
+          <polygon points="24,8 20,10 23,12" fill="#CBD5E1" />
+        </svg>
+      );
+    case 'blacksmith':
+      return (
+        <svg viewBox="0 0 36 30" className="h-6 w-7" aria-hidden="true">
+          <polygon points="5,16 18,9 31,16 31,26 18,29 5,26" fill="#475569" />
+          <polygon points="18,9 31,16 31,26 18,29" fill="#1E293B" />
+          <path d="M11,27 v-7 a4,4 0 0 1 8,0 v7 z" fill="#F97316" />
+          <circle cx="15" cy="22" r="2.2" fill="#FDE047" />
+          <rect x="21" y="20" width="8" height="3.5" rx="1" fill="#CBD5E1" />
+        </svg>
+      );
     case 'barracks':
       return (
         <svg viewBox="0 0 36 30" className="h-6 w-7" aria-hidden="true">
@@ -255,6 +296,15 @@ export function IsoUnitIcon({type}: {type: UnitType}) {
           <circle cx="18" cy="6" r="2.6" fill="#CBD5E1" />
           <circle cx="7" cy="18" r="2.8" fill="#4A321D" />
           <circle cx="17" cy="18" r="2.8" fill="#4A321D" />
+        </svg>
+      );
+    case 'ram':
+      return (
+        <svg viewBox="0 0 24 24" className="h-5 w-5" aria-hidden="true">
+          <polygon points="3,15 8,7 19,7 22,15" fill="#784E29" stroke="#C48F52" strokeWidth="1" />
+          <line x1="2" y1="14" x2="21" y2="14" stroke="#E5B94C" strokeWidth="2.5" />
+          <circle cx="7" cy="18" r="2.5" fill="#374151" />
+          <circle cx="17" cy="18" r="2.5" fill="#374151" />
         </svg>
       );
   }

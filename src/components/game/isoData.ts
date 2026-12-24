@@ -19,7 +19,7 @@ export type StartCondition = 'standard' | 'crusader' | 'deathmatch';
 export type PeaceTimeOption = 0 | 120 | 300;
 export type PlayMode = 'skirmish' | 'trail' | 'freebuild';
 
-export type BuildCategory = 'castle' | 'industry' | 'food' | 'town' | 'military';
+export type BuildCategory = 'castle' | 'industry' | 'food' | 'town' | 'armory' | 'military';
 
 export type BuildingType =
   | 'wall'
@@ -38,6 +38,10 @@ export type BuildingType =
   | 'bakery'
   | 'hovel'
   | 'sanctuary'
+  | 'armory'
+  | 'fletcher'
+  | 'poleturner'
+  | 'blacksmith'
   | 'barracks'
   | 'mercenary'
   | 'workshop';
@@ -52,7 +56,17 @@ export type UnitType =
   | 'raider'
   | 'fire_thrower'
   | 'assassin'
-  | 'catapult';
+  | 'catapult'
+  | 'ram';
+
+export type WeaponType = 'bows' | 'spears' | 'swords' | 'armor';
+
+export interface WeaponStock {
+  bows: number;
+  spears: number;
+  swords: number;
+  armor: number;
+}
 
 export type CommandStance = 'attack' | 'defend' | 'stand';
 export type GamePhase = 'loading' | 'menu' | 'playing' | 'victory' | 'defeat';
@@ -188,7 +202,17 @@ export interface BuildingDefinition {
   summary: string;
   bonusHint: string;
   hasWorker?: boolean;
-  workerOutput?: 'wood' | 'stone' | 'iron' | 'apple' | 'wheat' | 'flour' | 'bread';
+  workerOutput?:
+    | 'wood'
+    | 'stone'
+    | 'iron'
+    | 'apple'
+    | 'wheat'
+    | 'flour'
+    | 'bread'
+    | 'bow'
+    | 'spear'
+    | 'sword_armor';
   workerYield?: number;
   popCapBonus?: number;
   popularityBonus?: number;
@@ -204,6 +228,7 @@ export interface UnitDefinition {
   name: string;
   shortName: string;
   cost: Partial<Resources>;
+  weaponCost?: Partial<WeaponStock>;
   maxHp: number;
   damage: number;
   range: number;
@@ -216,6 +241,7 @@ export interface UnitDefinition {
   canScaleWalls?: boolean;
   splashRadius?: number;
   buildingDamageMult?: number;
+  arrowResistance?: number; // 0..1 fraction of arrow damage ignored
   goldOnly?: boolean;
 }
 
@@ -260,6 +286,7 @@ export interface IsoHudSnapshot {
   phase: GamePhase;
   playMode: PlayMode;
   resources: Resources;
+  weapons: WeaponStock;
   appleStock: number;
   breadStock: number;
   popularity: number; // 0..100
@@ -276,6 +303,7 @@ export interface IsoHudSnapshot {
   slots: SlotHudSummary[];
   playerUnits: number;
   selectedUnitCount: number;
+  armoryCount: number;
   barracksCount: number;
   mercenaryCount: number;
   workshopCount: number;
@@ -292,6 +320,7 @@ export interface IsoHudSnapshot {
   muted: boolean;
   zoom: number;
   placementNotice: string | null;
+  incomingWaveBanner: string | null;
   outpostsOwned: number;
   outpostsTotal: number;
   matchSummary: MatchSummary | null;
@@ -331,6 +360,13 @@ export const MARKET_PRICES: Record<TradeResource, {buy: number; sell: number; ba
   stone: {buy: 26, sell: 16, batch: 20},
   iron: {buy: 48, sell: 30, batch: 15},
   food: {buy: 18, sell: 11, batch: 20},
+};
+
+export const MARKET_WEAPON_PRICES: Record<WeaponType, {buy: number; sell: number; batch: number; label: string}> = {
+  bows: {buy: 28, sell: 18, batch: 1, label: 'Bow'},
+  spears: {buy: 24, sell: 15, batch: 1, label: 'Spear'},
+  swords: {buy: 42, sell: 26, batch: 1, label: 'Sword'},
+  armor: {buy: 46, sell: 28, batch: 1, label: 'Armor'},
 };
 
 export const TAX_RATES: readonly TaxRateDefinition[] = [
@@ -666,9 +702,15 @@ export const TRAIL_MISSIONS: readonly TrailMissionDefinition[] = [
 ] as const;
 
 export const START_CONDITION_RESOURCES: Record<StartCondition, Resources> = {
-  standard: {wood: 180, stone: 120, iron: 25, food: 90, gold: 260},
-  crusader: {wood: 280, stone: 220, iron: 60, food: 160, gold: 950},
-  deathmatch: {wood: 650, stone: 600, iron: 220, food: 360, gold: 3200},
+  standard: {wood: 200, stone: 130, iron: 30, food: 90, gold: 280},
+  crusader: {wood: 300, stone: 230, iron: 75, food: 160, gold: 1000},
+  deathmatch: {wood: 700, stone: 650, iron: 260, food: 380, gold: 3500},
+};
+
+export const START_CONDITION_WEAPONS: Record<StartCondition, WeaponStock> = {
+  standard: {bows: 3, spears: 3, swords: 1, armor: 1},
+  crusader: {bows: 6, spears: 6, swords: 4, armor: 4},
+  deathmatch: {bows: 16, spears: 16, swords: 12, armor: 12},
 };
 
 export const BUILD_CATEGORIES: ReadonlyArray<{id: BuildCategory; label: string}> = [
@@ -676,6 +718,7 @@ export const BUILD_CATEGORIES: ReadonlyArray<{id: BuildCategory; label: string}>
   {id: 'industry', label: 'Industry'},
   {id: 'food', label: 'Food'},
   {id: 'town', label: 'Town'},
+  {id: 'armory', label: 'Armory'},
   {id: 'military', label: 'Military'},
 ] as const;
 
@@ -881,6 +924,56 @@ export const BUILDINGS: readonly BuildingDefinition[] = [
     bonusHint: '+12 Popularity aura',
     popularityBonus: 12,
   },
+  // ARMORY & WEAPON PRODUCTION CHAIN
+  {
+    id: 'armory',
+    category: 'armory',
+    name: 'Armory',
+    shortName: 'Armory',
+    cost: {wood: 28, stone: 14},
+    maxHp: 260,
+    summary: 'Stores Bows, Spears, Swords & Armor on live racks',
+    bonusHint: 'Required for weapon workshops & Barracks',
+  },
+  {
+    id: 'fletcher',
+    category: 'armory',
+    name: "Fletcher's Workshop",
+    shortName: 'Fletcher',
+    cost: {wood: 34, gold: 20},
+    maxHp: 175,
+    summary: 'Wood -> crafts Bows for Barracks Archers',
+    bonusHint: 'Worker hauls Wood from Stockpile to Armory',
+    hasWorker: true,
+    workerOutput: 'bow',
+    workerYield: 1,
+  },
+  {
+    id: 'poleturner',
+    category: 'armory',
+    name: "Poleturner's Workshop",
+    shortName: 'Poleturn',
+    cost: {wood: 30, gold: 18},
+    maxHp: 175,
+    summary: 'Wood -> crafts Spears & Pikes for Spearmen',
+    bonusHint: 'Worker hauls Wood from Stockpile to Armory',
+    hasWorker: true,
+    workerOutput: 'spear',
+    workerYield: 1,
+  },
+  {
+    id: 'blacksmith',
+    category: 'armory',
+    name: 'Blacksmith',
+    shortName: 'Smithy',
+    cost: {wood: 42, stone: 18, gold: 32},
+    maxHp: 210,
+    summary: 'Iron -> forges Swords & Steel Armor for elite troops',
+    bonusHint: 'Worker hauls Iron from Stockpile to Armory',
+    hasWorker: true,
+    workerOutput: 'sword_armor',
+    workerYield: 1,
+  },
   // MILITARY
   {
     id: 'barracks',
@@ -889,7 +982,7 @@ export const BUILDINGS: readonly BuildingDefinition[] = [
     shortName: 'Barracks',
     cost: {wood: 55, stone: 34, gold: 30},
     maxHp: 360,
-    summary: 'Trains Archers, Spearmen, Swordsmen, Knights',
+    summary: 'Trains troops using Gold + Armory Weapons',
     bonusHint: 'More barracks = faster recruitment',
     popCapBonus: 4,
   },
@@ -906,12 +999,12 @@ export const BUILDINGS: readonly BuildingDefinition[] = [
   {
     id: 'workshop',
     category: 'military',
-    name: 'Siege Workshop',
-    shortName: 'Siege',
+    name: "Engineer's Guild",
+    shortName: 'Guild',
     cost: {wood: 75, stone: 44, gold: 52},
     maxHp: 330,
-    summary: 'Builds Catapults to smash enemy castles',
-    bonusHint: 'Bonus damage vs walls, towers & Keeps',
+    summary: 'Builds Catapults & Armored Battering Rams',
+    bonusHint: 'Essential for breaching walls & Gatehouses',
   },
 ] as const;
 
@@ -929,12 +1022,13 @@ export const UNITS: readonly UnitDefinition[] = [
     trainTime: 0,
     buildingReq: 'none',
   },
-  // BARRACKS
+  // BARRACKS (Gold + Armory Weapon!)
   {
     id: 'archer',
     name: 'Archer',
     shortName: 'Archer',
-    cost: {wood: 10, gold: 18},
+    cost: {gold: 16},
+    weaponCost: {bows: 1},
     maxHp: 68,
     damage: 13,
     range: 6.5,
@@ -949,10 +1043,11 @@ export const UNITS: readonly UnitDefinition[] = [
     id: 'spearman',
     name: 'Spearman',
     shortName: 'Spear',
-    cost: {wood: 8, gold: 16},
-    maxHp: 115,
-    damage: 15,
-    range: 1.3,
+    cost: {gold: 14},
+    weaponCost: {spears: 1},
+    maxHp: 118,
+    damage: 16,
+    range: 1.35,
     speed: 2.65,
     attackCooldown: 0.9,
     trainTime: 1.7,
@@ -962,11 +1057,12 @@ export const UNITS: readonly UnitDefinition[] = [
     id: 'swordsman',
     name: 'Swordsman',
     shortName: 'Sword',
-    cost: {iron: 4, gold: 32},
-    maxHp: 185,
-    damage: 24,
+    cost: {gold: 30},
+    weaponCost: {swords: 1, armor: 1},
+    maxHp: 210,
+    damage: 25,
     range: 1.2,
-    speed: 2.25,
+    speed: 2.2,
     attackCooldown: 0.88,
     trainTime: 2.3,
     buildingReq: 'barracks',
@@ -975,11 +1071,12 @@ export const UNITS: readonly UnitDefinition[] = [
     id: 'knight',
     name: 'Knight',
     shortName: 'Knight',
-    cost: {iron: 8, gold: 56},
-    maxHp: 265,
-    damage: 34,
+    cost: {gold: 58},
+    weaponCost: {swords: 1, armor: 1},
+    maxHp: 285,
+    damage: 36,
     range: 1.35,
-    speed: 3.1,
+    speed: 3.15,
     attackCooldown: 0.86,
     trainTime: 2.8,
     buildingReq: 'barracks',
@@ -1048,22 +1145,37 @@ export const UNITS: readonly UnitDefinition[] = [
     canScaleWalls: true,
     goldOnly: true,
   },
-  // SIEGE WORKSHOP
+  // ENGINEER'S GUILD (SIEGE ENGINES)
   {
     id: 'catapult',
     name: 'Catapult',
     shortName: 'Catapult',
     cost: {wood: 50, stone: 20, gold: 75},
-    maxHp: 230,
-    damage: 48,
-    range: 9.2,
+    maxHp: 240,
+    damage: 54,
+    range: 9.8,
     speed: 1.4,
-    attackCooldown: 2.8,
-    trainTime: 3.8,
+    attackCooldown: 2.75,
+    trainTime: 3.6,
     buildingReq: 'workshop',
     isRanged: true,
-    splashRadius: 1.75,
-    buildingDamageMult: 2.4,
+    splashRadius: 1.9,
+    buildingDamageMult: 2.6,
+  },
+  {
+    id: 'ram',
+    name: 'Battering Ram',
+    shortName: 'Ram',
+    cost: {wood: 65, iron: 10, gold: 60},
+    maxHp: 460,
+    damage: 44,
+    range: 1.35,
+    speed: 1.65,
+    attackCooldown: 1.45,
+    trainTime: 3.2,
+    buildingReq: 'workshop',
+    buildingDamageMult: 3.4,
+    arrowResistance: 0.72,
   },
 ] as const;
 
@@ -1078,13 +1190,13 @@ export const RECRUITABLE_SIEGE_UNITS: readonly UnitDefinition[] = UNITS.filter(
 );
 
 export const LOADING_TIPS: readonly string[] = [
+  'Build Fletcher, Poleturner & Blacksmith workshops so workers craft Bows, Spears, Swords & Armor for your Armory!',
+  'Barracks troops need Gold + Armory weapons, while the Mercenary Camp hires desert troops for Gold only!',
+  'Armored Battering Rams resist 72% of arrow fire—use them with Catapults to smash Gatehouses and Stone Walls!',
   'Drag across the desert with Stone Wall selected to build continuous crenellated walls in one swipe!',
-  'Place Woodcutters near palms & Stockpile—real walking peasants deliver every resource faster!',
   'Tap your Royal Ledger book to balance Tax Rates & Food Rations and keep Popularity above 50.',
   'Capture neutral or enemy Outposts to spawn free reinforcement troops across the 64×64 battlefield!',
-  'Hire Assassins from the Mercenary Camp to scale right over enemy stone walls!',
   'Spend your Extreme Power Bar on Arrow Volley, Boulder Strike, Squad, or Field Heal anywhere on the map!',
-  'Tap friendly Archers, then tap a Watchtower, Bastion, or Wall to garrison them aloft for extra range!',
 ] as const;
 
 export function getMapById(id: MapId): MapDefinition {
@@ -1153,6 +1265,26 @@ export function canAfford(resources: Resources, cost: Partial<Resources>, qty = 
     resources.food >= (cost.food ?? 0) * qty &&
     resources.gold >= (cost.gold ?? 0) * qty
   );
+}
+
+export function canAffordWeapons(weapons: WeaponStock, cost?: Partial<WeaponStock>, qty = 1): boolean {
+  if (!cost) return true;
+  return (
+    weapons.bows >= (cost.bows ?? 0) * qty &&
+    weapons.spears >= (cost.spears ?? 0) * qty &&
+    weapons.swords >= (cost.swords ?? 0) * qty &&
+    weapons.armor >= (cost.armor ?? 0) * qty
+  );
+}
+
+export function formatWeaponCost(cost?: Partial<WeaponStock>): string {
+  if (!cost) return '';
+  const parts: string[] = [];
+  if (cost.bows) parts.push(`${cost.bows}Bw`);
+  if (cost.spears) parts.push(`${cost.spears}Sp`);
+  if (cost.swords) parts.push(`${cost.swords}Sw`);
+  if (cost.armor) parts.push(`${cost.armor}Ar`);
+  return parts.join(' ');
 }
 
 export function loadGameStats(): LocalGameStats {

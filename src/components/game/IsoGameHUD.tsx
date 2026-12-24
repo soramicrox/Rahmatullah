@@ -27,14 +27,17 @@ import {
   BUILD_CATEGORIES,
   EXTREME_POWERS,
   MARKET_PRICES,
+  MARKET_WEAPON_PRICES,
   RATION_LEVELS,
   RECRUITABLE_BARRACKS_UNITS,
   RECRUITABLE_MERC_UNITS,
   RECRUITABLE_SIEGE_UNITS,
   TAX_RATES,
   canAfford,
+  canAffordWeapons,
   formatCost,
   formatDuration,
+  formatWeaponCost,
   getBuildingById,
   getPowerById,
   getRationLevelById,
@@ -48,6 +51,7 @@ import {
   type TaxRateId,
   type TradeResource,
   type UnitType,
+  type WeaponType,
 } from './isoData';
 import {ExtremePowerIcon, IsoBuildingIcon, IsoUnitIcon} from './IsoMiniIcon';
 
@@ -63,6 +67,7 @@ interface IsoGameHUDProps {
   onSetTaxRate: (id: TaxRateId) => void;
   onSetRationLevel: (id: RationLevelId) => void;
   onTradeResource: (res: TradeResource, action: 'buy' | 'sell') => void;
+  onTradeWeapon: (weapon: WeaponType, action: 'buy' | 'sell') => void;
   onZoom: (delta: number) => void;
   onToggleMute: () => void;
   onRequestExit: () => void;
@@ -73,6 +78,13 @@ const TRADE_RESOURCES: ReadonlyArray<{id: TradeResource; label: string; color: s
   {id: 'stone', label: 'Stone', color: 'text-slate-200'},
   {id: 'iron', label: 'Iron', color: 'text-sky-300'},
   {id: 'food', label: 'Food', color: 'text-amber-300'},
+];
+
+const TRADE_WEAPONS: ReadonlyArray<{id: WeaponType; label: string; color: string}> = [
+  {id: 'bows', label: 'Bow', color: 'text-amber-200'},
+  {id: 'spears', label: 'Spear', color: 'text-orange-200'},
+  {id: 'swords', label: 'Sword', color: 'text-sky-200'},
+  {id: 'armor', label: 'Armor', color: 'text-slate-200'},
 ];
 
 export function IsoGameHUD({
@@ -87,6 +99,7 @@ export function IsoGameHUD({
   onSetTaxRate,
   onSetRationLevel,
   onTradeResource,
+  onTradeWeapon,
   onZoom,
   onToggleMute,
   onRequestExit,
@@ -250,6 +263,12 @@ export function IsoGameHUD({
               </button>
             </div>
           )}
+          {snapshot.incomingWaveBanner && (
+            <div className="inline-flex animate-pulse items-center gap-1.5 rounded-lg border border-rose-400/85 bg-rose-950/92 px-3 py-1 text-[11px] font-bold text-rose-100 shadow-[0_0_20px_rgba(244,63,94,0.45)]">
+              <Swords className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2.2} />
+              <span>{snapshot.incomingWaveBanner}</span>
+            </div>
+          )}
           {snapshot.placementNotice && (
             <div className="rounded-md border border-[#8A7452]/65 bg-[#2C241B]/92 px-2.5 py-0.5 text-[11px] font-medium text-[#FAF0D7] shadow">
               {snapshot.placementNotice}
@@ -358,9 +377,9 @@ export function IsoGameHUD({
             </button>
           </div>
 
-          {/* Marketplace Trade Popover */}
+          {/* Marketplace Trade Popover (Resources + Weapons) */}
           {openPanel === 'market' && (
-            <div className="w-full max-w-sm rounded-xl border-2 border-[#C99A4E]/80 bg-[#2C241B]/97 p-2.5 text-[#F7EBD2] shadow-2xl">
+            <div className="w-full max-w-md rounded-xl border-2 border-[#C99A4E]/80 bg-[#2C241B]/97 p-2.5 text-[#F7EBD2] shadow-2xl">
               <div className="mb-1.5 flex items-center justify-between border-b border-white/15 pb-1">
                 <span className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#F5A623]">
                   <Store className="h-3.5 w-3.5" strokeWidth={2} />
@@ -407,6 +426,47 @@ export function IsoGameHUD({
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="mt-2 border-t border-white/12 pt-1.5">
+                <div className="mb-1 flex items-center justify-between font-mono text-[9.5px] font-bold uppercase tracking-wider text-[#E6C98C]">
+                  <span>Armory Weapons (1 unit)</span>
+                  <span>Stock in Armory</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {TRADE_WEAPONS.map((tw) => {
+                    const p = MARKET_WEAPON_PRICES[tw.id];
+                    return (
+                      <div
+                        key={tw.id}
+                        className="flex flex-col gap-1 rounded-lg border border-[#C99A4E]/30 bg-black/30 p-1.5 text-[9.5px]"
+                      >
+                        <div className="flex items-center justify-between font-bold">
+                          <span className={tw.color}>{tw.label}</span>
+                          <span className="font-mono text-amber-200 tabular-nums">
+                            {snapshot.weapons[tw.id]}
+                          </span>
+                        </div>
+                        <div className="flex gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => onTradeWeapon(tw.id, 'buy')}
+                            className="flex-1 cursor-pointer rounded bg-emerald-700/75 px-1 py-0.5 font-mono text-[8.5px] font-bold text-white hover:bg-emerald-600"
+                          >
+                            {p.buy}G
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onTradeWeapon(tw.id, 'sell')}
+                            className="flex-1 cursor-pointer rounded bg-amber-700/75 px-1 py-0.5 font-mono text-[8.5px] font-bold text-white hover:bg-amber-600"
+                          >
+                            +{p.sell}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -577,7 +637,26 @@ export function IsoGameHUD({
                 );
               })}
 
-              {/* Military Tab: Barracks Troops, Gold-Only Mercenaries & Siege */}
+              {/* Armory Tab: Live Weapon Stock Counters */}
+              {category === 'armory' && (
+                <div className="flex shrink-0 items-center gap-1.5 border-l border-[#8F7854]/45 pl-2 text-[10px] text-[#F7EBD2]">
+                  {TRADE_WEAPONS.map((tw) => (
+                    <div
+                      key={tw.id}
+                      className="flex flex-col items-center justify-center rounded-lg border border-[#C99A4E]/40 bg-black/30 px-2 py-1"
+                    >
+                      <span className={`text-[8.5px] font-bold uppercase ${tw.color}`}>
+                        {tw.label}
+                      </span>
+                      <span className="font-mono text-xs font-extrabold tabular-nums">
+                        {snapshot.weapons[tw.id]}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Military Tab: Barracks Troops (Gold + Armory), Gold-Only Mercenaries & Engineer's Guild */}
               {category === 'military' && (
                 <div className="flex shrink-0 items-stretch gap-1 border-l border-[#8F7854]/45 pl-1.5">
                   <button
@@ -591,13 +670,17 @@ export function IsoGameHUD({
 
                   {RECRUITABLE_BARRACKS_UNITS.map((u) => {
                     const hasReq = snapshot.barracksCount > 0;
-                    const afford = canAfford(snapshot.resources, u.cost, 1);
+                    const afford =
+                      canAfford(snapshot.resources, u.cost, 1) &&
+                      canAffordWeapons(snapshot.weapons, u.weaponCost, 1);
+                    const wLabel = formatWeaponCost(u.weaponCost);
                     return (
                       <button
                         key={u.id}
                         type="button"
                         onClick={() => onRecruitUnit(u.id, recruitQty)}
-                        className={`flex min-w-[48px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 transition-all ${
+                        title={`${u.name}: ${formatCost(u.cost)}${wLabel ? ` + ${wLabel}` : ''}`}
+                        className={`flex min-w-[54px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 transition-all ${
                           hasReq && afford
                             ? 'border-emerald-400/45 bg-emerald-950/55 text-[#F8EED8] hover:border-emerald-300'
                             : 'border-white/12 bg-black/25 text-[#9B8D76]'
@@ -606,8 +689,13 @@ export function IsoGameHUD({
                         <IsoUnitIcon type={u.id} />
                         <span className="mt-0.5 text-[9px] font-bold leading-none">{u.shortName}</span>
                         <span className="mt-0.5 font-mono text-[7.5px] leading-none text-[#CBD5E1] tabular-nums">
-                          {hasReq ? formatCost(u.cost) : 'Barr.'}
+                          {hasReq ? `${u.cost.gold ?? 0}G` : 'Barr.'}
                         </span>
+                        {hasReq && wLabel && (
+                          <span className="mt-0.5 font-mono text-[7px] leading-none text-amber-200/90 tabular-nums">
+                            {wLabel}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -638,6 +726,8 @@ export function IsoGameHUD({
                     );
                   })}
 
+                  <div className="mx-0.5 w-[1px] bg-rose-500/35" />
+
                   {RECRUITABLE_SIEGE_UNITS.map((u) => {
                     const hasReq = snapshot.workshopCount > 0;
                     const afford = canAfford(snapshot.resources, u.cost, 1);
@@ -646,7 +736,8 @@ export function IsoGameHUD({
                         key={u.id}
                         type="button"
                         onClick={() => onRecruitUnit(u.id, 1)}
-                        className={`flex min-w-[52px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 transition-all ${
+                        title={`${u.name} (Engineer's Guild): ${formatCost(u.cost)}`}
+                        className={`flex min-w-[54px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 transition-all ${
                           hasReq && afford
                             ? 'border-rose-400/45 bg-rose-950/55 text-[#F8EED8] hover:border-rose-300'
                             : 'border-white/12 bg-black/25 text-[#9B8D76]'
@@ -655,7 +746,7 @@ export function IsoGameHUD({
                         <IsoUnitIcon type={u.id} />
                         <span className="mt-0.5 text-[9px] font-bold leading-none">{u.shortName}</span>
                         <span className="mt-0.5 font-mono text-[7.5px] leading-none text-slate-300 tabular-nums">
-                          {hasReq ? `${u.cost.gold}G` : 'Siege'}
+                          {hasReq ? formatCost(u.cost) : 'Guild'}
                         </span>
                       </button>
                     );

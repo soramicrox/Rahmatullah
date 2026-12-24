@@ -5,7 +5,6 @@ import {
   Award,
   CheckCircle2,
   Clock,
-  Crown,
   Flame,
   Lock,
   Map as MapIcon,
@@ -52,8 +51,10 @@ import {
   type TaxRateId,
   type TradeResource,
   type UnitType,
+  type WeaponType,
 } from './isoData';
 import type {IsoCrusaderEngine} from './IsoCrusaderEngine';
+import {EmpireCrestLogo} from './EmpireCrestLogo';
 import {IsoGameHUD} from './IsoGameHUD';
 import {LordPortraitSvg} from './LordPortraitSvg';
 import {MapMinimapPreview} from './MapMinimapPreview';
@@ -213,7 +214,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         setStage('menu');
       }
     } catch (err) {
-      console.error('[Sand & Crown] Isometric Canvas init failed:', err);
+      console.error('[Empire of Crowns] Isometric Canvas init failed:', err);
       setLoadError(err instanceof Error ? err.message : String(err));
     }
   };
@@ -361,7 +362,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       ref={setContainerRefs}
       role="dialog"
       aria-modal="true"
-      aria-label="Sand & Crown Extreme 2D Isometric RTS"
+      aria-label="Empire of Crowns Desert Siege RTS"
       className="fixed inset-0 z-[9999] h-dvh w-screen overflow-hidden bg-[#0F1E36] text-[#FAF8F3]"
     >
       {/* Always-mounted full-size HTML5 2D Isometric Canvas */}
@@ -386,6 +387,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           onTradeResource={(res: TradeResource, act: 'buy' | 'sell') =>
             engineRef.current?.tradeResource(res, act)
           }
+          onTradeWeapon={(weapon: WeaponType, act: 'buy' | 'sell') =>
+            engineRef.current?.tradeWeapon(weapon, act)
+          }
           onZoom={(d) => engineRef.current?.adjustZoom(d)}
           onToggleMute={() => engineRef.current?.toggleMute()}
           onRequestExit={() => setShowPauseMenu(true)}
@@ -400,14 +404,12 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             className="launcher-grid-pattern pointer-events-none absolute inset-0 opacity-55"
           />
           <div className="relative z-10 flex w-full max-w-md flex-col items-center text-center">
-            <div className="relative mb-5 flex h-18 w-18 items-center justify-center rounded-2xl border border-[#F5A623]/55 bg-[#2A2016] shadow-[0_12px_36px_rgba(0,0,0,0.45)]">
-              <Crown className="h-9 w-9 text-[#F5A623]" strokeWidth={1.9} />
-            </div>
+            <EmpireCrestLogo className="mb-3 h-24 w-24 drop-shadow-[0_12px_28px_rgba(245,166,35,0.28)]" />
             <p className="font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-[#F5A623]">
-              {stage === 'loading' ? 'Stronghold Engine Boot' : selectedMap.name}
+              {stage === 'loading' ? 'Desert Siege Engine Boot' : selectedMap.name}
             </p>
-            <h2 className="mt-1.5 font-serif text-2xl font-extrabold tracking-wide text-[#F7EED4] sm:text-3xl">
-              SAND &amp; CROWN: <span className="text-[#F5A623]">EXTREME</span>
+            <h2 className="mt-1 font-serif text-2xl font-extrabold tracking-wide text-[#F7EED4] sm:text-3xl">
+              EMPIRE OF <span className="text-[#F5A623]">CROWNS</span>
             </h2>
 
             {loadError ? (
@@ -471,19 +473,17 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           <div className="relative flex w-full max-w-2xl flex-col items-center rounded-3xl border-2 border-[#C99A4E]/80 bg-gradient-to-b from-[#2B2219]/94 via-[#1F1A14]/96 to-[#0F1E36]/96 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.65)] sm:p-8">
             {/* Title Crest */}
             <div className="flex flex-col items-center text-center">
-              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-[#F5A623] bg-[#0F1E36] shadow-[0_0_24px_rgba(245,166,35,0.35)]">
-                <Crown className="h-8 w-8 text-[#F5A623]" strokeWidth={1.8} />
-              </div>
+              <EmpireCrestLogo className="mb-2 h-24 w-24 drop-shadow-[0_10px_24px_rgba(245,166,35,0.3)] sm:h-28 sm:w-28" />
               <p className="font-mono text-[10px] font-bold uppercase tracking-[0.26em] text-[#E6C98C]">
-                Desert Siege Real-Time Strategy
+                Desert Siege RTS
               </p>
               <h1 className="mt-1 font-serif text-3xl font-extrabold tracking-wide text-[#F9F0D6] drop-shadow sm:text-5xl">
-                SAND &amp; CROWN
+                EMPIRE OF CROWNS
               </h1>
               <div className="mt-1 flex items-center gap-2">
                 <span className="h-[1px] w-10 bg-[#C99A4E]" />
                 <span className="font-mono text-xs font-black tracking-[0.3em] text-[#F5A623]">
-                  EXTREME
+                  EXTREME EDITION
                 </span>
                 <span className="h-[1px] w-10 bg-[#C99A4E]" />
               </div>

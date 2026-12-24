@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {NavSection} from '../types/navigation';
 import {CastlePreviewSvg} from './game/CastlePreviewSvg';
+import {EmpireCrestLogo} from './game/EmpireCrestLogo';
 import {IsoGameModal} from './game/IsoGameModal';
 import '../styles/projects/projects.css';
 
@@ -30,30 +31,30 @@ const CASE_STUDY_ANCHORS = [
 const WORKFLOW_STEPS = [
   {
     step: '01',
-    title: 'Konsep Gameplay & Ekonomi Benteng',
-    desc: 'Merancang alur permainan strategi klasik (ekonomi Popularity, pajak emas, variasi pangan, dinding auto-connect, gatehouse, menara pemanah, dan pasukan kepung) agar mendalam namun ringkas untuk web & mobile.',
+    title: 'Konsep Gameplay & Rantai Produksi Armory',
+    desc: 'Merancang alur permainan strategi klasik (ekonomi Popularity, pajak emas, variasi pangan, rantai senjata Stockpile → Fletcher/Poleturner/Blacksmith → Armory, dinding auto-connect, gatehouse beranimasi, dan pasukan kepung Catapult/Battering Ram).',
   },
   {
     step: '02',
     title: 'Arsitektur Engine & AI-Assisted Development',
-    desc: 'Memecah aplikasi ke modul terstruktur (IsoCrusaderEngine, IsoSpriteAtlas, konfigurasi peta/faksi, Stronghold-style HUD, dan lobby fullscreen) menggunakan alur pengembangan berbantuan AI yang terarah.',
+    desc: 'Memecah aplikasi ke modul terstruktur (IsoCrusaderEngine, IsoSpriteAtlas, SoundFX Web Audio, konfigurasi peta/faksi, Stronghold-style HUD, dan lobby fullscreen) menggunakan alur pengembangan berbantuan AI yang terarah.',
   },
   {
     step: '03',
-    title: 'Desain Antarmuka Batu & Perkamen',
-    desc: 'Menghadirkan HUD bawah ala strategi klasik dengan tab kategori, ikon isometrik mini, minimap interaktif, dan buku Royal Ledger yang nyaman dipakai di layar ponsel landscape.',
+    title: 'Desain Antarmuka Batu, Perkamen & Audio Prosedural',
+    desc: 'Menghadirkan HUD bawah ala strategi klasik dengan tab Armory, Marketplace senjata, ikon isometrik mini, minimap interaktif, Royal Ledger, serta efek suara prosedural Web Audio tanpa file MP3/WAV.',
   },
   {
     step: '04',
-    title: 'Debugging, Uji Mobile & Deployment',
-    desc: 'Menguji kelancaran render Canvas 2D dan kontrol sentuh (pan/pinch/tap), menjaga kestabilan 100+ unit aktif, serta menyiapkan build ringan otomatis melalui GitHub & Vercel.',
+    title: 'AI Benteng Perimeter, Uji Mobile & Deployment',
+    desc: 'Membangun AI Lords yang mendirikan benteng persegi lengkap dengan gatehouse dan menara pemanah, meluncurkan gelombang kepung terkoordinasi, serta menyiapkan build ringan otomatis melalui GitHub & Vercel.',
   },
 ] as const;
 
 const OPTIMIZATION_ITEMS = [
   {
-    title: 'Tekstur Batu & Pasir Prosedural',
-    desc: 'Seluruh tile gurun, oasis, air, tebing, pohon palem, dan arsitektur benteng digenerate secara prosedural dengan shading bata batu pasir—tanpa mengunduh file gambar atau aset eksternal.',
+    title: 'Tekstur Batu & Audio 100% Prosedural',
+    desc: 'Seluruh tile gurun, oasis, air, rak senjata Armory, gatehouse, dan arsitektur benteng digenerate prosedural bersama synthesizer efek suara Web Audio API—nol aset gambar maupun file audio eksternal.',
   },
   {
     title: 'Sprite Atlas Cache di Offscreen Canvas',
@@ -70,9 +71,9 @@ const OPTIMIZATION_ITEMS = [
 ] as const;
 
 const TECH_STACK = [
-  {name: '2D Isometric Canvas Engine', role: 'HTML5 Canvas 2D, painter’s algorithm & efek pertempuran'},
-  {name: 'Procedural Stone Textures', role: 'Atlas tekstur pasir, batu pasir, air & bangunan di offscreen canvas'},
-  {name: 'React & TypeScript', role: 'State permainan, Stronghold-style HUD, lobby & Royal Ledger'},
+  {name: '2D Isometric Canvas Engine', role: 'HTML5 Canvas 2D, painter’s algorithm & animasi pertempuran'},
+  {name: 'Procedural Atlas & Web Audio', role: 'Tekstur batu/senjata offscreen & SFX ter-sintesis tanpa file eksternal'},
+  {name: 'React & TypeScript', role: 'State permainan, Armory/Market HUD, lobby & Royal Ledger'},
   {name: 'Tailwind CSS', role: 'Sistem desain portofolio & tata letak responsif mobile'},
 ] as const;
 
@@ -162,12 +163,12 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
               </div>
 
               <h1 className="font-[var(--font-display)] text-[clamp(2.25rem,4.6vw,3.9rem)] font-bold leading-[1.08] tracking-[-0.028em] text-[var(--color-navy)] text-balance">
-                Sand &amp; Crown<span className="text-[var(--color-amber)]">.</span>
+                Empire of Crowns<span className="text-[var(--color-amber)]">.</span>
               </h1>
               <p className="mt-5 max-w-[56ch] text-base leading-[1.7] text-[var(--color-text-secondary)] sm:text-lg lg:text-[1.15rem]">
-                Studi kasus game strategi isometrik 2D berbasis web yang menggabungkan tekstur
-                batu prosedural, ekonomi benteng klasik, dan optimasi performa untuk perangkat
-                mobile.
+                Studi kasus game Desert Siege RTS isometrik 2D berbasis web yang memadukan rantai
+                produksi senjata Armory, mesin kepung, efek suara Web Audio prosedural, dan
+                optimasi performa ringan untuk mobile.
               </p>
             </div>
 
@@ -238,15 +239,15 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                 </div>
 
                 <h2 className="mt-3 font-[var(--font-display)] text-2xl font-bold tracking-[-0.025em] text-[#FAF8F3] sm:text-3xl lg:text-[2.35rem]">
-                  Sand &amp; Crown: 2D Isometric RTS
+                  Empire of Crowns: Desert Siege RTS
                 </h2>
 
                 <p className="mt-3.5 max-w-[56ch] text-sm leading-[1.72] text-slate-300 sm:text-base">
-                  Game strategi real-time isometrik 2D bertema benteng gurun dengan tekstur batu
-                  pasir prosedural yang dirender langsung di HTML5 Canvas tanpa aset gambar
-                  eksternal. Pemain mengelola ekonomi Popularity, membangun dinding yang tersambung
-                  otomatis, dan memimpin pasukan melawan AI dalam mode layar penuh yang ringan di
-                  desktop maupun mobile landscape.
+                  Game strategi real-time isometrik 2D bertema pengepungan gurun dengan tekstur batu
+                  pasir, rak senjata Armory, dan efek suara Web Audio prosedural—tanpa aset gambar
+                  maupun audio eksternal. Pemain mengelola rantai produksi senjata, membangun
+                  gatehouse beranimasi, dan menghadapi gelombang kepung Catapult &amp; Battering Ram
+                  dari AI Lords di desktop maupun mobile landscape.
                 </p>
 
                 {/* Quick Metadata Tags */}
@@ -255,7 +256,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                     Role: Solo Creator &amp; AI-Assisted Dev
                   </span>
                   <span className="inline-flex items-center rounded-lg border border-white/15 bg-white/7 px-2.5 py-1 text-[11px] font-medium text-slate-200">
-                    Tech: 2D Isometric Canvas Engine, Procedural Pixel/Stone Textures, React, Tailwind
+                    Tech: 2D Isometric Canvas, Procedural Textures &amp; Web Audio, React, Tailwind
                   </span>
                   <span className="inline-flex items-center rounded-lg border border-white/15 bg-white/7 px-2.5 py-1 text-[11px] font-medium text-slate-200">
                     Platform: Web &amp; Mobile Landscape
@@ -278,10 +279,23 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                 </div>
               </div>
 
-              {/* Right Column: Clean Inline SVG Low-Poly Castle Preview */}
+              {/* Right Column: Royal Crest Emblem + Clean Inline SVG Isometric Castle Preview */}
               <div className="relative lg:col-span-5">
                 <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#0B172B] p-2 shadow-[0_14px_38px_rgba(0,0,0,0.35)]">
-                  <CastlePreviewSvg />
+                  <div className="relative">
+                    <div className="pointer-events-none absolute top-2 left-2 z-10 flex items-center gap-2 rounded-xl border border-[#F5A623]/35 bg-[#0F1E36]/88 px-2 py-1 backdrop-blur-[2px]">
+                      <EmpireCrestLogo className="h-8 w-8 shrink-0" />
+                      <div className="leading-tight">
+                        <p className="font-serif text-[10px] font-extrabold tracking-wide text-[#FAF8F3]">
+                          EMPIRE OF CROWNS
+                        </p>
+                        <p className="font-mono text-[8px] font-semibold uppercase tracking-[0.12em] text-[#F5A623]">
+                          Extreme Edition
+                        </p>
+                      </div>
+                    </div>
+                    <CastlePreviewSvg />
+                  </div>
                 </div>
               </div>
             </div>

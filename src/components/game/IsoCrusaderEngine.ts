@@ -1,10 +1,13 @@
 import {
   EXTREME_POWERS,
   MARKET_PRICES,
+  MARKET_WEAPON_PRICES,
   START_CONDITION_RESOURCES,
+  START_CONDITION_WEAPONS,
   TILE_H,
   TILE_W,
   canAfford,
+  canAffordWeapons,
   generateIsoMap,
   getAiLordById,
   getBuildingById,
@@ -32,6 +35,8 @@ import {
   type TaxRateId,
   type TradeResource,
   type UnitType,
+  type WeaponStock,
+  type WeaponType,
 } from './isoData';
 import {
   buildIsoSpriteAtlas,
@@ -44,73 +49,7 @@ import {
   type WallNeighbors,
   type WorkerCarryType,
 } from './IsoSpriteAtlas';
-
-class SoundSynth {
-  private ctx: AudioContext | null = null;
-  muted = false;
-
-  private ensure(): AudioContext | null {
-    if (this.muted) return null;
-    if (!this.ctx && typeof window !== 'undefined') {
-      const AC =
-        window.AudioContext ||
-        (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
-      if (AC) this.ctx = new AC();
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
-  }
-
-  private tone(freq: number, endFreq: number, dur: number, type: OscillatorType, vol: number): void {
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + dur);
-  }
-
-  build() {
-    this.tone(240, 140, 0.1, 'triangle', 0.08);
-  }
-  recruit() {
-    this.tone(420, 560, 0.11, 'sine', 0.06);
-  }
-  arrow() {
-    this.tone(720, 290, 0.055, 'sawtooth', 0.02);
-  }
-  boulder() {
-    this.tone(130, 55, 0.22, 'triangle', 0.08);
-  }
-  capture() {
-    this.tone(330, 660, 0.25, 'triangle', 0.08);
-  }
-  power() {
-    this.tone(260, 740, 0.28, 'sine', 0.075);
-  }
-  coin() {
-    this.tone(880, 1180, 0.08, 'sine', 0.05);
-  }
-  victory() {
-    this.tone(440, 660, 0.35, 'triangle', 0.09);
-  }
-  defeat() {
-    this.tone(240, 100, 0.42, 'sawtooth', 0.08);
-  }
-  error() {
-    this.tone(175, 115, 0.12, 'square', 0.035);
-  }
-}
+import {SoundFX} from './SoundFX';
 
 interface SlotState {
   config: PlayerSlotConfig;
@@ -164,16 +103,27 @@ interface WorkerEntity {
   buildingId: number;
   workCol: number;
   workRow: number;
-  outputType: 'wood' | 'stone' | 'iron' | 'apple' | 'wheat' | 'flour' | 'bread';
+  outputType:
+    | 'wood'
+    | 'stone'
+    | 'iron'
+    | 'apple'
+    | 'wheat'
+    | 'flour'
+    | 'bread'
+    | 'bow'
+    | 'spear'
+    | 'sword_armor';
   yieldAmount: number;
   col: number;
   row: number;
   targetCol: number;
   targetRow: number;
-  state: 'to_work' | 'gathering' | 'to_depot';
+  state: 'to_work' | 'gathering' | 'to_depot' | 'to_stockpile' | 'crafting';
   carry: WorkerCarryType;
   timer: number;
   bob: number;
+  hasRaw?: boolean;
 }
 
 interface UnitEntity {
@@ -247,7 +197,7 @@ export class IsoCrusaderEngine {
   private minimapTerrainCanvas: HTMLCanvasElement | null = null;
   private config: SkirmishConfig;
   private onHudUpdate: (snapshot: IsoHudSnapshot) => void;
-  private sound = new SoundSynth();
+  private sound = new SoundFX();
 
   private atlas: IsoSpriteAtlas | null = null;
   private mapLayout: IsoMapLayout;
@@ -295,6 +245,7 @@ export class IsoCrusaderEngine {
 
   // Player state
   private resources: Resources = {wood: 0, stone: 0, iron: 0, food: 0, gold: 0};
+  private weapons: WeaponStock = {bows: 0, spears: 0, swords: 0, armor: 0};
   private appleStock = 70;
   private breadStock = 50;
   private taxRate: TaxRateId = 'average';
@@ -316,6 +267,10 @@ export class IsoCrusaderEngine {
 
   private placementNotice: string | null = null;
   private noticeTimer = 0;
+  private incomingWaveBanner: string | null = null;
+  private waveBannerTimer = 0;
+  private arrowSfxCd = 0;
+  private clashSfxCd = 0;
 
   // Metrics
   private buildingsConstructed = 0;
@@ -380,9 +335,13 @@ export class IsoCrusaderEngine {
   }
 
   enterBattlefield(): void {
+    this.sound.unlock();
     this.phase = 'playing';
     this.elapsedTime = 0;
     this.focusCameraOnHumanKeep();
+    if (this.config.playMode !== 'freebuild') {
+      this.sound.playHorn();
+    }
     this.emitHud();
   }
 
@@ -422,7 +381,7 @@ export class IsoCrusaderEngine {
     const def = getPowerById(id);
     if (this.powerCharge < def.cost) {
       this.showNotice(`Need ${def.cost}% Power for ${def.name}`);
-      this.sound.error();
+      this.sound.playError();
       return;
     }
     this.activePower = id;
@@ -441,30 +400,31 @@ export class IsoCrusaderEngine {
   }
 
   tradeResource(res: TradeResource, action: 'buy' | 'sell'): void {
+    this.sound.unlock();
     const hasMarket = this.buildings.some(
       (b) => b.slotIndex === this.humanSlotIndex && b.type === 'marketplace',
     );
     if (!hasMarket) {
       this.showNotice('Build a Marketplace in Industry first!');
-      this.sound.error();
+      this.sound.playError();
       return;
     }
     const info = MARKET_PRICES[res];
     if (action === 'buy') {
       if (this.resources.gold < info.buy) {
         this.showNotice('Not enough Gold!');
-        this.sound.error();
+        this.sound.playError();
         return;
       }
       this.resources.gold -= info.buy;
       this.resources[res] += info.batch;
       if (res === 'food') this.appleStock += info.batch;
-      this.sound.coin();
+      this.sound.playCoin();
       this.showNotice(`Bought +${info.batch} ${res.toUpperCase()} for ${info.buy}G`);
     } else {
       if (this.resources[res] < info.batch) {
         this.showNotice(`Need ${info.batch} ${res.toUpperCase()} to sell`);
-        this.sound.error();
+        this.sound.playError();
         return;
       }
       this.resources[res] -= info.batch;
@@ -474,13 +434,49 @@ export class IsoCrusaderEngine {
         this.breadStock = Math.max(0, this.breadStock - (info.batch - takeApple));
       }
       this.resources.gold += info.sell;
-      this.sound.coin();
+      this.sound.playCoin();
       this.showNotice(`Sold ${info.batch} ${res.toUpperCase()} for +${info.sell}G`);
     }
     this.emitHud();
   }
 
+  tradeWeapon(weapon: WeaponType, action: 'buy' | 'sell'): void {
+    this.sound.unlock();
+    const hasMarket = this.buildings.some(
+      (b) => b.slotIndex === this.humanSlotIndex && b.type === 'marketplace',
+    );
+    if (!hasMarket) {
+      this.showNotice('Build a Marketplace in Industry first!');
+      this.sound.playError();
+      return;
+    }
+    const info = MARKET_WEAPON_PRICES[weapon];
+    if (action === 'buy') {
+      if (this.resources.gold < info.buy) {
+        this.showNotice(`Need ${info.buy}G for 1 ${info.label}`);
+        this.sound.playError();
+        return;
+      }
+      this.resources.gold -= info.buy;
+      this.weapons[weapon] += info.batch;
+      this.sound.playCoin();
+      this.showNotice(`Bought +${info.batch} ${info.label} for ${info.buy}G`);
+    } else {
+      if (this.weapons[weapon] < info.batch) {
+        this.showNotice(`No ${info.label} in Armory to sell`);
+        this.sound.playError();
+        return;
+      }
+      this.weapons[weapon] -= info.batch;
+      this.resources.gold += info.sell;
+      this.sound.playCoin();
+      this.showNotice(`Sold ${info.batch} ${info.label} for +${info.sell}G`);
+    }
+    this.emitHud();
+  }
+
   recruitUnit(type: UnitType, qty: 1 | 5): void {
+    this.sound.unlock();
     if (this.phase !== 'playing') return;
     const def = getUnitById(type);
     const myBuildings = this.buildings.filter((b) => b.slotIndex === this.humanSlotIndex);
@@ -490,25 +486,36 @@ export class IsoCrusaderEngine {
 
     if (def.buildingReq === 'barracks' && !hasBarracks) {
       this.showNotice('Build a Barracks first!');
-      this.sound.error();
+      this.sound.playError();
       return;
     }
     if (def.buildingReq === 'mercenary' && !hasMerc) {
       this.showNotice('Build a Mercenary Camp first!');
-      this.sound.error();
+      this.sound.playError();
       return;
     }
     if (def.buildingReq === 'workshop' && !hasWorkshop) {
-      this.showNotice('Build a Siege Workshop first!');
-      this.sound.error();
+      this.showNotice("Build an Engineer's Guild first!");
+      this.sound.playError();
       return;
     }
 
     let queued = 0;
+    let lackedWeapons = false;
     for (let i = 0; i < qty; i++) {
       if (!canAfford(this.resources, def.cost, 1)) break;
+      if (def.weaponCost && !canAffordWeapons(this.weapons, def.weaponCost, 1)) {
+        lackedWeapons = true;
+        break;
+      }
       if (this.populationUsed + this.trainingQueue.length >= this.populationCap + 12) break;
       this.deductCost(this.resources, def.cost);
+      if (def.weaponCost) {
+        if (def.weaponCost.bows) this.weapons.bows -= def.weaponCost.bows;
+        if (def.weaponCost.spears) this.weapons.spears -= def.weaponCost.spears;
+        if (def.weaponCost.swords) this.weapons.swords -= def.weaponCost.swords;
+        if (def.weaponCost.armor) this.weapons.armor -= def.weaponCost.armor;
+      }
 
       // Mercenaries spawn instantly!
       if (def.buildingReq === 'mercenary') {
@@ -533,15 +540,18 @@ export class IsoCrusaderEngine {
     }
 
     if (queued > 0) {
-      this.sound.recruit();
+      this.sound.playRecruit();
       this.showNotice(
         def.buildingReq === 'mercenary'
           ? `Hired ${queued}× ${def.name}!`
           : `Queued ${queued}× ${def.name}`,
       );
+    } else if (lackedWeapons) {
+      this.showNotice('Need weapons in Armory! Craft or buy at Market.');
+      this.sound.playError();
     } else {
       this.showNotice('Insufficient resources or Housing!');
-      this.sound.error();
+      this.sound.playError();
     }
     this.emitHud();
   }
@@ -606,7 +616,8 @@ export class IsoCrusaderEngine {
   }
 
   toggleMute(): void {
-    this.sound.muted = !this.sound.muted;
+    this.sound.unlock();
+    this.sound.toggleMute();
     this.emitHud();
   }
 
@@ -640,8 +651,15 @@ export class IsoCrusaderEngine {
     this.matchSummary = null;
     this.peaceTimeRemaining = this.config.playMode === 'freebuild' ? 0 : this.config.peaceTimeSec;
     this.powerCharge = 55;
+    this.incomingWaveBanner = null;
+    this.waveBannerTimer = 0;
 
     const startRes = START_CONDITION_RESOURCES[this.config.startCondition];
+    const startWep = START_CONDITION_WEAPONS[this.config.startCondition];
+    this.weapons =
+      this.config.playMode === 'freebuild'
+        ? {bows: 24, spears: 24, swords: 18, armor: 18}
+        : {...startWep};
 
     for (const slotCfg of this.config.slots) {
       if (!slotCfg.enabled) continue;
@@ -700,9 +718,13 @@ export class IsoCrusaderEngine {
     // Starting economy structures & Lord + starter garrison for each active slot
     for (let si = 0; si < this.slots.length; si++) {
       const st = this.slots[si];
-      // Starting Stockpile & Granary right beside the Keep!
+      // Starting Stockpile, Granary & Armory right beside the Keep!
       this.placeBuildingRaw(si, 'stockpile', st.keepCol + 3, st.keepRow);
       this.placeBuildingRaw(si, 'granary', st.keepCol - 3, st.keepRow);
+      const backDir = st.keepRow > this.size / 2 ? 1 : -1;
+      if (!this.placeBuildingRaw(si, 'armory', st.keepCol, st.keepRow + backDir * 3)) {
+        this.placeBuildingRaw(si, 'armory', st.keepCol - 3, st.keepRow + backDir * 2);
+      }
       // Spawn the Lord standing proudly at the Keep entrance
       this.spawnUnit(si, 'lord', st.keepCol, st.keepRow + (si === 1 ? 2.8 : -2.8));
 
@@ -841,8 +863,15 @@ export class IsoCrusaderEngine {
     // Clear minor tree/stone/iron under placed building
     this.mapLayout.tiles[row][col].resource = 'none';
 
-    // Spawn real walking peasant worker for economy buildings (human slot!)
+    // Spawn real walking peasant worker for economy & weapon buildings (human slot!)
     if (def.hasWorker && def.workerOutput && st.isHuman) {
+      const isWeaponMaker =
+        def.workerOutput === 'bow' ||
+        def.workerOutput === 'spear' ||
+        def.workerOutput === 'sword_armor';
+      const initTarget = isWeaponMaker
+        ? this.findNearestDepot(slotIndex, col, row, 'stockpile')
+        : {col, row};
       this.workers.push({
         id: this.nextEntityId++,
         slotIndex,
@@ -850,37 +879,39 @@ export class IsoCrusaderEngine {
         workCol: col,
         workRow: row,
         outputType: def.workerOutput,
-        yieldAmount: def.workerYield ?? 12,
+        yieldAmount: def.workerYield ?? (isWeaponMaker ? 1 : 12),
         col,
         row,
-        targetCol: col,
-        targetRow: row,
-        state: 'gathering',
+        targetCol: initTarget.col,
+        targetRow: initTarget.row,
+        state: isWeaponMaker ? 'to_stockpile' : 'gathering',
         carry: 'none',
         timer: 1.5,
         bob: Math.random() * 6,
+        hasRaw: false,
       });
     }
     return bld;
   }
 
   private tryPlaceHumanBuilding(type: BuildingType, col: number, row: number): boolean {
+    this.sound.unlock();
     if (!this.isBuildable(col, row)) {
       this.showNotice('Cannot build on water, cliff, or occupied tile');
-      this.sound.error();
+      this.sound.playError();
       return false;
     }
     const def = getBuildingById(type);
     if (!canAfford(this.resources, def.cost, 1)) {
       this.showNotice(`Not enough resources for ${def.name}`);
-      this.sound.error();
+      this.sound.playError();
       return false;
     }
     this.deductCost(this.resources, def.cost);
     this.placeBuildingRaw(this.humanSlotIndex, type, col, row);
     this.buildingsConstructed++;
     this.recalculatePopulationCap();
-    this.sound.build();
+    this.sound.playStoneThud();
     this.spawnRing(col, row, '#F5A623', 1.2);
     this.emitHud();
     return true;
@@ -960,7 +991,7 @@ export class IsoCrusaderEngine {
     if (this.powerCharge < def.cost) return;
     this.powerCharge = Math.max(0, this.powerCharge - def.cost);
     this.activePower = null;
-    this.sound.power();
+    this.sound.playPower();
 
     const human = this.slots[this.humanSlotIndex];
 
@@ -1117,6 +1148,12 @@ export class IsoCrusaderEngine {
       this.noticeTimer -= dt;
       if (this.noticeTimer <= 0) this.placementNotice = null;
     }
+    if (this.waveBannerTimer > 0) {
+      this.waveBannerTimer -= dt;
+      if (this.waveBannerTimer <= 0) this.incomingWaveBanner = null;
+    }
+    if (this.arrowSfxCd > 0) this.arrowSfxCd -= dt;
+    if (this.clashSfxCd > 0) this.clashSfxCd -= dt;
 
     if (this.peaceTimeRemaining > 0) {
       this.peaceTimeRemaining = Math.max(0, this.peaceTimeRemaining - dt);
@@ -1208,8 +1245,12 @@ export class IsoCrusaderEngine {
     }
   }
 
-  private findNearestDepot(slotIndex: number, col: number, row: number, isFood: boolean): {col: number; row: number} {
-    const targetType: BuildingType = isFood ? 'granary' : 'stockpile';
+  private findNearestDepot(
+    slotIndex: number,
+    col: number,
+    row: number,
+    targetType: 'stockpile' | 'granary' | 'armory',
+  ): {col: number; row: number} {
     let best = {col: this.slots[slotIndex].keepCol, row: this.slots[slotIndex].keepRow};
     let bestDist = Infinity;
     for (const b of this.buildings) {
@@ -1233,6 +1274,11 @@ export class IsoCrusaderEngine {
         continue;
       }
 
+      const isWeapon =
+        w.outputType === 'bow' ||
+        w.outputType === 'spear' ||
+        w.outputType === 'sword_armor';
+
       if (w.state === 'gathering') {
         w.timer -= dt;
         if (w.timer <= 0) {
@@ -1241,10 +1287,25 @@ export class IsoCrusaderEngine {
             w.outputType === 'wheat' ||
             w.outputType === 'flour' ||
             w.outputType === 'bread';
-          const depot = this.findNearestDepot(w.slotIndex, w.workCol, w.workRow, isFood);
+          const depot = this.findNearestDepot(
+            w.slotIndex,
+            w.workCol,
+            w.workRow,
+            isFood ? 'granary' : 'stockpile',
+          );
           w.targetCol = depot.col;
           w.targetRow = depot.row;
           w.carry = w.outputType;
+          w.state = 'to_depot';
+        }
+      } else if (w.state === 'crafting') {
+        w.timer -= dt;
+        if (w.timer <= 0) {
+          const armory = this.findNearestDepot(w.slotIndex, w.workCol, w.workRow, 'armory');
+          w.targetCol = armory.col;
+          w.targetRow = armory.row;
+          w.carry = w.outputType;
+          w.hasRaw = false;
           w.state = 'to_depot';
         }
       } else {
@@ -1252,36 +1313,83 @@ export class IsoCrusaderEngine {
         const dy = w.targetRow - w.row;
         const dist = Math.hypot(dx, dy);
         if (dist < 0.25) {
-          if (w.state === 'to_depot') {
-            // Deposit real resource yield!
+          if (w.state === 'to_stockpile') {
+            // Weapon maker fetches raw Wood (bow/spear) or Iron (sword_armor) from Stockpile
+            const needIron = w.outputType === 'sword_armor';
+            const rawCost = needIron ? 2 : 3;
+            const avail = needIron ? this.resources.iron : this.resources.wood;
+            if (avail >= rawCost) {
+              if (needIron) this.resources.iron -= rawCost;
+              else this.resources.wood -= rawCost;
+              w.hasRaw = true;
+              w.carry = needIron ? 'iron' : 'wood';
+              w.targetCol = w.workCol;
+              w.targetRow = w.workRow;
+              w.state = 'to_work';
+            } else {
+              w.timer = 1.6;
+              w.carry = 'none';
+            }
+          } else if (w.state === 'to_depot') {
             const yieldAmt = w.yieldAmount;
-            if (w.outputType === 'wood') this.resources.wood += yieldAmt;
-            else if (w.outputType === 'stone') this.resources.stone += yieldAmt;
-            else if (w.outputType === 'iron') this.resources.iron += yieldAmt;
-            else if (w.outputType === 'apple') {
+            if (w.outputType === 'wood') {
+              this.resources.wood += yieldAmt;
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt}`, '#FEF08A');
+            } else if (w.outputType === 'stone') {
+              this.resources.stone += yieldAmt;
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt}`, '#FEF08A');
+            } else if (w.outputType === 'iron') {
+              this.resources.iron += yieldAmt;
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt}`, '#FEF08A');
+            } else if (w.outputType === 'apple') {
               this.appleStock += yieldAmt;
               this.resources.food = Math.round(this.appleStock + this.breadStock);
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt}`, '#FEF08A');
             } else if (w.outputType === 'bread') {
               this.breadStock += yieldAmt;
               this.resources.food = Math.round(this.appleStock + this.breadStock);
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt}`, '#FEF08A');
             } else if (w.outputType === 'wheat' || w.outputType === 'flour') {
               this.breadStock += Math.round(yieldAmt * 0.45);
               this.resources.food = Math.round(this.appleStock + this.breadStock);
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt}`, '#FEF08A');
+            } else if (w.outputType === 'bow') {
+              this.weapons.bows += yieldAmt;
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt} Bow`, '#FDE047');
+            } else if (w.outputType === 'spear') {
+              this.weapons.spears += yieldAmt;
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt} Spear`, '#FDE047');
+            } else if (w.outputType === 'sword_armor') {
+              this.weapons.swords += yieldAmt;
+              this.weapons.armor += yieldAmt;
+              this.spawnFloatingText(w.col, w.row, `+${yieldAmt} Swd/Arm`, '#7DD3FC');
             }
-            this.spawnFloatingText(w.col, w.row, `+${yieldAmt}`, '#FEF08A');
             w.carry = 'none';
-            w.targetCol = w.workCol;
-            w.targetRow = w.workRow;
-            w.state = 'to_work';
+            if (isWeapon) {
+              const stock = this.findNearestDepot(w.slotIndex, w.workCol, w.workRow, 'stockpile');
+              w.targetCol = stock.col;
+              w.targetRow = stock.row;
+              w.state = 'to_stockpile';
+            } else {
+              w.targetCol = w.workCol;
+              w.targetRow = w.workRow;
+              w.state = 'to_work';
+            }
           } else {
-            w.state = 'gathering';
-            // Bonus speed if on oasis for orchard/farm!
-            const tile = this.mapLayout.tiles[w.workRow]?.[w.workCol];
-            const oasisBonus =
-              (w.outputType === 'apple' || w.outputType === 'wheat') && tile?.terrain === 'oasis'
-                ? 0.65
-                : 1.0;
-            w.timer = 1.8 * oasisBonus;
+            // Arrived back at workshop/building
+            if (isWeapon && w.hasRaw) {
+              w.state = 'crafting';
+              w.carry = 'none';
+              w.timer = w.outputType === 'sword_armor' ? 3.2 : 2.6;
+            } else {
+              w.state = 'gathering';
+              const tile = this.mapLayout.tiles[w.workRow]?.[w.workCol];
+              const oasisBonus =
+                (w.outputType === 'apple' || w.outputType === 'wheat') && tile?.terrain === 'oasis'
+                  ? 0.65
+                  : 1.0;
+              w.timer = 1.8 * oasisBonus;
+            }
           }
         } else {
           w.col += (dx / dist) * workerSpeed * dt;
@@ -1304,17 +1412,17 @@ export class IsoCrusaderEngine {
     if (head.remaining <= 0) {
       this.trainingQueue.shift();
       const human = this.slots[this.humanSlotIndex];
+      const reqType: BuildingType =
+        head.type === 'catapult' || head.type === 'ram' ? 'workshop' : 'barracks';
       const spawnBld = this.buildings.find(
-        (b) =>
-          b.slotIndex === this.humanSlotIndex &&
-          b.type === (head.type === 'catapult' ? 'workshop' : 'barracks'),
+        (b) => b.slotIndex === this.humanSlotIndex && b.type === reqType,
       );
       const sx = (spawnBld?.col ?? human.keepCol) + (Math.random() - 0.5) * 1.8;
       const sy = (spawnBld?.row ?? human.keepRow) + (Math.random() - 0.5) * 1.8;
       this.spawnUnit(this.humanSlotIndex, head.type, sx, sy);
       this.unitsTrained++;
       this.populationUsed++;
-      this.sound.recruit();
+      this.sound.playRecruit();
     }
   }
 
@@ -1340,6 +1448,38 @@ export class IsoCrusaderEngine {
     }
   }
 
+  private getAiPerimeterPlan(
+    keepCol: number,
+    keepRow: number,
+    frontDir: number,
+    radius: number,
+  ): Array<{col: number; row: number; type: BuildingType}> {
+    const plan: Array<{col: number; row: number; type: BuildingType}> = [];
+    const r = radius;
+    const frontRow = keepRow + frontDir * r;
+    const backRow = keepRow - frontDir * r;
+    // 4 Corner Watchtowers first for strong visible castle silhouettes
+    plan.push({col: keepCol - r, row: frontRow, type: 'watchtower'});
+    plan.push({col: keepCol + r, row: frontRow, type: 'watchtower'});
+    plan.push({col: keepCol - r, row: backRow, type: 'watchtower'});
+    plan.push({col: keepCol + r, row: backRow, type: 'watchtower'});
+    // Front wall with centered Gatehouse
+    for (let dx = -r + 1; dx <= r - 1; dx++) {
+      plan.push({col: keepCol + dx, row: frontRow, type: dx === 0 ? 'gatehouse' : 'wall'});
+    }
+    // Side walls
+    for (let i = 1; i < r * 2; i++) {
+      const rr = Math.min(frontRow, backRow) + i;
+      plan.push({col: keepCol - r, row: rr, type: 'wall'});
+      plan.push({col: keepCol + r, row: rr, type: 'wall'});
+    }
+    // Back wall
+    for (let dx = -r + 1; dx <= r - 1; dx++) {
+      plan.push({col: keepCol + dx, row: backRow, type: 'wall'});
+    }
+    return plan;
+  }
+
   private updateAiLords(dt: number): void {
     if (this.config.playMode === 'freebuild') return;
 
@@ -1347,64 +1487,105 @@ export class IsoCrusaderEngine {
       const st = this.slots[si];
       if (st.isHuman || !st.alive || !st.lord) continue;
       const lord = st.lord;
+      const frontDir = st.keepRow < this.size / 2 ? 1 : -1;
+      const radius = lord.castleStrength >= 0.72 ? 5 : 4;
 
-      // AI castle construction
+      // AI rectangular castle perimeter construction
       st.aiBuildTimer -= dt;
       if (st.aiBuildTimer <= 0) {
-        st.aiBuildTimer = Math.max(3.5, 8.5 - lord.castleStrength * 3.5);
-        const dir = st.keepRow < this.size / 2 ? 1 : -1;
+        st.aiBuildTimer = Math.max(2.6, 6.2 - lord.castleStrength * 2.8);
+        const plan = this.getAiPerimeterPlan(st.keepCol, st.keepRow, frontDir, radius);
 
-        if (st.aiWallRingBuilt < 6) {
-          // Place front stone wall line with gatehouse gap
-          const wc = st.keepCol - 3 + st.aiWallRingBuilt;
-          const wr = st.keepRow + dir * 5;
-          if (st.aiWallRingBuilt === 3) {
-            this.placeBuildingRaw(si, 'gatehouse', wc, wr);
-          } else {
-            this.placeBuildingRaw(si, 'wall', wc, wr);
-          }
+        if (st.aiWallRingBuilt < plan.length) {
+          const step = plan[st.aiWallRingBuilt];
           st.aiWallRingBuilt++;
+          const placed = this.placeBuildingRaw(si, step.type, step.col, step.row);
+          if (placed && step.type === 'watchtower') {
+            // Garrison perched archer on newly built corner watchtower!
+            const arch = this.spawnUnit(si, 'archer', step.col, step.row);
+            arch.garrisonBuildingId = placed.id;
+            arch.elevationPx = 30;
+          }
         } else {
-          const candidates: BuildingType[] = ['hovel', 'watchtower', 'barracks', 'mercenary', 'workshop', 'bastion'];
+          const candidates: BuildingType[] = [
+            'hovel',
+            'barracks',
+            'workshop',
+            'mercenary',
+            'armory',
+            'bastion',
+          ];
           const pick = candidates[st.aiPhase % candidates.length];
           st.aiPhase++;
-          const ox = Math.floor((Math.random() - 0.5) * 10);
-          const oy = Math.floor((Math.random() - 0.5) * 8);
+          const ox = Math.floor((Math.random() - 0.5) * 6);
+          const oy = Math.floor((Math.random() - 0.5) * 5);
           this.placeBuildingRaw(si, pick, st.keepCol + ox, st.keepRow + oy);
         }
       }
 
-      // AI unit recruitment
+      // AI unit recruitment (balanced army + occasional Siege Engine)
       st.aiTrainTimer -= dt;
       if (st.aiTrainTimer <= 0) {
         st.aiTrainTimer = Math.max(2.4, 5.2 - lord.aggression * 2.1);
-        const aiUnits = this.units.filter((u) => u.slotIndex === si).length;
-        if (aiUnits < 26) {
-          const unitType = lord.preferredUnits[Math.floor(Math.random() * lord.preferredUnits.length)];
-          const dir = st.keepRow < this.size / 2 ? 1 : -1;
-          this.spawnUnit(si, unitType, st.keepCol + (Math.random() - 0.5) * 5, st.keepRow + dir * 3.2);
+        const aiUnits = this.units.filter((u) => u.slotIndex === si && u.garrisonBuildingId === null);
+        if (aiUnits.length < 26) {
+          const hasSiege = aiUnits.some((u) => u.type === 'catapult' || u.type === 'ram');
+          let unitType: UnitType;
+          if (!hasSiege && this.peaceTimeRemaining <= 0 && Math.random() < 0.28 + lord.castleStrength * 0.18) {
+            unitType = Math.random() < 0.52 ? 'catapult' : 'ram';
+          } else {
+            unitType = lord.preferredUnits[Math.floor(Math.random() * lord.preferredUnits.length)];
+          }
+          this.spawnUnit(
+            si,
+            unitType,
+            st.keepCol + (Math.random() - 0.5) * 4,
+            st.keepRow + frontDir * (radius + 1.2),
+          );
         }
       }
 
-      // AI assault waves (only after Peace Time ends!)
+      // AI coordinated assault waves (melee + ranged + Catapult/Ram together!)
       if (this.peaceTimeRemaining <= 0) {
         st.aiAttackTimer -= dt;
         if (st.aiAttackTimer <= 0) {
-          st.aiAttackTimer = Math.max(18, 34 - lord.aggression * 12);
+          st.aiAttackTimer = Math.max(20, 36 - lord.aggression * 12);
           const enemy = this.findNearestEnemySlot(st);
           if (enemy) {
-            const idleUnits = this.units.filter((u) => u.slotIndex === si && u.type !== 'lord');
-            const waveSize = Math.min(idleUnits.length, lord.attackWaveBase + 2);
-            for (let i = 0; i < waveSize; i++) {
-              const u = idleUnits[i];
-              // Occasionally contest an outpost first
-              const targetOp = this.outposts.find((o) => o.team !== st.team);
-              if (targetOp && Math.random() < 0.28) {
-                u.orderCol = targetOp.col;
-                u.orderRow = targetOp.row;
-              } else {
-                u.orderCol = enemy.keepCol;
-                u.orderRow = enemy.keepRow;
+            const idleUnits = this.units.filter(
+              (u) => u.slotIndex === si && u.type !== 'lord' && u.garrisonBuildingId === null,
+            );
+            const siegeUnits = idleUnits.filter((u) => u.type === 'catapult' || u.type === 'ram');
+            const meleeUnits = idleUnits.filter((u) => !getUnitById(u.type).isRanged && u.type !== 'ram');
+            const rangedUnits = idleUnits.filter((u) => getUnitById(u.type).isRanged && u.type !== 'catapult');
+
+            const targetOp = this.outposts.find((o) => o.team !== st.team);
+            const targetIsOutpost = Boolean(targetOp && Math.random() < 0.22);
+            const tx = targetIsOutpost ? targetOp!.col : enemy.keepCol;
+            const ty = targetIsOutpost ? targetOp!.row : enemy.keepRow;
+
+            const wave: UnitEntity[] = [
+              ...siegeUnits.slice(0, 2),
+              ...meleeUnits.slice(0, Math.max(3, lord.attackWaveBase)),
+              ...rangedUnits.slice(0, Math.max(2, Math.floor(lord.attackWaveBase * 0.7))),
+            ];
+
+            if (wave.length >= 3) {
+              for (const u of wave) {
+                u.orderCol = tx + (Math.random() - 0.5) * 2.2;
+                u.orderRow = ty + (Math.random() - 0.5) * 2.2;
+                if (!targetIsOutpost) {
+                  u.focusTargetType = 'keep';
+                  u.focusTargetId = enemy.config.slotIndex;
+                }
+              }
+              if (enemy.isHuman && !targetIsOutpost) {
+                const hasSiege = siegeUnits.length > 0;
+                this.incomingWaveBanner = hasSiege
+                  ? `${lord.name}'s Siege Wave (w/ ${siegeUnits[0].type === 'ram' ? 'Battering Ram' : 'Catapult'})!`
+                  : `${lord.name}'s Attack Wave approaching!`;
+                this.waveBannerTimer = 6.5;
+                this.sound.playHorn();
               }
             }
           }
@@ -1535,7 +1716,12 @@ export class IsoCrusaderEngine {
             u.attackTimer = u.attackCooldown;
             u.attackAnim = 1;
             if (unitDef.isRanged) {
-              this.sound.arrow();
+              if (u.type === 'catapult') {
+                this.sound.playBoulderBoom();
+              } else if (this.arrowSfxCd <= 0) {
+                this.sound.playBowTwang();
+                this.arrowSfxCd = 0.08;
+              }
               this.projectiles.push({
                 kind: u.type === 'catapult' ? 'boulder' : u.type === 'fire_thrower' ? 'fire' : 'arrow',
                 slotIndex: u.slotIndex,
@@ -1552,17 +1738,23 @@ export class IsoCrusaderEngine {
                 arcHeight: u.type === 'catapult' ? 68 : 30,
               });
             } else {
-              // Instant melee strike
+              // Instant melee strike / Battering Ram smash
+              if (u.type === 'ram' && (targetBld || targetKeep || targetOutpost)) {
+                this.sound.playBoulderBoom();
+              } else if (this.clashSfxCd <= 0) {
+                this.sound.playSwordClash();
+                this.clashSfxCd = 0.12;
+              }
               if (targetUnit) {
                 const dmgReduction = targetUnit.garrisonBuildingId !== null ? 0.6 : 1.0;
                 targetUnit.hp -= u.damage * dmgReduction;
                 targetUnit.hitFlash = 0.14;
               } else if (targetOutpost) {
-                this.damageOutpost(targetOutpost, u.damage, u.slotIndex, u.team);
+                this.damageOutpost(targetOutpost, u.damage * (unitDef.buildingDamageMult ?? 1), u.slotIndex, u.team);
               } else if (targetBld) {
                 this.damageBuilding(targetBld, u.damage * (unitDef.buildingDamageMult ?? 1));
               } else if (targetKeep) {
-                targetKeep.keepHp = Math.max(0, targetKeep.keepHp - u.damage);
+                targetKeep.keepHp = Math.max(0, targetKeep.keepHp - u.damage * (u.type === 'ram' ? 1.8 : 1));
               }
             }
           }
@@ -1630,7 +1822,7 @@ export class IsoCrusaderEngine {
       op.spawnTimer = 10;
       const banner = this.slots[attackerSlot]?.bannerHex ?? '#F5A623';
       this.spawnRing(op.col, op.row, banner, 2.5);
-      this.sound.capture();
+      this.sound.playCapture();
       if (this.slots[attackerSlot]?.isHuman) {
         this.outpostsCaptured++;
         this.powerCharge = Math.min(100, this.powerCharge + 14);
@@ -1646,13 +1838,15 @@ export class IsoCrusaderEngine {
       const p = this.projectiles[i];
       p.t += dt * p.speed;
       if (p.t >= 1) {
-        if (p.kind === 'boulder') this.sound.boulder();
-        // Apply splash/direct impact
+        if (p.kind === 'boulder' || p.kind === 'fire') this.sound.playBoulderBoom();
+        // Apply splash/direct impact (Battering Ram resists 72% arrow damage!)
         for (const u of this.units) {
           if (u.team === p.team) continue;
           if (Math.hypot(u.col - p.targetX, u.row - p.targetY) <= p.splashRadius + 0.55) {
             const red = u.garrisonBuildingId !== null ? 0.6 : 1.0;
-            u.hp -= p.damage * red;
+            const arrowRes =
+              p.kind === 'arrow' ? (getUnitById(u.type).arrowResistance ?? 0) : 0;
+            u.hp -= p.damage * red * (1 - arrowRes);
             u.hitFlash = 0.14;
           }
         }
@@ -1743,8 +1937,8 @@ export class IsoCrusaderEngine {
 
   private finishMatch(victory: boolean): void {
     this.phase = victory ? 'victory' : 'defeat';
-    if (victory) this.sound.victory();
-    else this.sound.defeat();
+    if (victory) this.sound.playVictory();
+    else this.sound.playDefeat();
 
     const {isNewRecord} = recordMatchResult(
       this.config.playerFaction,
@@ -1948,6 +2142,26 @@ export class IsoCrusaderEngine {
           w: isWallLike(b.col - 1, b.row),
         };
       }
+      let gateOpen = false;
+      if (b.type === 'gatehouse') {
+        gateOpen =
+          this.units.some(
+            (u) => u.team === b.team && u.garrisonBuildingId === null && Math.hypot(u.col - b.col, u.row - b.row) <= 2.2,
+          ) ||
+          this.workers.some(
+            (w) => this.slots[w.slotIndex]?.team === b.team && Math.hypot(w.col - b.col, w.row - b.row) <= 2.2,
+          );
+      }
+      const garrisonCount =
+        b.type === 'watchtower' || b.type === 'bastion'
+          ? this.units.filter((u) => u.garrisonBuildingId === b.id).length
+          : 0;
+      const armoryStock =
+        b.type === 'armory'
+          ? st.isHuman
+            ? this.weapons
+            : {bows: 4, spears: 4, swords: 3, armor: 3}
+          : undefined;
       drawList.push({
         depth: b.col + b.row + 0.2,
         draw: () =>
@@ -1964,6 +2178,9 @@ export class IsoCrusaderEngine {
             st.team === this.slots[this.humanSlotIndex]?.team,
             neighbors,
             st.resources,
+            garrisonCount,
+            armoryStock,
+            gateOpen,
           ),
       });
     }
@@ -2174,6 +2391,7 @@ export class IsoCrusaderEngine {
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
+    this.sound.unlock();
     this.canvas.setPointerCapture(e.pointerId);
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
@@ -2271,7 +2489,7 @@ export class IsoCrusaderEngine {
         }
       }
       if (placed > 0) {
-        this.sound.build();
+        this.sound.playStoneThud();
         this.showNotice(`Built ${placed} Stone Wall section${placed > 1 ? 's' : ''}!`);
         this.emitHud();
       }
@@ -2430,6 +2648,12 @@ export class IsoCrusaderEngine {
         food: Math.round(this.appleStock + this.breadStock),
         gold: Math.round(this.resources.gold),
       },
+      weapons: {
+        bows: Math.round(this.weapons.bows),
+        spears: Math.round(this.weapons.spears),
+        swords: Math.round(this.weapons.swords),
+        armor: Math.round(this.weapons.armor),
+      },
       appleStock: Math.round(this.appleStock),
       breadStock: Math.round(this.breadStock),
       popularity: Math.round(this.popularity),
@@ -2446,6 +2670,7 @@ export class IsoCrusaderEngine {
       slots: slotSummaries,
       playerUnits: this.units.filter((u) => u.slotIndex === this.humanSlotIndex).length,
       selectedUnitCount: this.units.filter((u) => u.slotIndex === this.humanSlotIndex && u.selected).length,
+      armoryCount: myBlds.filter((b) => b.type === 'armory').length,
       barracksCount: myBlds.filter((b) => b.type === 'barracks').length,
       mercenaryCount: myBlds.filter((b) => b.type === 'mercenary').length,
       workshopCount: myBlds.filter((b) => b.type === 'workshop').length,
@@ -2462,6 +2687,7 @@ export class IsoCrusaderEngine {
       muted: this.sound.muted,
       zoom: this.zoom,
       placementNotice: this.placementNotice,
+      incomingWaveBanner: this.incomingWaveBanner,
       outpostsOwned: this.outposts.filter((o) => o.ownerSlot === this.humanSlotIndex).length,
       outpostsTotal: this.outposts.length,
       matchSummary: this.matchSummary,

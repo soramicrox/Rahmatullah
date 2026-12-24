@@ -5,6 +5,7 @@ import {
   type MapDefinition,
   type Resources,
   type UnitType,
+  type WeaponStock,
 } from './isoData';
 
 function seededRand(seed: number): () => number {
@@ -663,6 +664,8 @@ export function drawBuildingSprite(
   wallNeighbors?: WallNeighbors,
   stockSnapshot?: Resources,
   garrisonCount = 0,
+  weaponStock?: WeaponStock,
+  gateOpen = false,
 ): void {
   switch (type) {
     case 'wall': {
@@ -694,7 +697,8 @@ export function drawBuildingSprite(
       ctx.fill();
       drawIsoBox(ctx, cx, cy, 24, 12, 28, '#EAD6AE', '#C9AB76', '#977A4A', 'rgba(62,42,20,0.34)');
       drawBrickCourses(ctx, cx, cy, 24, 12, 28, 3);
-      ctx.fillStyle = '#3B2514';
+      // Arched gateway opening
+      ctx.fillStyle = gateOpen ? '#1E140B' : '#3B2514';
       ctx.beginPath();
       ctx.moveTo(cx - 15, cy + 6);
       ctx.lineTo(cx - 5, cy + 11);
@@ -702,6 +706,16 @@ export function drawBuildingSprite(
       ctx.quadraticCurveTo(cx - 10, cy - 9, cx - 15, cy - 5);
       ctx.closePath();
       ctx.fill();
+      // Portcullis grate bars (raised when gateOpen!)
+      ctx.strokeStyle = gateOpen ? 'rgba(180,190,200,0.6)' : '#6B7280';
+      ctx.lineWidth = 1.2;
+      const barDrop = gateOpen ? -9 : 0;
+      for (const bx of [-13, -10, -7]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + bx, cy - 5);
+        ctx.lineTo(cx + bx, cy + 8 + barDrop);
+        ctx.stroke();
+      }
       ctx.fillStyle = bannerHex;
       ctx.fillRect(cx - 2, cy - 28, 4, 8);
       drawBanner(ctx, cx + 10, cy - 34, bannerHex, time, 0.72);
@@ -1034,6 +1048,133 @@ export function drawBuildingSprite(
       break;
     }
 
+    case 'armory': {
+      ctx.fillStyle = 'rgba(22, 16, 10, 0.3)';
+      diamondPath(ctx, cx + 6, cy + 3, 58, 29);
+      ctx.fill();
+      drawIsoBox(ctx, cx, cy, 22, 11, 16, '#64748B', '#475569', '#1E293B', 'rgba(15,23,42,0.45)');
+      // Live visible weapon racks on top platform growing with stock!
+      const ws = weaponStock ?? {bows: 0, spears: 0, swords: 0, armor: 0};
+      if (ws.bows > 0) {
+        ctx.strokeStyle = '#F5A623';
+        ctx.lineWidth = 2;
+        const n = Math.min(3, Math.ceil(ws.bows / 3));
+        for (let i = 0; i < n; i++) {
+          ctx.beginPath();
+          ctx.arc(cx - 11 + i * 4, cy - 19, 3.2, -Math.PI / 2, Math.PI / 2);
+          ctx.stroke();
+        }
+      }
+      if (ws.spears > 0) {
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 1.4;
+        const n = Math.min(3, Math.ceil(ws.spears / 3));
+        for (let i = 0; i < n; i++) {
+          ctx.beginPath();
+          ctx.moveTo(cx + 2 + i * 3, cy - 16);
+          ctx.lineTo(cx + 4 + i * 3, cy - 29);
+          ctx.stroke();
+        }
+      }
+      if (ws.swords > 0) {
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillRect(cx - 12, cy - 12, Math.min(10, 3 + ws.swords), 2.5);
+      }
+      if (ws.armor > 0) {
+        ctx.fillStyle = '#94A3B8';
+        ctx.fillRect(cx + 2, cy - 13, 6, Math.min(8, 3 + ws.armor * 0.5));
+      }
+      // Roof overhang on back half
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(cx - 22, cy - 20);
+      ctx.lineTo(cx, cy - 31);
+      ctx.lineTo(cx + 16, cy - 22);
+      ctx.lineTo(cx - 4, cy - 13);
+      ctx.closePath();
+      ctx.fill();
+      drawBanner(ctx, cx - 14, cy - 26, '#F5A623', time, 0.72);
+      break;
+    }
+
+    case 'fletcher': {
+      ctx.fillStyle = 'rgba(26, 18, 10, 0.25)';
+      diamondPath(ctx, cx + 4, cy + 3, 48, 24);
+      ctx.fill();
+      drawIsoBox(ctx, cx - 2, cy, 15, 7.5, 16, '#CFA06E', '#AD7A49', '#7C542D', 'rgba(55,36,18,0.35)');
+      // Green forest-leather roof
+      ctx.fillStyle = '#4B7A3B';
+      ctx.beginPath();
+      ctx.moveTo(cx - 19, cy - 16);
+      ctx.lineTo(cx - 2, cy - 29);
+      ctx.lineTo(cx + 16, cy - 16);
+      ctx.lineTo(cx - 2, cy - 8);
+      ctx.closePath();
+      ctx.fill();
+      // Archery target board
+      ctx.fillStyle = '#FAF8F3';
+      ctx.beginPath();
+      ctx.arc(cx + 14, cy - 4, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#DC2626';
+      ctx.beginPath();
+      ctx.arc(cx + 14, cy - 4, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'poleturner': {
+      ctx.fillStyle = 'rgba(26, 18, 10, 0.25)';
+      diamondPath(ctx, cx + 4, cy + 3, 48, 24);
+      ctx.fill();
+      drawIsoBox(ctx, cx - 2, cy, 15, 7.5, 16, '#C4915C', '#9E6E3F', '#734D29', 'rgba(55,36,18,0.35)');
+      ctx.fillStyle = '#7A522D';
+      ctx.beginPath();
+      ctx.moveTo(cx - 19, cy - 16);
+      ctx.lineTo(cx - 2, cy - 28);
+      ctx.lineTo(cx + 16, cy - 16);
+      ctx.lineTo(cx - 2, cy - 8);
+      ctx.closePath();
+      ctx.fill();
+      // Leaning spear shafts
+      ctx.strokeStyle = '#E5D3B3';
+      ctx.lineWidth = 1.6;
+      for (const ox of [10, 14, 18]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + ox - 3, cy + 4);
+        ctx.lineTo(cx + ox + 1, cy - 13);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'blacksmith': {
+      ctx.fillStyle = 'rgba(20, 16, 12, 0.3)';
+      diamondPath(ctx, cx + 4, cy + 3, 50, 25);
+      ctx.fill();
+      drawIsoBox(ctx, cx - 2, cy, 16, 8, 17, '#64748B', '#475569', '#1E293B', 'rgba(15,23,42,0.45)');
+      // Glowing forge furnace hearth
+      const flicker = 0.72 + Math.sin(time * 12 + cx) * 0.2;
+      ctx.fillStyle = `rgba(249, 115, 22, ${flicker})`;
+      ctx.beginPath();
+      ctx.arc(cx - 8, cy - 2, 4.5, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#FDE047';
+      ctx.beginPath();
+      ctx.arc(cx - 8, cy - 2, 2.2, Math.PI, 0);
+      ctx.fill();
+      // Iron anvil beside forge
+      ctx.fillStyle = '#94A3B8';
+      ctx.fillRect(cx + 10, cy - 4, 8, 4);
+      // Rising smithy smoke puff
+      const puff = (time * 18) % 16;
+      ctx.fillStyle = `rgba(71, 85, 105, ${0.5 - puff * 0.025})`;
+      ctx.beginPath();
+      ctx.arc(cx + 2, cy - 22 - puff, 3 + puff * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
     case 'barracks': {
       ctx.fillStyle = 'rgba(24, 16, 8, 0.28)';
       diamondPath(ctx, cx + 6, cy + 3, 56, 28);
@@ -1117,10 +1258,21 @@ export function drawBuildingSprite(
   }
 }
 
-export type WorkerCarryType = 'none' | 'wood' | 'stone' | 'iron' | 'apple' | 'wheat' | 'flour' | 'bread';
+export type WorkerCarryType =
+  | 'none'
+  | 'wood'
+  | 'stone'
+  | 'iron'
+  | 'apple'
+  | 'wheat'
+  | 'flour'
+  | 'bread'
+  | 'bow'
+  | 'spear'
+  | 'sword_armor';
 
 /**
- * Tiny walking peasant worker carrying resources between workplace and Stockpile / Granary.
+ * Tiny walking peasant worker carrying resources or finished weapons between workplaces and depots.
  */
 export function drawPeasantSprite(
   ctx: CanvasRenderingContext2D,
@@ -1136,14 +1288,13 @@ export function drawPeasantSprite(
   ctx.fill();
 
   // Tunic
-  ctx.fillStyle = '#785A3A';
+  ctx.fillStyle = carrying === 'bow' || carrying === 'spear' || carrying === 'sword_armor' ? '#475569' : '#785A3A';
   ctx.fillRect(cx - 2.2, y - 7.5, 4.4, 7.2);
   // Head
   ctx.fillStyle = '#F0D0A8';
   ctx.beginPath();
   ctx.arc(cx, y - 9.8, 2.3, 0, Math.PI * 2);
   ctx.fill();
-  // Resource bundle carried
   if (carrying === 'wood') {
     ctx.fillStyle = '#6B4423';
     ctx.fillRect(cx - 5, y - 6, 10, 2.6);
@@ -1169,6 +1320,22 @@ export function drawPeasantSprite(
     ctx.beginPath();
     ctx.ellipse(cx + 3.2, y - 5.6, 3.2, 2.0, 0, 0, Math.PI * 2);
     ctx.fill();
+  } else if (carrying === 'bow') {
+    ctx.strokeStyle = '#F5A623';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(cx + 3.2, y - 6, 3.2, -Math.PI / 2, Math.PI / 2);
+    ctx.stroke();
+  } else if (carrying === 'spear') {
+    ctx.strokeStyle = '#E5D3B3';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + 3, y - 1);
+    ctx.lineTo(cx + 3, y - 15);
+    ctx.stroke();
+  } else if (carrying === 'sword_armor') {
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillRect(cx + 1.5, y - 8, 4.5, 5);
   }
 }
 
@@ -1223,6 +1390,31 @@ export function drawUnitSprite(
     ctx.fill();
     ctx.fillStyle = primaryHex;
     ctx.fillRect(cx - 7, y - 10, 5, 3.5);
+  } else if (type === 'ram') {
+    // Armored wooden Battering Ram canopy on iron wheels with bronze ram head
+    drawIsoBox(ctx, cx, y - 2, 14, 7, 10, '#8C5B32', '#6B4423', '#4A2F17', 'rgba(30,20,10,0.45)');
+    // Peaked timber roof
+    ctx.fillStyle = '#A87442';
+    ctx.beginPath();
+    ctx.moveTo(cx - 15, y - 12);
+    ctx.lineTo(cx, y - 21);
+    ctx.lineTo(cx + 15, y - 12);
+    ctx.lineTo(cx, y - 6);
+    ctx.closePath();
+    ctx.fill();
+    // Faction stripe
+    ctx.fillStyle = primaryHex;
+    ctx.fillRect(cx - 6, y - 14, 12, 3);
+    // Swinging bronze ram head!
+    const thrust = attackAnim * 6;
+    ctx.fillStyle = '#F5A623';
+    ctx.fillRect(cx + 7 + thrust, y - 8, 9, 4.5);
+    // Iron wheels
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.arc(cx - 8, y + 1, 3.2, 0, Math.PI * 2);
+    ctx.arc(cx + 8, y + 1, 3.2, 0, Math.PI * 2);
+    ctx.fill();
   } else if (type === 'lord') {
     // Tall gilded royal hero with flowing cape & crown
     ctx.fillStyle = bodyColor;
