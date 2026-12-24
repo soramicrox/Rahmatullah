@@ -1,4 +1,5 @@
-import {useEffect, useRef, useState} from 'react';
+import {forwardRef, useEffect, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
 import {
   ArrowLeft,
   Award,
@@ -84,10 +85,23 @@ function exitFullscreenAndOrientation(): void {
   }
 }
 
-export function GameModal({onClose, onStatsUpdated}: GameModalProps) {
+export const GameModal = forwardRef<HTMLDivElement, GameModalProps>(function GameModal(
+  {onClose, onStatsUpdated},
+  forwardedRef,
+) {
+  const localContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<CrusaderEngine | null>(null);
   const activeConfigRef = useRef<SkirmishConfig | null>(null);
+
+  const setContainerRefs = (node: HTMLDivElement | null) => {
+    localContainerRef.current = node;
+    if (typeof forwardedRef === 'function') {
+      forwardedRef(node);
+    } else if (forwardedRef) {
+      forwardedRef.current = node;
+    }
+  };
 
   const [stage, setStage] = useState<ModalStage>('loading');
   const [loadPercent, setLoadPercent] = useState(0);
@@ -189,25 +203,40 @@ export function GameModal({onClose, onStatsUpdated}: GameModalProps) {
         setStage('lobby');
       }
     } catch (err) {
+      console.error('[Sand & Crown] WebGL Engine initialization failed:', err);
       const message =
-        err instanceof Error
+        err instanceof Error && err.message
           ? err.message
-          : 'Tidak dapat menjalankan WebGL 3D engine di perangkat ini.';
+          : String(err || 'Unable to initialize WebGL 3D engine.');
       setLoadError(message);
     }
   };
 
-  // Pre-warm Babylon.js dynamically on mount (Real Pre-Render Loading Screen -> Lobby)
+  // Pre-warm Babylon.js dynamically after portal commits and canvas has non-zero layout dimensions
   useEffect(() => {
     let active = true;
-    const startInitialWarmup = async () => {
+    let rafId = 0;
+
+    const startInitialWarmup = () => {
       if (!active) return;
-      await bootEngine(DEFAULT_CONFIG, 'lobby');
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        rafId = window.requestAnimationFrame(startInitialWarmup);
+        return;
+      }
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) {
+        rafId = window.requestAnimationFrame(startInitialWarmup);
+        return;
+      }
+      void bootEngine(DEFAULT_CONFIG, 'lobby');
     };
-    void startInitialWarmup();
+
+    rafId = window.requestAnimationFrame(startInitialWarmup);
 
     return () => {
       active = false;
+      window.cancelAnimationFrame(rafId);
       engineRef.current?.dispose();
       engineRef.current = null;
       exitFullscreenAndOrientation();
@@ -267,17 +296,18 @@ export function GameModal({onClose, onStatsUpdated}: GameModalProps) {
 
   const showPortraitGuard = isMobilePortrait && !allowPortraitOverride;
 
-  return (
+  const modalContent = (
     <div
+      ref={setContainerRefs}
       role="dialog"
       aria-modal="true"
       aria-label="Sand & Crown 3D RTS"
-      className="fixed inset-0 z-50 overflow-hidden bg-[#0F1E36] text-[#FAF8F3]"
+      className="fixed inset-0 z-[9999] h-dvh w-screen overflow-hidden bg-[#0F1E36] text-[#FAF8F3]"
     >
-      {/* Fullscreen WebGL Canvas (live desert scene behind Lobby & during Battle) */}
+      {/* Always-mounted visible WebGL Canvas at z-0 behind overlays */}
       <canvas
         ref={canvasRef}
-        className="block h-full w-full touch-none outline-none"
+        className="absolute inset-0 z-0 block h-full w-full touch-none outline-none"
       />
 
       {/* Active Gameplay HUD */}
@@ -297,7 +327,7 @@ export function GameModal({onClose, onStatsUpdated}: GameModalProps) {
 
       {/* REAL PRE-RENDER LOADING SCREEN (0% -> 100%) */}
       {(stage === 'loading' || stage === 'switching') && (
-        <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#0F1E36] px-6">
+        <div className="fixed inset-0 z-10 flex flex-col items-center justify-center bg-[#0F1E36] px-6">
           <div
             aria-hidden="true"
             className="launcher-grid-pattern pointer-events-none absolute inset-0 opacity-60"
@@ -763,4 +793,10 @@ export function GameModal({onClose, onStatsUpdated}: GameModalProps) {
       )}
     </div>
   );
-}
+
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  return createPortal(modalContent, document.body);
+});

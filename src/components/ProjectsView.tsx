@@ -1,23 +1,16 @@
-import {useCallback, useState} from 'react';
+import {useRef, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {motion} from 'motion/react';
 import {
   ArrowRight,
-  Clock,
-  Code2,
   Cpu,
   Layers,
   Play,
   Smartphone,
   Target,
-  Trophy,
   UserCheck,
 } from 'lucide-react';
 import type {NavSection} from '../types/navigation';
-import {
-  formatDuration,
-  loadGameStats,
-  type LocalGameStats,
-} from './game/gameData';
 import {CastlePreviewSvg} from './game/CastlePreviewSvg';
 import {GameModal} from './game/GameModal';
 import '../styles/projects/projects.css';
@@ -27,7 +20,6 @@ interface ProjectsViewProps {
 }
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
-const GITHUB_REPO_URL = 'https://github.com/soramicrox/Rahmatullah';
 
 const CASE_STUDY_ANCHORS = [
   {index: '01', label: 'Ringkasan & Tujuan Proyek', targetId: 'case-summary'},
@@ -86,11 +78,7 @@ const TECH_STACK = [
 
 export function ProjectsView({onSelectSection}: ProjectsViewProps) {
   const [isGameOpen, setIsGameOpen] = useState(false);
-  const [stats, setStats] = useState<LocalGameStats>(() => loadGameStats());
-
-  const refreshStats = useCallback(() => {
-    setStats(loadGameStats());
-  }, []);
+  const modalRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToTarget = (targetId: string) => {
     const target = document.getElementById(targetId);
@@ -99,12 +87,14 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
     }
   };
 
-  // Trigger fullscreen & landscape orientation lock synchronously inside user gesture
+  // Mount portal synchronously inside click gesture, then requestFullscreen on the modal container
   const handleLaunchGame = async () => {
-    setIsGameOpen(true);
+    flushSync(() => {
+      setIsGameOpen(true);
+    });
 
     try {
-      const el = document.documentElement;
+      const el = modalRef.current ?? document.documentElement;
       if (!document.fullscreenElement && typeof el.requestFullscreen === 'function') {
         await el.requestFullscreen();
       }
@@ -270,7 +260,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   </span>
                 </div>
 
-                {/* ONLY 2 Action Buttons */}
+                {/* Primary Action Button */}
                 <div className="mt-7 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
@@ -283,41 +273,13 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                     />
                     <span>Masuk &amp; Mainkan Game</span>
                   </button>
-
-                  <a
-                    href={GITHUB_REPO_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-[12px] border border-white/22 bg-white/7 px-5 py-3 text-sm font-semibold whitespace-nowrap text-[#FAF8F3] transition-colors hover:border-[#F5A623]/60 hover:bg-white/14"
-                  >
-                    <Code2 className="h-4 w-4 text-[#F5A623]" strokeWidth={2} />
-                    <span>Source Code</span>
-                  </a>
                 </div>
               </div>
 
-              {/* Right Column: Inline SVG Low-Poly Castle Preview + Local Stats Badge */}
+              {/* Right Column: Clean Inline SVG Low-Poly Castle Preview */}
               <div className="relative lg:col-span-5">
                 <div className="overflow-hidden rounded-2xl border border-white/12 bg-[#0B172B] p-2 shadow-[0_14px_38px_rgba(0,0,0,0.35)]">
                   <CastlePreviewSvg />
-                  <div className="mt-2 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0F1E36]/95 px-3.5 py-2.5 text-xs">
-                    <div className="flex items-center gap-2 text-slate-200">
-                      <Trophy className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2} />
-                      <span className="font-mono tabular-nums">
-                        <strong className="text-[#FAF8F3]">{stats.matchesWon}</strong>{' '}
-                        Matches Won
-                      </span>
-                    </div>
-                    <span className="text-white/20">|</span>
-                    <div className="flex items-center gap-1.5 text-slate-200">
-                      <Clock className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2} />
-                      <span className="font-mono tabular-nums">
-                        {stats.fastestVictorySeconds !== null
-                          ? formatDuration(stats.fastestVictorySeconds)
-                          : '—'}
-                      </span>
-                    </div>
-                  </div>
                 </div>
               </div>
             </div>
@@ -513,14 +475,12 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
         </section>
       </div>
 
-      {/* Fullscreen Game Modal (Loading -> In-Game Lobby -> Live 3D Battle) */}
+      {/* Fullscreen Game Modal Portal (Loading -> In-Game Lobby -> Live 3D Battle) */}
       {isGameOpen && (
         <GameModal
-          onClose={() => {
-            setIsGameOpen(false);
-            refreshStats();
-          }}
-          onStatsUpdated={refreshStats}
+          ref={modalRef}
+          onClose={() => setIsGameOpen(false)}
+          onStatsUpdated={() => {}}
         />
       )}
     </div>

@@ -6,6 +6,8 @@ import {DirectionalLight} from '@babylonjs/core/Lights/directionalLight';
 import {ShadowGenerator} from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
 import '@babylonjs/core/Culling/ray';
+import '@babylonjs/core/Meshes/instancedMesh';
+import '@babylonjs/core/Meshes/thinInstanceMesh';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
@@ -333,9 +335,9 @@ export class CrusaderEngine {
 
     this.engine = new Engine(this.canvas, true, {
       preserveDrawingBuffer: false,
-      stencil: false,
+      stencil: true,
+      failIfMajorPerformanceCaveat: false,
       antialias: true,
-      powerPreference: 'high-performance',
     });
     this.applyScalingLevel();
 
