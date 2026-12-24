@@ -1,63 +1,187 @@
 import {
-  MAP_SIZE,
+  EXTREME_POWERS,
+  MARKET_PRICES,
+  START_CONDITION_RESOURCES,
   TILE_H,
   TILE_W,
   canAfford,
   generateIsoMap,
+  getAiLordById,
   getBuildingById,
-  getDifficultyById,
   getFactionById,
   getMapById,
+  getPowerById,
+  getRationLevelById,
+  getTaxRateById,
   getUnitById,
+  markTrailMissionComplete,
   recordMatchResult,
+  type AiLordDefinition,
   type BuildingType,
   type CommandStance,
-  type DifficultyDefinition,
-  type FactionDefinition,
+  type ExtremePowerId,
   type GamePhase,
   type IsoHudSnapshot,
   type IsoMapLayout,
-  type MapDefinition,
   type MatchSummary,
+  type PlayerSlotConfig,
+  type RationLevelId,
   type Resources,
   type SkirmishConfig,
+  type SlotHudSummary,
+  type TaxRateId,
+  type TradeResource,
   type UnitType,
 } from './isoData';
 import {
   buildIsoSpriteAtlas,
   drawBuildingSprite,
   drawKeepSprite,
+  drawOutpostSprite,
+  drawPeasantSprite,
   drawUnitSprite,
   type IsoSpriteAtlas,
   type WallNeighbors,
+  type WorkerCarryType,
 } from './IsoSpriteAtlas';
 
-interface PlacedBuilding {
+class SoundSynth {
+  private ctx: AudioContext | null = null;
+  muted = false;
+
+  private ensure(): AudioContext | null {
+    if (this.muted) return null;
+    if (!this.ctx && typeof window !== 'undefined') {
+      const AC =
+        window.AudioContext ||
+        (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
+      if (AC) this.ctx = new AC();
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    return this.ctx;
+  }
+
+  private tone(freq: number, endFreq: number, dur: number, type: OscillatorType, vol: number): void {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur);
+  }
+
+  build() {
+    this.tone(240, 140, 0.1, 'triangle', 0.08);
+  }
+  recruit() {
+    this.tone(420, 560, 0.11, 'sine', 0.06);
+  }
+  arrow() {
+    this.tone(720, 290, 0.055, 'sawtooth', 0.02);
+  }
+  boulder() {
+    this.tone(130, 55, 0.22, 'triangle', 0.08);
+  }
+  capture() {
+    this.tone(330, 660, 0.25, 'triangle', 0.08);
+  }
+  power() {
+    this.tone(260, 740, 0.28, 'sine', 0.075);
+  }
+  coin() {
+    this.tone(880, 1180, 0.08, 'sine', 0.05);
+  }
+  victory() {
+    this.tone(440, 660, 0.35, 'triangle', 0.09);
+  }
+  defeat() {
+    this.tone(240, 100, 0.42, 'sawtooth', 0.08);
+  }
+  error() {
+    this.tone(175, 115, 0.12, 'square', 0.035);
+  }
+}
+
+interface SlotState {
+  config: PlayerSlotConfig;
+  name: string;
+  team: number;
+  primaryHex: string;
+  secondaryHex: string;
+  bannerHex: string;
+  isHuman: boolean;
+  lord: AiLordDefinition | null;
+  keepCol: number;
+  keepRow: number;
+  keepHp: number;
+  keepMaxHp: number;
+  alive: boolean;
+  resources: Resources;
+  aiBuildTimer: number;
+  aiTrainTimer: number;
+  aiAttackTimer: number;
+  aiWallRingBuilt: number;
+  aiPhase: number;
+}
+
+interface BuildingEntity {
   id: number;
+  slotIndex: number;
+  team: number;
   type: BuildingType;
   col: number;
   row: number;
   hp: number;
   maxHp: number;
-  bonusMult: number;
   attackTimer: number;
-  spawnAnim: number;
 }
 
-interface KeepState {
-  team: 'player' | 'enemy';
+interface OutpostEntity {
+  id: number;
   col: number;
   row: number;
+  ownerSlot: number | null;
+  team: number; // 0 = neutral
   hp: number;
   maxHp: number;
-  attackTimer: number;
+  spawnTimer: number;
+  spawnInterval: number;
+}
+
+interface WorkerEntity {
+  id: number;
+  slotIndex: number;
+  buildingId: number;
+  workCol: number;
+  workRow: number;
+  outputType: 'wood' | 'stone' | 'iron' | 'apple' | 'wheat' | 'flour' | 'bread';
+  yieldAmount: number;
+  col: number;
+  row: number;
+  targetCol: number;
+  targetRow: number;
+  state: 'to_work' | 'gathering' | 'to_depot';
+  carry: WorkerCarryType;
+  timer: number;
+  bob: number;
 }
 
 interface UnitEntity {
   id: number;
-  team: 'player' | 'enemy';
+  slotIndex: number;
+  team: number;
   type: UnitType;
-  col: number; // continuous grid coordinate
+  col: number;
   row: number;
   hp: number;
   maxHp: number;
@@ -67,193 +191,138 @@ interface UnitEntity {
   attackCooldown: number;
   attackTimer: number;
   hitFlash: number;
-  walkPhase: number;
   attackAnim: number;
-  facingRight: boolean;
+  bob: number;
+  selected: boolean;
+  orderCol: number | null;
+  orderRow: number | null;
+  focusTargetType: 'unit' | 'building' | 'outpost' | 'keep' | null;
+  focusTargetId: number | null;
+  garrisonBuildingId: number | null;
+  elevationPx: number;
 }
 
 interface ProjectileEntity {
-  kind: 'arrow' | 'boulder';
-  team: 'player' | 'enemy';
-  startCol: number;
-  startRow: number;
-  targetCol: number;
-  targetRow: number;
-  elapsed: number;
-  duration: number;
+  kind: 'arrow' | 'boulder' | 'fire';
+  slotIndex: number;
+  team: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  t: number;
+  speed: number;
   damage: number;
   splashRadius: number;
   buildingDamageMult: number;
-  targetKind: 'unit' | 'building' | 'keep';
-  targetId: number;
+  arcHeight: number;
 }
 
-interface SmokeParticle {
-  col: number;
-  row: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
+interface ParticleEntity {
+  kind: 'ring' | 'spark' | 'text';
+  x: number; // grid col
+  y: number; // grid row
+  z: number; // height px
+  color: string;
   life: number;
   maxLife: number;
   size: number;
-  color: string;
+  text?: string;
 }
 
-interface TrainingItem {
+interface TrainingOrder {
   type: UnitType;
-  elapsed: number;
-  duration: number;
+  remaining: number;
+  total: number;
 }
 
-class SoundSynth {
-  private ctx: AudioContext | null = null;
-  public muted = false;
-
-  public unlock(): void {
-    if (typeof window === 'undefined') return;
-    if (!this.ctx) {
-      const Ctor =
-        window.AudioContext ||
-        (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
-      if (Ctor) this.ctx = new Ctor();
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
-    }
-  }
-
-  public playBuild(): void {
-    this.tone(175, 92, 0.13, 'triangle', 0.09);
-  }
-  public playRecruit(): void {
-    this.tone(330, 520, 0.12, 'triangle', 0.06);
-  }
-  public playArrow(): void {
-    this.tone(720, 310, 0.06, 'sine', 0.025);
-  }
-  public playBoulder(): void {
-    this.tone(120, 48, 0.24, 'sawtooth', 0.075);
-  }
-  public playHit(): void {
-    this.tone(145, 72, 0.07, 'triangle', 0.032);
-  }
-  public playOrder(): void {
-    this.tone(392, 587, 0.14, 'triangle', 0.065);
-  }
-  public playVictory(): void {
-    this.tone(392, 392, 0.12, 'triangle', 0.09);
-    window.setTimeout(() => this.tone(494, 494, 0.12, 'triangle', 0.09), 130);
-    window.setTimeout(() => this.tone(587, 784, 0.35, 'triangle', 0.1), 260);
-  }
-  public playDefeat(): void {
-    this.tone(240, 170, 0.24, 'sawtooth', 0.08);
-    window.setTimeout(() => this.tone(165, 108, 0.44, 'sawtooth', 0.08), 250);
-  }
-
-  private tone(
-    startFreq: number,
-    endFreq: number,
-    dur: number,
-    type: OscillatorType,
-    vol: number,
-  ): void {
-    if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
-    try {
-      const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(startFreq, now);
-      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
-      gain.gain.setValueAtTime(vol, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-      osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(now);
-      osc.stop(now + dur + 0.02);
-    } catch {
-      // ignore transient audio errors
-    }
-  }
-
-  public dispose(): void {
-    if (this.ctx) {
-      void this.ctx.close();
-      this.ctx = null;
-    }
-  }
-}
+const DEFAULT_KEEP_HP = 1500;
+const HALF_W = TILE_W / 2;
+const HALF_H = TILE_H / 2;
 
 export class IsoCrusaderEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private minimapCanvas: HTMLCanvasElement | null = null;
-  private minimapCtx: CanvasRenderingContext2D | null = null;
-
+  private minimapTerrainCanvas: HTMLCanvasElement | null = null;
   private config: SkirmishConfig;
-  private mapDef: MapDefinition;
-  private playerFaction: FactionDefinition;
-  private enemyFaction: FactionDefinition;
-  private difficultyDef: DifficultyDefinition;
   private onHudUpdate: (snapshot: IsoHudSnapshot) => void;
+  private sound = new SoundSynth();
 
   private atlas: IsoSpriteAtlas | null = null;
-  private layout!: IsoMapLayout;
-  private disposed = false;
-  private rafId = 0;
-  private lastTimestamp = 0;
-  private animClock = 0;
+  private mapLayout: IsoMapLayout;
+  private size: number;
 
-  // Camera state in isometric world coordinates (centered around map center)
+  private phase: GamePhase = 'loading';
+  private rafId = 0;
+  private lastFrameTime = 0;
+  private elapsedTime = 0;
+  private hudEmitTimer = 0;
+  private disposed = false;
+
+  // Viewport & Camera (world iso pixels)
+  private viewW = 1;
+  private viewH = 1;
+  private dpr = 1;
   private camX = 0;
   private camY = 0;
   private zoom = 0.92;
-  private viewportW = 1280;
-  private viewportH = 720;
 
-  // Game state
-  private phase: GamePhase = 'loading';
-  private resources: Resources = {wood: 0, stone: 0, food: 0, gold: 0};
-  private incomePerSec: Resources = {wood: 0, stone: 0, food: 0, gold: 0};
-  private popularity = 62;
-  private foodVarietyCount = 1;
-  private basePopCap = 24;
+  // Input / Gestures
+  private keysPressed = new Set<string>();
+  private pointers = new Map<number, {x: number; y: number}>();
+  private pointerDownPos: {x: number; y: number; moved: boolean} | null = null;
+  private lastPinchDist = 0;
+  private hoverTile: {col: number; row: number} | null = null;
+  private lastTapTime = 0;
+  private lastTapTile: {col: number; row: number} | null = null;
+
+  // Drag-to-draw walls
+  private wallDragStart: {col: number; row: number} | null = null;
+  private wallDragPath: Array<{col: number; row: number}> = [];
+
+  // Entities
+  private nextEntityId = 1;
+  private slots: SlotState[] = [];
+  private humanSlotIndex = 0;
+  private buildings: BuildingEntity[] = [];
+  private buildingGrid = new Map<string, BuildingEntity>();
+  private outposts: OutpostEntity[] = [];
+  private workers: WorkerEntity[] = [];
+  private units: UnitEntity[] = [];
+  private projectiles: ProjectileEntity[] = [];
+  private particles: ParticleEntity[] = [];
+
+  // Player state
+  private resources: Resources = {wood: 0, stone: 0, iron: 0, food: 0, gold: 0};
+  private appleStock = 70;
+  private breadStock = 50;
+  private taxRate: TaxRateId = 'average';
+  private rationLevel: RationLevelId = 'normal';
+  private popularity = 68;
+  private popularityTarget = 72;
+  private populationUsed = 8;
+  private populationCap = 24;
+  private popGrowthTimer = 0;
+  private foodConsumeTimer = 0;
+  private taxCollectTimer = 0;
+
+  private trainingQueue: TrainingOrder[] = [];
   private stance: CommandStance = 'defend';
   private selectedBuild: BuildingType | null = null;
+  private activePower: ExtremePowerId | null = null;
+  private powerCharge = 55; // Start half-charged so players can test Extreme powers fast!
+  private peaceTimeRemaining = 0;
+
   private placementNotice: string | null = null;
   private noticeTimer = 0;
 
-  private buildings: PlacedBuilding[] = [];
-  private units: UnitEntity[] = [];
-  private projectiles: ProjectileEntity[] = [];
-  private particles: SmokeParticle[] = [];
-  private trainingQueue: TrainingItem[] = [];
-  private playerKeep!: KeepState;
-  private enemyKeep!: KeepState;
-  private nextId = 1;
-
-  private elapsedSeconds = 0;
-  private waveNumber = 0;
-  private waveTimer = 0;
+  // Metrics
   private buildingsConstructed = 0;
   private unitsTrained = 0;
   private enemiesDefeated = 0;
+  private outpostsCaptured = 0;
   private matchSummary: MatchSummary | null = null;
-  private hudEmitAccum = 0;
-
-  private sfx = new SoundSynth();
-
-  // Touch & pointer state
-  private activePointers = new Map<number, {x: number; y: number}>();
-  private pointerDownPos: {x: number; y: number} | null = null;
-  private pointerMovedDist = 0;
-  private lastDragPos: {x: number; y: number} | null = null;
-  private prevPinchDist: number | null = null;
-  private hoverTile: {col: number; row: number} | null = null;
-  private keysHeld = new Set<string>();
-  private cleanupListeners: (() => void) | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -261,818 +330,1313 @@ export class IsoCrusaderEngine {
     onHudUpdate: (snapshot: IsoHudSnapshot) => void,
   ) {
     this.canvas = canvas;
-    const ctx = canvas.getContext('2d', {alpha: false});
-    if (!ctx) {
-      throw new Error('Could not acquire 2D Canvas rendering context.');
-    }
-    this.ctx = ctx;
+    const context = canvas.getContext('2d', {alpha: false});
+    if (!context) throw new Error('Could not initialize 2D Canvas context.');
+    this.ctx = context;
     this.config = config;
-    this.mapDef = getMapById(config.mapId);
-    this.playerFaction = getFactionById(config.playerFaction);
-    this.enemyFaction = getFactionById(config.enemyFaction);
-    this.difficultyDef = getDifficultyById(config.difficulty);
     this.onHudUpdate = onHudUpdate;
-    this.resources = {...this.mapDef.startingResources};
-    this.waveTimer = this.difficultyDef.initialWaveDelaySec;
+    this.mapLayout = generateIsoMap(config.mapId);
+    this.size = this.mapLayout.size;
   }
 
-  public async init(onProgress: (percent: number, label: string) => void): Promise<void> {
-    if (this.disposed) return;
-
-    this.resizeCanvas();
-    this.atlas = await buildIsoSpriteAtlas(this.mapDef, onProgress);
-    if (this.disposed) return;
-
-    onProgress(90, 'Generating Desert Keep & Oasis Battlefield...');
-    this.layout = generateIsoMap(this.config.mapId);
-    this.playerKeep = {
-      team: 'player',
-      col: this.layout.playerKeep.col,
-      row: this.layout.playerKeep.row,
-      hp: 1200,
-      maxHp: 1200,
-      attackTimer: 0.4,
+  private gridToIso(col: number, row: number): {x: number; y: number} {
+    return {
+      x: (col - row) * HALF_W,
+      y: (col + row) * HALF_H,
     };
-    this.enemyKeep = {
-      team: 'enemy',
-      col: this.layout.enemyKeep.col,
-      row: this.layout.enemyKeep.row,
-      hp: this.difficultyDef.enemyKeepHp,
-      maxHp: this.difficultyDef.enemyKeepHp,
-      attackTimer: 0.5,
-    };
+  }
 
-    // Starter Stockpile & scenic starter courtyard wall segments
-    this.buildings.push({
-      id: this.nextId++,
-      type: 'stockpile',
-      col: this.playerKeep.col - 3,
-      row: this.playerKeep.row,
-      hp: 180,
-      maxHp: 180,
-      bonusMult: 1,
-      attackTimer: 0,
-      spawnAnim: 1,
-    });
-    this.buildings.push({
-      id: this.nextId++,
-      type: 'hovel',
-      col: this.playerKeep.col + 3,
-      row: this.playerKeep.row,
-      hp: 140,
-      maxHp: 140,
-      bonusMult: 1,
-      attackTimer: 0,
-      spawnAnim: 1,
-    });
+  private screenToGrid(sx: number, sy: number): {col: number; row: number} {
+    const wx = (sx - this.viewW / 2) / this.zoom + this.camX;
+    const wy = (sy - this.viewH / 2) / this.zoom + this.camY;
+    const col = (wx / HALF_W + wy / HALF_H) / 2;
+    const row = (wy / HALF_H - wx / HALF_W) / 2;
+    return {col, row};
+  }
 
-    // Starting defender garrisons
-    this.spawnUnit('player', 'swordsman', this.playerKeep.col - 1.4, this.playerKeep.row - 3.2);
-    this.spawnUnit('player', 'swordsman', this.playerKeep.col + 0.2, this.playerKeep.row - 3.4);
-    this.spawnUnit('player', 'swordsman', this.playerKeep.col + 1.6, this.playerKeep.row - 3.2);
-    this.spawnUnit('player', 'archer', this.playerKeep.col - 0.6, this.playerKeep.row - 4.0);
-    this.spawnUnit('player', 'archer', this.playerKeep.col + 0.9, this.playerKeep.row - 4.0);
+  private tileKey(col: number, row: number): string {
+    return `${col},${row}`;
+  }
 
-    // Enemy starting guards
-    this.spawnUnit('enemy', 'swordsman', this.enemyKeep.col - 1.5, this.enemyKeep.row + 3.2);
-    this.spawnUnit('enemy', 'swordsman', this.enemyKeep.col + 1.5, this.enemyKeep.row + 3.2);
-    this.spawnUnit('enemy', 'pikeman', this.enemyKeep.col, this.enemyKeep.row + 3.5);
-    this.spawnUnit('enemy', 'archer', this.enemyKeep.col - 0.8, this.enemyKeep.row + 4.1);
+  async init(onProgress: (percent: number, label: string) => void): Promise<void> {
+    this.handleResize();
+    const mapDef = getMapById(this.config.mapId);
+    this.atlas = await buildIsoSpriteAtlas(mapDef, onProgress);
 
-    // Center camera nicely on player Keep courtyard
-    const focusIso = this.gridToIso(this.playerKeep.col, this.playerKeep.row - 2);
-    this.camX = focusIso.x;
-    this.camY = focusIso.y;
-    this.zoom = this.viewportW < 760 ? 0.72 : 0.96;
+    onProgress(86, 'Baking 64×64 Terrain Minimap Cache...');
+    this.buildMinimapTerrainCache();
 
-    this.recalculateEconomy();
-    this.bindInputListeners();
+    onProgress(92, 'Deploying Lords, Outposts & Starting Garrisons...');
+    this.setupMatchEntities();
+    this.focusCameraOnHumanKeep();
 
-    onProgress(100, 'Battlefield Ready');
-    this.phase = 'lobby';
+    this.attachEvents();
+    this.lastFrameTime = performance.now();
+    this.phase = 'menu';
+
+    onProgress(100, 'Battlefield Ready!');
     this.emitHud();
-
-    // Render 2 immediate warm-up frames & start 60 FPS loop
-    this.lastTimestamp = performance.now();
-    this.renderFrame();
-    this.rafId = window.requestAnimationFrame(this.loop);
+    this.loop(this.lastFrameTime);
   }
 
-  public setMinimapCanvas(canvas: HTMLCanvasElement | null): void {
+  enterBattlefield(): void {
+    this.phase = 'playing';
+    this.elapsedTime = 0;
+    this.focusCameraOnHumanKeep();
+    this.emitHud();
+  }
+
+  setMinimapCanvas(canvas: HTMLCanvasElement | null): void {
     this.minimapCanvas = canvas;
-    this.minimapCtx = canvas ? canvas.getContext('2d') : null;
+    if (canvas) this.drawMinimap();
   }
 
-  public jumpCameraFromMinimap(normX: number, normY: number): void {
-    // Minimap maps grid [0..MAP_SIZE] to canvas normalized [0..1]
-    const col = Math.max(0, Math.min(MAP_SIZE - 1, normX * MAP_SIZE));
-    const row = Math.max(0, Math.min(MAP_SIZE - 1, normY * MAP_SIZE));
+  jumpCameraFromMinimap(normX: number, normY: number): void {
+    const col = Math.max(0, Math.min(this.size - 1, normX * this.size));
+    const row = Math.max(0, Math.min(this.size - 1, normY * this.size));
     const iso = this.gridToIso(col, row);
     this.camX = iso.x;
     this.camY = iso.y;
     this.clampCamera();
   }
 
-  public enterBattlefield(): void {
-    this.sfx.unlock();
-    this.sfx.playOrder();
-    this.phase = 'playing';
-    const focusIso = this.gridToIso(this.playerKeep.col, this.playerKeep.row - 3);
-    this.camX = focusIso.x;
-    this.camY = focusIso.y;
-    this.clampCamera();
-    this.emitHud();
-  }
-
-  public selectBuild(type: BuildingType | null): void {
+  selectBuild(type: BuildingType | null): void {
     this.selectedBuild = this.selectedBuild === type ? null : type;
+    if (this.selectedBuild) this.activePower = null;
+    this.wallDragStart = null;
+    this.wallDragPath = [];
     this.emitHud();
   }
 
-  public recruitUnit(type: UnitType, qty: 1 | 5 = 1): void {
-    if (this.phase !== 'playing') return;
-    const def = getUnitById(type);
-    const hasReq =
-      def.buildingReq === 'barracks'
-        ? this.getBuildingCount('barracks') > 0
-        : this.getBuildingCount('workshop') > 0;
-    if (!hasReq) {
-      this.showNotice(
-        def.buildingReq === 'barracks'
-          ? 'Build a Barracks first (Military tab)'
-          : 'Build a Siege Workshop first (Military tab)',
-      );
+  selectPower(id: ExtremePowerId | null): void {
+    if (this.activePower === id) {
+      this.activePower = null;
+      this.emitHud();
       return;
     }
+    if (!id) {
+      this.activePower = null;
+      this.emitHud();
+      return;
+    }
+    const def = getPowerById(id);
+    if (this.powerCharge < def.cost) {
+      this.showNotice(`Need ${def.cost}% Power for ${def.name}`);
+      this.sound.error();
+      return;
+    }
+    this.activePower = id;
+    this.selectedBuild = null;
+    this.emitHud();
+  }
 
-    const cap = this.getPopulationCap();
-    const used = this.getPlayerUnitCount() + this.trainingQueue.length;
-    const availableSlots = Math.max(0, cap - used);
-    if (availableSlots <= 0) {
-      this.showNotice('Pop cap reached — build a Hovel (Town tab)');
+  setTaxRate(id: TaxRateId): void {
+    this.taxRate = id;
+    this.emitHud();
+  }
+
+  setRationLevel(id: RationLevelId): void {
+    this.rationLevel = id;
+    this.emitHud();
+  }
+
+  tradeResource(res: TradeResource, action: 'buy' | 'sell'): void {
+    const hasMarket = this.buildings.some(
+      (b) => b.slotIndex === this.humanSlotIndex && b.type === 'marketplace',
+    );
+    if (!hasMarket) {
+      this.showNotice('Build a Marketplace in Industry first!');
+      this.sound.error();
+      return;
+    }
+    const info = MARKET_PRICES[res];
+    if (action === 'buy') {
+      if (this.resources.gold < info.buy) {
+        this.showNotice('Not enough Gold!');
+        this.sound.error();
+        return;
+      }
+      this.resources.gold -= info.buy;
+      this.resources[res] += info.batch;
+      if (res === 'food') this.appleStock += info.batch;
+      this.sound.coin();
+      this.showNotice(`Bought +${info.batch} ${res.toUpperCase()} for ${info.buy}G`);
+    } else {
+      if (this.resources[res] < info.batch) {
+        this.showNotice(`Need ${info.batch} ${res.toUpperCase()} to sell`);
+        this.sound.error();
+        return;
+      }
+      this.resources[res] -= info.batch;
+      if (res === 'food') {
+        const takeApple = Math.min(this.appleStock, info.batch);
+        this.appleStock -= takeApple;
+        this.breadStock = Math.max(0, this.breadStock - (info.batch - takeApple));
+      }
+      this.resources.gold += info.sell;
+      this.sound.coin();
+      this.showNotice(`Sold ${info.batch} ${res.toUpperCase()} for +${info.sell}G`);
+    }
+    this.emitHud();
+  }
+
+  recruitUnit(type: UnitType, qty: 1 | 5): void {
+    if (this.phase !== 'playing') return;
+    const def = getUnitById(type);
+    const myBuildings = this.buildings.filter((b) => b.slotIndex === this.humanSlotIndex);
+    const hasBarracks = myBuildings.some((b) => b.type === 'barracks');
+    const hasMerc = myBuildings.some((b) => b.type === 'mercenary');
+    const hasWorkshop = myBuildings.some((b) => b.type === 'workshop');
+
+    if (def.buildingReq === 'barracks' && !hasBarracks) {
+      this.showNotice('Build a Barracks first!');
+      this.sound.error();
+      return;
+    }
+    if (def.buildingReq === 'mercenary' && !hasMerc) {
+      this.showNotice('Build a Mercenary Camp first!');
+      this.sound.error();
+      return;
+    }
+    if (def.buildingReq === 'workshop' && !hasWorkshop) {
+      this.showNotice('Build a Siege Workshop first!');
+      this.sound.error();
       return;
     }
 
     let queued = 0;
     for (let i = 0; i < qty; i++) {
-      if (used + queued >= cap) break;
-      if (this.trainingQueue.length >= 25) break;
       if (!canAfford(this.resources, def.cost, 1)) break;
+      if (this.populationUsed + this.trainingQueue.length >= this.populationCap + 12) break;
+      this.deductCost(this.resources, def.cost);
 
-      this.resources.wood -= def.cost.wood ?? 0;
-      this.resources.stone -= def.cost.stone ?? 0;
-      this.resources.food -= def.cost.food ?? 0;
-      this.resources.gold -= def.cost.gold ?? 0;
-
-      this.trainingQueue.push({
-        type,
-        elapsed: 0,
-        duration: def.trainTime * this.playerFaction.trainTimeMult,
-      });
-      queued += 1;
+      // Mercenaries spawn instantly!
+      if (def.buildingReq === 'mercenary') {
+        const camp = myBuildings.find((b) => b.type === 'mercenary');
+        const human = this.slots[this.humanSlotIndex];
+        this.spawnUnit(
+          this.humanSlotIndex,
+          type,
+          (camp?.col ?? human.keepCol) + (Math.random() - 0.5) * 1.8,
+          (camp?.row ?? human.keepRow) + (Math.random() - 0.5) * 1.8,
+        );
+        this.unitsTrained++;
+        this.populationUsed++;
+      } else {
+        this.trainingQueue.push({
+          type,
+          remaining: def.trainTime,
+          total: def.trainTime,
+        });
+      }
+      queued++;
     }
 
     if (queued > 0) {
-      this.sfx.playBuild();
-      this.showNotice(`Queued ${queued}× ${def.name}`);
+      this.sound.recruit();
+      this.showNotice(
+        def.buildingReq === 'mercenary'
+          ? `Hired ${queued}× ${def.name}!`
+          : `Queued ${queued}× ${def.name}`,
+      );
     } else {
-      this.showNotice(`Not enough resources for ${def.name}`);
+      this.showNotice('Insufficient resources or Housing!');
+      this.sound.error();
     }
     this.emitHud();
   }
 
-  public setStance(stance: CommandStance): void {
-    if (this.phase !== 'playing') return;
-    this.stance = stance;
-    this.sfx.playOrder();
-    this.showNotice(
-      stance === 'charge' ? 'All troops: Charge Enemy Keep!' : 'All troops: Defend Castle!',
-    );
+  selectAllArmy(): void {
+    let count = 0;
+    for (const u of this.units) {
+      if (u.slotIndex === this.humanSlotIndex && u.type !== 'lord') {
+        u.selected = true;
+        count++;
+      } else if (u.slotIndex === this.humanSlotIndex) {
+        u.selected = false;
+      }
+    }
+    this.showNotice(count > 0 ? `Selected ${count} soldiers` : 'No army units ready');
     this.emitHud();
   }
 
-  public adjustZoom(delta: number): void {
-    this.zoom = Math.max(0.5, Math.min(1.65, this.zoom + delta));
+  clearSelection(): void {
+    for (const u of this.units) u.selected = false;
+    this.emitHud();
+  }
+
+  setStance(stance: CommandStance): void {
+    this.stance = stance;
+    const anySelected = this.units.some((u) => u.slotIndex === this.humanSlotIndex && u.selected);
+    const enemySlot = this.findNearestEnemySlot(this.slots[this.humanSlotIndex]);
+
+    for (const u of this.units) {
+      if (u.slotIndex !== this.humanSlotIndex || u.type === 'lord') continue;
+      if (anySelected && !u.selected) continue;
+      if (stance === 'attack' && enemySlot) {
+        u.garrisonBuildingId = null;
+        u.elevationPx = 0;
+        u.orderCol = enemySlot.keepCol;
+        u.orderRow = enemySlot.keepRow;
+        u.focusTargetType = 'keep';
+        u.focusTargetId = enemySlot.config.slotIndex;
+      } else if (stance === 'defend') {
+        const home = this.slots[this.humanSlotIndex];
+        u.focusTargetType = null;
+        u.focusTargetId = null;
+        if (!u.garrisonBuildingId) {
+          u.orderCol = home.keepCol + (Math.random() - 0.5) * 6;
+          u.orderRow = home.keepRow - 4 + (Math.random() - 0.5) * 3;
+        }
+      } else {
+        // Stand ground
+        u.orderCol = u.col;
+        u.orderRow = u.row;
+        u.focusTargetType = null;
+        u.focusTargetId = null;
+      }
+    }
+    this.emitHud();
+  }
+
+  adjustZoom(delta: number): void {
+    this.zoom = Math.max(0.45, Math.min(1.65, this.zoom + delta));
     this.clampCamera();
     this.emitHud();
   }
 
-  public toggleMute(): void {
-    this.sfx.muted = !this.sfx.muted;
+  toggleMute(): void {
+    this.sound.muted = !this.sound.muted;
     this.emitHud();
   }
 
-  private showNotice(msg: string): void {
-    this.placementNotice = msg;
-    this.noticeTimer = 2.4;
-    this.emitHud();
+  dispose(): void {
+    this.disposed = true;
+    window.cancelAnimationFrame(this.rafId);
+    this.detachEvents();
+    this.atlas?.dispose();
+    this.atlas = null;
+    this.minimapTerrainCanvas = null;
   }
 
-  // Isometric math
-  private gridToIso(col: number, row: number): {x: number; y: number} {
-    const half = (MAP_SIZE - 1) / 2;
-    const c = col - half;
-    const r = row - half;
-    return {
-      x: (c - r) * (TILE_W / 2),
-      y: (c + r) * (TILE_H / 2),
-    };
+  // ------------------------------------------------------------------
+  // Setup & Entities
+  // ------------------------------------------------------------------
+
+  private setupMatchEntities(): void {
+    this.buildings = [];
+    this.buildingGrid.clear();
+    this.outposts = [];
+    this.workers = [];
+    this.units = [];
+    this.projectiles = [];
+    this.particles = [];
+    this.trainingQueue = [];
+    this.slots = [];
+    this.buildingsConstructed = 0;
+    this.unitsTrained = 0;
+    this.enemiesDefeated = 0;
+    this.outpostsCaptured = 0;
+    this.matchSummary = null;
+    this.peaceTimeRemaining = this.config.playMode === 'freebuild' ? 0 : this.config.peaceTimeSec;
+    this.powerCharge = 55;
+
+    const startRes = START_CONDITION_RESOURCES[this.config.startCondition];
+
+    for (const slotCfg of this.config.slots) {
+      if (!slotCfg.enabled) continue;
+      if (this.config.playMode === 'freebuild' && !slotCfg.isHuman) continue;
+
+      const spawn = this.mapLayout.keepSpawns[slotCfg.slotIndex];
+      const fac = slotCfg.isHuman ? getFactionById(this.config.playerFaction) : null;
+      const lord = !slotCfg.isHuman ? getAiLordById(slotCfg.lordId ?? 'emir_tariq') : null;
+
+      const res: Resources = slotCfg.isHuman
+        ? {
+            wood: this.config.playMode === 'freebuild' ? 2000 : startRes.wood,
+            stone: this.config.playMode === 'freebuild' ? 2000 : startRes.stone,
+            iron: this.config.playMode === 'freebuild' ? 800 : startRes.iron,
+            food: this.config.playMode === 'freebuild' ? 900 : startRes.food,
+            gold: this.config.playMode === 'freebuild' ? 9999 : startRes.gold,
+          }
+        : {
+            wood: startRes.wood * (lord?.economyFocus ?? 1),
+            stone: startRes.stone * (lord?.castleStrength ?? 1),
+            iron: startRes.iron + 40,
+            food: startRes.food,
+            gold: startRes.gold * (lord?.goldBoost ?? 1),
+          };
+
+      const st: SlotState = {
+        config: slotCfg,
+        name: fac ? `${fac.shortName} (You)` : lord!.name,
+        team: slotCfg.team,
+        primaryHex: fac ? fac.primaryHex : lord!.primaryHex,
+        secondaryHex: fac ? fac.secondaryHex : lord!.secondaryHex,
+        bannerHex: fac ? fac.bannerHex : lord!.bannerHex,
+        isHuman: slotCfg.isHuman,
+        lord,
+        keepCol: spawn.col,
+        keepRow: spawn.row,
+        keepHp: DEFAULT_KEEP_HP,
+        keepMaxHp: DEFAULT_KEEP_HP,
+        alive: true,
+        resources: res,
+        aiBuildTimer: 3 + Math.random() * 2,
+        aiTrainTimer: 4 + Math.random() * 2,
+        aiAttackTimer: 26 + (1 - (lord?.aggression ?? 0.5)) * 24,
+        aiWallRingBuilt: 0,
+        aiPhase: 0,
+      };
+      this.slots.push(st);
+      if (slotCfg.isHuman) {
+        this.humanSlotIndex = this.slots.length - 1;
+        this.resources = st.resources;
+        this.appleStock = Math.round(res.food * 0.6);
+        this.breadStock = Math.round(res.food * 0.4);
+      }
+    }
+
+    // Starting economy structures & Lord + starter garrison for each active slot
+    for (let si = 0; si < this.slots.length; si++) {
+      const st = this.slots[si];
+      // Starting Stockpile & Granary right beside the Keep!
+      this.placeBuildingRaw(si, 'stockpile', st.keepCol + 3, st.keepRow);
+      this.placeBuildingRaw(si, 'granary', st.keepCol - 3, st.keepRow);
+      // Spawn the Lord standing proudly at the Keep entrance
+      this.spawnUnit(si, 'lord', st.keepCol, st.keepRow + (si === 1 ? 2.8 : -2.8));
+
+      // Crusader & Deathmatch give a starting guard squad!
+      if (this.config.startCondition !== 'standard') {
+        const frontDir = st.keepRow > this.size / 2 ? -1 : 1;
+        for (let i = 0; i < 4; i++) {
+          this.spawnUnit(si, 'archer', st.keepCol - 2 + i * 1.3, st.keepRow + frontDir * 3.8);
+        }
+        for (let i = 0; i < 3; i++) {
+          this.spawnUnit(si, i === 0 ? 'swordsman' : 'spearman', st.keepCol - 1.5 + i * 1.5, st.keepRow + frontDir * 5.0);
+        }
+      }
+
+      if (!st.isHuman && st.lord) {
+        // AI starts with Barracks or Mercenary Camp & starter economy so battles feel lively immediately
+        this.placeBuildingRaw(si, 'hovel', st.keepCol + 3, st.keepRow + 2);
+        this.placeBuildingRaw(si, 'barracks', st.keepCol - 3, st.keepRow + 2);
+        if (st.lord.mercenaryBias > 0.45) {
+          this.placeBuildingRaw(si, 'mercenary', st.keepCol + 3, st.keepRow - 2);
+        }
+        this.placeBuildingRaw(si, 'watchtower', st.keepCol - 4, st.keepRow + (st.keepRow < this.size / 2 ? 4 : -4));
+        this.placeBuildingRaw(si, 'watchtower', st.keepCol + 4, st.keepRow + (st.keepRow < this.size / 2 ? 4 : -4));
+      }
+    }
+
+    // Pre-placed captureable Outposts on the map
+    for (const op of this.mapLayout.outpostSpawns) {
+      let ownerSlot: number | null = null;
+      let team = 0;
+      if (op.initialSlot !== null) {
+        const foundIdx = this.slots.findIndex((s) => s.config.slotIndex === op.initialSlot);
+        if (foundIdx >= 0) {
+          ownerSlot = foundIdx;
+          team = this.slots[foundIdx].team;
+        }
+      }
+      this.outposts.push({
+        id: this.nextEntityId++,
+        col: op.col,
+        row: op.row,
+        ownerSlot,
+        team,
+        hp: 480,
+        maxHp: 480,
+        spawnTimer: 16,
+        spawnInterval: 20,
+      });
+    }
+
+    this.recalculatePopulationCap();
   }
 
-  private isoToGrid(wx: number, wy: number): {col: number; row: number} {
-    const half = (MAP_SIZE - 1) / 2;
-    const c = (wx / (TILE_W / 2) + wy / (TILE_H / 2)) / 2;
-    const r = (wy / (TILE_H / 2) - wx / (TILE_W / 2)) / 2;
-    return {col: c + half, row: r + half};
-  }
-
-  private screenToWorld(sx: number, sy: number): {x: number; y: number} {
-    return {
-      x: (sx - this.viewportW / 2) / this.zoom + this.camX,
-      y: (sy - this.viewportH / 2) / this.zoom + this.camY,
-    };
-  }
-
-  private worldToScreen(wx: number, wy: number): {x: number; y: number} {
-    return {
-      x: (wx - this.camX) * this.zoom + this.viewportW / 2,
-      y: (wy - this.camY) * this.zoom + this.viewportH / 2,
-    };
+  private focusCameraOnHumanKeep(): void {
+    const h = this.slots[this.humanSlotIndex];
+    if (!h) return;
+    const iso = this.gridToIso(h.keepCol, h.keepRow - 2);
+    this.camX = iso.x;
+    this.camY = iso.y;
+    this.clampCamera();
   }
 
   private clampCamera(): void {
-    const maxW = MAP_SIZE * (TILE_W / 2) * 0.85;
-    const maxH = MAP_SIZE * (TILE_H / 2) * 0.9;
-    this.camX = Math.max(-maxW, Math.min(maxW, this.camX));
-    this.camY = Math.max(-maxH, Math.min(maxH, this.camY));
+    const pad = TILE_W * 4;
+    const maxIsoX = this.size * HALF_W + pad;
+    const maxIsoY = this.size * TILE_H + pad;
+    this.camX = Math.max(-maxIsoX, Math.min(maxIsoX, this.camX));
+    this.camY = Math.max(-pad, Math.min(maxIsoY, this.camY));
   }
 
-  private resizeCanvas(): void {
-    const rect = this.canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.viewportW = w;
-    this.viewportH = h;
-    this.canvas.width = Math.floor(w * dpr);
-    this.canvas.height = Math.floor(h * dpr);
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
+  private buildMinimapTerrainCache(): void {
+    const c = document.createElement('canvas');
+    c.width = 160;
+    c.height = 120;
+    const ctx = c.getContext('2d')!;
+    const cw = c.width / this.size;
+    const ch = c.height / this.size;
+    ctx.fillStyle = '#0B1628';
+    ctx.fillRect(0, 0, c.width, c.height);
 
-  private getBuildingCount(type: BuildingType): number {
-    return this.buildings.filter((b) => b.type === type).length;
-  }
+    for (let r = 0; r < this.size; r++) {
+      for (let col = 0; col < this.size; col++) {
+        const t = this.mapLayout.tiles[r][col];
+        let color = '#D9B97E';
+        if (t.terrain === 'oasis') color = '#5D9144';
+        else if (t.terrain === 'water') color = '#2A84AC';
+        else if (t.terrain === 'rock_ground') color = '#9D8365';
+        else if (t.terrain === 'cliff') color = '#6E4C32';
+        else if (t.terrain === 'salt') color = '#E7DEC8';
+        ctx.fillStyle = color;
+        ctx.fillRect(col * cw, r * ch, Math.ceil(cw) + 0.3, Math.ceil(ch) + 0.3);
 
-  private getPlayerUnitCount(): number {
-    return this.units.filter((u) => u.team === 'player').length;
-  }
-
-  private getPopulationCap(): number {
-    let cap = this.basePopCap;
-    for (const b of this.buildings) {
-      const def = getBuildingById(b.type);
-      if (def.popCapBonus) cap += def.popCapBonus;
-    }
-    return cap;
-  }
-
-  private recalculateEconomy(): void {
-    let wood = 1.6;
-    let stone = 1.2;
-    let food = 1.4;
-    let gold = 3.0;
-    let popAura = 0;
-
-    const hasStockpile = this.getBuildingCount('stockpile') > 0;
-    const hasMill = this.getBuildingCount('windmill') > 0;
-    const hasFarm = this.getBuildingCount('farm') > 0;
-    const hasBakery = this.getBuildingCount('bakery') > 0;
-    this.foodVarietyCount = (hasFarm ? 1 : 0) + (hasMill ? 1 : 0) + (hasBakery ? 1 : 0);
-
-    for (const b of this.buildings) {
-      const def = getBuildingById(b.type);
-      if (def.income) {
-        let w = (def.income.wood ?? 0) * b.bonusMult;
-        let s = (def.income.stone ?? 0) * b.bonusMult;
-        let f = (def.income.food ?? 0) * b.bonusMult;
-        const g = (def.income.gold ?? 0) * b.bonusMult;
-        if (hasStockpile && (b.type === 'woodcutter' || b.type === 'quarry')) {
-          w *= 1.12;
-          s *= 1.12;
+        if (t.resource === 'tree') {
+          ctx.fillStyle = '#2F6A32';
+          ctx.fillRect(col * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
+        } else if (t.resource === 'stone') {
+          ctx.fillStyle = '#CBD5E1';
+          ctx.fillRect(col * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
+        } else if (t.resource === 'iron') {
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(col * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
         }
-        if (hasMill && b.type === 'farm') {
-          f *= 1.3;
-        }
-        wood += w;
-        stone += s;
-        food += f;
-        gold += g;
       }
-      if (def.popularityBonus) popAura += def.popularityBonus;
     }
-
-    // Dynamic Popularity (0..100) from food variety + Sanctuary domes - food shortage
-    const targetPop = Math.max(
-      18,
-      Math.min(
-        100,
-        46 +
-          this.foodVarietyCount * 11 +
-          Math.min(32, popAura) +
-          (this.resources.food > 40 ? 8 : -18),
-      ),
-    );
-    this.popularity = targetPop;
-
-    // High popularity accelerates Gold tax rate!
-    const popTaxMult = 0.72 + (this.popularity / 100) * 0.75;
-    wood *= this.playerFaction.woodFoodRateMult;
-    food *= this.playerFaction.woodFoodRateMult;
-    gold *= this.playerFaction.goldRateMult * popTaxMult;
-
-    this.incomePerSec = {wood, stone, food, gold};
+    this.minimapTerrainCanvas = c;
   }
 
-  private getWallNeighbors(col: number, row: number): WallNeighbors {
-    const isConnectable = (c: number, r: number) =>
-      this.buildings.some(
-        (b) =>
-          b.col === c &&
-          b.row === r &&
-          (b.type === 'wall' ||
-            b.type === 'gatehouse' ||
-            b.type === 'watchtower' ||
-            b.type === 'bastion'),
-      );
-    return {
-      n: isConnectable(col, row - 1),
-      s: isConnectable(col, row + 1),
-      e: isConnectable(col + 1, row),
-      w: isConnectable(col - 1, row),
-    };
+  private isBuildable(col: number, row: number): boolean {
+    if (col < 0 || row < 0 || col >= this.size || row >= this.size) return false;
+    const tile = this.mapLayout.tiles[row][col];
+    if (tile.terrain === 'water' || tile.terrain === 'cliff') return false;
+    if (tile.reserved) return false;
+    if (this.buildingGrid.has(this.tileKey(col, row))) return false;
+    if (this.outposts.some((o) => Math.abs(o.col - col) <= 1 && Math.abs(o.row - row) <= 1)) return false;
+    return true;
   }
 
-  private isTileValidForBuild(col: number, row: number): {valid: boolean; reason?: string} {
-    if (col < 0 || row < 0 || col >= MAP_SIZE || row >= MAP_SIZE) {
-      return {valid: false, reason: 'Outside map'};
-    }
-    const tile = this.layout.tiles[row][col];
-    if (tile.reserved) return {valid: false, reason: 'Keep courtyard reserved'};
-    if (tile.terrain === 'water') return {valid: false, reason: 'Cannot build on water'};
-    if (tile.terrain === 'cliff') return {valid: false, reason: 'Cannot build on cliff'};
-    if (tile.resource !== 'none') return {valid: false, reason: 'Tile has natural resources'};
-    if (this.buildings.some((b) => b.col === col && b.row === row)) {
-      return {valid: false, reason: 'Occupied tile'};
-    }
-    if (row <= 6) return {valid: false, reason: 'Too close to Enemy Keep'};
-    return {valid: true};
-  }
-
-  private getAdjacencyBonus(type: BuildingType, col: number, row: number): number {
-    const dirs = [
-      [-1, 0], [1, 0], [0, -1], [0, 1],
-      [-1, -1], [1, -1], [-1, 1], [1, 1],
-    ];
-    if (type === 'woodcutter') {
-      return dirs.some(([dc, dr]) => this.layout.tiles[row + dr]?.[col + dc]?.resource === 'tree')
-        ? 1.5
-        : 1.0;
-    }
-    if (type === 'quarry') {
-      return dirs.some(([dc, dr]) => this.layout.tiles[row + dr]?.[col + dc]?.resource === 'stone')
-        ? 1.5
-        : 1.0;
-    }
-    if (type === 'farm') {
-      return this.layout.tiles[row]?.[col]?.terrain === 'oasis' ? 1.5 : 1.0;
-    }
-    return 1.0;
-  }
-
-  private placeBuilding(type: BuildingType, col: number, row: number): boolean {
-    if (this.phase !== 'playing') return false;
+  private placeBuildingRaw(slotIndex: number, type: BuildingType, col: number, row: number): BuildingEntity | null {
+    if (!this.isBuildable(col, row)) return null;
     const def = getBuildingById(type);
-    const check = this.isTileValidForBuild(col, row);
-    if (!check.valid) {
-      this.showNotice(check.reason ?? 'Invalid tile');
-      return false;
-    }
-    if (!canAfford(this.resources, def.cost, 1)) {
-      this.showNotice(`Need more resources for ${def.name}`);
-      return false;
-    }
-
-    this.resources.wood -= def.cost.wood ?? 0;
-    this.resources.stone -= def.cost.stone ?? 0;
-    this.resources.food -= def.cost.food ?? 0;
-    this.resources.gold -= def.cost.gold ?? 0;
-
-    const isFort =
-      type === 'wall' || type === 'gatehouse' || type === 'watchtower' || type === 'bastion';
-    const maxHp = Math.round(def.maxHp * (isFort ? this.playerFaction.structureHpMult : 1.0));
-    const bonusMult = this.getAdjacencyBonus(type, col, row);
-
-    this.buildings.push({
-      id: this.nextId++,
+    const st = this.slots[slotIndex];
+    const bld: BuildingEntity = {
+      id: this.nextEntityId++,
+      slotIndex,
+      team: st.team,
       type,
       col,
       row,
-      hp: maxHp,
-      maxHp,
-      bonusMult,
-      attackTimer: 0.2,
-      spawnAnim: 0.01,
-    });
+      hp: def.maxHp,
+      maxHp: def.maxHp,
+      attackTimer: 0.4,
+    };
+    this.buildings.push(bld);
+    this.buildingGrid.set(this.tileKey(col, row), bld);
 
-    this.buildingsConstructed += 1;
-    this.spawnDustBurst(col, row, 7, '#F0DFB8');
-    this.sfx.playBuild();
-    this.recalculateEconomy();
+    // Clear minor tree/stone/iron under placed building
+    this.mapLayout.tiles[row][col].resource = 'none';
 
-    if (bonusMult > 1) {
-      this.showNotice(`${def.shortName} built (+50% terrain bonus!)`);
-    } else {
-      this.showNotice(`${def.shortName} built`);
+    // Spawn real walking peasant worker for economy buildings (human slot!)
+    if (def.hasWorker && def.workerOutput && st.isHuman) {
+      this.workers.push({
+        id: this.nextEntityId++,
+        slotIndex,
+        buildingId: bld.id,
+        workCol: col,
+        workRow: row,
+        outputType: def.workerOutput,
+        yieldAmount: def.workerYield ?? 12,
+        col,
+        row,
+        targetCol: col,
+        targetRow: row,
+        state: 'gathering',
+        carry: 'none',
+        timer: 1.5,
+        bob: Math.random() * 6,
+      });
     }
+    return bld;
+  }
 
-    if (type !== 'wall') {
-      this.selectedBuild = null;
+  private tryPlaceHumanBuilding(type: BuildingType, col: number, row: number): boolean {
+    if (!this.isBuildable(col, row)) {
+      this.showNotice('Cannot build on water, cliff, or occupied tile');
+      this.sound.error();
+      return false;
     }
+    const def = getBuildingById(type);
+    if (!canAfford(this.resources, def.cost, 1)) {
+      this.showNotice(`Not enough resources for ${def.name}`);
+      this.sound.error();
+      return false;
+    }
+    this.deductCost(this.resources, def.cost);
+    this.placeBuildingRaw(this.humanSlotIndex, type, col, row);
+    this.buildingsConstructed++;
+    this.recalculatePopulationCap();
+    this.sound.build();
+    this.spawnRing(col, row, '#F5A623', 1.2);
     this.emitHud();
     return true;
   }
 
-  private spawnUnit(team: 'player' | 'enemy', type: UnitType, col: number, row: number): void {
+  private spawnUnit(slotIndex: number, type: UnitType, col: number, row: number): UnitEntity {
     const def = getUnitById(type);
-    const faction = team === 'player' ? this.playerFaction : this.enemyFaction;
-    const mult = team === 'enemy' ? this.difficultyDef.enemyStatMult : 1.0;
-
-    this.units.push({
-      id: this.nextId++,
-      team,
+    const st = this.slots[slotIndex];
+    const u: UnitEntity = {
+      id: this.nextEntityId++,
+      slotIndex,
+      team: st.team,
       type,
       col,
       row,
-      hp: Math.round(def.maxHp * mult),
-      maxHp: Math.round(def.maxHp * mult),
-      damage: def.damage * mult * (type === 'swordsman' || type === 'pikeman' ? faction.meleeDamageMult : 1.0),
-      range: def.range * (type === 'archer' ? faction.archerRangeMult : 1.0),
-      speed: def.speed * faction.unitSpeedMult,
+      hp: def.maxHp,
+      maxHp: def.maxHp,
+      damage: def.damage,
+      range: def.range,
+      speed: def.speed,
       attackCooldown: def.attackCooldown,
-      attackTimer: 0.2,
+      attackTimer: Math.random() * 0.3,
       hitFlash: 0,
-      walkPhase: Math.random() * Math.PI * 2,
       attackAnim: 0,
-      facingRight: team === 'player',
+      bob: Math.random() * 6,
+      selected: false,
+      orderCol: null,
+      orderRow: null,
+      focusTargetType: null,
+      focusTargetId: null,
+      garrisonBuildingId: null,
+      elevationPx: 0,
+    };
+    this.units.push(u);
+    return u;
+  }
+
+  private deductCost(res: Resources, cost: Partial<Resources>): void {
+    res.wood = Math.max(0, res.wood - (cost.wood ?? 0));
+    res.stone = Math.max(0, res.stone - (cost.stone ?? 0));
+    res.iron = Math.max(0, res.iron - (cost.iron ?? 0));
+    res.food = Math.max(0, res.food - (cost.food ?? 0));
+    res.gold = Math.max(0, res.gold - (cost.gold ?? 0));
+  }
+
+  private recalculatePopulationCap(): void {
+    let cap = 16; // Base Keep housing
+    for (const b of this.buildings) {
+      if (b.slotIndex !== this.humanSlotIndex) continue;
+      cap += getBuildingById(b.type).popCapBonus ?? 0;
+    }
+    this.populationCap = cap;
+  }
+
+  private computeWallPath(
+    start: {col: number; row: number},
+    end: {col: number; row: number},
+  ): Array<{col: number; row: number}> {
+    const path: Array<{col: number; row: number}> = [];
+    const dx = end.col - start.col;
+    const dy = end.row - start.row;
+    const sx = dx >= 0 ? 1 : -1;
+    const sy = dy >= 0 ? 1 : -1;
+
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      for (let c = start.col; c !== end.col + sx; c += sx) path.push({col: c, row: start.row});
+      for (let r = start.row + sy; r !== end.row + sy; r += sy) path.push({col: end.col, row: r});
+    } else {
+      for (let r = start.row; r !== end.row + sy; r += sy) path.push({col: start.col, row: r});
+      for (let c = start.col + sx; c !== end.col + sx; c += sx) path.push({col: c, row: end.row});
+    }
+    return path.slice(0, 22);
+  }
+
+  private castExtremePower(id: ExtremePowerId, col: number, row: number): void {
+    const def = getPowerById(id);
+    if (this.powerCharge < def.cost) return;
+    this.powerCharge = Math.max(0, this.powerCharge - def.cost);
+    this.activePower = null;
+    this.sound.power();
+
+    const human = this.slots[this.humanSlotIndex];
+
+    if (id === 'arrow_volley') {
+      this.spawnRing(col, row, '#F59E0B', def.radius);
+      for (let i = 0; i < 18; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.random() * def.radius;
+        const tx = col + Math.cos(ang) * rad;
+        const ty = row + Math.sin(ang) * rad;
+        this.projectiles.push({
+          kind: 'arrow',
+          slotIndex: this.humanSlotIndex,
+          team: human.team,
+          startX: tx - 3 + Math.random() * 2,
+          startY: ty - 4,
+          targetX: tx,
+          targetY: ty,
+          t: -i * 0.04,
+          speed: 2.6,
+          damage: 28,
+          splashRadius: 0.7,
+          buildingDamageMult: 0.4,
+          arcHeight: 115,
+        });
+      }
+      this.showNotice('Arrow Volley unleashed!');
+    } else if (id === 'boulder_strike') {
+      this.spawnRing(col, row, '#F97316', def.radius);
+      for (let i = 0; i < 5; i++) {
+        const tx = col + (Math.random() - 0.5) * 3.0;
+        const ty = row + (Math.random() - 0.5) * 3.0;
+        this.projectiles.push({
+          kind: 'boulder',
+          slotIndex: this.humanSlotIndex,
+          team: human.team,
+          startX: tx - 4,
+          startY: ty - 5,
+          targetX: tx,
+          targetY: ty,
+          t: -i * 0.14,
+          speed: 1.5,
+          damage: 95,
+          splashRadius: 2.2,
+          buildingDamageMult: 2.8,
+          arcHeight: 160,
+        });
+      }
+      this.showNotice('Boulder Strike incoming!');
+    } else if (id === 'reinforcements') {
+      this.spawnRing(col, row, '#3B82F6', 2.4);
+      const types: UnitType[] = ['swordsman', 'swordsman', 'archer', 'knight'];
+      for (let i = 0; i < types.length; i++) {
+        const u = this.spawnUnit(
+          this.humanSlotIndex,
+          types[i],
+          col + (i - 1.5) * 0.9,
+          row + (i % 2 === 0 ? -0.6 : 0.6),
+        );
+        u.selected = true;
+      }
+      this.showNotice('Reinforcement Squad deployed!');
+    } else if (id === 'field_heal') {
+      this.spawnRing(col, row, '#10B981', def.radius);
+      let healed = 0;
+      for (const u of this.units) {
+        if (u.team === human.team && Math.hypot(u.col - col, u.row - row) <= def.radius) {
+          u.hp = Math.min(u.maxHp, u.hp + 120);
+          healed++;
+        }
+      }
+      this.spawnFloatingText(col, row, `+HP (${healed})`, '#34D399');
+      this.showNotice(`Healed ${healed} friendly troops!`);
+    }
+    this.emitHud();
+  }
+
+  private spawnRing(col: number, row: number, color: string, size: number): void {
+    this.particles.push({
+      kind: 'ring',
+      x: col,
+      y: row,
+      z: 0,
+      color,
+      life: 0.75,
+      maxLife: 0.75,
+      size,
     });
   }
 
-  private spawnDustBurst(col: number, row: number, count: number, color: string): void {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = 0.5 + Math.random() * 1.3;
-      this.particles.push({
-        col,
-        row,
-        z: 4 + Math.random() * 12,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        vz: 16 + Math.random() * 24,
-        life: 0,
-        maxLife: 0.45 + Math.random() * 0.3,
-        size: 3 + Math.random() * 4,
-        color,
-      });
-    }
+  private spawnFloatingText(col: number, row: number, text: string, color: string): void {
+    this.particles.push({
+      kind: 'text',
+      x: col,
+      y: row,
+      z: 22,
+      color,
+      life: 1.0,
+      maxLife: 1.0,
+      size: 12,
+      text,
+    });
   }
 
-  private loop = (timestamp: number): void => {
-    if (this.disposed) return;
-    const dt = Math.min(0.05, Math.max(0.001, (timestamp - this.lastTimestamp) / 1000));
-    this.lastTimestamp = timestamp;
-    this.animClock += dt;
+  private showNotice(msg: string): void {
+    this.placementNotice = msg;
+    this.noticeTimer = 2.6;
+  }
 
-    this.update(dt);
-    this.renderFrame();
-    this.renderMinimap();
+  // ------------------------------------------------------------------
+  // Simulation Loop
+  // ------------------------------------------------------------------
+
+  private loop = (now: number): void => {
+    if (this.disposed) return;
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+    this.lastFrameTime = now;
+    this.elapsedTime += dt;
+
+    this.updateCameraKeyboard(dt);
+    if (this.phase === 'playing') {
+      this.updateSimulation(dt);
+    }
+
+    this.render();
+    this.drawMinimap();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= 0.25) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
 
     this.rafId = window.requestAnimationFrame(this.loop);
   };
 
-  private update(dt: number): void {
-    // Desktop WASD / Arrow camera pan
-    if (this.keysHeld.size > 0) {
-      const pan = 380 * dt / this.zoom;
-      if (this.keysHeld.has('KeyA') || this.keysHeld.has('ArrowLeft')) this.camX -= pan;
-      if (this.keysHeld.has('KeyD') || this.keysHeld.has('ArrowRight')) this.camX += pan;
-      if (this.keysHeld.has('KeyW') || this.keysHeld.has('ArrowUp')) this.camY -= pan;
-      if (this.keysHeld.has('KeyS') || this.keysHeld.has('ArrowDown')) this.camY += pan;
+  private updateCameraKeyboard(dt: number): void {
+    const panSpeed = 480 / this.zoom;
+    let dx = 0;
+    let dy = 0;
+    if (this.keysPressed.has('ArrowLeft') || this.keysPressed.has('KeyA')) dx -= 1;
+    if (this.keysPressed.has('ArrowRight') || this.keysPressed.has('KeyD')) dx += 1;
+    if (this.keysPressed.has('ArrowUp') || this.keysPressed.has('KeyW')) dy -= 1;
+    if (this.keysPressed.has('ArrowDown') || this.keysPressed.has('KeyS')) dy += 1;
+    if (dx !== 0 || dy !== 0) {
+      this.camX += dx * panSpeed * dt;
+      this.camY += dy * panSpeed * dt;
       this.clampCamera();
     }
+  }
 
-    // Animate particles
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.life += dt;
-      if (p.life >= p.maxLife) {
-        this.particles.splice(i, 1);
-        continue;
-      }
-      p.col += p.vx * dt;
-      p.row += p.vy * dt;
-      p.vz -= 64 * dt;
-      p.z = Math.max(0, p.z + p.vz * dt);
-    }
-
-    if (this.phase !== 'playing') return;
-
-    this.elapsedSeconds += dt;
+  private updateSimulation(dt: number): void {
     if (this.noticeTimer > 0) {
       this.noticeTimer -= dt;
       if (this.noticeTimer <= 0) this.placementNotice = null;
     }
 
-    // Economy tick
-    this.recalculateEconomy();
-    this.resources.wood += this.incomePerSec.wood * dt;
-    this.resources.stone += this.incomePerSec.stone * dt;
-    this.resources.food += this.incomePerSec.food * dt;
-    this.resources.gold += this.incomePerSec.gold * dt;
+    if (this.peaceTimeRemaining > 0) {
+      this.peaceTimeRemaining = Math.max(0, this.peaceTimeRemaining - dt);
+    }
 
-    // Training queue
-    if (this.trainingQueue.length > 0) {
-      const item = this.trainingQueue[0];
-      const def = getUnitById(item.type);
-      const count = Math.max(1, this.getBuildingCount(def.buildingReq));
-      item.elapsed += dt * (1 + (count - 1) * 0.45);
-      if (item.elapsed >= item.duration) {
-        this.trainingQueue.shift();
-        const spawner =
-          this.buildings.find((b) => b.type === def.buildingReq) ??
-          ({col: this.playerKeep.col, row: this.playerKeep.row - 2} as PlacedBuilding);
-        this.spawnUnit(
-          'player',
-          item.type,
-          spawner.col + (Math.random() - 0.5) * 1.1,
-          spawner.row - 1.15,
-        );
-        this.unitsTrained += 1;
-        this.sfx.playRecruit();
+    // Extreme Power passive recharge
+    this.powerCharge = Math.min(100, this.powerCharge + dt * 1.9);
+
+    this.updateEconomyAndLedger(dt);
+    this.updateWorkers(dt);
+    this.updateTrainingQueue(dt);
+    this.updateOutposts(dt);
+    this.updateAiLords(dt);
+    this.updateDefensiveTowers(dt);
+    this.updateUnits(dt);
+    this.updateProjectiles(dt);
+    this.updateParticles(dt);
+    this.checkVictoryDefeat();
+  }
+
+  private updateEconomyAndLedger(dt: number): void {
+    const taxDef = getTaxRateById(this.taxRate);
+    const rationDef = getRationLevelById(this.rationLevel);
+
+    // Food variety bonus (Apples + Bread!)
+    const hasApples = this.appleStock > 2;
+    const hasBread = this.breadStock > 2;
+    const variety = (hasApples ? 1 : 0) + (hasBread ? 1 : 0);
+
+    let shrineBonus = 0;
+    for (const b of this.buildings) {
+      if (b.slotIndex !== this.humanSlotIndex) continue;
+      shrineBonus += getBuildingById(b.type).popularityBonus ?? 0;
+    }
+
+    const totalFood = Math.max(0, this.appleStock + this.breadStock);
+    this.resources.food = Math.round(totalFood);
+    const effRationDelta = totalFood < 1 && rationDef.id !== 'none' ? -18 : rationDef.popularityDelta;
+
+    const target = Math.max(
+      0,
+      Math.min(100, 50 + effRationDelta + taxDef.popularityDelta + (variety > 1 ? 8 : 0) + Math.min(28, shrineBonus)),
+    );
+    this.popularityTarget = target;
+    this.popularity += (target - this.popularity) * Math.min(1, dt * 0.45);
+
+    // Consume food rations
+    this.foodConsumeTimer += dt;
+    if (this.foodConsumeTimer >= 2.0) {
+      this.foodConsumeTimer = 0;
+      const consume = Math.max(0, rationDef.foodPerPopPerSec * 2 * Math.max(4, this.populationUsed));
+      if (consume > 0 && totalFood > 0) {
+        const takeApple = Math.min(this.appleStock, consume * 0.55);
+        this.appleStock = Math.max(0, this.appleStock - takeApple);
+        const rem = consume - takeApple;
+        this.breadStock = Math.max(0, this.breadStock - rem);
+      }
+      this.resources.food = Math.round(this.appleStock + this.breadStock);
+    }
+
+    // Collect tax gold
+    this.taxCollectTimer += dt;
+    if (this.taxCollectTimer >= 2.0) {
+      this.taxCollectTimer = 0;
+      const goldGain = Math.round(taxDef.goldPerPopPerSec * 2 * Math.max(4, this.populationUsed));
+      if (goldGain > 0) {
+        this.resources.gold += goldGain;
       }
     }
 
-    // Buildings animation & Watchtower/Bastion auto-fire
-    for (const b of this.buildings) {
-      if (b.spawnAnim < 1) {
-        b.spawnAnim = Math.min(1, b.spawnAnim + dt * 4.2);
+    // Keep baseline small wood/gold trickle for AI slots
+    for (const st of this.slots) {
+      if (st.isHuman || !st.alive) continue;
+      st.resources.gold += dt * (4.5 * (st.lord?.goldBoost ?? 1));
+      st.resources.wood += dt * 3.5;
+      st.resources.stone += dt * 2.5;
+      st.resources.iron += dt * 1.4;
+    }
+
+    // Population growth/decline driven by Popularity (>50 grows, <50 leaves)
+    this.popGrowthTimer += dt;
+    if (this.popGrowthTimer >= 4.0) {
+      this.popGrowthTimer = 0;
+      if (this.popularity >= 52 && this.populationUsed < this.populationCap) {
+        this.populationUsed++;
+      } else if (this.popularity < 42 && this.populationUsed > 4) {
+        this.populationUsed--;
       }
-      if (b.type === 'watchtower' || b.type === 'bastion') {
-        const def = getBuildingById(b.type);
-        b.attackTimer -= dt;
-        if (b.attackTimer <= 0) {
-          const range = (def.range ?? 7.4) * this.playerFaction.archerRangeMult;
-          const target = this.findNearestUnit(b.col, b.row, 'enemy', range);
-          if (target) {
-            this.fireProjectile('arrow', 'player', b.col, b.row, target.col, target.row, def.attackDamage ?? 16, 0, 1, 'unit', target.id);
-            this.sfx.playArrow();
-            b.attackTimer = def.attackCooldown ?? 0.9;
+    }
+  }
+
+  private findNearestDepot(slotIndex: number, col: number, row: number, isFood: boolean): {col: number; row: number} {
+    const targetType: BuildingType = isFood ? 'granary' : 'stockpile';
+    let best = {col: this.slots[slotIndex].keepCol, row: this.slots[slotIndex].keepRow};
+    let bestDist = Infinity;
+    for (const b of this.buildings) {
+      if (b.slotIndex === slotIndex && b.type === targetType) {
+        const d = Math.hypot(b.col - col, b.row - row);
+        if (d < bestDist) {
+          bestDist = d;
+          best = {col: b.col, row: b.row};
+        }
+      }
+    }
+    return best;
+  }
+
+  private updateWorkers(dt: number): void {
+    const workerSpeed = 2.6;
+    for (let i = this.workers.length - 1; i >= 0; i--) {
+      const w = this.workers[i];
+      if (!this.buildingGrid.has(this.tileKey(w.workCol, w.workRow))) {
+        this.workers.splice(i, 1);
+        continue;
+      }
+
+      if (w.state === 'gathering') {
+        w.timer -= dt;
+        if (w.timer <= 0) {
+          const isFood =
+            w.outputType === 'apple' ||
+            w.outputType === 'wheat' ||
+            w.outputType === 'flour' ||
+            w.outputType === 'bread';
+          const depot = this.findNearestDepot(w.slotIndex, w.workCol, w.workRow, isFood);
+          w.targetCol = depot.col;
+          w.targetRow = depot.row;
+          w.carry = w.outputType;
+          w.state = 'to_depot';
+        }
+      } else {
+        const dx = w.targetCol - w.col;
+        const dy = w.targetRow - w.row;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 0.25) {
+          if (w.state === 'to_depot') {
+            // Deposit real resource yield!
+            const yieldAmt = w.yieldAmount;
+            if (w.outputType === 'wood') this.resources.wood += yieldAmt;
+            else if (w.outputType === 'stone') this.resources.stone += yieldAmt;
+            else if (w.outputType === 'iron') this.resources.iron += yieldAmt;
+            else if (w.outputType === 'apple') {
+              this.appleStock += yieldAmt;
+              this.resources.food = Math.round(this.appleStock + this.breadStock);
+            } else if (w.outputType === 'bread') {
+              this.breadStock += yieldAmt;
+              this.resources.food = Math.round(this.appleStock + this.breadStock);
+            } else if (w.outputType === 'wheat' || w.outputType === 'flour') {
+              this.breadStock += Math.round(yieldAmt * 0.45);
+              this.resources.food = Math.round(this.appleStock + this.breadStock);
+            }
+            this.spawnFloatingText(w.col, w.row, `+${yieldAmt}`, '#FEF08A');
+            w.carry = 'none';
+            w.targetCol = w.workCol;
+            w.targetRow = w.workRow;
+            w.state = 'to_work';
           } else {
-            b.attackTimer = 0.2;
+            w.state = 'gathering';
+            // Bonus speed if on oasis for orchard/farm!
+            const tile = this.mapLayout.tiles[w.workRow]?.[w.workCol];
+            const oasisBonus =
+              (w.outputType === 'apple' || w.outputType === 'wheat') && tile?.terrain === 'oasis'
+                ? 0.65
+                : 1.0;
+            w.timer = 1.8 * oasisBonus;
+          }
+        } else {
+          w.col += (dx / dist) * workerSpeed * dt;
+          w.row += (dy / dist) * workerSpeed * dt;
+          w.bob += dt * 11;
+        }
+      }
+    }
+  }
+
+  private updateTrainingQueue(dt: number): void {
+    if (this.trainingQueue.length === 0) return;
+    const barracksCount = Math.max(
+      1,
+      this.buildings.filter((b) => b.slotIndex === this.humanSlotIndex && b.type === 'barracks').length,
+    );
+    const speedMult = 1 + (barracksCount - 1) * 0.35;
+    const head = this.trainingQueue[0];
+    head.remaining -= dt * speedMult;
+    if (head.remaining <= 0) {
+      this.trainingQueue.shift();
+      const human = this.slots[this.humanSlotIndex];
+      const spawnBld = this.buildings.find(
+        (b) =>
+          b.slotIndex === this.humanSlotIndex &&
+          b.type === (head.type === 'catapult' ? 'workshop' : 'barracks'),
+      );
+      const sx = (spawnBld?.col ?? human.keepCol) + (Math.random() - 0.5) * 1.8;
+      const sy = (spawnBld?.row ?? human.keepRow) + (Math.random() - 0.5) * 1.8;
+      this.spawnUnit(this.humanSlotIndex, head.type, sx, sy);
+      this.unitsTrained++;
+      this.populationUsed++;
+      this.sound.recruit();
+    }
+  }
+
+  private updateOutposts(dt: number): void {
+    for (const op of this.outposts) {
+      if (op.ownerSlot === null) continue;
+      const owner = this.slots[op.ownerSlot];
+      if (!owner || !owner.alive) continue;
+      op.spawnTimer -= dt;
+      if (op.spawnTimer <= 0) {
+        op.spawnTimer = op.spawnInterval;
+        const unitType: UnitType = Math.random() > 0.45 ? 'raider' : 'archer';
+        const u = this.spawnUnit(op.ownerSlot, unitType, op.col + 1.2, op.row + 1.2);
+        // Send outpost spawns toward nearest enemy keep if not in peace time
+        if (!owner.isHuman && this.peaceTimeRemaining <= 0) {
+          const target = this.findNearestEnemySlot(owner);
+          if (target) {
+            u.orderCol = target.keepCol;
+            u.orderRow = target.keepRow;
           }
         }
       }
     }
+  }
 
-    // Keep auto-defense arrows
-    this.updateKeepFire(this.playerKeep, dt);
-    this.updateKeepFire(this.enemyKeep, dt);
+  private updateAiLords(dt: number): void {
+    if (this.config.playMode === 'freebuild') return;
 
-    // Enemy wave AI (supports catapult siege waves!)
-    this.waveTimer -= dt;
-    if (this.waveTimer <= 0) {
-      this.waveNumber += 1;
-      this.waveTimer = Math.max(16, this.difficultyDef.waveIntervalSec - this.waveNumber * 0.5);
-      const enemyCount = this.units.filter((u) => u.team === 'enemy').length;
-      if (enemyCount < 65) {
-        const size = Math.min(16, this.difficultyDef.waveBaseSize + Math.floor(this.waveNumber * 0.9));
-        for (let i = 0; i < size; i++) {
-          const roll = Math.random();
-          let uType: UnitType = 'swordsman';
-          if (roll < 0.34) uType = 'archer';
-          else if (roll < 0.56) uType = 'pikeman';
-          this.spawnUnit(
-            'enemy',
-            uType,
-            Math.max(2, Math.min(MAP_SIZE - 3, this.enemyKeep.col + (i - size / 2) * 0.75)),
-            this.enemyKeep.row + 2.6 + Math.random() * 1.1,
-          );
+    for (let si = 0; si < this.slots.length; si++) {
+      const st = this.slots[si];
+      if (st.isHuman || !st.alive || !st.lord) continue;
+      const lord = st.lord;
+
+      // AI castle construction
+      st.aiBuildTimer -= dt;
+      if (st.aiBuildTimer <= 0) {
+        st.aiBuildTimer = Math.max(3.5, 8.5 - lord.castleStrength * 3.5);
+        const dir = st.keepRow < this.size / 2 ? 1 : -1;
+
+        if (st.aiWallRingBuilt < 6) {
+          // Place front stone wall line with gatehouse gap
+          const wc = st.keepCol - 3 + st.aiWallRingBuilt;
+          const wr = st.keepRow + dir * 5;
+          if (st.aiWallRingBuilt === 3) {
+            this.placeBuildingRaw(si, 'gatehouse', wc, wr);
+          } else {
+            this.placeBuildingRaw(si, 'wall', wc, wr);
+          }
+          st.aiWallRingBuilt++;
+        } else {
+          const candidates: BuildingType[] = ['hovel', 'watchtower', 'barracks', 'mercenary', 'workshop', 'bastion'];
+          const pick = candidates[st.aiPhase % candidates.length];
+          st.aiPhase++;
+          const ox = Math.floor((Math.random() - 0.5) * 10);
+          const oy = Math.floor((Math.random() - 0.5) * 8);
+          this.placeBuildingRaw(si, pick, st.keepCol + ox, st.keepRow + oy);
         }
-        if (this.waveNumber >= this.difficultyDef.siegeWaveStart) {
-          this.spawnUnit('enemy', 'catapult', this.enemyKeep.col, this.enemyKeep.row + 3.2);
+      }
+
+      // AI unit recruitment
+      st.aiTrainTimer -= dt;
+      if (st.aiTrainTimer <= 0) {
+        st.aiTrainTimer = Math.max(2.4, 5.2 - lord.aggression * 2.1);
+        const aiUnits = this.units.filter((u) => u.slotIndex === si).length;
+        if (aiUnits < 26) {
+          const unitType = lord.preferredUnits[Math.floor(Math.random() * lord.preferredUnits.length)];
+          const dir = st.keepRow < this.size / 2 ? 1 : -1;
+          this.spawnUnit(si, unitType, st.keepCol + (Math.random() - 0.5) * 5, st.keepRow + dir * 3.2);
         }
-        this.showNotice(`Enemy Wave ${this.waveNumber} approaching!`);
+      }
+
+      // AI assault waves (only after Peace Time ends!)
+      if (this.peaceTimeRemaining <= 0) {
+        st.aiAttackTimer -= dt;
+        if (st.aiAttackTimer <= 0) {
+          st.aiAttackTimer = Math.max(18, 34 - lord.aggression * 12);
+          const enemy = this.findNearestEnemySlot(st);
+          if (enemy) {
+            const idleUnits = this.units.filter((u) => u.slotIndex === si && u.type !== 'lord');
+            const waveSize = Math.min(idleUnits.length, lord.attackWaveBase + 2);
+            for (let i = 0; i < waveSize; i++) {
+              const u = idleUnits[i];
+              // Occasionally contest an outpost first
+              const targetOp = this.outposts.find((o) => o.team !== st.team);
+              if (targetOp && Math.random() < 0.28) {
+                u.orderCol = targetOp.col;
+                u.orderRow = targetOp.row;
+              } else {
+                u.orderCol = enemy.keepCol;
+                u.orderRow = enemy.keepRow;
+              }
+            }
+          }
+        }
       }
     }
-
-    // Update units
-    this.updateUnits(dt);
-    this.updateProjectiles(dt);
-
-    // Victory / Defeat
-    if (this.enemyKeep.hp <= 0) {
-      this.finishMatch(true);
-    } else if (this.playerKeep.hp <= 0) {
-      this.finishMatch(false);
-    }
-
-    this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.14) {
-      this.hudEmitAccum = 0;
-      this.emitHud();
-    }
   }
 
-  private updateKeepFire(keep: KeepState, dt: number): void {
-    keep.attackTimer -= dt;
-    if (keep.attackTimer > 0) return;
-    const foe = keep.team === 'player' ? 'enemy' : 'player';
-    const target = this.findNearestUnit(keep.col, keep.row, foe, 8.2);
-    if (target) {
-      this.fireProjectile('arrow', keep.team, keep.col, keep.row, target.col, target.row, 18, 0, 1, 'unit', target.id);
-      keep.attackTimer = 0.95;
-    } else {
-      keep.attackTimer = 0.25;
-    }
-  }
+  private updateDefensiveTowers(dt: number): void {
+    for (const b of this.buildings) {
+      if (b.type !== 'watchtower' && b.type !== 'bastion') continue;
+      const def = getBuildingById(b.type);
+      b.attackTimer -= dt;
+      if (b.attackTimer > 0) continue;
 
-  private fireProjectile(
-    kind: 'arrow' | 'boulder',
-    team: 'player' | 'enemy',
-    sc: number,
-    sr: number,
-    tc: number,
-    tr: number,
-    damage: number,
-    splashRadius: number,
-    buildingDamageMult: number,
-    targetKind: 'unit' | 'building' | 'keep',
-    targetId: number,
-  ): void {
-    const dist = Math.hypot(tc - sc, tr - sr);
-    this.projectiles.push({
-      kind,
-      team,
-      startCol: sc,
-      startRow: sr,
-      targetCol: tc,
-      targetRow: tr,
-      elapsed: 0,
-      duration: Math.max(0.24, Math.min(kind === 'boulder' ? 0.95 : 0.65, dist / (kind === 'boulder' ? 7.5 : 13))),
-      damage,
-      splashRadius,
-      buildingDamageMult,
-      targetKind,
-      targetId,
-    });
+      const range = def.range ?? 8;
+      const target = this.findNearestEnemyUnit(b.team, b.col, b.row, range);
+      if (target) {
+        b.attackTimer = def.attackCooldown ?? 0.9;
+        this.projectiles.push({
+          kind: 'arrow',
+          slotIndex: b.slotIndex,
+          team: b.team,
+          startX: b.col,
+          startY: b.row,
+          targetX: target.col,
+          targetY: target.row,
+          t: 0,
+          speed: 3.1,
+          damage: def.attackDamage ?? 16,
+          splashRadius: 0.4,
+          buildingDamageMult: 0.3,
+          arcHeight: 45,
+        });
+      }
+    }
   }
 
   private updateUnits(dt: number): void {
-    for (let i = 0; i < this.units.length; i++) {
+    for (let i = this.units.length - 1; i >= 0; i--) {
       const u = this.units[i];
-      if (u.hp <= 0) continue;
-      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
-      if (u.attackAnim > 0) u.attackAnim = Math.max(0, u.attackAnim - dt * 3.4);
-      u.attackTimer -= dt;
-
-      const foeTeam = u.team === 'player' ? 'enemy' : 'player';
-      const aggro = u.team === 'player' && this.stance === 'defend' ? 8.5 : 12;
-      const foeUnit = this.findNearestUnit(u.col, u.row, foeTeam, aggro);
-
-      let tc = u.col;
-      let tr = u.row;
-      let kind: 'unit' | 'building' | 'keep' | null = null;
-      let tid = -1;
-      let dist = Infinity;
-
-      if (foeUnit) {
-        tc = foeUnit.col;
-        tr = foeUnit.row;
-        dist = Math.hypot(tc - u.col, tr - u.row);
-        kind = 'unit';
-        tid = foeUnit.id;
-      } else if (u.team === 'player') {
-        if (this.stance === 'charge') {
-          tc = this.enemyKeep.col;
-          tr = this.enemyKeep.row;
-          dist = Math.hypot(tc - u.col, tr - u.row);
-          kind = 'keep';
-        } else {
-          // Rally neatly around Keep courtyard
-          const ring = i % 10;
-          tc = this.playerKeep.col + (ring - 4.5) * 0.95;
-          tr = this.playerKeep.row - 4.2 - (Math.floor(i / 10) % 3) * 0.95;
-          dist = Math.hypot(tc - u.col, tr - u.row);
+      if (u.hp <= 0) {
+        if (u.team !== this.slots[this.humanSlotIndex]?.team) {
+          this.enemiesDefeated++;
+          this.powerCharge = Math.min(100, this.powerCharge + 3.2);
+        } else if (u.type !== 'lord') {
+          this.populationUsed = Math.max(0, this.populationUsed - 1);
         }
-      } else {
-        const bTarget = this.findNearestBuilding(u.col, u.row, u.type === 'catapult' ? 9.5 : 5.5);
-        if (bTarget) {
-          tc = bTarget.col;
-          tr = bTarget.row;
-          dist = Math.hypot(tc - u.col, tr - u.row);
-          kind = 'building';
-          tid = bTarget.id;
+        this.units.splice(i, 1);
+        continue;
+      }
+
+      if (u.hitFlash > 0) u.hitFlash = Math.max(0, u.hitFlash - dt);
+      if (u.attackAnim > 0) u.attackAnim = Math.max(0, u.attackAnim - dt * 3.5);
+      if (u.attackTimer > 0) u.attackTimer -= dt;
+
+      // Sync garrisoned elevation
+      if (u.garrisonBuildingId !== null) {
+        const gb = this.buildings.find((b) => b.id === u.garrisonBuildingId);
+        if (!gb) {
+          u.garrisonBuildingId = null;
+          u.elevationPx = 0;
         } else {
-          tc = this.playerKeep.col;
-          tr = this.playerKeep.row;
-          dist = Math.hypot(tc - u.col, tr - u.row);
-          kind = 'keep';
+          u.col = gb.col;
+          u.row = gb.row;
+          u.elevationPx = gb.type === 'wall' ? 22 : gb.type === 'watchtower' ? 44 : 46;
         }
       }
 
-      const range = kind === 'keep' ? u.range + 1.9 : kind === 'building' ? u.range + 0.65 : u.range;
-      if (kind && dist <= range) {
-        u.facingRight = tc - u.col >= tr - u.row;
-        if (u.attackTimer <= 0) {
-          u.attackTimer = u.attackCooldown;
-          u.attackAnim = 1;
-          const uDef = getUnitById(u.type);
-          if (u.type === 'archer') {
-            this.fireProjectile('arrow', u.team, u.col, u.row, tc, tr, u.damage, 0, 1, kind, tid);
-            this.sfx.playArrow();
-          } else if (u.type === 'catapult') {
-            this.fireProjectile(
-              'boulder',
-              u.team,
-              u.col,
-              u.row,
-              tc,
-              tr,
-              u.damage,
-              uDef.splashRadius ?? 1.5,
-              uDef.buildingDamageMult ?? 2.2,
-              kind,
-              tid,
-            );
-            this.sfx.playBoulder();
-          } else {
-            if (kind === 'unit') this.damageUnit(tid, u.damage);
-            else if (kind === 'building') this.damageBuilding(tid, u.damage);
-            else this.damageKeep(foeTeam, u.damage);
-            this.sfx.playHit();
+      const effRange = u.range + (u.garrisonBuildingId !== null ? 2.5 : 0);
+      const unitDef = getUnitById(u.type);
+
+      // Search nearest hostile target within engagement range
+      let targetUnit: UnitEntity | null = null;
+      let targetBld: BuildingEntity | null = null;
+      let targetOutpost: OutpostEntity | null = null;
+      let targetKeep: SlotState | null = null;
+      let targetDist = effRange;
+
+      // Honor peace time (don't attack rival Keeps/units until peace ends)
+      if (this.peaceTimeRemaining <= 0) {
+        targetUnit = this.findNearestEnemyUnit(u.team, u.col, u.row, effRange + 1.2);
+        if (targetUnit) {
+          targetDist = Math.hypot(targetUnit.col - u.col, targetUnit.row - u.row);
+        } else {
+          // Check enemy outpost
+          for (const op of this.outposts) {
+            if (op.team === u.team) continue;
+            const d = Math.hypot(op.col - u.col, op.row - u.row);
+            if (d <= effRange + 0.8 && d < targetDist + 0.8) {
+              targetOutpost = op;
+              targetDist = d;
+            }
+          }
+          // Check enemy building
+          if (!targetOutpost) {
+            for (const b of this.buildings) {
+              if (b.team === u.team) continue;
+              const d = Math.hypot(b.col - u.col, b.row - u.row);
+              if (d <= effRange + 0.6) {
+                targetBld = b;
+                targetDist = d;
+                break;
+              }
+            }
+          }
+          // Check enemy keep
+          if (!targetOutpost && !targetBld) {
+            for (const st of this.slots) {
+              if (!st.alive || st.team === u.team) continue;
+              const d = Math.hypot(st.keepCol - u.col, st.keepRow - u.row);
+              if (d <= effRange + 1.4) {
+                targetKeep = st;
+                targetDist = d;
+                break;
+              }
+            }
           }
         }
-      } else if (dist > 0.25) {
-        let dc = (tc - u.col) / dist;
-        let dr = (tr - u.row) / dist;
+      }
 
-        // Soft separation (checked in local window for 100+ unit speed)
-        for (let j = Math.max(0, i - 16); j < Math.min(this.units.length, i + 16); j++) {
-          if (i === j) continue;
-          const o = this.units[j];
-          const dx = u.col - o.col;
-          const dy = u.row - o.row;
-          const dSq = dx * dx + dy * dy;
-          if (dSq > 0.0001 && dSq < 0.32) {
-            const d = Math.sqrt(dSq);
-            dc += (dx / d) * 0.65;
-            dr += (dy / d) * 0.65;
-          }
-        }
-        const len = Math.hypot(dc, dr) || 1;
-        dc /= len;
-        dr /= len;
+      if (targetUnit || targetOutpost || targetBld || targetKeep) {
+        const tx = targetUnit?.col ?? targetOutpost?.col ?? targetBld?.col ?? targetKeep!.keepCol;
+        const ty = targetUnit?.row ?? targetOutpost?.row ?? targetBld?.row ?? targetKeep!.keepRow;
 
-        const nextCol = u.col + dc * u.speed * dt;
-        const nextRow = u.row + dr * u.speed * dt;
-        const tcIdx = Math.round(nextCol);
-        const trIdx = Math.round(nextRow);
-        const tile = this.layout.tiles[trIdx]?.[tcIdx];
-
-        const blocker =
-          u.team === 'enemy'
-            ? this.buildings.find(
-                (b) => b.col === tcIdx && b.row === trIdx && (b.type === 'wall' || b.type === 'gatehouse'),
-              )
-            : undefined;
-
-        if (blocker) {
+        if (targetDist <= effRange + 0.5 || u.garrisonBuildingId !== null) {
           if (u.attackTimer <= 0) {
             u.attackTimer = u.attackCooldown;
             u.attackAnim = 1;
-            this.damageBuilding(blocker.id, u.damage);
-            this.sfx.playHit();
+            if (unitDef.isRanged) {
+              this.sound.arrow();
+              this.projectiles.push({
+                kind: u.type === 'catapult' ? 'boulder' : u.type === 'fire_thrower' ? 'fire' : 'arrow',
+                slotIndex: u.slotIndex,
+                team: u.team,
+                startX: u.col,
+                startY: u.row,
+                targetX: tx,
+                targetY: ty,
+                t: 0,
+                speed: u.type === 'catapult' ? 1.5 : 2.9,
+                damage: u.damage,
+                splashRadius: unitDef.splashRadius ?? 0.35,
+                buildingDamageMult: unitDef.buildingDamageMult ?? 0.6,
+                arcHeight: u.type === 'catapult' ? 68 : 30,
+              });
+            } else {
+              // Instant melee strike
+              if (targetUnit) {
+                const dmgReduction = targetUnit.garrisonBuildingId !== null ? 0.6 : 1.0;
+                targetUnit.hp -= u.damage * dmgReduction;
+                targetUnit.hitFlash = 0.14;
+              } else if (targetOutpost) {
+                this.damageOutpost(targetOutpost, u.damage, u.slotIndex, u.team);
+              } else if (targetBld) {
+                this.damageBuilding(targetBld, u.damage * (unitDef.buildingDamageMult ?? 1));
+              } else if (targetKeep) {
+                targetKeep.keepHp = Math.max(0, targetKeep.keepHp - u.damage);
+              }
+            }
           }
-        } else if (tile && tile.terrain !== 'water' && tile.terrain !== 'cliff') {
-          u.col = Math.max(0.6, Math.min(MAP_SIZE - 1.6, nextCol));
-          u.row = Math.max(0.6, Math.min(MAP_SIZE - 1.6, nextRow));
-        } else {
-          // Guide smoothly toward central ford
-          const centerShift = u.col < MAP_SIZE / 2 ? 1 : -1;
-          u.col = Math.max(0.6, Math.min(MAP_SIZE - 1.6, u.col + centerShift * u.speed * dt));
+          continue;
         }
+      }
 
-        u.facingRight = dc >= dr;
-        u.walkPhase += dt * 11;
+      // Movement toward order coordinate
+      if (u.garrisonBuildingId === null && u.orderCol !== null && u.orderRow !== null) {
+        const dx = u.orderCol - u.col;
+        const dy = u.orderRow - u.row;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.3) {
+          const stepCol = u.col + (dx / dist) * u.speed * dt;
+          const stepRow = u.row + (dy / dist) * u.speed * dt;
+          const tileR = Math.round(stepRow);
+          const tileC = Math.round(stepCol);
+          const nextTile = this.mapLayout.tiles[tileR]?.[tileC];
+          const blockedTerrain = nextTile && (nextTile.terrain === 'water' || nextTile.terrain === 'cliff');
+          const bld = this.buildingGrid.get(this.tileKey(tileC, tileR));
+
+          // Gatehouse lets allies pass; Assassins scale right over enemy walls!
+          const blockedByWall =
+            bld &&
+            (bld.type === 'wall' || bld.type === 'gatehouse') &&
+            bld.team !== u.team &&
+            !unitDef.canScaleWalls;
+
+          if (blockedByWall) {
+            if (u.attackTimer <= 0) {
+              u.attackTimer = u.attackCooldown;
+              this.damageBuilding(bld, u.damage * (unitDef.buildingDamageMult ?? 1));
+            }
+          } else if (!blockedTerrain) {
+            u.col = Math.max(0.5, Math.min(this.size - 0.5, stepCol));
+            u.row = Math.max(0.5, Math.min(this.size - 0.5, stepRow));
+            u.bob += dt * 9;
+          } else {
+            // Slide around obstacle
+            u.col += -Math.sign(dy) * u.speed * 0.55 * dt;
+            u.row += Math.sign(dx) * u.speed * 0.55 * dt;
+          }
+        }
+      }
+    }
+  }
+
+  private damageBuilding(b: BuildingEntity, dmg: number): void {
+    b.hp -= dmg;
+    if (b.hp <= 0) {
+      const idx = this.buildings.indexOf(b);
+      if (idx >= 0) this.buildings.splice(idx, 1);
+      this.buildingGrid.delete(this.tileKey(b.col, b.row));
+      this.spawnRing(b.col, b.row, '#F97316', 1.4);
+      if (b.slotIndex === this.humanSlotIndex) this.recalculatePopulationCap();
+    }
+  }
+
+  private damageOutpost(op: OutpostEntity, dmg: number, attackerSlot: number, attackerTeam: number): void {
+    op.hp -= dmg;
+    if (op.hp <= 0) {
+      op.ownerSlot = attackerSlot;
+      op.team = attackerTeam;
+      op.hp = op.maxHp;
+      op.spawnTimer = 10;
+      const banner = this.slots[attackerSlot]?.bannerHex ?? '#F5A623';
+      this.spawnRing(op.col, op.row, banner, 2.5);
+      this.sound.capture();
+      if (this.slots[attackerSlot]?.isHuman) {
+        this.outpostsCaptured++;
+        this.powerCharge = Math.min(100, this.powerCharge + 14);
+        this.showNotice('Outpost Captured! +14% Extreme Power');
+      } else {
+        this.showNotice('An Outpost has fallen to enemy forces!');
       }
     }
   }
@@ -1080,574 +1644,829 @@ export class IsoCrusaderEngine {
   private updateProjectiles(dt: number): void {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      p.elapsed += dt;
-      if (p.elapsed < p.duration) continue;
-
-      if (p.kind === 'boulder') {
-        this.spawnDustBurst(p.targetCol, p.targetRow, 9, '#C7B28E');
-        this.sfx.playBoulder();
-        const foeTeam = p.team === 'player' ? 'enemy' : 'player';
-        // Splash damage to nearby units
-        for (const u of [...this.units]) {
-          if (u.team !== foeTeam) continue;
-          if (Math.hypot(u.col - p.targetCol, u.row - p.targetRow) <= p.splashRadius) {
-            this.damageUnit(u.id, p.damage);
+      p.t += dt * p.speed;
+      if (p.t >= 1) {
+        if (p.kind === 'boulder') this.sound.boulder();
+        // Apply splash/direct impact
+        for (const u of this.units) {
+          if (u.team === p.team) continue;
+          if (Math.hypot(u.col - p.targetX, u.row - p.targetY) <= p.splashRadius + 0.55) {
+            const red = u.garrisonBuildingId !== null ? 0.6 : 1.0;
+            u.hp -= p.damage * red;
+            u.hitFlash = 0.14;
           }
         }
-        // Bonus siege damage to buildings/keep
+        for (const op of this.outposts) {
+          if (op.team === p.team) continue;
+          if (Math.hypot(op.col - p.targetX, op.row - p.targetY) <= p.splashRadius + 0.9) {
+            this.damageOutpost(op, p.damage * p.buildingDamageMult, p.slotIndex, p.team);
+          }
+        }
         for (const b of [...this.buildings]) {
-          if (Math.hypot(b.col - p.targetCol, b.row - p.targetRow) <= p.splashRadius) {
-            this.damageBuilding(b.id, p.damage * p.buildingDamageMult);
+          if (b.team === p.team) continue;
+          if (Math.hypot(b.col - p.targetX, b.row - p.targetY) <= p.splashRadius + 0.6) {
+            this.damageBuilding(b, p.damage * p.buildingDamageMult);
           }
         }
-        const foeKeep = p.team === 'player' ? this.enemyKeep : this.playerKeep;
-        if (Math.hypot(foeKeep.col - p.targetCol, foeKeep.row - p.targetRow) <= p.splashRadius + 1.8) {
-          this.damageKeep(foeTeam, p.damage * p.buildingDamageMult);
+        for (const st of this.slots) {
+          if (!st.alive || st.team === p.team) continue;
+          if (Math.hypot(st.keepCol - p.targetX, st.keepRow - p.targetY) <= p.splashRadius + 1.4) {
+            st.keepHp = Math.max(0, st.keepHp - p.damage * p.buildingDamageMult * 0.7);
+          }
         }
-      } else {
-        if (p.targetKind === 'unit') this.damageUnit(p.targetId, p.damage);
-        else if (p.targetKind === 'building') this.damageBuilding(p.targetId, p.damage);
-        else this.damageKeep(p.team === 'player' ? 'enemy' : 'player', p.damage);
+        if (p.kind === 'boulder' || p.kind === 'fire') {
+          this.spawnRing(p.targetX, p.targetY, p.kind === 'fire' ? '#F97316' : '#CBD5E1', p.splashRadius);
+        }
+        this.projectiles.splice(i, 1);
       }
-      this.projectiles.splice(i, 1);
     }
   }
 
-  private findNearestUnit(col: number, row: number, team: 'player' | 'enemy', maxR: number): UnitEntity | null {
+  private updateParticles(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.life -= dt;
+      if (pt.kind === 'text') pt.z += dt * 20;
+      if (pt.life <= 0) this.particles.splice(i, 1);
+    }
+  }
+
+  private findNearestEnemyUnit(myTeam: number, col: number, row: number, maxRange: number): UnitEntity | null {
     let best: UnitEntity | null = null;
-    let bestD = maxR;
+    let bestDist = maxRange;
     for (const u of this.units) {
-      if (u.team !== team || u.hp <= 0) continue;
+      if (u.team === myTeam) continue;
       const d = Math.hypot(u.col - col, u.row - row);
-      if (d < bestD) {
-        bestD = d;
+      if (d < bestDist) {
+        bestDist = d;
         best = u;
       }
     }
     return best;
   }
 
-  private findNearestBuilding(col: number, row: number, maxR: number): PlacedBuilding | null {
-    let best: PlacedBuilding | null = null;
-    let bestD = maxR;
-    for (const b of this.buildings) {
-      if (b.hp <= 0) continue;
-      const d = Math.hypot(b.col - col, b.row - row);
-      if (d < bestD) {
-        bestD = d;
-        best = b;
+  private findNearestEnemySlot(me: SlotState): SlotState | null {
+    let best: SlotState | null = null;
+    let bestDist = Infinity;
+    for (const st of this.slots) {
+      if (!st.alive || st.team === me.team) continue;
+      const d = Math.hypot(st.keepCol - me.keepCol, st.keepRow - me.keepRow);
+      if (d < bestDist) {
+        bestDist = d;
+        best = st;
       }
     }
     return best;
   }
 
-  private damageUnit(id: number, dmg: number): void {
-    const idx = this.units.findIndex((u) => u.id === id);
-    if (idx === -1) return;
-    const u = this.units[idx];
-    u.hp -= dmg;
-    u.hitFlash = 0.12;
-    if (u.hp <= 0) {
-      this.spawnDustBurst(u.col, u.row, 4, u.team === 'enemy' ? this.enemyFaction.bannerHex : this.playerFaction.bannerHex);
-      if (u.team === 'enemy') {
-        this.enemiesDefeated += 1;
-        this.resources.gold += 8;
+  private checkVictoryDefeat(): void {
+    if (this.config.playMode === 'freebuild') return;
+
+    for (const st of this.slots) {
+      if (st.alive && st.keepHp <= 0) {
+        st.alive = false;
+        this.spawnRing(st.keepCol, st.keepRow, '#EF4444', 4);
       }
-      this.units.splice(idx, 1);
     }
-  }
 
-  private damageBuilding(id: number, dmg: number): void {
-    const idx = this.buildings.findIndex((b) => b.id === id);
-    if (idx === -1) return;
-    const b = this.buildings[idx];
-    b.hp -= dmg;
-    if (b.hp <= 0) {
-      this.spawnDustBurst(b.col, b.row, 8, '#B8A582');
-      this.buildings.splice(idx, 1);
-      this.recalculateEconomy();
+    const human = this.slots[this.humanSlotIndex];
+    if (!human.alive) {
+      this.finishMatch(false);
+      return;
     }
-  }
 
-  private damageKeep(team: 'player' | 'enemy', dmg: number): void {
-    const keep = team === 'player' ? this.playerKeep : this.enemyKeep;
-    keep.hp = Math.max(0, keep.hp - dmg);
+    const anyEnemyAlive = this.slots.some((s) => s.alive && s.team !== human.team);
+    if (!anyEnemyAlive) {
+      this.finishMatch(true);
+    }
   }
 
   private finishMatch(victory: boolean): void {
     this.phase = victory ? 'victory' : 'defeat';
-    const {isNewRecord} = recordMatchResult(this.config.playerFaction, victory, this.elapsedSeconds);
+    if (victory) this.sound.victory();
+    else this.sound.defeat();
+
+    const {isNewRecord} = recordMatchResult(
+      this.config.playerFaction,
+      victory,
+      this.elapsedTime,
+    );
+
+    if (victory && this.config.playMode === 'trail' && this.config.trailMissionId) {
+      markTrailMissionComplete(this.config.trailMissionId);
+    }
+
     this.matchSummary = {
       victory,
-      elapsedSeconds: Math.round(this.elapsedSeconds),
+      elapsedSeconds: this.elapsedTime,
       buildingsConstructed: this.buildingsConstructed,
       unitsTrained: this.unitsTrained,
       enemiesDefeated: this.enemiesDefeated,
+      outpostsCaptured: this.outpostsCaptured,
       isNewRecord,
+      trailMissionId: this.config.trailMissionId,
     };
-    if (victory) this.sfx.playVictory();
-    else this.sfx.playDefeat();
     this.emitHud();
   }
 
-  private renderFrame(): void {
+  // ------------------------------------------------------------------
+  // Viewport-Culled Rendering (60 FPS on 64x64 / 80x80 maps!)
+  // ------------------------------------------------------------------
+
+  private render(): void {
     const ctx = this.ctx;
     const atlas = this.atlas;
     if (!atlas) return;
 
-    // Warm desert parchment-blue horizon backdrop
-    ctx.fillStyle = this.mapDef.sandAlt;
-    ctx.fillRect(0, 0, this.viewportW, this.viewportH);
-
     ctx.save();
-    ctx.translate(this.viewportW / 2, this.viewportH / 2);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = '#0F1E36';
+    ctx.fillRect(0, 0, this.viewW, this.viewH);
+
+    // Apply camera transform
+    ctx.translate(this.viewW / 2, this.viewH / 2);
     ctx.scale(this.zoom, this.zoom);
     ctx.translate(-this.camX, -this.camY);
 
-    const waterFrame = Math.floor(this.animClock * 2.5) % atlas.waterTiles.length;
+    // True Viewport Culling: calculate visible tile grid bounds from screen corners!
+    const cTL = this.screenToGrid(0, 0);
+    const cTR = this.screenToGrid(this.viewW, 0);
+    const cBL = this.screenToGrid(0, this.viewH);
+    const cBR = this.screenToGrid(this.viewW, this.viewH);
+    const margin = 4;
+    const minCol = Math.max(0, Math.floor(Math.min(cTL.col, cTR.col, cBL.col, cBR.col)) - margin);
+    const maxCol = Math.min(this.size - 1, Math.ceil(Math.max(cTL.col, cTR.col, cBL.col, cBR.col)) + margin);
+    const minRow = Math.max(0, Math.floor(Math.min(cTL.row, cTR.row, cBL.row, cBR.row)) - margin);
+    const maxRow = Math.min(this.size - 1, Math.ceil(Math.max(cTL.row, cTR.row, cBL.row, cBR.row)) + margin);
 
-    // 1. Render textured terrain pass (no grid lines!)
-    for (let row = 0; row < MAP_SIZE; row++) {
-      for (let col = 0; col < MAP_SIZE; col++) {
-        const t = this.layout.tiles[row][col];
-        const iso = this.gridToIso(col, row);
-        let tileCanvas = atlas.sandTiles[t.variant % atlas.sandTiles.length];
-        if (t.terrain === 'oasis') tileCanvas = atlas.oasisTiles[t.variant % atlas.oasisTiles.length];
-        else if (t.terrain === 'water') tileCanvas = atlas.waterTiles[waterFrame];
-        else if (t.terrain === 'rock_ground') tileCanvas = atlas.rockGroundTiles[t.variant % atlas.rockGroundTiles.length];
-        ctx.drawImage(tileCanvas, iso.x - tileCanvas.width / 2, iso.y - tileCanvas.height / 2);
+    const waterFrame = Math.floor(this.elapsedTime * 2.2) % atlas.waterTiles.length;
+
+    // Layer 1: Culled Terrain Tiles
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        const tile = this.mapLayout.tiles[r][c];
+        const iso = this.gridToIso(c, r);
+        let sprite: HTMLCanvasElement;
+        if (tile.terrain === 'oasis') sprite = atlas.oasisTiles[tile.variant % atlas.oasisTiles.length];
+        else if (tile.terrain === 'water') sprite = atlas.waterTiles[waterFrame];
+        else if (tile.terrain === 'rock_ground') sprite = atlas.rockGroundTiles[tile.variant % atlas.rockGroundTiles.length];
+        else if (tile.terrain === 'salt') sprite = atlas.saltTiles[tile.variant % atlas.saltTiles.length];
+        else sprite = atlas.sandTiles[tile.variant % atlas.sandTiles.length];
+        ctx.drawImage(sprite, iso.x - sprite.width / 2, iso.y - sprite.height / 2);
       }
     }
 
-    // 2. Hover / Tap placement diamond ONLY while placing a building!
-    if (this.selectedBuild && this.hoverTile) {
-      const {col, row} = this.hoverTile;
-      if (col >= 0 && row >= 0 && col < MAP_SIZE && row < MAP_SIZE) {
-        const iso = this.gridToIso(col, row);
-        const check = this.isTileValidForBuild(col, row);
-        const afford = canAfford(this.resources, getBuildingById(this.selectedBuild).cost, 1);
-        const ok = check.valid && afford;
-
-        ctx.beginPath();
-        ctx.moveTo(iso.x, iso.y - TILE_H / 2);
-        ctx.lineTo(iso.x + TILE_W / 2, iso.y);
-        ctx.lineTo(iso.x, iso.y + TILE_H / 2);
-        ctx.lineTo(iso.x - TILE_W / 2, iso.y);
-        ctx.closePath();
-        ctx.fillStyle = ok ? 'rgba(52, 211, 153, 0.34)' : 'rgba(239, 68, 68, 0.34)';
-        ctx.fill();
-        ctx.strokeStyle = ok ? '#10B981' : '#EF4444';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        // Tower firing radius preview
-        if (this.selectedBuild === 'watchtower' || this.selectedBuild === 'bastion') {
-          const def = getBuildingById(this.selectedBuild);
-          const r = (def.range ?? 7.4) * this.playerFaction.archerRangeMult;
-          ctx.beginPath();
-          ctx.ellipse(iso.x, iso.y, r * (TILE_W / 2), r * (TILE_H / 2), 0, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(245, 166, 35, 0.55)';
-          ctx.setLineDash([6, 4]);
-          ctx.stroke();
-          ctx.setLineDash([]);
+    // Placement highlight / wall drag preview
+    if (this.phase === 'playing') {
+      if (this.selectedBuild === 'wall' && this.wallDragPath.length > 0) {
+        const stoneCost = this.wallDragPath.filter((p) => this.isBuildable(p.col, p.row)).length * 10;
+        for (const p of this.wallDragPath) {
+          const valid = this.isBuildable(p.col, p.row);
+          this.drawTileDiamondOutline(ctx, p.col, p.row, valid ? '#F5A623' : '#EF4444', valid ? 'rgba(245,166,35,0.28)' : 'rgba(239,68,68,0.28)');
         }
+        const endP = this.wallDragPath[this.wallDragPath.length - 1];
+        const eIso = this.gridToIso(endP.col, endP.row);
+        ctx.fillStyle = '#0F1E36';
+        ctx.fillRect(eIso.x - 24, eIso.y - 38, 48, 18);
+        ctx.fillStyle = this.resources.stone >= stoneCost ? '#FDE047' : '#FCA5A5';
+        ctx.font = 'bold 11px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`${stoneCost}S`, eIso.x, eIso.y - 25);
+      } else if (this.hoverTile && this.selectedBuild) {
+        const valid = this.isBuildable(this.hoverTile.col, this.hoverTile.row);
+        this.drawTileDiamondOutline(ctx, this.hoverTile.col, this.hoverTile.row, valid ? '#22C55E' : '#EF4444', valid ? 'rgba(34,197,94,0.22)' : 'rgba(239,68,68,0.22)');
+      } else if (this.hoverTile && this.activePower) {
+        const def = getPowerById(this.activePower);
+        const hIso = this.gridToIso(this.hoverTile.col, this.hoverTile.row);
+        ctx.strokeStyle = def.accentHex;
+        ctx.lineWidth = 2.4;
+        ctx.fillStyle = `${def.accentHex}28`;
+        ctx.beginPath();
+        ctx.ellipse(hIso.x, hIso.y, def.radius * HALF_W, def.radius * HALF_H, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     }
 
-    // 3. Painter's Algorithm Depth-Sorted Draw Queue (Props, Keeps, Buildings, Units)
-    type DrawItem = {depth: number; draw: () => void};
-    const queue: DrawItem[] = [];
+    // Layer 2: Painter-sorted culled props, buildings, keeps, outposts, workers & units
+    const drawList: Array<{depth: number; draw: () => void}> = [];
 
-    // Cliffs, Palms & Boulders
-    for (let row = 0; row < MAP_SIZE; row++) {
-      for (let col = 0; col < MAP_SIZE; col++) {
-        const t = this.layout.tiles[row][col];
-        if (t.terrain === 'cliff') {
-          const iso = this.gridToIso(col, row);
-          const sprite = atlas.cliffSprites[t.variant % atlas.cliffSprites.length];
-          queue.push({
-            depth: col + row,
-            draw: () => ctx.drawImage(sprite, iso.x - sprite.width / 2, iso.y - sprite.height + TILE_H / 2 + 2),
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        const tile = this.mapLayout.tiles[r][c];
+        if (tile.terrain === 'cliff') {
+          const iso = this.gridToIso(c, r);
+          const sp = atlas.cliffSprites[tile.variant % atlas.cliffSprites.length];
+          drawList.push({
+            depth: c + r,
+            draw: () => ctx.drawImage(sp, iso.x - 38, iso.y - 62),
           });
-        } else if (t.resource === 'tree') {
-          const iso = this.gridToIso(col, row);
-          const sprite = atlas.palmSprites[t.variant % atlas.palmSprites.length];
-          const sway = Math.sin(this.animClock * 1.6 + col + row) * 1.4;
-          queue.push({
-            depth: col + row + 0.1,
-            draw: () => ctx.drawImage(sprite, iso.x - 32 + sway * 0.35, iso.y - 60),
+        } else if (tile.resource === 'tree') {
+          const iso = this.gridToIso(c, r);
+          const sp = atlas.palmSprites[tile.variant % atlas.palmSprites.length];
+          drawList.push({
+            depth: c + r + 0.05,
+            draw: () => ctx.drawImage(sp, iso.x - 32, iso.y - 60),
           });
-        } else if (t.resource === 'stone') {
-          const iso = this.gridToIso(col, row);
-          const sprite = atlas.boulderSprites[t.variant % atlas.boulderSprites.length];
-          queue.push({
-            depth: col + row + 0.05,
-            draw: () => ctx.drawImage(sprite, iso.x - 32, iso.y - 34),
+        } else if (tile.resource === 'stone') {
+          const iso = this.gridToIso(c, r);
+          const sp = atlas.boulderSprites[tile.variant % atlas.boulderSprites.length];
+          drawList.push({
+            depth: c + r + 0.04,
+            draw: () => ctx.drawImage(sp, iso.x - 28, iso.y - 34),
+          });
+        } else if (tile.resource === 'iron') {
+          const iso = this.gridToIso(c, r);
+          const sp = atlas.ironSprites[tile.variant % atlas.ironSprites.length];
+          drawList.push({
+            depth: c + r + 0.04,
+            draw: () => ctx.drawImage(sp, iso.x - 28, iso.y - 34),
           });
         }
       }
     }
 
     // Keeps
-    const pKeepIso = this.gridToIso(this.playerKeep.col, this.playerKeep.row);
-    queue.push({
-      depth: this.playerKeep.col + this.playerKeep.row + 0.4,
-      draw: () =>
-        drawKeepSprite(
-          ctx,
-          pKeepIso.x,
-          pKeepIso.y,
-          this.playerFaction.primaryHex,
-          this.playerFaction.bannerHex,
-          this.animClock,
-          this.playerKeep.hp / this.playerKeep.maxHp,
-        ),
-    });
+    for (const st of this.slots) {
+      if (!st.alive) continue;
+      if (st.keepCol < minCol - 3 || st.keepCol > maxCol + 3 || st.keepRow < minRow - 3 || st.keepRow > maxRow + 3) continue;
+      const iso = this.gridToIso(st.keepCol, st.keepRow);
+      drawList.push({
+        depth: st.keepCol + st.keepRow + 0.5,
+        draw: () =>
+          drawKeepSprite(
+            ctx,
+            iso.x,
+            iso.y,
+            st.bannerHex,
+            st.primaryHex,
+            this.elapsedTime,
+            st.keepHp,
+            st.keepMaxHp,
+            st.team === this.slots[this.humanSlotIndex]?.team,
+          ),
+      });
+    }
 
-    const eKeepIso = this.gridToIso(this.enemyKeep.col, this.enemyKeep.row);
-    queue.push({
-      depth: this.enemyKeep.col + this.enemyKeep.row + 0.4,
-      draw: () =>
-        drawKeepSprite(
-          ctx,
-          eKeepIso.x,
-          eKeepIso.y,
-          this.enemyFaction.primaryHex,
-          this.enemyFaction.bannerHex,
-          this.animClock,
-          this.enemyKeep.hp / this.enemyKeep.maxHp,
-        ),
-    });
+    // Outposts
+    for (const op of this.outposts) {
+      if (op.col < minCol - 2 || op.col > maxCol + 2 || op.row < minRow - 2 || op.row > maxRow + 2) continue;
+      const iso = this.gridToIso(op.col, op.row);
+      const owner = op.ownerSlot !== null ? this.slots[op.ownerSlot] : null;
+      drawList.push({
+        depth: op.col + op.row + 0.35,
+        draw: () =>
+          drawOutpostSprite(
+            ctx,
+            iso.x,
+            iso.y,
+            owner ? owner.bannerHex : null,
+            1 - op.spawnTimer / op.spawnInterval,
+            this.elapsedTime,
+            op.hp,
+            op.maxHp,
+            op.team === this.slots[this.humanSlotIndex]?.team,
+          ),
+      });
+    }
 
     // Buildings
     for (const b of this.buildings) {
+      if (b.col < minCol - 2 || b.col > maxCol + 2 || b.row < minRow - 2 || b.row > maxRow + 2) continue;
       const iso = this.gridToIso(b.col, b.row);
-      const nb = this.getWallNeighbors(b.col, b.row);
-      const ease = b.spawnAnim < 1 ? 0.25 + 0.75 * (1 - Math.pow(1 - b.spawnAnim, 3)) : 1;
-      queue.push({
-        depth: b.col + b.row + 0.25,
-        draw: () => {
+      const st = this.slots[b.slotIndex];
+      let neighbors: WallNeighbors | undefined;
+      if (b.type === 'wall' || b.type === 'gatehouse') {
+        const isWallLike = (c: number, r: number) => {
+          const nb = this.buildingGrid.get(this.tileKey(c, r));
+          return !!nb && (nb.type === 'wall' || nb.type === 'gatehouse' || nb.type === 'watchtower' || nb.type === 'bastion');
+        };
+        neighbors = {
+          n: isWallLike(b.col, b.row - 1),
+          s: isWallLike(b.col, b.row + 1),
+          e: isWallLike(b.col + 1, b.row),
+          w: isWallLike(b.col - 1, b.row),
+        };
+      }
+      drawList.push({
+        depth: b.col + b.row + 0.2,
+        draw: () =>
           drawBuildingSprite(
             ctx,
             b.type,
             iso.x,
             iso.y,
-            this.playerFaction.primaryHex,
-            this.playerFaction.bannerHex,
-            this.animClock,
-            nb,
-            this.resources,
-            ease,
-          );
-          if (b.hp < b.maxHp) {
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-            ctx.fillRect(iso.x - 16, iso.y - 38, 32, 4);
-            ctx.fillStyle = '#34D399';
-            ctx.fillRect(iso.x - 15, iso.y - 37, 30 * (b.hp / b.maxHp), 2);
-          }
-        },
+            st.bannerHex,
+            st.primaryHex,
+            this.elapsedTime,
+            b.hp,
+            b.maxHp,
+            st.team === this.slots[this.humanSlotIndex]?.team,
+            neighbors,
+            st.resources,
+          ),
+      });
+    }
+
+    // Walking Peasants
+    for (const w of this.workers) {
+      if (w.col < minCol - 1 || w.col > maxCol + 1 || w.row < minRow - 1 || w.row > maxRow + 1) continue;
+      const iso = this.gridToIso(w.col, w.row);
+      drawList.push({
+        depth: w.col + w.row + 0.25,
+        draw: () => drawPeasantSprite(ctx, iso.x, iso.y, w.carry, w.bob),
       });
     }
 
     // Units
     for (const u of this.units) {
+      if (u.col < minCol - 1 || u.col > maxCol + 1 || u.row < minRow - 1 || u.row > maxRow + 1) continue;
       const iso = this.gridToIso(u.col, u.row);
-      const color = u.team === 'player' ? this.playerFaction.primaryHex : this.enemyFaction.primaryHex;
-      const bob = Math.abs(Math.sin(u.walkPhase)) * 2.1;
-      queue.push({
-        depth: u.col + u.row + 0.3,
+      const st = this.slots[u.slotIndex];
+      drawList.push({
+        depth: u.col + u.row + (u.garrisonBuildingId !== null ? 0.52 : 0.3),
         draw: () =>
           drawUnitSprite(
             ctx,
             u.type,
             iso.x,
             iso.y,
-            color,
-            bob,
+            st.primaryHex,
+            st.secondaryHex,
+            u.bob,
+            u.hitFlash,
             u.attackAnim,
-            u.hitFlash > 0,
-            u.hp / u.maxHp,
-            u.facingRight,
+            u.hp,
+            u.maxHp,
+            st.team === this.slots[this.humanSlotIndex]?.team,
+            u.selected,
+            u.elevationPx,
           ),
       });
     }
 
-    queue.sort((a, b) => a.depth - b.depth);
-    for (const item of queue) item.draw();
+    drawList.sort((a, b) => a.depth - b.depth);
+    for (const item of drawList) item.draw();
 
-    // 4. Flying Arrows & Catapult Boulders
+    // Projectiles
     for (const p of this.projectiles) {
-      const t = Math.min(1, p.elapsed / p.duration);
-      const c = p.startCol + (p.targetCol - p.startCol) * t;
-      const r = p.startRow + (p.targetRow - p.startRow) * t;
-      const iso = this.gridToIso(c, r);
-      const arc = Math.sin(t * Math.PI) * (p.kind === 'boulder' ? 76 : 38);
-
-      // Ground shadow
-      ctx.fillStyle = 'rgba(20, 14, 8, 0.25)';
-      ctx.beginPath();
-      ctx.ellipse(iso.x, iso.y + 1, p.kind === 'boulder' ? 6 : 3, p.kind === 'boulder' ? 3 : 1.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-
+      if (p.t < 0) continue;
+      const sIso = this.gridToIso(p.startX, p.startY);
+      const tIso = this.gridToIso(p.targetX, p.targetY);
+      const x = sIso.x + (tIso.x - sIso.x) * p.t;
+      const y = sIso.y + (tIso.y - sIso.y) * p.t - Math.sin(p.t * Math.PI) * p.arcHeight;
       if (p.kind === 'boulder') {
-        ctx.fillStyle = '#6E727A';
+        ctx.fillStyle = '#475569';
         ctx.beginPath();
-        ctx.arc(iso.x, iso.y - arc - 8, 6.2, 0, Math.PI * 2);
+        ctx.arc(x, y, 5, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#9EA3AC';
+        ctx.fillStyle = '#94A3B8';
         ctx.beginPath();
-        ctx.arc(iso.x - 2, iso.y - arc - 10, 2.5, 0, Math.PI * 2);
+        ctx.arc(x - 1.5, y - 1.5, 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'fire') {
+        ctx.fillStyle = '#F97316';
+        ctx.beginPath();
+        ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.arc(x, y, 2.0, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        const sIso = this.gridToIso(p.startCol, p.startRow);
-        const eIso = this.gridToIso(p.targetCol, p.targetRow);
-        const ang = Math.atan2(eIso.y - sIso.y, eIso.x - sIso.x);
-        ctx.save();
-        ctx.translate(iso.x, iso.y - arc - 10);
-        ctx.rotate(ang);
-        ctx.strokeStyle = '#3E2A17';
+        ctx.strokeStyle = '#FEF3C7';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
-        ctx.moveTo(-6, 0);
-        ctx.lineTo(6, 0);
+        ctx.moveTo(x - 4, y - 2);
+        ctx.lineTo(x + 4, y + 2);
         ctx.stroke();
-        ctx.fillStyle = '#F5D076';
-        ctx.fillRect(5, -1.2, 3, 2.4);
-        ctx.restore();
       }
     }
 
-    // 5. Dust / Impact Particles
-    for (const p of this.particles) {
-      const iso = this.gridToIso(p.col, p.row);
-      const alpha = Math.max(0, 1 - p.life / p.maxLife);
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(iso.x, iso.y - p.z, p.size * (0.5 + 0.5 * alpha), 0, Math.PI * 2);
-      ctx.fill();
+    // Particles / shockwaves / floating resource texts
+    for (const pt of this.particles) {
+      const iso = this.gridToIso(pt.x, pt.y);
+      const alpha = Math.max(0, pt.life / pt.maxLife);
+      if (pt.kind === 'ring') {
+        const prog = 1 - alpha;
+        ctx.strokeStyle = pt.color;
+        ctx.globalAlpha = alpha;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.ellipse(iso.x, iso.y, pt.size * HALF_W * (0.4 + prog * 0.7), pt.size * HALF_H * (0.4 + prog * 0.7), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      } else if (pt.kind === 'text' && pt.text) {
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#0F1E36';
+        ctx.font = 'bold 12px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(pt.text, iso.x + 1, iso.y - pt.z + 1);
+        ctx.fillStyle = pt.color;
+        ctx.fillText(pt.text, iso.x, iso.y - pt.z);
+        ctx.globalAlpha = 1;
+      }
     }
-    ctx.globalAlpha = 1;
 
     ctx.restore();
   }
 
-  private renderMinimap(): void {
-    const mc = this.minimapCanvas;
-    const ctx = this.minimapCtx;
-    if (!mc || !ctx || !this.layout) return;
+  private drawTileDiamondOutline(
+    ctx: CanvasRenderingContext2D,
+    col: number,
+    row: number,
+    stroke: string,
+    fill: string,
+  ): void {
+    const iso = this.gridToIso(col, row);
+    ctx.beginPath();
+    ctx.moveTo(iso.x, iso.y - HALF_H);
+    ctx.lineTo(iso.x + HALF_W, iso.y);
+    ctx.lineTo(iso.x, iso.y + HALF_H);
+    ctx.lineTo(iso.x - HALF_W, iso.y);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
 
-    const w = mc.width;
-    const h = mc.height;
-    const tw = w / MAP_SIZE;
-    const th = h / MAP_SIZE;
+  private drawMinimap(): void {
+    const canvas = this.minimapCanvas;
+    const terrain = this.minimapTerrainCanvas;
+    if (!canvas || !terrain) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-    ctx.fillStyle = this.mapDef.sandBase;
-    ctx.fillRect(0, 0, w, h);
+    const w = canvas.width;
+    const h = canvas.height;
+    const cw = w / this.size;
+    const ch = h / this.size;
 
-    for (let r = 0; r < MAP_SIZE; r++) {
-      for (let c = 0; c < MAP_SIZE; c++) {
-        const t = this.layout.tiles[r][c];
-        if (t.terrain === 'oasis') ctx.fillStyle = '#5E9244';
-        else if (t.terrain === 'water') ctx.fillStyle = '#2B7B98';
-        else if (t.terrain === 'cliff') ctx.fillStyle = '#735036';
-        else if (t.terrain === 'rock_ground') ctx.fillStyle = '#A6835C';
-        else if (t.resource === 'tree') ctx.fillStyle = '#2D6B36';
-        else if (t.resource === 'stone') ctx.fillStyle = '#7A7E86';
-        else continue;
-        ctx.fillRect(c * tw, r * th, Math.ceil(tw), Math.ceil(th));
-      }
-    }
+    ctx.drawImage(terrain, 0, 0, w, h);
 
-    // Player buildings & keep
-    ctx.fillStyle = '#60A5FA';
+    // Buildings
     for (const b of this.buildings) {
-      ctx.fillRect(b.col * tw - 1, b.row * th - 1, Math.max(3, tw + 1), Math.max(3, th + 1));
+      ctx.fillStyle = this.slots[b.slotIndex]?.bannerHex ?? '#F5A623';
+      ctx.fillRect(b.col * cw, b.row * ch, Math.max(1.8, cw), Math.max(1.8, ch));
     }
-    ctx.fillStyle = '#F5A623';
-    ctx.fillRect(this.playerKeep.col * tw - 3, this.playerKeep.row * th - 3, 7, 7);
 
-    // Enemy keep
-    ctx.fillStyle = '#EF4444';
-    ctx.fillRect(this.enemyKeep.col * tw - 3, this.enemyKeep.row * th - 3, 7, 7);
+    // Outposts
+    for (const op of this.outposts) {
+      ctx.fillStyle = op.ownerSlot !== null ? this.slots[op.ownerSlot]?.bannerHex ?? '#FFF' : '#FDE68A';
+      ctx.fillRect(op.col * cw - 1.5, op.row * ch - 1.5, 4, 4);
+    }
 
     // Units
     for (const u of this.units) {
-      ctx.fillStyle = u.team === 'player' ? '#93C5FD' : '#FCA5A5';
-      ctx.fillRect(u.col * tw - 1, u.row * th - 1, 2.4, 2.4);
+      ctx.fillStyle = this.slots[u.slotIndex]?.bannerHex ?? '#FFF';
+      ctx.fillRect(u.col * cw, u.row * ch, 1.8, 1.8);
     }
 
-    // White camera viewport frame
-    const center = this.isoToGrid(this.camX, this.camY);
-    const spanC = (this.viewportW / this.zoom) / TILE_W * 1.1;
-    const spanR = (this.viewportH / this.zoom) / TILE_H * 0.72;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(
-      (center.col - spanC / 2) * tw,
-      (center.row - spanR / 2) * th,
-      spanC * tw,
-      spanR * th,
-    );
+    // Keeps
+    for (const st of this.slots) {
+      if (!st.alive) continue;
+      ctx.fillStyle = st.bannerHex;
+      ctx.fillRect(st.keepCol * cw - 2.5, st.keepRow * ch - 2.5, 5.5, 5.5);
+    }
+
+    // Camera viewport rect
+    const center = this.screenToGrid(this.viewW / 2, this.viewH / 2);
+    const spanC = (this.viewW / (this.zoom * TILE_W)) * 1.15;
+    const spanR = (this.viewH / (this.zoom * TILE_H)) * 0.9;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.1;
+    ctx.strokeRect((center.col - spanC / 2) * cw, (center.row - spanR / 2) * ch, spanC * cw, spanR * ch);
   }
 
-  private bindInputListeners(): void {
-    const c = this.canvas;
+  // ------------------------------------------------------------------
+  // Pointer, Touch & Keyboard Input
+  // ------------------------------------------------------------------
 
-    const onDown = (e: PointerEvent) => {
-      this.sfx.unlock();
-      this.activePointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
-      if (this.activePointers.size === 1) {
-        this.pointerDownPos = {x: e.clientX, y: e.clientY};
-        this.lastDragPos = {x: e.clientX, y: e.clientY};
-        this.pointerMovedDist = 0;
-        const rect = c.getBoundingClientRect();
-        const world = this.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-        const g = this.isoToGrid(world.x, world.y);
-        this.hoverTile = {col: Math.round(g.col), row: Math.round(g.row)};
-      } else if (this.activePointers.size === 2) {
-        const pts = Array.from(this.activePointers.values());
-        this.prevPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-        this.pointerMovedDist = 999;
+  private handleResize = (): void => {
+    const rect = this.canvas.getBoundingClientRect();
+    this.viewW = Math.max(1, rect.width);
+    this.viewH = Math.max(1, rect.height);
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.canvas.width = Math.round(this.viewW * this.dpr);
+    this.canvas.height = Math.round(this.viewH * this.dpr);
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    this.keysPressed.add(e.code);
+    if (e.code === 'Escape') {
+      this.selectedBuild = null;
+      this.activePower = null;
+      this.wallDragStart = null;
+      this.wallDragPath = [];
+      this.emitHud();
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keysPressed.delete(e.code);
+  };
+
+  private handleWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    this.adjustZoom(e.deltaY > 0 ? -0.1 : 0.1);
+  };
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    this.canvas.setPointerCapture(e.pointerId);
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    this.pointers.set(e.pointerId, {x, y});
+
+    if (this.pointers.size === 2) {
+      const pts = Array.from(this.pointers.values());
+      this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.wallDragStart = null;
+      this.wallDragPath = [];
+      return;
+    }
+
+    this.pointerDownPos = {x, y, moved: false};
+
+    if (this.phase === 'playing' && this.selectedBuild === 'wall') {
+      const g = this.screenToGrid(x, y);
+      const col = Math.round(g.col);
+      const row = Math.round(g.row);
+      this.wallDragStart = {col, row};
+      this.wallDragPath = [{col, row}];
+    }
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const g = this.screenToGrid(x, y);
+    this.hoverTile = {col: Math.round(g.col), row: Math.round(g.row)};
+
+    const prev = this.pointers.get(e.pointerId);
+    if (!prev) return;
+    this.pointers.set(e.pointerId, {x, y});
+
+    // 2-finger pinch zoom
+    if (this.pointers.size === 2) {
+      const pts = Array.from(this.pointers.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      if (this.lastPinchDist > 0) {
+        this.zoom = Math.max(0.45, Math.min(1.65, this.zoom * (dist / this.lastPinchDist)));
+        this.clampCamera();
       }
-    };
+      this.lastPinchDist = dist;
+      return;
+    }
 
-    const onMove = (e: PointerEvent) => {
-      const rect = c.getBoundingClientRect();
-      if (this.activePointers.size === 0) {
-        const world = this.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-        const g = this.isoToGrid(world.x, world.y);
-        this.hoverTile = {col: Math.round(g.col), row: Math.round(g.row)};
+    const dx = x - prev.x;
+    const dy = y - prev.y;
+
+    if (this.pointerDownPos && Math.hypot(x - this.pointerDownPos.x, y - this.pointerDownPos.y) > 8) {
+      this.pointerDownPos.moved = true;
+    }
+
+    // Drag-to-draw walls!
+    if (this.phase === 'playing' && this.selectedBuild === 'wall' && this.wallDragStart) {
+      this.wallDragPath = this.computeWallPath(this.wallDragStart, {
+        col: Math.round(g.col),
+        row: Math.round(g.row),
+      });
+      return;
+    }
+
+    // 1-finger camera pan
+    if (this.pointerDownPos?.moved) {
+      this.camX -= dx / this.zoom;
+      this.camY -= dy / this.zoom;
+      this.clampCamera();
+    }
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const wasMoved = this.pointerDownPos?.moved ?? false;
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size < 2) this.lastPinchDist = 0;
+
+    if (this.phase !== 'playing') {
+      this.pointerDownPos = null;
+      return;
+    }
+
+    // Finish drag-to-draw wall placement
+    if (this.selectedBuild === 'wall' && this.wallDragStart) {
+      let placed = 0;
+      for (const p of this.wallDragPath) {
+        if (this.isBuildable(p.col, p.row) && this.resources.stone >= 10) {
+          this.resources.stone -= 10;
+          this.placeBuildingRaw(this.humanSlotIndex, 'wall', p.col, p.row);
+          this.buildingsConstructed++;
+          placed++;
+        }
+      }
+      if (placed > 0) {
+        this.sound.build();
+        this.showNotice(`Built ${placed} Stone Wall section${placed > 1 ? 's' : ''}!`);
+        this.emitHud();
+      }
+      this.wallDragStart = null;
+      this.wallDragPath = [];
+      this.pointerDownPos = null;
+      return;
+    }
+
+    if (!wasMoved) {
+      const g = this.screenToGrid(x, y);
+      const col = Math.round(g.col);
+      const row = Math.round(g.row);
+      this.handleMapTap(g.col, g.row, col, row);
+    }
+
+    this.pointerDownPos = null;
+  };
+
+  private handleMapTap(exactCol: number, exactRow: number, col: number, row: number): void {
+    // 1. Extreme Tactical Power cast
+    if (this.activePower) {
+      this.castExtremePower(this.activePower, exactCol, exactRow);
+      return;
+    }
+
+    // 2. Building placement
+    if (this.selectedBuild) {
+      this.tryPlaceHumanBuilding(this.selectedBuild, col, row);
+      return;
+    }
+
+    // 3. Double-tap same friendly unit type to select nearby squad
+    const now = performance.now();
+    const isDoubleTap =
+      this.lastTapTile &&
+      now - this.lastTapTime < 340 &&
+      Math.hypot(this.lastTapTile.col - exactCol, this.lastTapTile.row - exactRow) < 2;
+    this.lastTapTime = now;
+    this.lastTapTile = {col: exactCol, row: exactRow};
+
+    const clickedFriendly = this.units.find(
+      (u) => u.slotIndex === this.humanSlotIndex && Math.hypot(u.col - exactCol, u.row - exactRow) < 0.85,
+    );
+
+    if (clickedFriendly) {
+      if (isDoubleTap) {
+        let cnt = 0;
+        for (const u of this.units) {
+          if (
+            u.slotIndex === this.humanSlotIndex &&
+            u.type === clickedFriendly.type &&
+            Math.hypot(u.col - clickedFriendly.col, u.row - clickedFriendly.row) <= 10
+          ) {
+            u.selected = true;
+            cnt++;
+          }
+        }
+        this.showNotice(`Selected ${cnt}× ${getUnitById(clickedFriendly.type).shortName}`);
+      } else {
+        for (const u of this.units) u.selected = false;
+        clickedFriendly.selected = true;
+      }
+      this.emitHud();
+      return;
+    }
+
+    // 4. Command selected units: climb friendly tower/wall OR attack enemy OR move!
+    const selected = this.units.filter((u) => u.slotIndex === this.humanSlotIndex && u.selected);
+    if (selected.length === 0) return;
+
+    const clickedBld = this.buildingGrid.get(this.tileKey(col, row));
+    if (
+      clickedBld &&
+      clickedBld.slotIndex === this.humanSlotIndex &&
+      getBuildingById(clickedBld.type).canGarrison
+    ) {
+      let climbed = 0;
+      for (const u of selected) {
+        if (getUnitById(u.type).canClimb) {
+          u.garrisonBuildingId = clickedBld.id;
+          u.orderCol = clickedBld.col;
+          u.orderRow = clickedBld.row;
+          climbed++;
+        }
+      }
+      if (climbed > 0) {
+        this.showNotice(`${climbed} ranged troop(s) climbed battlements (+2.5 Range)!`);
+        this.spawnRing(clickedBld.col, clickedBld.row, '#38BDF8', 1.2);
+        this.emitHud();
         return;
       }
-      if (!this.activePointers.has(e.pointerId)) return;
-      this.activePointers.set(e.pointerId, {x: e.clientX, y: e.clientY});
+    }
 
-      if (this.activePointers.size === 2) {
-        const pts = Array.from(this.activePointers.values());
-        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-        if (this.prevPinchDist !== null) {
-          this.zoom = Math.max(0.5, Math.min(1.65, this.zoom + (dist - this.prevPinchDist) * 0.004));
-          this.clampCamera();
-        }
-        this.prevPinchDist = dist;
-        return;
-      }
+    // Move or attack target tile
+    for (let i = 0; i < selected.length; i++) {
+      const u = selected[i];
+      u.garrisonBuildingId = null;
+      u.elevationPx = 0;
+      u.orderCol = exactCol + ((i % 3) - 1) * 0.7;
+      u.orderRow = exactRow + Math.floor(i / 3) * 0.7 - 0.5;
+    }
+    this.spawnRing(exactCol, exactRow, '#FDE047', 0.9);
+  }
 
-      if (this.lastDragPos) {
-        const dx = e.clientX - this.lastDragPos.x;
-        const dy = e.clientY - this.lastDragPos.y;
-        this.pointerMovedDist += Math.hypot(dx, dy);
-        this.lastDragPos = {x: e.clientX, y: e.clientY};
-        if (this.pointerMovedDist > 6) {
-          this.camX -= dx / this.zoom;
-          this.camY -= dy / this.zoom;
-          this.clampCamera();
-        }
-      }
-    };
+  private attachEvents(): void {
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    this.canvas.addEventListener('wheel', this.handleWheel, {passive: false});
+    this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+    this.canvas.addEventListener('pointermove', this.handlePointerMove);
+    this.canvas.addEventListener('pointerup', this.handlePointerUp);
+    this.canvas.addEventListener('pointercancel', this.handlePointerUp);
+  }
 
-    const onUp = (e: PointerEvent) => {
-      const isTap = this.activePointers.size === 1 && this.pointerDownPos && this.pointerMovedDist < 12;
-      this.activePointers.delete(e.pointerId);
-      if (this.activePointers.size < 2) this.prevPinchDist = null;
-      if (this.activePointers.size === 0) {
-        this.lastDragPos = null;
-        this.pointerDownPos = null;
-      }
-
-      if (isTap && this.selectedBuild && this.phase === 'playing') {
-        const rect = c.getBoundingClientRect();
-        const world = this.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-        const g = this.isoToGrid(world.x, world.y);
-        this.placeBuilding(this.selectedBuild, Math.round(g.col), Math.round(g.row));
-      }
-    };
-
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      this.adjustZoom(e.deltaY > 0 ? -0.09 : 0.09);
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      this.keysHeld.add(e.code);
-      if (e.code === 'Escape' && this.selectedBuild) this.selectBuild(null);
-    };
-    const onKeyUp = (e: KeyboardEvent) => this.keysHeld.delete(e.code);
-    const onResize = () => this.resizeCanvas();
-
-    c.addEventListener('pointerdown', onDown);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    c.addEventListener('wheel', onWheel, {passive: false});
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('resize', onResize);
-
-    this.cleanupListeners = () => {
-      c.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-      c.removeEventListener('wheel', onWheel);
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('resize', onResize);
-    };
+  private detachEvents(): void {
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    this.canvas.removeEventListener('wheel', this.handleWheel);
+    this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    this.canvas.removeEventListener('pointermove', this.handlePointerMove);
+    this.canvas.removeEventListener('pointerup', this.handlePointerUp);
+    this.canvas.removeEventListener('pointercancel', this.handlePointerUp);
   }
 
   private emitHud(): void {
-    const q = this.trainingQueue;
-    const snap: IsoHudSnapshot = {
+    const human = this.slots[this.humanSlotIndex];
+    if (!human) return;
+    const taxDef = getTaxRateById(this.taxRate);
+    const myBlds = this.buildings.filter((b) => b.slotIndex === this.humanSlotIndex);
+    const shrineBonus = myBlds.reduce((acc, b) => acc + (getBuildingById(b.type).popularityBonus ?? 0), 0);
+
+    const slotSummaries: SlotHudSummary[] = this.slots.map((st, idx) => ({
+      slotIndex: st.config.slotIndex,
+      name: st.name,
+      team: st.team,
+      bannerHex: st.bannerHex,
+      isHuman: st.isHuman,
+      keepHp: Math.round(st.keepHp),
+      keepMaxHp: st.keepMaxHp,
+      alive: st.alive,
+      unitCount: this.units.filter((u) => u.slotIndex === idx).length,
+      outpostCount: this.outposts.filter((o) => o.ownerSlot === idx).length,
+    }));
+
+    const head = this.trainingQueue[0];
+    this.onHudUpdate({
       phase: this.phase,
+      playMode: this.config.playMode,
       resources: {
-        wood: Math.floor(this.resources.wood),
-        stone: Math.floor(this.resources.stone),
-        food: Math.floor(this.resources.food),
-        gold: Math.floor(this.resources.gold),
+        wood: Math.round(this.resources.wood),
+        stone: Math.round(this.resources.stone),
+        iron: Math.round(this.resources.iron),
+        food: Math.round(this.appleStock + this.breadStock),
+        gold: Math.round(this.resources.gold),
       },
-      incomePerSec: {
-        wood: Math.round(this.incomePerSec.wood * 10) / 10,
-        stone: Math.round(this.incomePerSec.stone * 10) / 10,
-        food: Math.round(this.incomePerSec.food * 10) / 10,
-        gold: Math.round(this.incomePerSec.gold * 10) / 10,
-      },
+      appleStock: Math.round(this.appleStock),
+      breadStock: Math.round(this.breadStock),
       popularity: Math.round(this.popularity),
-      foodVarietyCount: this.foodVarietyCount,
-      populationUsed: this.getPlayerUnitCount() + q.length,
-      populationCap: this.getPopulationCap(),
-      playerKeepHp: Math.ceil(this.playerKeep.hp),
-      playerKeepMaxHp: this.playerKeep.maxHp,
-      enemyKeepHp: Math.ceil(this.enemyKeep.hp),
-      enemyKeepMaxHp: this.enemyKeep.maxHp,
-      playerUnits: this.getPlayerUnitCount(),
-      enemyUnits: this.units.filter((u) => u.team === 'enemy').length,
-      barracksCount: this.getBuildingCount('barracks'),
-      workshopCount: this.getBuildingCount('workshop'),
-      trainingCount: q.length,
-      trainingProgress: q.length > 0 ? Math.min(1, q[0].elapsed / q[0].duration) : 0,
-      trainingLabel: q.length > 0 ? q[0].type : null,
+      popularityTarget: Math.round(this.popularityTarget),
+      taxRate: this.taxRate,
+      rationLevel: this.rationLevel,
+      taxGoldRate: Math.round(taxDef.goldPerPopPerSec * 2 * Math.max(4, this.populationUsed)),
+      foodVarietyCount: (this.appleStock > 2 ? 1 : 0) + (this.breadStock > 2 ? 1 : 0),
+      housingBonus: this.populationCap - 16,
+      sanctuaryBonus: shrineBonus,
+      populationUsed: this.populationUsed,
+      populationCap: this.populationCap,
+      workerCount: this.workers.length,
+      slots: slotSummaries,
+      playerUnits: this.units.filter((u) => u.slotIndex === this.humanSlotIndex).length,
+      selectedUnitCount: this.units.filter((u) => u.slotIndex === this.humanSlotIndex && u.selected).length,
+      barracksCount: myBlds.filter((b) => b.type === 'barracks').length,
+      mercenaryCount: myBlds.filter((b) => b.type === 'mercenary').length,
+      workshopCount: myBlds.filter((b) => b.type === 'workshop').length,
+      marketplaceCount: myBlds.filter((b) => b.type === 'marketplace').length,
+      trainingCount: this.trainingQueue.length,
+      trainingProgress: head ? 1 - head.remaining / head.total : 0,
+      trainingLabel: head ? getUnitById(head.type).shortName : null,
       stance: this.stance,
       selectedBuild: this.selectedBuild,
-      elapsedSeconds: Math.floor(this.elapsedSeconds),
-      waveNumber: this.waveNumber,
-      nextWaveIn: Math.max(0, Math.ceil(this.waveTimer)),
-      muted: this.sfx.muted,
-      zoom: Math.round(this.zoom * 100) / 100,
+      activePower: this.activePower,
+      powerCharge: Math.floor(this.powerCharge),
+      peaceTimeRemaining: Math.ceil(this.peaceTimeRemaining),
+      elapsedSeconds: Math.floor(this.elapsedTime),
+      muted: this.sound.muted,
+      zoom: this.zoom,
       placementNotice: this.placementNotice,
+      outpostsOwned: this.outposts.filter((o) => o.ownerSlot === this.humanSlotIndex).length,
+      outpostsTotal: this.outposts.length,
       matchSummary: this.matchSummary,
-    };
-    this.onHudUpdate(snap);
-  }
-
-  public dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    window.cancelAnimationFrame(this.rafId);
-    this.cleanupListeners?.();
-    this.atlas?.dispose();
-    this.atlas = null;
-    this.sfx.dispose();
+    });
   }
 }
+
+export {EXTREME_POWERS};
