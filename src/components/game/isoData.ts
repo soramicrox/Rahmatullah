@@ -69,6 +69,7 @@ export interface WeaponStock {
 }
 
 export type CommandStance = 'attack' | 'defend' | 'stand';
+export type ToolMode = 'none' | 'repair' | 'demolish';
 export type GamePhase = 'loading' | 'menu' | 'playing' | 'victory' | 'defeat';
 
 export type TileTerrain = 'sand' | 'oasis' | 'water' | 'rock_ground' | 'cliff' | 'salt';
@@ -302,6 +303,7 @@ export interface IsoHudSnapshot {
   workerCount: number;
   slots: SlotHudSummary[];
   playerUnits: number;
+  archerCount: number;
   selectedUnitCount: number;
   armoryCount: number;
   barracksCount: number;
@@ -312,6 +314,7 @@ export interface IsoHudSnapshot {
   trainingProgress: number;
   trainingLabel: string | null;
   stance: CommandStance;
+  toolMode: ToolMode;
   selectedBuild: BuildingType | null;
   activePower: ExtremePowerId | null;
   powerCharge: number; // 0..100
@@ -349,8 +352,8 @@ export interface IsoMapLayout {
   outpostSpawns: MapOutpostSpawn[];
 }
 
-export const TILE_W = 64;
-export const TILE_H = 32;
+export const TILE_W = 76;
+export const TILE_H = 38;
 
 export const STATS_STORAGE_KEY = 'sand_and_crown_iso_stats_v1';
 export const TRAIL_STORAGE_KEY = 'sand_and_crown_extreme_progress_v1';
@@ -718,7 +721,7 @@ export const BUILD_CATEGORIES: ReadonlyArray<{id: BuildCategory; label: string}>
   {id: 'industry', label: 'Industry'},
   {id: 'food', label: 'Food'},
   {id: 'town', label: 'Town'},
-  {id: 'armory', label: 'Armory'},
+  {id: 'armory', label: 'Weapons'},
   {id: 'military', label: 'Military'},
 ] as const;
 

@@ -49,6 +49,7 @@ import {
   type SkirmishConfig,
   type StartCondition,
   type TaxRateId,
+  type ToolMode,
   type TradeResource,
   type UnitType,
   type WeaponType,
@@ -58,6 +59,7 @@ import {EmpireCrestLogo} from './EmpireCrestLogo';
 import {IsoGameHUD} from './IsoGameHUD';
 import {LordPortraitSvg} from './LordPortraitSvg';
 import {MapMinimapPreview} from './MapMinimapPreview';
+import {DesertKnightHeroSvg} from './StrongholdArt';
 
 type ModalStage =
   | 'loading'
@@ -364,7 +366,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       role="dialog"
       aria-modal="true"
       aria-label="Empire of Crowns Desert Siege RTS"
-      className="fixed inset-0 z-[9999] h-dvh w-screen overflow-hidden bg-[#0F1E36] text-[#FAF8F3]"
+      className="fixed inset-0 z-[9999] h-dvh w-screen overflow-hidden select-none bg-[#0F1E36] text-[#FAF8F3]"
     >
       {/* Always-mounted full-size HTML5 2D Isometric Canvas */}
       <canvas
@@ -379,10 +381,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           onBindMinimap={(c) => engineRef.current?.setMinimapCanvas(c)}
           onJumpMinimap={(nx, ny) => engineRef.current?.jumpCameraFromMinimap(nx, ny)}
           onSelectBuild={(t: BuildingType | null) => engineRef.current?.selectBuild(t)}
+          onSetToolMode={(m: ToolMode) => engineRef.current?.setToolMode(m)}
           onSelectPower={(id: ExtremePowerId | null) => engineRef.current?.selectPower(id)}
           onRecruitUnit={(t: UnitType, qty: 1 | 5) => engineRef.current?.recruitUnit(t, qty)}
           onSetStance={(s: CommandStance) => engineRef.current?.setStance(s)}
           onSelectAllArmy={() => engineRef.current?.selectAllArmy()}
+          onSelectNearby={() => engineRef.current?.selectNearby()}
+          onSelectArchers={() => engineRef.current?.selectArchers()}
           onSetTaxRate={(id: TaxRateId) => engineRef.current?.setTaxRate(id)}
           onSetRationLevel={(id: RationLevelId) => engineRef.current?.setRationLevel(id)}
           onTradeResource={(res: TradeResource, act: 'buy' | 'sell') =>
@@ -454,209 +459,232 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         </div>
       )}
 
-      {/* 1. TRUE GAME MAIN MENU (Desert Stone, Parchment & Navy/Gold Crest) */}
+      {/* 1. AUTHENTIC STRONGHOLD MAIN MENU (Left Stone Banners + Right Desert Knight SVG) */}
       {stage === 'menu' && (
         <div
-          className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#0F1E36]/62 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/68 p-2 backdrop-blur-[2px] sm:p-4"
           style={{
-            paddingTop: 'max(1rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: 'max(0.5rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.5rem, env(safe-area-inset-right, 0px))',
+            paddingTop: 'max(0.4rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.4rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
-          {/* Top-right Exit Button */}
-          <button
-            type="button"
-            onClick={handleExitToPortfolio}
-            className="fixed top-3 right-3 z-40 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#C99A4E]/75 bg-[#2A2016]/92 px-3 py-2 text-xs font-bold text-[#F7EED4] shadow-lg transition-colors hover:bg-[#F5A623] hover:text-[#1F170E] sm:top-4 sm:right-5"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={2.4} />
-            <span>Keluar ke Portofolio</span>
-          </button>
+          <div className="sh-menu-panel sh-stone-bar relative grid h-full max-h-[540px] w-full max-w-4xl grid-cols-[1.08fr_0.92fr] items-center gap-3 overflow-hidden rounded-2xl p-4 sm:gap-6 sm:rounded-3xl sm:p-7">
+            {/* LEFT COLUMN: Crest + Stacked Stone/Bronze Banner Buttons */}
+            <div className="flex min-w-0 flex-col justify-between gap-2">
+              <div className="flex items-center gap-2.5 sm:gap-3.5">
+                <EmpireCrestLogo className="h-12 w-12 shrink-0 drop-shadow-[0_6px_18px_rgba(245,166,35,0.3)] sm:h-20 sm:w-20" />
+                <div className="min-w-0">
+                  <p className="font-mono text-[8.5px] font-bold uppercase tracking-[0.22em] text-[#E6C98C] sm:text-[10px]">
+                    Desert Siege RTS
+                  </p>
+                  <h1 className="font-serif text-lg font-extrabold leading-tight tracking-wide text-[#F9F0D6] sm:text-3xl">
+                    EMPIRE OF <span className="text-[#F5A623]">CROWNS</span>
+                  </h1>
+                  <span className="font-mono text-[8.5px] font-black tracking-[0.28em] text-[#F5A623] sm:text-[10px]">
+                    EXTREME EDITION
+                  </span>
+                </div>
+              </div>
 
-          <div className="relative flex w-full max-w-2xl flex-col items-center rounded-3xl border-2 border-[#C99A4E]/80 bg-gradient-to-b from-[#2B2219]/94 via-[#1F1A14]/96 to-[#0F1E36]/96 p-5 shadow-[0_24px_70px_rgba(0,0,0,0.65)] sm:p-8">
-            {/* Title Crest */}
-            <div className="flex flex-col items-center text-center">
-              <EmpireCrestLogo className="mb-2 h-24 w-24 drop-shadow-[0_10px_24px_rgba(245,166,35,0.3)] sm:h-28 sm:w-28" />
-              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.26em] text-[#E6C98C]">
-                Desert Siege RTS
-              </p>
-              <h1 className="mt-1 font-serif text-3xl font-extrabold tracking-wide text-[#F9F0D6] drop-shadow sm:text-5xl">
-                EMPIRE OF CROWNS
-              </h1>
-              <div className="mt-1 flex items-center gap-2">
-                <span className="h-[1px] w-10 bg-[#C99A4E]" />
-                <span className="font-mono text-xs font-black tracking-[0.3em] text-[#F5A623]">
-                  EXTREME EDITION
+              <div className="mt-1 flex flex-col gap-1.5 sm:mt-3 sm:gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setStage('lobby')}
+                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Swords className="h-4 w-4 shrink-0 text-[#F5A623] sm:h-5 sm:w-5" strokeWidth={2.2} />
+                    <div>
+                      <div className="font-serif text-xs font-extrabold text-[#FDE68A] sm:text-base">
+                        Crusader Skirmish
+                      </div>
+                      <div className="hidden text-[10.5px] text-[#D6C3A0] sm:block">
+                        Custom 64×64 battles · Up to 4 Lords &amp; Teams
+                      </div>
+                    </div>
+                  </div>
+                  <Play className="h-3.5 w-3.5 fill-[#F5A623] text-[#F5A623]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStage('trail')}
+                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Flame className="h-4 w-4 shrink-0 text-orange-400 sm:h-5 sm:w-5" strokeWidth={2.2} />
+                    <div>
+                      <div className="font-serif text-xs font-extrabold text-[#F9F0D6] sm:text-base">
+                        Extreme Trail
+                      </div>
+                      <div className="hidden text-[10.5px] text-[#D6C3A0] sm:block">
+                        5 siege challenges · {trailProgress.completedMissions.length}/5 cleared
+                      </div>
+                    </div>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-orange-300">
+                    {trailProgress.completedMissions.length}/5
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStage('freebuild')}
+                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Shield className="h-4 w-4 shrink-0 text-emerald-400 sm:h-5 sm:w-5" strokeWidth={2.2} />
+                    <div>
+                      <div className="font-serif text-xs font-extrabold text-[#F9F0D6] sm:text-base">
+                        Castle Builder
+                      </div>
+                      <div className="hidden text-[10.5px] text-[#D6C3A0] sm:block">
+                        Free Build sandbox without enemies
+                      </div>
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExitToPortfolio}
+                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-black/35 px-3 py-1.5 text-[11px] font-bold text-[#EEDBB3] transition-colors hover:border-[#F5A623] hover:bg-[#F5A623] hover:text-[#1D150E] sm:py-2 sm:text-xs"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+                  <span>Keluar ke Portofolio</span>
+                </button>
+              </div>
+
+              {/* Compact Record Strip */}
+              <div className="flex flex-wrap items-center gap-3 border-t border-[#C99A4E]/30 pt-1.5 text-[9.5px] text-[#E6D3AA] tabular-nums sm:pt-2.5 sm:text-[11px]">
+                <span className="inline-flex items-center gap-1">
+                  <Trophy className="h-3 w-3 text-[#F5A623]" strokeWidth={2} />
+                  <strong>{stats.matchesWon}</strong> Wins
                 </span>
-                <span className="h-[1px] w-10 bg-[#C99A4E]" />
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3 w-3 text-[#F5A623]" strokeWidth={2} />
+                  <strong>
+                    {stats.fastestVictorySeconds !== null
+                      ? formatDuration(stats.fastestVictorySeconds)
+                      : '—'}
+                  </strong>
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Award className="h-3 w-3 text-[#F5A623]" strokeWidth={2} />
+                  Tokens: <strong>{trailProgress.skipTokens}</strong>
+                </span>
               </div>
             </div>
 
-            {/* 3 Game Mode Cards */}
-            <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
-              <button
-                type="button"
-                onClick={() => setStage('lobby')}
-                className="group flex cursor-pointer flex-col items-center rounded-2xl border-2 border-[#F5A623]/80 bg-gradient-to-b from-[#3E3022] to-[#261D14] p-4 text-center shadow-lg transition-all hover:-translate-y-0.5 hover:border-[#FDE047] hover:shadow-[0_12px_28px_rgba(245,166,35,0.28)]"
-              >
-                <div className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl bg-[#F5A623]/20 text-[#F5A623] transition-transform group-hover:scale-110">
-                  <Swords className="h-6 w-6" strokeWidth={2} />
-                </div>
-                <span className="font-serif text-base font-extrabold text-[#F9F0D6]">
-                  Skirmish
-                </span>
-                <span className="mt-1 text-[11px] leading-snug text-[#D6C3A0]">
-                  Custom 64×64 / 80×80 battles · Up to 4 Lords &amp; Teams
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setStage('trail')}
-                className="group flex cursor-pointer flex-col items-center rounded-2xl border-2 border-[#C99A4E]/60 bg-gradient-to-b from-[#38231E] to-[#211512] p-4 text-center shadow-lg transition-all hover:-translate-y-0.5 hover:border-[#F97316]"
-              >
-                <div className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl bg-orange-500/20 text-orange-400 transition-transform group-hover:scale-110">
-                  <Flame className="h-6 w-6" strokeWidth={2} />
-                </div>
-                <span className="font-serif text-base font-extrabold text-[#F9F0D6]">
-                  Extreme Trail
-                </span>
-                <span className="mt-1 text-[11px] leading-snug text-[#D6C3A0]">
-                  5 preset siege challenges · {trailProgress.completedMissions.length}/5 cleared
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setStage('freebuild')}
-                className="group flex cursor-pointer flex-col items-center rounded-2xl border-2 border-[#C99A4E]/60 bg-gradient-to-b from-[#1F3128] to-[#131F19] p-4 text-center shadow-lg transition-all hover:-translate-y-0.5 hover:border-emerald-400"
-              >
-                <div className="mb-2.5 flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400 transition-transform group-hover:scale-110">
-                  <Shield className="h-6 w-6" strokeWidth={2} />
-                </div>
-                <span className="font-serif text-base font-extrabold text-[#F9F0D6]">
-                  Free Build
-                </span>
-                <span className="mt-1 text-[11px] leading-snug text-[#D6C3A0]">
-                  Peaceful castle builder sandbox without enemies
-                </span>
-              </button>
-            </div>
-
-            {/* Footer Record Strip */}
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-4 border-t border-[#C99A4E]/25 pt-3.5 text-[11px] text-[#E6D3AA] tabular-nums">
-              <span className="inline-flex items-center gap-1.5">
-                <Trophy className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2} />
-                <strong>{stats.matchesWon}</strong> Wins
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2} />
-                Best:{' '}
-                <strong>
-                  {stats.fastestVictorySeconds !== null
-                    ? formatDuration(stats.fastestVictorySeconds)
-                    : '—'}
-                </strong>
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <Award className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2} />
-                Skip Tokens: <strong>{trailProgress.skipTokens}</strong>
-              </span>
+            {/* RIGHT COLUMN: Dramatic Desert Knight & Fortress Archway SVG */}
+            <div className="relative flex h-full min-h-[210px] items-center justify-center overflow-hidden rounded-xl border-2 border-[#C99A4E]/75 bg-[#1B140E] shadow-inner sm:min-h-[360px] sm:rounded-2xl">
+              <DesertKnightHeroSvg className="h-full w-full object-cover" />
             </div>
           </div>
         </div>
       )}
 
-      {/* 2. CLASSIC STRONGHOLD SKIRMISH LOBBY (Compact Landscape 2-Panel + Bottom Setup Bar) */}
+      {/* 2. CLASSIC STRONGHOLD SKIRMISH LOBBY (Top Map+Minimap, Middle Horizontal Lord Cards, Bottom Controls) */}
       {stage === 'lobby' && (
         <div
-          className="fixed inset-0 z-30 flex flex-col justify-between bg-[#0F1E36]/75 p-2 backdrop-blur-[2px] sm:p-3.5"
+          className="fixed inset-0 z-30 flex flex-col justify-between gap-1.5 bg-[#0F1E36]/78 p-1.5 backdrop-blur-[2px] sm:gap-2 sm:p-3"
           style={{
-            paddingTop: 'max(0.5rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: 'max(0.4rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.4rem, env(safe-area-inset-right, 0px))',
+            paddingTop: 'max(0.35rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
-          {/* Header */}
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C99A4E]/65 bg-[#2A2016]/95 px-3 py-1.5 shadow-lg">
+          {/* Compact Header */}
+          <div className="sh-stone-bar flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1 sm:rounded-xl sm:px-3 sm:py-1.5">
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setStage('menu')}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[11px] font-bold text-[#F7EED4] hover:bg-white/20"
+                className="inline-flex cursor-pointer items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft className="h-3 w-3" />
                 <span>Menu</span>
               </button>
-              <h2 className="font-serif text-sm font-extrabold text-[#F9F0D6] sm:text-base">
+              <h2 className="font-serif text-xs font-extrabold text-[#F9F0D6] sm:text-base">
                 Skirmish Lobby · <span className="text-[#F5A623]">{selectedMap.name}</span>
               </h2>
             </div>
             <button
               type="button"
               onClick={handleExitToPortfolio}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/20 px-2.5 py-1 text-[11px] font-semibold text-[#F7EED4] hover:bg-[#F5A623] hover:text-[#1E160E]"
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-white/20 px-2 py-0.5 text-[10px] font-semibold text-[#F7EED4] hover:bg-[#F5A623] hover:text-[#1E160E]"
             >
-              <X className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Keluar ke Portofolio</span>
+              <X className="h-3 w-3" />
+              <span className="hidden sm:inline">Exit</span>
             </button>
           </div>
 
-          {/* Center 2-Panel Layout */}
-          <div className="my-1.5 grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-12 sm:overflow-hidden">
-            {/* LEFT PANEL: Map Selection + Live 2D Minimap Preview */}
-            <div className="flex flex-col gap-2 overflow-y-auto rounded-2xl border border-[#C99A4E]/50 bg-[#1B1610]/94 p-2.5 sm:col-span-5 sm:p-3">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#F5A623]">
-                  <MapIcon className="h-3.5 w-3.5" />
-                  Select Map
-                </span>
-                <span className="font-mono text-[10px] text-[#D6C3A0]">
-                  {selectedMap.size}×{selectedMap.size} Grid
-                </span>
+          {/* Center Body: Top Row (Map list + Minimap) & Middle Row (Horizontal 4 Lord Portrait Cards) */}
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto sm:gap-2">
+            {/* TOP ROW: Map Selector List (left) + Live Minimap Preview (right) */}
+            <div className="sh-stone-bar grid shrink-0 grid-cols-[1.25fr_0.75fr] gap-2 rounded-xl p-2 sm:grid-cols-12 sm:p-2.5">
+              <div className="flex min-w-0 flex-col gap-1 sm:col-span-7">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-[#F5A623]">
+                    <MapIcon className="h-3 w-3" />
+                    Battlefield Map
+                  </span>
+                  <span className="font-mono text-[9px] text-[#D6C3A0]">
+                    {selectedMap.size}×{selectedMap.size}
+                  </span>
+                </div>
+                <div className="grid max-h-[86px] grid-cols-1 gap-1 overflow-y-auto pr-0.5 sm:max-h-[126px] sm:grid-cols-2">
+                  {MAPS.map((m) => {
+                    const active = m.id === mapId;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setMapId(m.id)}
+                        className={`flex cursor-pointer items-center justify-between rounded border px-2 py-1 text-left transition-all ${
+                          active
+                            ? 'border-[#F5A623] bg-[#F5A623]/22 text-[#FDE68A]'
+                            : 'border-white/10 bg-black/25 text-[#EEDBB3] hover:border-white/30'
+                        }`}
+                      >
+                        <div className="min-w-0 pr-1">
+                          <p className="truncate text-[10.5px] font-bold leading-tight">{m.name}</p>
+                          <p className="hidden truncate text-[9px] text-[#C4B18E] sm:block">
+                            {m.tagline}
+                          </p>
+                        </div>
+                        <span className="shrink-0 rounded bg-black/45 px-1 py-0.5 font-mono text-[8.5px] font-bold">
+                          {m.size}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <MapMinimapPreview mapId={mapId} slots={slots} className="h-32 w-full sm:h-36" />
-
-              <div className="grid grid-cols-1 gap-1 overflow-y-auto pr-0.5">
-                {MAPS.map((m) => {
-                  const active = m.id === mapId;
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setMapId(m.id)}
-                      className={`flex cursor-pointer items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition-all ${
-                        active
-                          ? 'border-[#F5A623] bg-[#F5A623]/20 text-[#FDE68A]'
-                          : 'border-white/10 bg-white/[0.04] text-[#EEDBB3] hover:border-white/25'
-                      }`}
-                    >
-                      <div>
-                        <p className="text-xs font-bold leading-tight">{m.name}</p>
-                        <p className="text-[10px] text-[#C4B18E]">{m.tagline}</p>
-                      </div>
-                      <span className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-[9.5px] font-bold">
-                        {m.size}×{m.size}
-                      </span>
-                    </button>
-                  );
-                })}
+              <div className="flex flex-col justify-center sm:col-span-5">
+                <MapMinimapPreview
+                  mapId={mapId}
+                  slots={slots}
+                  className="sh-lobby-minimap h-[92px] w-full sm:h-[132px]"
+                />
               </div>
             </div>
 
-            {/* RIGHT PANEL: 4 Slots (You + up to 3 AI Lords with SVG Portraits & Teams 1-4) */}
-            <div className="flex flex-col gap-2 overflow-y-auto rounded-2xl border border-[#C99A4E]/50 bg-[#1B1610]/94 p-2.5 sm:col-span-7 sm:p-3">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[#F5A623]">
-                  <Users className="h-3.5 w-3.5" />
-                  Players, Teams &amp; AI Lords (Up to 4)
+            {/* MIDDLE ROW: Horizontal Row of 4 Lord Portrait Cards (Face-to-Face) */}
+            <div className="sh-stone-bar flex min-h-0 flex-1 flex-col gap-1 rounded-xl p-2 sm:p-2.5">
+              <div className="flex shrink-0 items-center justify-between">
+                <span className="flex items-center gap-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-[#F5A623]">
+                  <Users className="h-3 w-3" />
+                  Lords &amp; Teams (1v1 · 2v2 · FFA)
                 </span>
-                <span className="font-mono text-[10px] text-[#D6C3A0]">
-                  1v1 · 1v2 · 2v2 · FFA
-                </span>
+                <span className="font-mono text-[9px] text-[#D6C3A0]">Slot 1 vs AI Lords</span>
               </div>
 
-              <div className="flex flex-col gap-2">
+              <div className="grid min-h-0 flex-1 grid-cols-4 gap-1.5 sm:gap-2.5">
                 {slots.map((slot) => {
                   const fac = getFactionById(playerFaction);
                   const lord = getAiLordById(slot.lordId ?? 'emir_tariq');
@@ -667,10 +695,10 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                         key={slot.slotIndex}
                         type="button"
                         onClick={() => updateSlot(slot.slotIndex, {enabled: true})}
-                        className="flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#C99A4E]/40 bg-white/[0.03] py-2.5 text-xs font-semibold text-[#C9B38C] hover:border-[#F5A623] hover:text-[#F5A623]"
+                        className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#C99A4E]/45 bg-black/25 p-1.5 text-center text-[10px] font-semibold text-[#C9B38C] hover:border-[#F5A623] hover:text-[#F5A623]"
                       >
                         <Plus className="h-4 w-4" />
-                        <span>Add AI Lord (Slot {slot.slotIndex + 1})</span>
+                        <span>Add AI</span>
                       </button>
                     );
                   }
@@ -678,98 +706,95 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                   return (
                     <div
                       key={slot.slotIndex}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C99A4E]/40 bg-gradient-to-r from-[#2D2318] to-[#211A12] p-2 sm:flex-nowrap"
+                      className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border border-[#C99A4E]/50 bg-gradient-to-b from-[#33271B] to-[#1D160F] p-1.5 sm:p-2"
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <LordPortraitSvg
-                          lordId={slot.isHuman ? 'player' : lord.id}
-                          accentHex={slot.isHuman ? fac.bannerHex : lord.bannerHex}
-                          className="h-10 w-10 shrink-0"
-                        />
-                        <div className="min-w-0">
-                          {slot.isHuman ? (
-                            <>
-                              <p className="text-xs font-extrabold text-[#FDE68A]">
-                                You · Commander
-                              </p>
-                              <div className="mt-1 flex flex-wrap gap-1">
-                                {FACTIONS.map((f) => (
-                                  <button
-                                    key={f.id}
-                                    type="button"
-                                    onClick={() => setPlayerFaction(f.id)}
-                                    className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-bold ${
-                                      playerFaction === f.id
-                                        ? 'bg-[#F5A623] text-[#1D150E]'
-                                        : 'bg-black/35 text-[#D6C3A0] hover:bg-black/55'
-                                    }`}
-                                  >
-                                    <span
-                                      className="h-2 w-2 rounded-full"
-                                      style={{backgroundColor: f.bannerHex}}
-                                    />
-                                    {f.shortName}
-                                  </button>
-                                ))}
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <div className="flex items-center gap-1.5">
-                                <select
-                                  value={lord.id}
-                                  onChange={(e) =>
-                                    updateSlot(slot.slotIndex, {
-                                      lordId: e.target.value as AiLordId,
-                                    })
-                                  }
-                                  className="cursor-pointer rounded border border-[#C99A4E]/50 bg-[#14100B] px-1.5 py-0.5 text-xs font-bold text-[#F9F0D6]"
-                                >
-                                  {AI_LORDS.map((l) => (
-                                    <option key={l.id} value={l.id}>
-                                      {l.name} ({l.archetype})
-                                    </option>
-                                  ))}
-                                </select>
-                                <span className="font-mono text-[9.5px] text-amber-400">
-                                  {'★'.repeat(lord.difficultyStars)}
-                                </span>
-                              </div>
-                              <p className="mt-0.5 truncate text-[10px] text-[#C4B18E]">
-                                {lord.description}
-                              </p>
-                            </>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <select
-                          aria-label="Team"
-                          value={slot.team}
-                          onChange={(e) =>
-                            updateSlot(slot.slotIndex, {
-                              team: Number(e.target.value) as 1 | 2 | 3 | 4,
-                            })
-                          }
-                          className="cursor-pointer rounded-lg border border-[#C99A4E]/50 bg-[#0F1E36] px-2 py-1 font-mono text-[10.5px] font-bold text-[#FDE68A]"
-                        >
-                          <option value={1}>Team 1</option>
-                          <option value={2}>Team 2</option>
-                          <option value={3}>Team 3</option>
-                          <option value={4}>Team 4</option>
-                        </select>
-                        {!slot.isHuman && (
+                      <div className="flex items-start justify-between gap-1">
+                        <span className="rounded bg-[#0F1E36] px-1.5 py-0.5 font-mono text-[8.5px] font-bold text-[#FDE68A]">
+                          T{slot.team}
+                        </span>
+                        {!slot.isHuman ? (
                           <button
                             type="button"
                             onClick={() => updateSlot(slot.slotIndex, {enabled: false})}
                             aria-label="Remove AI Lord"
-                            className="cursor-pointer rounded-lg border border-rose-400/35 bg-rose-950/40 p-1.5 text-rose-300 hover:bg-rose-900/60"
+                            className="cursor-pointer rounded bg-rose-950/60 p-0.5 text-rose-300 hover:bg-rose-800"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3 w-3" />
                           </button>
+                        ) : (
+                          <span className="rounded bg-[#F5A623] px-1 py-0.5 font-mono text-[8px] font-black text-[#1B140C]">
+                            YOU
+                          </span>
                         )}
                       </div>
+
+                      <div className="flex flex-col items-center text-center">
+                        <LordPortraitSvg
+                          lordId={slot.isHuman ? 'player' : lord.id}
+                          accentHex={slot.isHuman ? fac.bannerHex : lord.bannerHex}
+                          className="h-10 w-10 sm:h-14 sm:w-14"
+                        />
+                        {slot.isHuman ? (
+                          <div className="mt-1 flex w-full flex-col items-center gap-1">
+                            <p className="truncate text-[10px] font-extrabold text-[#FDE68A] sm:text-xs">
+                              {fac.shortName}
+                            </p>
+                            <div className="flex flex-wrap justify-center gap-0.5">
+                              {FACTIONS.map((f) => (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  onClick={() => setPlayerFaction(f.id)}
+                                  title={f.name}
+                                  className={`h-3.5 w-3.5 cursor-pointer rounded-full border sm:h-4 sm:w-4 ${
+                                    playerFaction === f.id
+                                      ? 'scale-110 border-[#FDE047] ring-1 ring-[#F5A623]'
+                                      : 'border-white/30 opacity-70 hover:opacity-100'
+                                  }`}
+                                  style={{backgroundColor: f.bannerHex}}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="mt-1 w-full">
+                            <select
+                              value={lord.id}
+                              onChange={(e) =>
+                                updateSlot(slot.slotIndex, {
+                                  lordId: e.target.value as AiLordId,
+                                })
+                              }
+                              className="w-full cursor-pointer rounded border border-[#C99A4E]/50 bg-[#120E0A] px-1 py-0.5 text-[9.5px] font-bold text-[#F9F0D6] sm:text-[10.5px]"
+                            >
+                              {AI_LORDS.map((l) => (
+                                <option key={l.id} value={l.id}>
+                                  {l.name}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="mt-0.5 font-mono text-[8.5px] text-amber-400">
+                              {'★'.repeat(lord.difficultyStars)} · {lord.archetype}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <select
+                        aria-label="Team"
+                        value={slot.team}
+                        onChange={(e) =>
+                          updateSlot(slot.slotIndex, {
+                            team: Number(e.target.value) as 1 | 2 | 3 | 4,
+                          })
+                        }
+                        className="w-full cursor-pointer rounded border border-[#C99A4E]/45 bg-[#0F1E36] py-0.5 text-center font-mono text-[9px] font-bold text-[#FDE68A]"
+                      >
+                        <option value={1}>Team 1</option>
+                        <option value={2}>Team 2</option>
+                        <option value={3}>Team 3</option>
+                        <option value={4}>Team 4</option>
+                      </select>
                     </div>
                   );
                 })}
@@ -778,11 +803,10 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           </div>
 
           {/* BOTTOM SETUP BAR */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-[#C99A4E]/75 bg-[#2A2016]/96 px-3 py-2 shadow-xl">
-            <div className="flex flex-wrap items-center gap-3">
-              {/* Game Condition */}
+          <div className="sh-stone-bar flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 sm:rounded-xl sm:px-3 sm:py-2">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <div className="flex items-center gap-1">
-                <span className="mr-1 font-mono text-[10px] font-bold uppercase text-[#C9B38C]">
+                <span className="font-mono text-[9.5px] font-bold uppercase text-[#C9B38C]">
                   Mode:
                 </span>
                 {(['standard', 'crusader', 'deathmatch'] as const).map((sc) => (
@@ -790,7 +814,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                     key={sc}
                     type="button"
                     onClick={() => setStartCondition(sc)}
-                    className={`cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-bold capitalize transition-all ${
+                    className={`cursor-pointer rounded px-2 py-0.5 text-[10px] font-bold capitalize transition-all ${
                       startCondition === sc
                         ? 'bg-[#F5A623] text-[#1D150E]'
                         : 'bg-white/10 text-[#EEDBB3] hover:bg-white/20'
@@ -800,10 +824,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                   </button>
                 ))}
               </div>
-
-              {/* Peace Time */}
               <div className="flex items-center gap-1">
-                <span className="mr-1 font-mono text-[10px] font-bold uppercase text-[#C9B38C]">
+                <span className="font-mono text-[9.5px] font-bold uppercase text-[#C9B38C]">
                   Peace:
                 </span>
                 {([0, 120, 300] as const).map((pt) => (
@@ -811,7 +833,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                     key={pt}
                     type="button"
                     onClick={() => setPeaceTimeSec(pt)}
-                    className={`cursor-pointer rounded-lg px-2 py-1 text-[10.5px] font-bold transition-all ${
+                    className={`cursor-pointer rounded px-2 py-0.5 text-[10px] font-bold transition-all ${
                       peaceTimeSec === pt
                         ? 'bg-sky-500 text-white'
                         : 'bg-white/10 text-[#EEDBB3] hover:bg-white/20'
@@ -826,7 +848,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             <button
               type="button"
               onClick={() => void handleStartSkirmish()}
-              className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-xl bg-[#F5A623] px-6 py-2 text-sm font-black text-[#1A130B] shadow-[0_6px_22px_rgba(245,166,35,0.42)] transition-all hover:scale-[1.02] hover:bg-[#FDE047]"
+              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#F5A623] px-5 py-1.5 text-xs font-black text-[#1A130B] shadow-[0_6px_20px_rgba(245,166,35,0.42)] transition-all hover:scale-[1.02] hover:bg-[#FDE047] sm:min-h-[40px] sm:rounded-xl sm:px-6 sm:text-sm"
             >
               <Swords className="h-4 w-4" strokeWidth={2.3} />
               <span>Start Battle</span>

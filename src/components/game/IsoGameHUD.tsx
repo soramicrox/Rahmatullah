@@ -1,10 +1,11 @@
 import {useEffect, useRef, useState} from 'react';
 import {
-  Anchor,
   Castle,
   Coins,
+  Crosshair,
   Flag,
   Frown,
+  Hammer,
   Meh,
   Minus,
   Mountain,
@@ -49,21 +50,26 @@ import {
   type IsoHudSnapshot,
   type RationLevelId,
   type TaxRateId,
+  type ToolMode,
   type TradeResource,
   type UnitType,
   type WeaponType,
 } from './isoData';
 import {ExtremePowerIcon, IsoBuildingIcon, IsoUnitIcon} from './IsoMiniIcon';
+import {ScribeAdvisorSvg} from './StrongholdArt';
 
 interface IsoGameHUDProps {
   snapshot: IsoHudSnapshot;
   onBindMinimap: (canvas: HTMLCanvasElement | null) => void;
   onJumpMinimap: (normX: number, normY: number) => void;
   onSelectBuild: (type: BuildingType | null) => void;
+  onSetToolMode: (mode: ToolMode) => void;
   onSelectPower: (id: ExtremePowerId | null) => void;
   onRecruitUnit: (type: UnitType, qty: 1 | 5) => void;
   onSetStance: (stance: CommandStance) => void;
   onSelectAllArmy: () => void;
+  onSelectNearby: () => void;
+  onSelectArchers: () => void;
   onSetTaxRate: (id: TaxRateId) => void;
   onSetRationLevel: (id: RationLevelId) => void;
   onTradeResource: (res: TradeResource, action: 'buy' | 'sell') => void;
@@ -92,10 +98,13 @@ export function IsoGameHUD({
   onBindMinimap,
   onJumpMinimap,
   onSelectBuild,
+  onSetToolMode,
   onSelectPower,
   onRecruitUnit,
   onSetStance,
   onSelectAllArmy,
+  onSelectNearby,
+  onSelectArchers,
   onSetTaxRate,
   onSetRationLevel,
   onTradeResource,
@@ -128,10 +137,10 @@ export function IsoGameHUD({
 
   const popColor =
     snapshot.popularity >= 75
-      ? 'text-emerald-700'
+      ? 'text-emerald-800'
       : snapshot.popularity >= 50
-        ? 'text-amber-700'
-        : 'text-rose-700';
+        ? 'text-amber-800'
+        : 'text-rose-800';
   const PopMoodIcon =
     snapshot.popularity >= 75 ? Smile : snapshot.popularity >= 50 ? Meh : Frown;
 
@@ -139,46 +148,57 @@ export function IsoGameHUD({
   const curRation = getRationLevelById(snapshot.rationLevel);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-1.5 sm:p-2.5">
-      {/* TOP BAR: Compact Stone Strip — Resources, Outposts, Peace Time, Keep HP, Zoom, Menu */}
-      <div className="flex flex-col gap-1">
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-[#8A7452]/75 bg-[#2C241B]/94 px-2.5 py-1 text-[11px] text-[#F7EBD2] shadow-[0_4px_16px_rgba(0,0,0,0.45)] backdrop-blur-sm sm:gap-3 sm:px-3">
-            <div className="flex items-center gap-1" title="Wood">
-              <Trees className="h-3.5 w-3.5 text-emerald-400" strokeWidth={2} />
+    <div
+      className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between px-1 py-1 sm:p-2"
+      style={{
+        paddingLeft: 'max(0.25rem, env(safe-area-inset-left, 0px))',
+        paddingRight: 'max(0.25rem, env(safe-area-inset-right, 0px))',
+        paddingTop: 'max(0.2rem, env(safe-area-inset-top, 0px))',
+        paddingBottom: 'max(0.2rem, env(safe-area-inset-bottom, 0px))',
+      }}
+    >
+      {/* TOP BAR: Compact Stone Strip (28–30px on mobile landscape) */}
+      <div className="flex flex-col gap-0.5">
+        <div className="flex items-center justify-between gap-1">
+          <div className="sh-top-bar sh-stone-bar pointer-events-auto flex min-w-0 items-center gap-2 overflow-x-auto rounded-lg px-2 py-0.5 text-[10.5px] text-[#F7EBD2] sm:gap-3 sm:px-3 sm:py-1 sm:text-[11px]">
+            <div className="flex shrink-0 items-center gap-1" title="Wood">
+              <Trees className="h-3 w-3 text-emerald-400 sm:h-3.5 sm:w-3.5" strokeWidth={2} />
               <span className="font-mono font-bold tabular-nums">{snapshot.resources.wood}</span>
             </div>
-            <div className="flex items-center gap-1" title="Stone">
-              <Mountain className="h-3.5 w-3.5 text-slate-300" strokeWidth={2} />
+            <div className="flex shrink-0 items-center gap-1" title="Stone">
+              <Mountain className="h-3 w-3 text-slate-300 sm:h-3.5 sm:w-3.5" strokeWidth={2} />
               <span className="font-mono font-bold tabular-nums">{snapshot.resources.stone}</span>
             </div>
-            <div className="flex items-center gap-1" title="Iron Ore">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-sky-400 ring-1 ring-slate-900" />
+            <div className="flex shrink-0 items-center gap-1" title="Iron Ore">
+              <span className="inline-block h-2 w-2 rounded-sm bg-sky-400 ring-1 ring-slate-900 sm:h-2.5 sm:w-2.5" />
               <span className="font-mono font-bold tabular-nums">{snapshot.resources.iron}</span>
             </div>
-            <div className="flex items-center gap-1" title={`Food (Apples ${snapshot.appleStock} / Bread ${snapshot.breadStock})`}>
-              <Wheat className="h-3.5 w-3.5 text-amber-300" strokeWidth={2} />
+            <div
+              className="flex shrink-0 items-center gap-1"
+              title={`Food (Apples ${snapshot.appleStock} / Bread ${snapshot.breadStock})`}
+            >
+              <Wheat className="h-3 w-3 text-amber-300 sm:h-3.5 sm:w-3.5" strokeWidth={2} />
               <span className="font-mono font-bold tabular-nums">{snapshot.resources.food}</span>
             </div>
-            <div className="hidden items-center gap-1 border-l border-white/15 pl-2 sm:flex" title="Outposts Controlled">
-              <Flag className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2} />
-              <span className="font-mono text-[10.5px] font-bold tabular-nums">
+            <div className="hidden shrink-0 items-center gap-1 border-l border-white/15 pl-2 sm:flex" title="Outposts Controlled">
+              <Flag className="h-3 w-3 text-[#F5A623]" strokeWidth={2} />
+              <span className="font-mono text-[10px] font-bold tabular-nums">
                 {snapshot.outpostsOwned}/{snapshot.outpostsTotal}
               </span>
             </div>
             {snapshot.peaceTimeRemaining > 0 && (
-              <div className="flex items-center gap-1 rounded bg-sky-500/25 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-200 ring-1 ring-sky-300/45 tabular-nums">
-                <Shield className="h-3 w-3" strokeWidth={2} />
-                <span>Peace {formatDuration(snapshot.peaceTimeRemaining)}</span>
+              <div className="flex shrink-0 items-center gap-1 rounded bg-sky-500/25 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-sky-200 ring-1 ring-sky-300/45 tabular-nums">
+                <Shield className="h-2.5 w-2.5" strokeWidth={2} />
+                <span>{formatDuration(snapshot.peaceTimeRemaining)}</span>
               </div>
             )}
-            <div className="hidden items-center gap-1 border-l border-white/15 pl-2 font-mono text-[10px] text-slate-200 tabular-nums md:flex">
+            <div className="hidden shrink-0 items-center gap-1 border-l border-white/15 pl-2 font-mono text-[10px] text-slate-200 tabular-nums lg:flex">
               <Castle className="h-3 w-3 text-[#F5A623]" strokeWidth={2} />
               <span>{formatDuration(snapshot.elapsedSeconds)}</span>
               {snapshot.slots.filter((s) => s.alive).map((s) => (
                 <span
                   key={s.slotIndex}
-                  className="inline-flex items-center gap-1 rounded bg-black/35 px-1.5 py-0.5 text-[9.5px]"
+                  className="inline-flex items-center gap-1 rounded bg-black/35 px-1.5 py-0.5 text-[9px]"
                   title={`${s.name} (Team ${s.team}): ${s.keepHp} HP`}
                 >
                   <span className="h-2 w-2 rounded-full" style={{backgroundColor: s.bannerHex}} />
@@ -188,109 +208,131 @@ export function IsoGameHUD({
             </div>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-1">
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={() => onZoom(-0.14)}
               aria-label="Zoom out"
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#8A7452]/70 bg-[#2C241B]/92 text-[#F7EBD2] hover:bg-[#3F3426]"
+              className="sh-stone-bar inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#F7EBD2] hover:border-[#F5A623] sm:h-8 sm:w-8"
             >
-              <Minus className="h-3.5 w-3.5" strokeWidth={2.2} />
+              <Minus className="h-3 w-3 sm:h-3.5 sm:w-3.5" strokeWidth={2.2} />
             </button>
             <button
               type="button"
               onClick={() => onZoom(0.14)}
               aria-label="Zoom in"
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#8A7452]/70 bg-[#2C241B]/92 text-[#F7EBD2] hover:bg-[#3F3426]"
+              className="sh-stone-bar inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#F7EBD2] hover:border-[#F5A623] sm:h-8 sm:w-8"
             >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2.2} />
+              <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" strokeWidth={2.2} />
             </button>
             <button
               type="button"
               onClick={onToggleMute}
               aria-label="Toggle mute"
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#8A7452]/70 bg-[#2C241B]/92 text-[#F7EBD2] hover:bg-[#3F3426]"
+              className="sh-stone-bar inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#F7EBD2] hover:border-[#F5A623] sm:h-8 sm:w-8"
             >
               {snapshot.muted ? (
-                <VolumeX className="h-3.5 w-3.5 text-slate-400" strokeWidth={2} />
+                <VolumeX className="h-3 w-3 text-slate-400 sm:h-3.5 sm:w-3.5" strokeWidth={2} />
               ) : (
-                <Volume2 className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2} />
+                <Volume2 className="h-3 w-3 text-[#F5A623] sm:h-3.5 sm:w-3.5" strokeWidth={2} />
               )}
             </button>
             <button
               type="button"
               onClick={onRequestExit}
               aria-label="Menu"
-              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-[#C99A4E]/75 bg-[#F5E9CE] px-2.5 text-[11px] font-bold text-[#2C2115] shadow-md hover:bg-[#F5A623]"
+              className="sh-parchment inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-[10px] font-extrabold text-[#2C2115] hover:brightness-105 sm:h-8 sm:px-2.5 sm:text-[11px]"
             >
-              <X className="h-3.5 w-3.5" strokeWidth={2.2} />
+              <X className="h-3 w-3 sm:h-3.5 sm:w-3.5" strokeWidth={2.4} />
               <span className="hidden sm:inline">Menu</span>
             </button>
           </div>
         </div>
 
-        {/* Transient Build / Power Notice */}
-        <div className="flex flex-col items-center gap-1">
+        {/* Transient Build / Tool / Power / Wave Notice */}
+        <div className="flex flex-col items-center gap-0.5">
           {activeBuild && (
-            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-lg border border-[#F5A623]/75 bg-[#2C241B]/95 px-3 py-1 text-[11px] text-[#FAF0D7] shadow-lg">
+            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-md border border-[#F5A623]/80 bg-[#2C241B]/95 px-2.5 py-0.5 text-[10px] text-[#FAF0D7] shadow-lg sm:text-[11px]">
               <span>
                 <strong className="text-[#F5A623]">
                   {activeBuild.id === 'wall' ? 'Drag map:' : 'Tap map:'}
                 </strong>{' '}
-                {activeBuild.name} ({activeBuild.bonusHint})
+                {activeBuild.name}
               </span>
               <button
                 type="button"
                 onClick={() => onSelectBuild(null)}
-                className="cursor-pointer rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-bold hover:bg-white/25"
+                className="cursor-pointer rounded bg-white/15 px-1.5 py-0.5 text-[9.5px] font-bold hover:bg-white/25"
               >
-                Cancel
+                Done
+              </button>
+            </div>
+          )}
+          {snapshot.toolMode !== 'none' && (
+            <div
+              className={`pointer-events-auto inline-flex items-center gap-2 rounded-md border px-2.5 py-0.5 text-[10px] font-bold shadow-lg ${
+                snapshot.toolMode === 'repair'
+                  ? 'border-sky-400/80 bg-[#0F2438]/95 text-sky-100'
+                  : 'border-rose-400/80 bg-rose-950/95 text-rose-100'
+              }`}
+            >
+              <span>
+                {snapshot.toolMode === 'repair'
+                  ? 'Repair Mode: Tap damaged building'
+                  : 'Demolish Mode: Tap friendly building (50% refund)'}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSetToolMode('none')}
+                className="cursor-pointer rounded bg-white/15 px-1.5 py-0.5 text-[9.5px] hover:bg-white/25"
+              >
+                Done
               </button>
             </div>
           )}
           {activePower && (
-            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-lg border border-sky-400/75 bg-[#0F1E36]/95 px-3 py-1 text-[11px] text-sky-100 shadow-lg">
-              <Zap className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2.2} />
+            <div className="pointer-events-auto inline-flex items-center gap-2 rounded-md border border-sky-400/75 bg-[#0F1E36]/95 px-2.5 py-0.5 text-[10px] text-sky-100 shadow-lg sm:text-[11px]">
+              <Zap className="h-3 w-3 text-[#F5A623]" strokeWidth={2.2} />
               <span>
-                <strong>Tap target:</strong> {activePower.name} ({activePower.summary})
+                <strong>Tap target:</strong> {activePower.name}
               </span>
               <button
                 type="button"
                 onClick={() => onSelectPower(null)}
-                className="cursor-pointer rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-bold hover:bg-white/25"
+                className="cursor-pointer rounded bg-white/15 px-1.5 py-0.5 text-[9.5px] font-bold hover:bg-white/25"
               >
                 Cancel
               </button>
             </div>
           )}
           {snapshot.incomingWaveBanner && (
-            <div className="inline-flex animate-pulse items-center gap-1.5 rounded-lg border border-rose-400/85 bg-rose-950/92 px-3 py-1 text-[11px] font-bold text-rose-100 shadow-[0_0_20px_rgba(244,63,94,0.45)]">
-              <Swords className="h-3.5 w-3.5 text-[#F5A623]" strokeWidth={2.2} />
+            <div className="inline-flex animate-pulse items-center gap-1 rounded-md border border-rose-400/85 bg-rose-950/92 px-2.5 py-0.5 text-[10px] font-bold text-rose-100 shadow-lg">
+              <Swords className="h-3 w-3 text-[#F5A623]" strokeWidth={2.2} />
               <span>{snapshot.incomingWaveBanner}</span>
             </div>
           )}
-          {snapshot.placementNotice && (
-            <div className="rounded-md border border-[#8A7452]/65 bg-[#2C241B]/92 px-2.5 py-0.5 text-[11px] font-medium text-[#FAF0D7] shadow">
+          {snapshot.placementNotice && !activeBuild && !activePower && snapshot.toolMode === 'none' && (
+            <div className="rounded border border-[#8A7452]/70 bg-[#2C241B]/90 px-2 py-0.5 text-[10px] font-medium text-[#FAF0D7] shadow">
               {snapshot.placementNotice}
             </div>
           )}
         </div>
       </div>
 
-      {/* LEFT-SIDE TACTICAL AID POWER BAR (Stronghold Crusader Extreme Signature!) */}
-      <div className="pointer-events-auto my-auto flex flex-col items-start gap-1.5 self-start">
-        <div className="flex flex-col items-center gap-1 rounded-xl border border-[#8A7452]/80 bg-[#2C241B]/92 p-1.5 shadow-[0_6px_22px_rgba(0,0,0,0.5)]">
-          <div className="flex items-center gap-1 font-mono text-[9px] font-extrabold text-[#F5A623] tabular-nums">
-            <Zap className="h-3 w-3" strokeWidth={2.4} />
+      {/* LEFT-SIDE EXTREME POWER RAIL */}
+      <div className="sh-power-rail pointer-events-auto my-auto flex flex-col items-start self-start">
+        <div className="sh-stone-bar flex flex-col items-center gap-1 rounded-lg p-1">
+          <div className="flex items-center gap-0.5 font-mono text-[8.5px] font-extrabold text-[#F5A623] tabular-nums">
+            <Zap className="h-2.5 w-2.5" strokeWidth={2.4} />
             <span>{snapshot.powerCharge}%</span>
           </div>
-          <div className="h-1.5 w-11 overflow-hidden rounded-full bg-black/50">
+          <div className="h-1 w-9 overflow-hidden rounded-full bg-black/55">
             <div
               className="h-full bg-gradient-to-r from-[#F59E0B] to-[#FDE047] transition-all"
               style={{width: `${snapshot.powerCharge}%`}}
             />
           </div>
-          <div className="mt-0.5 flex flex-col gap-1">
+          <div className="flex flex-col gap-0.5">
             {EXTREME_POWERS.map((pw) => {
               const ready = snapshot.powerCharge >= pw.cost;
               const selected = snapshot.activePower === pw.id;
@@ -300,16 +342,16 @@ export function IsoGameHUD({
                   type="button"
                   onClick={() => onSelectPower(pw.id)}
                   title={`${pw.name} (${pw.cost}%): ${pw.summary}`}
-                  className={`flex h-9 w-11 cursor-pointer flex-col items-center justify-center rounded-lg border text-[8.5px] font-bold leading-none transition-all ${
+                  className={`flex h-8 w-9 cursor-pointer flex-col items-center justify-center rounded border text-[7.5px] font-bold leading-none transition-all sm:h-9 sm:w-10 ${
                     selected
-                      ? 'border-[#FDE047] bg-[#F5A623] text-[#1A130B] shadow-[0_0_12px_rgba(245,166,35,0.6)]'
+                      ? 'border-[#FDE047] bg-[#F5A623] text-[#1A130B] shadow-[0_0_10px_rgba(245,166,35,0.6)]'
                       : ready
-                        ? 'border-[#C99A4E]/65 bg-[#3D3124] text-[#FAF0D7] hover:border-[#F5A623] hover:bg-[#4F3F2E]'
+                        ? 'border-[#C99A4E]/65 bg-[#3D3124] text-[#FAF0D7] hover:border-[#F5A623]'
                         : 'border-white/10 bg-black/35 text-slate-500'
                   }`}
                 >
                   <ExtremePowerIcon id={pw.id} />
-                  <span className="mt-0.5 font-mono text-[7.5px]">{pw.cost}%</span>
+                  <span className="mt-0.5 font-mono text-[7px]">{pw.cost}%</span>
                 </button>
               );
             })}
@@ -317,73 +359,76 @@ export function IsoGameHUD({
         </div>
       </div>
 
-      {/* BOTTOM SECTION: Popovers + Army Strip + Stone Dock + Minimap + Royal Ledger */}
-      <div
-        className="pointer-events-auto flex flex-col gap-1.5"
-        style={{paddingBottom: 'env(safe-area-inset-bottom, 0px)'}}
-      >
-        {/* Contextual Popovers: Marketplace / Royal Ledger Tax & Rations */}
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          {/* Army Selection & Stance Pill */}
-          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#8A7452]/70 bg-[#2C241B]/92 px-2 py-1 text-[10px] text-[#F7EBD2] shadow-lg">
+      {/* BOTTOM SECTION: Popovers + Quick Unit Chips + Compact Stone & Parchment Dock */}
+      <div className="pointer-events-auto flex flex-col gap-1">
+        {/* Contextual Row: Quick Unit Selection Chips + Popovers */}
+        <div className="flex flex-wrap items-end justify-between gap-1.5">
+          {/* Quick Touch/PC Army Selection & Stance Bar */}
+          <div className="sh-stone-bar flex flex-wrap items-center gap-1 rounded-lg px-1.5 py-0.5 text-[9.5px] text-[#F7EBD2] sm:px-2 sm:py-1 sm:text-[10px]">
+            <button
+              type="button"
+              onClick={onSelectNearby}
+              className="inline-flex cursor-pointer items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 py-0.5 font-bold text-emerald-200 hover:bg-emerald-500/35"
+              title="Select soldiers near screen center"
+            >
+              <Crosshair className="h-2.5 w-2.5" strokeWidth={2.2} />
+              <span>Nearby</span>
+            </button>
+            <button
+              type="button"
+              onClick={onSelectArchers}
+              className="cursor-pointer rounded bg-amber-500/20 px-1.5 py-0.5 font-bold text-amber-200 hover:bg-amber-500/35"
+              title="Select all archers & ranged units"
+            >
+              Archers ({snapshot.archerCount})
+            </button>
             <button
               type="button"
               onClick={onSelectAllArmy}
-              className="cursor-pointer rounded-md bg-[#F5A623]/20 px-2 py-1 font-bold text-[#F5A623] hover:bg-[#F5A623]/35"
+              className="cursor-pointer rounded bg-[#F5A623]/25 px-1.5 py-0.5 font-bold text-[#F5A623] hover:bg-[#F5A623]/40"
+              title="Select entire army"
             >
               All ({snapshot.playerUnits})
             </button>
             {snapshot.selectedUnitCount > 0 && (
-              <span className="font-mono text-[9.5px] text-amber-200 tabular-nums">
-                Sel:{snapshot.selectedUnitCount}
+              <span className="rounded bg-emerald-900/70 px-1 font-mono text-[9px] font-bold text-emerald-300 tabular-nums">
+                {snapshot.selectedUnitCount} sel
               </span>
             )}
             <span className="text-white/20">|</span>
             <button
               type="button"
+              onClick={() => onSetStance('defend')}
+              className={`inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 font-bold transition-colors ${
+                snapshot.stance === 'defend'
+                  ? 'bg-sky-500/40 text-sky-100 ring-1 ring-sky-300/60'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+            >
+              <Shield className="h-2.5 w-2.5" strokeWidth={2} />
+              <span>Hold</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onSetStance('attack')}
-              className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 font-bold transition-colors ${
+              className={`inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 font-bold transition-colors ${
                 snapshot.stance === 'attack'
                   ? 'bg-[#F5A623] text-[#23190F]'
-                  : 'bg-white/8 text-slate-200 hover:bg-white/15'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
-              <Swords className="h-3 w-3" strokeWidth={2} />
-              <span>Attack</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetStance('defend')}
-              className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 font-bold transition-colors ${
-                snapshot.stance === 'defend'
-                  ? 'bg-sky-500/35 text-sky-100 ring-1 ring-sky-300/60'
-                  : 'bg-white/8 text-slate-200 hover:bg-white/15'
-              }`}
-            >
-              <Shield className="h-3 w-3" strokeWidth={2} />
-              <span>Defend</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSetStance('stand')}
-              className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-1 font-bold transition-colors ${
-                snapshot.stance === 'stand'
-                  ? 'bg-emerald-500/35 text-emerald-100 ring-1 ring-emerald-300/60'
-                  : 'bg-white/8 text-slate-200 hover:bg-white/15'
-              }`}
-            >
-              <Anchor className="h-3 w-3" strokeWidth={2} />
-              <span>Stand</span>
+              <Swords className="h-2.5 w-2.5" strokeWidth={2} />
+              <span>Charge</span>
             </button>
           </div>
 
-          {/* Marketplace Trade Popover (Resources + Weapons) */}
+          {/* Marketplace Trade Popover */}
           {openPanel === 'market' && (
-            <div className="w-full max-w-md rounded-xl border-2 border-[#C99A4E]/80 bg-[#2C241B]/97 p-2.5 text-[#F7EBD2] shadow-2xl">
-              <div className="mb-1.5 flex items-center justify-between border-b border-white/15 pb-1">
-                <span className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#F5A623]">
-                  <Store className="h-3.5 w-3.5" strokeWidth={2} />
-                  Marketplace Trade {snapshot.marketplaceCount === 0 && '(Build Market!)'}
+            <div className="sh-stone-bar max-h-[55dvh] w-full max-w-md overflow-y-auto rounded-xl p-2 text-[#F7EBD2]">
+              <div className="mb-1 flex items-center justify-between border-b border-white/15 pb-1">
+                <span className="flex items-center gap-1 font-mono text-[10.5px] font-bold text-[#F5A623]">
+                  <Store className="h-3 w-3" strokeWidth={2} />
+                  Marketplace {snapshot.marketplaceCount === 0 && '(Build Market!)'}
                 </span>
                 <button
                   type="button"
@@ -393,91 +438,84 @@ export function IsoGameHUD({
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-4 gap-1">
                 {TRADE_RESOURCES.map((tr) => {
                   const p = MARKET_PRICES[tr.id];
                   return (
                     <div
                       key={tr.id}
-                      className="flex flex-col gap-1 rounded-lg border border-white/12 bg-black/25 p-1.5 text-[10px]"
+                      className="flex flex-col gap-0.5 rounded border border-white/12 bg-black/30 p-1 text-[9px]"
                     >
                       <div className="flex items-center justify-between font-bold">
                         <span className={tr.color}>{tr.label}</span>
-                        <span className="font-mono text-[9.5px] text-slate-300 tabular-nums">
+                        <span className="font-mono text-slate-300 tabular-nums">
                           {snapshot.resources[tr.id]}
                         </span>
                       </div>
-                      <div className="flex gap-1">
+                      <div className="flex gap-0.5">
                         <button
                           type="button"
                           onClick={() => onTradeResource(tr.id, 'buy')}
-                          className="flex-1 cursor-pointer rounded bg-emerald-700/70 px-1 py-0.5 font-mono text-[9.5px] font-bold text-white hover:bg-emerald-600"
+                          className="flex-1 cursor-pointer rounded bg-emerald-700/80 py-0.5 font-mono text-[8.5px] font-bold text-white hover:bg-emerald-600"
                         >
-                          Buy {p.buy}G
+                          {p.buy}G
                         </button>
                         <button
                           type="button"
                           onClick={() => onTradeResource(tr.id, 'sell')}
-                          className="flex-1 cursor-pointer rounded bg-amber-700/70 px-1 py-0.5 font-mono text-[9.5px] font-bold text-white hover:bg-amber-600"
+                          className="flex-1 cursor-pointer rounded bg-amber-700/80 py-0.5 font-mono text-[8.5px] font-bold text-white hover:bg-amber-600"
                         >
-                          +{p.sell}G
+                          +{p.sell}
                         </button>
                       </div>
                     </div>
                   );
                 })}
               </div>
-
-              <div className="mt-2 border-t border-white/12 pt-1.5">
-                <div className="mb-1 flex items-center justify-between font-mono text-[9.5px] font-bold uppercase tracking-wider text-[#E6C98C]">
-                  <span>Armory Weapons (1 unit)</span>
-                  <span>Stock in Armory</span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                  {TRADE_WEAPONS.map((tw) => {
-                    const p = MARKET_WEAPON_PRICES[tw.id];
-                    return (
-                      <div
-                        key={tw.id}
-                        className="flex flex-col gap-1 rounded-lg border border-[#C99A4E]/30 bg-black/30 p-1.5 text-[9.5px]"
-                      >
-                        <div className="flex items-center justify-between font-bold">
-                          <span className={tw.color}>{tw.label}</span>
-                          <span className="font-mono text-amber-200 tabular-nums">
-                            {snapshot.weapons[tw.id]}
-                          </span>
-                        </div>
-                        <div className="flex gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => onTradeWeapon(tw.id, 'buy')}
-                            className="flex-1 cursor-pointer rounded bg-emerald-700/75 px-1 py-0.5 font-mono text-[8.5px] font-bold text-white hover:bg-emerald-600"
-                          >
-                            {p.buy}G
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onTradeWeapon(tw.id, 'sell')}
-                            className="flex-1 cursor-pointer rounded bg-amber-700/75 px-1 py-0.5 font-mono text-[8.5px] font-bold text-white hover:bg-amber-600"
-                          >
-                            +{p.sell}
-                          </button>
-                        </div>
+              <div className="mt-1.5 grid grid-cols-4 gap-1 border-t border-white/12 pt-1.5">
+                {TRADE_WEAPONS.map((tw) => {
+                  const p = MARKET_WEAPON_PRICES[tw.id];
+                  return (
+                    <div
+                      key={tw.id}
+                      className="flex flex-col gap-0.5 rounded border border-[#C99A4E]/30 bg-black/35 p-1 text-[9px]"
+                    >
+                      <div className="flex items-center justify-between font-bold">
+                        <span className={tw.color}>{tw.label}</span>
+                        <span className="font-mono text-amber-200 tabular-nums">
+                          {snapshot.weapons[tw.id]}
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
+                      <div className="flex gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => onTradeWeapon(tw.id, 'buy')}
+                          className="flex-1 cursor-pointer rounded bg-emerald-700/80 py-0.5 font-mono text-[8.5px] font-bold text-white hover:bg-emerald-600"
+                        >
+                          {p.buy}G
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onTradeWeapon(tw.id, 'sell')}
+                          className="flex-1 cursor-pointer rounded bg-amber-700/80 py-0.5 font-mono text-[8.5px] font-bold text-white hover:bg-amber-600"
+                        >
+                          +{p.sell}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {/* Scribe's Royal Ledger Popover (Taxes + Rations + Popularity Breakdown) */}
+          {/* Scribe's Royal Ledger Popover (Taxes & Food Rations) */}
           {openPanel === 'ledger' && (
-            <div className="w-full max-w-sm rounded-xl border-2 border-[#C99A4E]/80 bg-gradient-to-br from-[#F7EED4] to-[#E8D5AD] p-2.5 text-[#2C2014] shadow-2xl">
-              <div className="mb-1.5 flex items-center justify-between border-b border-[#BDA67E] pb-1">
-                <span className="flex items-center gap-1.5 font-serif text-xs font-extrabold">
+            <div className="sh-parchment w-full max-w-xs rounded-xl p-2.5 text-[#2C2014] shadow-2xl">
+              <div className="mb-1 flex items-center justify-between border-b border-[#A88C5F] pb-1">
+                <span className="flex items-center gap-1 font-serif text-xs font-extrabold">
                   <ScrollText className="h-3.5 w-3.5 text-[#8C5B1A]" strokeWidth={2.2} />
-                  Scribe&apos;s Royal Ledger
+                  Royal Ledger
                 </span>
                 <button
                   type="button"
@@ -487,17 +525,15 @@ export function IsoGameHUD({
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-
-              <div className="mb-2 flex items-center justify-between rounded-lg bg-[#2C2014]/8 px-2 py-1 text-[10px] font-mono">
-                <span>Pop Target: <strong>{snapshot.popularityTarget}</strong></span>
-                <span>Tax: <strong>{curTax.popularityDelta >= 0 ? `+${curTax.popularityDelta}` : curTax.popularityDelta}</strong></span>
-                <span>Food: <strong>{curRation.popularityDelta >= 0 ? `+${curRation.popularityDelta}` : curRation.popularityDelta}</strong></span>
-                <span>Shrine: <strong>+{snapshot.sanctuaryBonus}</strong></span>
+              <div className="mb-1.5 flex items-center justify-between rounded bg-[#2C2014]/10 px-2 py-0.5 font-mono text-[9.5px]">
+                <span>Target <strong>{snapshot.popularityTarget}</strong></span>
+                <span>Tax <strong>{curTax.popularityDelta >= 0 ? `+${curTax.popularityDelta}` : curTax.popularityDelta}</strong></span>
+                <span>Food <strong>{curRation.popularityDelta >= 0 ? `+${curRation.popularityDelta}` : curRation.popularityDelta}</strong></span>
+                <span>+{snapshot.sanctuaryBonus}</span>
               </div>
-
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <div>
-                  <div className="mb-0.5 flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#6D5636]">
+                  <div className="mb-0.5 flex items-center justify-between text-[9px] font-bold uppercase text-[#6D5636]">
                     <span>Food Rations</span>
                     <span>Variety ×{snapshot.foodVarietyCount}</span>
                   </div>
@@ -507,10 +543,10 @@ export function IsoGameHUD({
                         key={r.id}
                         type="button"
                         onClick={() => onSetRationLevel(r.id)}
-                        className={`cursor-pointer rounded border px-1.5 py-1 text-[10px] font-bold transition-all ${
+                        className={`cursor-pointer rounded border py-0.5 text-[9.5px] font-bold ${
                           snapshot.rationLevel === r.id
-                            ? 'border-[#8C5B1A] bg-[#2C2014] text-[#FDE68A]'
-                            : 'border-[#BDA67E] bg-white/55 text-[#3B2A1A] hover:bg-white/90'
+                            ? 'border-[#7C4E12] bg-[#2C2014] text-[#FDE68A]'
+                            : 'border-[#B59867] bg-white/55 text-[#3B2A1A] hover:bg-white/90'
                         }`}
                       >
                         {r.shortLabel}
@@ -518,11 +554,10 @@ export function IsoGameHUD({
                     ))}
                   </div>
                 </div>
-
                 <div>
-                  <div className="mb-0.5 flex items-center justify-between text-[9.5px] font-bold uppercase tracking-wider text-[#6D5636]">
+                  <div className="mb-0.5 flex items-center justify-between text-[9px] font-bold uppercase text-[#6D5636]">
                     <span>Tax Rate</span>
-                    <span className="font-mono text-amber-800">+{snapshot.taxGoldRate}G / cycle</span>
+                    <span className="font-mono text-amber-900">+{snapshot.taxGoldRate}G/cycle</span>
                   </div>
                   <div className="grid grid-cols-5 gap-1">
                     {TAX_RATES.map((t) => (
@@ -530,10 +565,10 @@ export function IsoGameHUD({
                         key={t.id}
                         type="button"
                         onClick={() => onSetTaxRate(t.id)}
-                        className={`cursor-pointer rounded border px-1 py-1 text-[10px] font-bold transition-all ${
+                        className={`cursor-pointer rounded border py-0.5 text-[9.5px] font-bold ${
                           snapshot.taxRate === t.id
-                            ? 'border-[#8C5B1A] bg-[#2C2014] text-[#FDE68A]'
-                            : 'border-[#BDA67E] bg-white/55 text-[#3B2A1A] hover:bg-white/90'
+                            ? 'border-[#7C4E12] bg-[#2C2014] text-[#FDE68A]'
+                            : 'border-[#B59867] bg-white/55 text-[#3B2A1A] hover:bg-white/90'
                         }`}
                       >
                         {t.shortLabel}
@@ -546,219 +581,244 @@ export function IsoGameHUD({
           )}
         </div>
 
-        {/* MAIN BOTTOM DOCK */}
-        <div className="flex flex-col gap-1.5 sm:flex-row sm:items-end sm:justify-between">
-          {/* LEFT-CENTER: Castle Stone Tabs & Build/Troop Tray */}
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border-2 border-[#7A6547] bg-gradient-to-b from-[#45382B]/96 to-[#2B2219]/98 shadow-[0_8px_28px_rgba(0,0,0,0.55)]">
-            <div className="flex items-center justify-between gap-1 border-b border-[#8F7854]/45 bg-[#241C14]/82 px-1.5 py-1">
-              <div className="flex items-center gap-1 overflow-x-auto">
-                {BUILD_CATEGORIES.map((tab) => {
-                  const active = tab.id === category;
+        {/* MAIN STRONGHOLD BOTTOM DOCK (Ultra-compact in landscape mobile!) */}
+        <div className="sh-bottom-dock flex items-end justify-between gap-1">
+          {/* LEFT-CENTER: Stone Tabs + Parchment Tray + Vertical Repair/Demolish Tool Strip */}
+          <div className="sh-stone-bar flex min-w-0 flex-1 overflow-hidden rounded-xl">
+            {/* Vertical Tool Strip: Repair (Hammer) & Demolish (X) */}
+            <div className="flex shrink-0 flex-col justify-center gap-0.5 border-r border-[#8F7854]/55 bg-[#231B14]/90 p-0.5 sm:p-1">
+              <button
+                type="button"
+                onClick={() => onSetToolMode('repair')}
+                title="Repair damaged friendly building"
+                className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded border transition-colors sm:h-8 sm:w-7 ${
+                  snapshot.toolMode === 'repair'
+                    ? 'border-sky-300 bg-sky-600 text-white'
+                    : 'border-[#7A6547]/60 bg-[#3B2F23] text-sky-200 hover:border-sky-400'
+                }`}
+              >
+                <Hammer className="h-3 w-3 sm:h-3.5 sm:w-3.5" strokeWidth={2.2} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetToolMode('demolish')}
+                title="Demolish friendly building (50% refund)"
+                className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded border transition-colors sm:h-8 sm:w-7 ${
+                  snapshot.toolMode === 'demolish'
+                    ? 'border-rose-300 bg-rose-700 text-white'
+                    : 'border-[#7A6547]/60 bg-[#3B2F23] text-rose-300 hover:border-rose-400'
+                }`}
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={2.4} />
+              </button>
+            </div>
+
+            <div className="flex min-w-0 flex-1 flex-col">
+              {/* Tab Strip */}
+              <div className="sh-dock-tab-row flex items-center justify-between gap-1 border-b border-[#8F7854]/45 bg-[#231B14]/82 px-1 py-0.5 sm:px-1.5 sm:py-1">
+                <div className="flex items-center gap-0.5 overflow-x-auto sm:gap-1">
+                  {BUILD_CATEGORIES.map((tab) => {
+                    const active = tab.id === category;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setCategory(tab.id)}
+                        className={`cursor-pointer rounded px-1.5 py-0.5 text-[9.5px] font-bold whitespace-nowrap transition-colors sm:px-2.5 sm:text-[10.5px] ${
+                          active
+                            ? 'bg-[#EEDBB3] text-[#2A1F14] shadow-inner'
+                            : 'text-[#D6C3A0] hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {snapshot.trainingCount > 0 && (
+                    <span className="hidden font-mono text-[9.5px] text-amber-300 tabular-nums md:inline">
+                      {snapshot.trainingLabel} ({snapshot.trainingCount})
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setOpenPanel((p) => (p === 'market' ? 'none' : 'market'))}
+                    className={`inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-bold transition-colors ${
+                      openPanel === 'market'
+                        ? 'bg-[#F5A623] text-[#23190F]'
+                        : 'bg-white/10 text-[#F7EBD2] hover:bg-white/20'
+                    }`}
+                  >
+                    <Store className="h-2.5 w-2.5 sm:h-3 sm:w-3" strokeWidth={2} />
+                    <span className="hidden sm:inline">Market</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpenPanel((p) => (p === 'ledger' ? 'none' : 'ledger'))}
+                    className={`inline-flex cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-bold transition-colors ${
+                      openPanel === 'ledger'
+                        ? 'bg-[#F5A623] text-[#23190F]'
+                        : 'bg-white/10 text-[#F7EBD2] hover:bg-white/20'
+                    }`}
+                  >
+                    <ScrollText className="h-2.5 w-2.5 sm:h-3 sm:w-3" strokeWidth={2} />
+                    <span className="hidden sm:inline">Tax</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Build & Troop Buttons Tray */}
+              <div className="sh-dock-tray flex items-stretch gap-1 overflow-x-auto p-1 sm:gap-1.5 sm:p-1.5">
+                {categoryBuildings.map((bld) => {
+                  const isSelected = snapshot.selectedBuild === bld.id;
+                  const afford = canAfford(snapshot.resources, bld.cost, 1);
                   return (
                     <button
-                      key={tab.id}
+                      key={bld.id}
                       type="button"
-                      onClick={() => setCategory(tab.id)}
-                      className={`cursor-pointer rounded-md px-2 py-0.5 text-[10.5px] font-bold whitespace-nowrap transition-colors sm:px-2.5 sm:text-[11px] ${
-                        active
-                          ? 'bg-[#EEDBB3] text-[#2A1F14] shadow-inner'
-                          : 'text-[#D6C3A0] hover:bg-white/10 hover:text-white'
+                      onClick={() => onSelectBuild(bld.id)}
+                      title={`${bld.name}: ${bld.summary}`}
+                      className={`sh-build-btn flex min-w-[52px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-md border px-1 py-0.5 transition-all sm:min-w-[60px] sm:py-1 ${
+                        isSelected
+                          ? 'border-[#F5A623] bg-[#F5A623] text-[#241A10] shadow-[0_0_10px_rgba(245,166,35,0.45)]'
+                          : afford
+                            ? 'border-[#8D7554]/75 bg-[#F2E5C7]/14 text-[#F8EED8] hover:border-[#F5A623]/75 hover:bg-[#F2E5C7]/24'
+                            : 'border-white/10 bg-black/25 text-[#9B8D76]'
                       }`}
                     >
-                      {tab.label}
+                      <IsoBuildingIcon type={bld.id} />
+                      <span className="mt-0.5 text-[8.5px] font-bold leading-none sm:text-[9.5px]">
+                        {bld.shortName}
+                      </span>
+                      <span
+                        className={`font-mono text-[7px] leading-none tabular-nums sm:text-[7.5px] ${
+                          isSelected ? 'font-bold text-[#241A10]' : 'text-[#D6C4A1]'
+                        }`}
+                      >
+                        {formatCost(bld.cost)}
+                      </span>
                     </button>
                   );
                 })}
-              </div>
 
-              <div className="flex shrink-0 items-center gap-1">
-                {snapshot.trainingCount > 0 && (
-                  <span className="mr-1 hidden font-mono text-[10px] text-amber-300 tabular-nums md:inline">
-                    {snapshot.trainingLabel} ({snapshot.trainingCount})
-                  </span>
+                {category === 'armory' && (
+                  <div className="flex shrink-0 items-center gap-1 border-l border-[#8F7854]/45 pl-1.5 text-[9.5px] text-[#F7EBD2]">
+                    {TRADE_WEAPONS.map((tw) => (
+                      <div
+                        key={tw.id}
+                        className="flex flex-col items-center justify-center rounded border border-[#C99A4E]/45 bg-black/30 px-1.5 py-0.5"
+                      >
+                        <span className={`text-[8px] font-bold uppercase ${tw.color}`}>
+                          {tw.label}
+                        </span>
+                        <span className="font-mono text-[11px] font-extrabold tabular-nums">
+                          {snapshot.weapons[tw.id]}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 )}
-                <button
-                  type="button"
-                  onClick={() => setOpenPanel((p) => (p === 'market' ? 'none' : 'market'))}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                    openPanel === 'market'
-                      ? 'bg-[#F5A623] text-[#23190F]'
-                      : 'bg-white/10 text-[#F7EBD2] hover:bg-white/20'
-                  }`}
-                >
-                  <Store className="h-3 w-3" strokeWidth={2} />
-                  <span>Market</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOpenPanel((p) => (p === 'ledger' ? 'none' : 'ledger'))}
-                  className={`inline-flex cursor-pointer items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                    openPanel === 'ledger'
-                      ? 'bg-[#F5A623] text-[#23190F]'
-                      : 'bg-white/10 text-[#F7EBD2] hover:bg-white/20'
-                  }`}
-                >
-                  <ScrollText className="h-3 w-3" strokeWidth={2} />
-                  <span>Tax</span>
-                </button>
-              </div>
-            </div>
 
-            <div className="flex items-stretch gap-1 overflow-x-auto p-1.5 sm:gap-1.5">
-              {categoryBuildings.map((bld) => {
-                const isSelected = snapshot.selectedBuild === bld.id;
-                const afford = canAfford(snapshot.resources, bld.cost, 1);
-                return (
-                  <button
-                    key={bld.id}
-                    type="button"
-                    onClick={() => onSelectBuild(bld.id)}
-                    title={`${bld.name}: ${bld.summary}`}
-                    className={`flex min-w-[58px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border px-1.5 py-1 transition-all sm:min-w-[64px] ${
-                      isSelected
-                        ? 'border-[#F5A623] bg-[#F5A623] text-[#241A10] shadow-[0_0_12px_rgba(245,166,35,0.45)]'
-                        : afford
-                          ? 'border-[#7D6A4C]/70 bg-[#F2E5C7]/12 text-[#F8EED8] hover:border-[#F5A623]/70 hover:bg-[#F2E5C7]/22'
-                          : 'border-white/10 bg-black/20 text-[#9B8D76]'
-                    }`}
-                  >
-                    <IsoBuildingIcon type={bld.id} />
-                    <span className="mt-0.5 text-[9px] font-bold leading-none sm:text-[10px]">
-                      {bld.shortName}
-                    </span>
-                    <span
-                      className={`mt-0.5 font-mono text-[8px] leading-none tabular-nums ${
-                        isSelected ? 'font-semibold text-[#241A10]' : 'text-[#D6C4A1]'
-                      }`}
+                {category === 'military' && (
+                  <div className="flex shrink-0 items-stretch gap-1 border-l border-[#8F7854]/45 pl-1">
+                    <button
+                      type="button"
+                      onClick={() => setRecruitQty((q) => (q === 1 ? 5 : 1))}
+                      className="flex min-w-[28px] cursor-pointer flex-col items-center justify-center rounded border border-[#F5A623]/55 bg-[#F5A623]/20 px-1 font-mono text-[9.5px] font-extrabold text-[#F5A623]"
                     >
-                      {formatCost(bld.cost)}
-                    </span>
-                  </button>
-                );
-              })}
-
-              {/* Armory Tab: Live Weapon Stock Counters */}
-              {category === 'armory' && (
-                <div className="flex shrink-0 items-center gap-1.5 border-l border-[#8F7854]/45 pl-2 text-[10px] text-[#F7EBD2]">
-                  {TRADE_WEAPONS.map((tw) => (
-                    <div
-                      key={tw.id}
-                      className="flex flex-col items-center justify-center rounded-lg border border-[#C99A4E]/40 bg-black/30 px-2 py-1"
-                    >
-                      <span className={`text-[8.5px] font-bold uppercase ${tw.color}`}>
-                        {tw.label}
-                      </span>
-                      <span className="font-mono text-xs font-extrabold tabular-nums">
-                        {snapshot.weapons[tw.id]}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Military Tab: Barracks Troops (Gold + Armory), Gold-Only Mercenaries & Engineer's Guild */}
-              {category === 'military' && (
-                <div className="flex shrink-0 items-stretch gap-1 border-l border-[#8F7854]/45 pl-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setRecruitQty((q) => (q === 1 ? 5 : 1))}
-                    className="flex min-w-[32px] cursor-pointer flex-col items-center justify-center rounded-lg border border-[#F5A623]/55 bg-[#F5A623]/18 px-1 font-mono text-[10px] font-extrabold text-[#F5A623] hover:bg-[#F5A623]/30"
-                    title="Toggle recruit batch quantity"
-                  >
-                    x{recruitQty}
-                  </button>
-
-                  {RECRUITABLE_BARRACKS_UNITS.map((u) => {
-                    const hasReq = snapshot.barracksCount > 0;
-                    const afford =
-                      canAfford(snapshot.resources, u.cost, 1) &&
-                      canAffordWeapons(snapshot.weapons, u.weaponCost, 1);
-                    const wLabel = formatWeaponCost(u.weaponCost);
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => onRecruitUnit(u.id, recruitQty)}
-                        title={`${u.name}: ${formatCost(u.cost)}${wLabel ? ` + ${wLabel}` : ''}`}
-                        className={`flex min-w-[54px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 transition-all ${
-                          hasReq && afford
-                            ? 'border-emerald-400/45 bg-emerald-950/55 text-[#F8EED8] hover:border-emerald-300'
-                            : 'border-white/12 bg-black/25 text-[#9B8D76]'
-                        }`}
-                      >
-                        <IsoUnitIcon type={u.id} />
-                        <span className="mt-0.5 text-[9px] font-bold leading-none">{u.shortName}</span>
-                        <span className="mt-0.5 font-mono text-[7.5px] leading-none text-[#CBD5E1] tabular-nums">
-                          {hasReq ? `${u.cost.gold ?? 0}G` : 'Barr.'}
-                        </span>
-                        {hasReq && wLabel && (
-                          <span className="mt-0.5 font-mono text-[7px] leading-none text-amber-200/90 tabular-nums">
-                            {wLabel}
+                      x{recruitQty}
+                    </button>
+                    {RECRUITABLE_BARRACKS_UNITS.map((u) => {
+                      const hasReq = snapshot.barracksCount > 0;
+                      const afford =
+                        canAfford(snapshot.resources, u.cost, 1) &&
+                        canAffordWeapons(snapshot.weapons, u.weaponCost, 1);
+                      const wLabel = formatWeaponCost(u.weaponCost);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => onRecruitUnit(u.id, recruitQty)}
+                          title={`${u.name}: ${formatCost(u.cost)}${wLabel ? ` + ${wLabel}` : ''}`}
+                          className={`sh-build-btn flex min-w-[48px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-md border px-1 py-0.5 ${
+                            hasReq && afford
+                              ? 'border-emerald-400/45 bg-emerald-950/55 text-[#F8EED8] hover:border-emerald-300'
+                              : 'border-white/12 bg-black/25 text-[#9B8D76]'
+                          }`}
+                        >
+                          <IsoUnitIcon type={u.id} />
+                          <span className="mt-0.5 text-[8px] font-bold leading-none sm:text-[9px]">
+                            {u.shortName}
                           </span>
-                        )}
-                      </button>
-                    );
-                  })}
-
-                  <div className="mx-0.5 w-[1px] bg-amber-500/35" />
-
-                  {RECRUITABLE_MERC_UNITS.map((u) => {
-                    const hasReq = snapshot.mercenaryCount > 0;
-                    const afford = canAfford(snapshot.resources, u.cost, 1);
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => onRecruitUnit(u.id, recruitQty)}
-                        title={`${u.name} (Gold only · Instant hire)`}
-                        className={`flex min-w-[48px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 transition-all ${
-                          hasReq && afford
-                            ? 'border-amber-400/55 bg-amber-950/55 text-[#FDE68A] hover:border-amber-300'
-                            : 'border-white/12 bg-black/25 text-[#9B8D76]'
-                        }`}
-                      >
-                        <IsoUnitIcon type={u.id} />
-                        <span className="mt-0.5 text-[9px] font-bold leading-none">{u.shortName}</span>
-                        <span className="mt-0.5 font-mono text-[7.5px] leading-none text-amber-200 tabular-nums">
-                          {hasReq ? `${u.cost.gold}G` : 'Merc'}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  <div className="mx-0.5 w-[1px] bg-rose-500/35" />
-
-                  {RECRUITABLE_SIEGE_UNITS.map((u) => {
-                    const hasReq = snapshot.workshopCount > 0;
-                    const afford = canAfford(snapshot.resources, u.cost, 1);
-                    return (
-                      <button
-                        key={u.id}
-                        type="button"
-                        onClick={() => onRecruitUnit(u.id, 1)}
-                        title={`${u.name} (Engineer's Guild): ${formatCost(u.cost)}`}
-                        className={`flex min-w-[54px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-lg border px-1 py-1 transition-all ${
-                          hasReq && afford
-                            ? 'border-rose-400/45 bg-rose-950/55 text-[#F8EED8] hover:border-rose-300'
-                            : 'border-white/12 bg-black/25 text-[#9B8D76]'
-                        }`}
-                      >
-                        <IsoUnitIcon type={u.id} />
-                        <span className="mt-0.5 text-[9px] font-bold leading-none">{u.shortName}</span>
-                        <span className="mt-0.5 font-mono text-[7.5px] leading-none text-slate-300 tabular-nums">
-                          {hasReq ? formatCost(u.cost) : 'Guild'}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+                          <span className="font-mono text-[7px] leading-none text-amber-200 tabular-nums">
+                            {hasReq ? `${u.cost.gold ?? 0}G` : 'Barr.'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <div className="mx-0.5 w-[1px] bg-amber-500/35" />
+                    {RECRUITABLE_MERC_UNITS.map((u) => {
+                      const hasReq = snapshot.mercenaryCount > 0;
+                      const afford = canAfford(snapshot.resources, u.cost, 1);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => onRecruitUnit(u.id, recruitQty)}
+                          title={`${u.name} (Gold only)`}
+                          className={`sh-build-btn flex min-w-[44px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-md border px-1 py-0.5 ${
+                            hasReq && afford
+                              ? 'border-amber-400/55 bg-amber-950/55 text-[#FDE68A]'
+                              : 'border-white/12 bg-black/25 text-[#9B8D76]'
+                          }`}
+                        >
+                          <IsoUnitIcon type={u.id} />
+                          <span className="mt-0.5 text-[8px] font-bold leading-none sm:text-[9px]">
+                            {u.shortName}
+                          </span>
+                          <span className="font-mono text-[7px] leading-none text-amber-200 tabular-nums">
+                            {hasReq ? `${u.cost.gold}G` : 'Merc'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    <div className="mx-0.5 w-[1px] bg-rose-500/35" />
+                    {RECRUITABLE_SIEGE_UNITS.map((u) => {
+                      const hasReq = snapshot.workshopCount > 0;
+                      const afford = canAfford(snapshot.resources, u.cost, 1);
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => onRecruitUnit(u.id, 1)}
+                          title={`${u.name}: ${formatCost(u.cost)}`}
+                          className={`sh-build-btn flex min-w-[46px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-md border px-1 py-0.5 ${
+                            hasReq && afford
+                              ? 'border-rose-400/45 bg-rose-950/55 text-[#F8EED8]'
+                              : 'border-white/12 bg-black/25 text-[#9B8D76]'
+                          }`}
+                        >
+                          <IsoUnitIcon type={u.id} />
+                          <span className="mt-0.5 text-[8px] font-bold leading-none sm:text-[9px]">
+                            {u.shortName}
+                          </span>
+                          <span className="font-mono text-[7px] leading-none text-slate-300 tabular-nums">
+                            {hasReq ? formatCost(u.cost) : 'Guild'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* RIGHT SIDE: Interactive Minimap + Clickable Royal Ledger Book */}
-          <div className="flex shrink-0 items-end justify-end gap-1.5">
-            <div className="overflow-hidden rounded-xl border-2 border-[#7A6547] bg-[#241C14] p-1 shadow-[0_8px_24px_rgba(0,0,0,0.55)]">
+          {/* RIGHT SIDE: Stone-framed Interactive Minimap + Scribe Advisor Holding Open Ledger */}
+          <div className="flex shrink-0 items-end gap-1">
+            <div className="sh-minimap-box sh-stone-bar overflow-hidden rounded-xl p-0.5 sm:p-1">
               <canvas
                 ref={minimapRef}
                 width={160}
@@ -777,43 +837,51 @@ export function IsoGameHUD({
                 onPointerCancel={() => {
                   draggingMiniRef.current = false;
                 }}
-                className="block h-[66px] w-[88px] cursor-crosshair touch-none rounded-md sm:h-[78px] sm:w-[104px]"
-                title="Tap or drag minimap to jump across the 64×64 map"
+                className="block h-[60px] w-[80px] cursor-crosshair touch-none rounded sm:h-[78px] sm:w-[104px]"
+                title="Tap or drag minimap to pan camera"
               />
             </div>
 
             <button
               type="button"
               onClick={() => setOpenPanel((p) => (p === 'ledger' ? 'none' : 'ledger'))}
-              title="Open Scribe's Royal Ledger (Taxes & Food Rations)"
-              className="flex cursor-pointer overflow-hidden rounded-xl border-2 border-[#7A6547] bg-[#3B2A1A] p-0.5 text-left shadow-[0_8px_24px_rgba(0,0,0,0.55)] transition-transform hover:scale-[1.02]"
+              title="Open Royal Ledger (Taxes & Food Rations)"
+              className="sh-scribe-card sh-stone-bar relative flex cursor-pointer items-center gap-1 rounded-xl p-1 text-left transition-transform hover:scale-[1.02]"
             >
-              <div className="flex w-[64px] flex-col items-center justify-center rounded-l-lg border-r border-[#BDA67E] bg-gradient-to-br from-[#F7EED4] to-[#E8D6AF] px-1.5 py-1.5 text-[#2C2014] sm:w-[74px] sm:py-2">
-                <span className="font-mono text-[7px] font-bold uppercase tracking-wider text-[#6D5636]">
-                  Popular
-                </span>
-                <div className={`mt-0.5 flex items-center gap-0.5 ${popColor}`}>
-                  <PopMoodIcon className="h-3.5 w-3.5" strokeWidth={2.2} />
-                  <span className="font-serif text-base font-extrabold leading-none tabular-nums sm:text-lg">
-                    {snapshot.popularity}
-                  </span>
-                </div>
-                <span className="mt-0.5 font-mono text-[7px] text-[#7A6240]">
-                  Food ×{snapshot.foodVarietyCount}
-                </span>
+              {/* Hooded Scribe Advisor Avatar (hidden on compact mobile landscape) */}
+              <div className="sh-scribe-avatar -ml-0.5 hidden shrink-0 self-end sm:block">
+                <ScribeAdvisorSvg className="h-[68px] w-[52px]" />
               </div>
 
-              <div className="flex w-[74px] flex-col justify-center gap-1 rounded-r-lg bg-gradient-to-bl from-[#F7EED4] to-[#E6D3AA] px-2 py-1.5 text-[#2C2014] sm:w-[86px] sm:py-2">
-                <div className="flex items-center justify-between gap-1 text-[11px] font-bold tabular-nums">
-                  <Coins className="h-3.5 w-3.5 text-amber-600" strokeWidth={2.2} />
-                  <span className="font-serif">{snapshot.resources.gold}</span>
-                </div>
-                <div className="h-[1px] bg-[#BDA67E]/60" />
-                <div className="flex items-center justify-between gap-1 text-[10.5px] font-bold tabular-nums">
-                  <Users className="h-3.5 w-3.5 text-[#14213D]" strokeWidth={2.2} />
-                  <span className="font-mono text-[9.5px]">
-                    {snapshot.populationUsed}/{snapshot.populationCap}
+              {/* Open Aged Parchment Ledger Book */}
+              <div className="sh-parchment flex overflow-hidden rounded-lg text-[#2C2014]">
+                <div className="flex w-[52px] flex-col items-center justify-center border-r border-[#B59867] px-1 py-1 sm:w-[60px] sm:py-1.5">
+                  <span className="font-mono text-[6.5px] font-bold uppercase tracking-wider text-[#6D5636]">
+                    Pop
                   </span>
+                  <div className={`flex items-center gap-0.5 ${popColor}`}>
+                    <PopMoodIcon className="h-3 w-3" strokeWidth={2.2} />
+                    <span className="font-serif text-sm font-extrabold leading-none tabular-nums sm:text-base">
+                      {snapshot.popularity}
+                    </span>
+                  </div>
+                  <span className="font-mono text-[6.5px] text-[#7A6240]">
+                    Food×{snapshot.foodVarietyCount}
+                  </span>
+                </div>
+
+                <div className="flex w-[60px] flex-col justify-center gap-0.5 px-1.5 py-1 sm:w-[70px] sm:py-1.5">
+                  <div className="flex items-center justify-between gap-1 text-[10px] font-bold tabular-nums">
+                    <Coins className="h-3 w-3 text-amber-700" strokeWidth={2.2} />
+                    <span className="font-serif">{snapshot.resources.gold}</span>
+                  </div>
+                  <div className="h-[1px] bg-[#B59867]/65" />
+                  <div className="flex items-center justify-between gap-1 text-[9.5px] font-bold tabular-nums">
+                    <Users className="h-3 w-3 text-[#14213D]" strokeWidth={2.2} />
+                    <span className="font-mono text-[8.5px]">
+                      {snapshot.populationUsed}/{snapshot.populationCap}
+                    </span>
+                  </div>
                 </div>
               </div>
             </button>

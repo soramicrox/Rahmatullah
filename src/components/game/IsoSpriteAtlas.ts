@@ -107,8 +107,8 @@ function drawBrickCourses(
   height: number,
   rows: number,
 ): void {
-  ctx.strokeStyle = 'rgba(72, 50, 26, 0.2)';
-  ctx.lineWidth = 0.65;
+  ctx.strokeStyle = 'rgba(58, 38, 18, 0.32)';
+  ctx.lineWidth = 0.75;
   for (let i = 1; i < rows; i++) {
     const t = i / rows;
     const y = cy - height * (1 - t);
@@ -117,7 +117,38 @@ function drawBrickCourses(
     ctx.lineTo(cx, y + ry);
     ctx.lineTo(cx + rx, y);
     ctx.stroke();
+
+    // Vertical staggered mortar ticks on sunlit left and shaded right faces
+    const cols = 3;
+    const offset = i % 2 === 0 ? 0.16 : 0;
+    const nextY = cy - height * (1 - (i + 1) / rows);
+    for (let j = 1; j <= cols; j++) {
+      const f = Math.min(0.92, j / (cols + 0.5) + offset);
+      // Left face
+      const lx = cx - rx + rx * f;
+      const lyTop = y + ry * f;
+      const lyBot = nextY + ry * f;
+      ctx.beginPath();
+      ctx.moveTo(lx, lyTop);
+      ctx.lineTo(lx, Math.min(cy + ry, lyBot));
+      ctx.stroke();
+      // Right face
+      const rxp = cx + rx * f;
+      const ryTop = y + ry * (1 - f);
+      const ryBot = nextY + ry * (1 - f);
+      ctx.beginPath();
+      ctx.moveTo(rxp, ryTop);
+      ctx.lineTo(rxp, Math.min(cy + ry, ryBot));
+      ctx.stroke();
+    }
   }
+  // Subtle weathered stone highlight band near parapet
+  ctx.strokeStyle = 'rgba(255, 240, 206, 0.25)';
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(cx - rx + 1, cy - height + 1.5);
+  ctx.lineTo(cx, cy - height + ry + 1.5);
+  ctx.stroke();
 }
 
 function drawBanner(
@@ -188,6 +219,8 @@ export interface IsoSpriteAtlas {
   waterTiles: HTMLCanvasElement[];
   rockGroundTiles: HTMLCanvasElement[];
   saltTiles: HTMLCanvasElement[];
+  oasisBlendSprite: HTMLCanvasElement;
+  waterBlendSprite: HTMLCanvasElement;
   cliffSprites: HTMLCanvasElement[];
   palmSprites: HTMLCanvasElement[];
   boulderSprites: HTMLCanvasElement[];
@@ -199,273 +232,372 @@ function rafYield(): Promise<void> {
   return new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
 }
 
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const n = parseInt(clean.length === 3 ? clean.split('').map((ch) => ch + ch).join('') : clean, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
 /**
- * Generates and caches procedural offscreen isometric terrain & prop sprites.
+ * Generates gritty pixel-level desert/stone/grass noise inside an isometric tile using ImageData.
+ */
+function paintGrittyIsoTile(
+  baseHex: string,
+  altHex: string,
+  seed: number,
+  grainStrength: number,
+  pebbleChance: number,
+  pebbleDarkRgb: [number, number, number],
+  pebbleLightRgb: [number, number, number],
+  extraBlades = false,
+): HTMLCanvasElement {
+  const w = TILE_W + 4;
+  const h = TILE_H + 4;
+  const [c, ctx] = makeCanvas(w, h);
+  const cx = w / 2;
+  const cy = h / 2;
+  const rand = seededRand(seed);
+  const [br, bg, bb] = hexToRgb(baseHex);
+  const [ar, ag, ab] = hexToRgb(altHex);
+
+  const img = ctx.createImageData(w, h);
+  const d = img.data;
+  const hw = TILE_W / 2 + 1.2;
+  const hh = TILE_H / 2 + 1.2;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = Math.abs(x - cx) / hw;
+      const dy = Math.abs(y - cy) / hh;
+      if (dx + dy > 1.0) continue;
+
+      const idx = (y * w + x) * 4;
+      // Soft macro mottling + fine grit noise
+      const wave =
+        Math.sin((x + seed * 0.13) * 0.14) * Math.cos((y + seed * 0.07) * 0.18) * 0.5 + 0.5;
+      const mix = wave * 0.65 + rand() * 0.35;
+      const grain = (rand() - 0.5) * grainStrength;
+      const micro = ((x * 37 + y * 91 + seed) & 7) - 3.5;
+
+      let r = br * (1 - mix) + ar * mix + grain + micro * 0.9;
+      let g = bg * (1 - mix) + ag * mix + grain * 0.92 + micro * 0.85;
+      let b = bb * (1 - mix) + ab * mix + grain * 0.8 + micro * 0.7;
+
+      const p = rand();
+      if (p < pebbleChance * 0.55) {
+        r = r * 0.55 + pebbleDarkRgb[0] * 0.45;
+        g = g * 0.55 + pebbleDarkRgb[1] * 0.45;
+        b = b * 0.55 + pebbleDarkRgb[2] * 0.45;
+      } else if (p < pebbleChance) {
+        r = r * 0.55 + pebbleLightRgb[0] * 0.45;
+        g = g * 0.55 + pebbleLightRgb[1] * 0.45;
+        b = b * 0.55 + pebbleLightRgb[2] * 0.45;
+      }
+
+      d[idx] = Math.max(0, Math.min(255, r));
+      d[idx + 1] = Math.max(0, Math.min(255, g));
+      d[idx + 2] = Math.max(0, Math.min(255, b));
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Add subtle micro gravel flecks & optional grass tufts
+  ctx.save();
+  diamondPath(ctx, cx, cy, TILE_W + 1.5, TILE_H + 1.5);
+  ctx.clip();
+  for (let i = 0; i < (extraBlades ? 16 : 9); i++) {
+    const px = 8 + rand() * (w - 16);
+    const py = 5 + rand() * (h - 10);
+    if (extraBlades) {
+      ctx.fillStyle = rand() > 0.4 ? 'rgba(42, 78, 28, 0.45)' : 'rgba(154, 198, 92, 0.4)';
+      ctx.fillRect(px, py, 1.3, 3.2);
+      ctx.fillRect(px + 1.4, py + 0.5, 1.1, 2.5);
+    } else {
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(84, 58, 30, 0.25)' : 'rgba(246, 230, 198, 0.26)';
+      ctx.fillRect(px, py, 1.8, 1.2);
+    }
+  }
+  ctx.restore();
+  return c;
+}
+
+/**
+ * Generates and caches gritty procedural bitmap isometric terrain & prop sprites.
  * Emits real progress milestones for the pre-render loading screen.
  */
 export async function buildIsoSpriteAtlas(
   mapDef: MapDefinition,
   onProgress: (percent: number, label: string) => void,
 ): Promise<IsoSpriteAtlas> {
-  onProgress(12, 'Baking Desert Sand & Salt Basin Textures...');
+  onProgress(12, 'Baking Gritty Desert Sandstone & Gravel Bitmaps...');
   await rafYield();
 
-  // 1. Desert Sand Tiles (6 organic variants, no grid lines)
+  // 1. Desert Sand Tiles (6 gritty pixel-noise variants, realistic earthy Crusader palette)
   const sandTiles: HTMLCanvasElement[] = [];
   for (let v = 0; v < 6; v++) {
-    const [c, ctx] = makeCanvas(TILE_W + 2, TILE_H + 2);
-    const cx = c.width / 2;
-    const cy = c.height / 2;
-    const rand = seededRand(101 + v * 97 + mapDef.id.charCodeAt(0) * 13);
-
-    diamondPath(ctx, cx, cy, TILE_W + 1.5, TILE_H + 1.5);
-    ctx.save();
-    ctx.clip();
-
-    const grad = ctx.createLinearGradient(cx - 24, cy - 14, cx + 24, cy + 14);
-    grad.addColorStop(0, v % 2 === 0 ? mapDef.sandBase : mapDef.sandAlt);
-    grad.addColorStop(1, v % 2 === 0 ? mapDef.sandAlt : mapDef.sandBase);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, c.width, c.height);
-
-    ctx.strokeStyle = 'rgba(255, 246, 224, 0.24)';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 3; i++) {
-      const rx = 12 + rand() * 32;
-      const ry = 6 + rand() * 18;
-      ctx.beginPath();
-      ctx.moveTo(rx - 9, ry);
-      ctx.quadraticCurveTo(rx, ry - 2.4, rx + 10, ry + 1);
-      ctx.stroke();
-    }
-
-    for (let i = 0; i < 20; i++) {
-      const px = rand() * c.width;
-      const py = rand() * c.height;
-      const r = 0.6 + rand() * 1.1;
-      ctx.fillStyle = rand() > 0.45 ? 'rgba(138, 102, 54, 0.2)' : 'rgba(255, 249, 232, 0.24)';
-      ctx.beginPath();
-      ctx.arc(px, py, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-    sandTiles.push(c);
+    sandTiles.push(
+      paintGrittyIsoTile(
+        v % 2 === 0 ? mapDef.sandBase : mapDef.sandAlt,
+        v % 2 === 0 ? '#B79362' : '#CFA973',
+        101 + v * 97 + mapDef.id.charCodeAt(0) * 13,
+        24,
+        0.045,
+        [102, 72, 40],
+        [238, 219, 180],
+      ),
+    );
   }
 
-  // 1b. Salt Flat Tiles (3 pale shimmering crystalline variants)
+  // 1b. Salt Flat Tiles (3 gritty crystalline variants)
   const saltTiles: HTMLCanvasElement[] = [];
   for (let v = 0; v < 3; v++) {
-    const [c, ctx] = makeCanvas(TILE_W + 2, TILE_H + 2);
-    const cx = c.width / 2;
-    const cy = c.height / 2;
-    const rand = seededRand(250 + v * 61);
-    diamondPath(ctx, cx, cy, TILE_W + 1.5, TILE_H + 1.5);
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = v % 2 === 0 ? '#EAE2CE' : '#DFD6BE';
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = 0.9;
-    for (let i = 0; i < 6; i++) {
-      const px = 10 + rand() * 44;
-      const py = 6 + rand() * 20;
-      ctx.beginPath();
-      ctx.moveTo(px - 6, py);
-      ctx.lineTo(px + 6, py + (rand() - 0.5) * 4);
-      ctx.stroke();
-    }
-    ctx.restore();
-    saltTiles.push(c);
+    saltTiles.push(
+      paintGrittyIsoTile(
+        '#DFD5BD',
+        '#C9BCA0',
+        250 + v * 61,
+        18,
+        0.04,
+        [152, 138, 114],
+        [250, 246, 238],
+      ),
+    );
   }
 
-  onProgress(32, 'Baking Oasis Grass & Shimmering Water...');
+  onProgress(32, 'Blending Organic Oasis Grass & Shimmering Water...');
   await rafYield();
 
-  // 2. Lush Oasis Grass Tiles
+  // 2. Lush Oasis Grass Tiles (gritty earthy turf)
   const oasisTiles: HTMLCanvasElement[] = [];
   for (let v = 0; v < 4; v++) {
-    const [c, ctx] = makeCanvas(TILE_W + 2, TILE_H + 2);
-    const cx = c.width / 2;
-    const cy = c.height / 2;
-    const rand = seededRand(404 + v * 53);
-
-    diamondPath(ctx, cx, cy, TILE_W + 1.5, TILE_H + 1.5);
-    ctx.save();
-    ctx.clip();
-    const grad = ctx.createLinearGradient(0, 0, c.width, c.height);
-    grad.addColorStop(0, v % 2 === 0 ? '#79A858' : '#6FA050');
-    grad.addColorStop(1, '#5D8E42');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, c.width, c.height);
-
-    for (let i = 0; i < 20; i++) {
-      const gx = rand() * c.width;
-      const gy = rand() * c.height;
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(155, 206, 108, 0.42)' : 'rgba(56, 98, 42, 0.35)';
-      ctx.fillRect(gx, gy, 1.5, 3);
-    }
-    ctx.restore();
-    oasisTiles.push(c);
+    oasisTiles.push(
+      paintGrittyIsoTile(
+        v % 2 === 0 ? '#658F43' : '#58813A',
+        '#4A6F30',
+        404 + v * 53,
+        22,
+        0.055,
+        [44, 68, 28],
+        [146, 184, 92],
+        true,
+      ),
+    );
   }
+
+  // Organic rounded blend decals so oasis grass & water never show zig-zag diamond borders!
+  const [oasisBlendSprite, obCtx] = makeCanvas(TILE_W + 46, TILE_H + 34);
+  const obG = obCtx.createRadialGradient(
+    oasisBlendSprite.width / 2,
+    oasisBlendSprite.height / 2,
+    12,
+    oasisBlendSprite.width / 2,
+    oasisBlendSprite.height / 2,
+    oasisBlendSprite.width * 0.48,
+  );
+  obG.addColorStop(0, 'rgba(92, 134, 58, 0.92)');
+  obG.addColorStop(0.58, 'rgba(104, 138, 66, 0.65)');
+  obG.addColorStop(0.84, 'rgba(146, 148, 86, 0.25)');
+  obG.addColorStop(1, 'rgba(176, 152, 102, 0)');
+  obCtx.save();
+  obCtx.translate(oasisBlendSprite.width / 2, oasisBlendSprite.height / 2);
+  obCtx.scale(1, 0.56);
+  obCtx.fillStyle = obG;
+  obCtx.beginPath();
+  obCtx.arc(0, 0, oasisBlendSprite.width * 0.48, 0, Math.PI * 2);
+  obCtx.fill();
+  obCtx.restore();
+
+  const [waterBlendSprite, wbCtx] = makeCanvas(TILE_W + 38, TILE_H + 28);
+  const wbG = wbCtx.createRadialGradient(
+    waterBlendSprite.width / 2,
+    waterBlendSprite.height / 2,
+    8,
+    waterBlendSprite.width / 2,
+    waterBlendSprite.height / 2,
+    waterBlendSprite.width * 0.48,
+  );
+  wbG.addColorStop(0, 'rgba(34, 114, 146, 0.96)');
+  wbG.addColorStop(0.6, 'rgba(48, 138, 168, 0.8)');
+  wbG.addColorStop(0.82, 'rgba(138, 162, 128, 0.34)');
+  wbG.addColorStop(1, 'rgba(90, 128, 62, 0)');
+  wbCtx.save();
+  wbCtx.translate(waterBlendSprite.width / 2, waterBlendSprite.height / 2);
+  wbCtx.scale(1, 0.56);
+  wbCtx.fillStyle = wbG;
+  wbCtx.beginPath();
+  wbCtx.arc(0, 0, waterBlendSprite.width * 0.48, 0, Math.PI * 2);
+  wbCtx.fill();
+  wbCtx.restore();
 
   // 3. Water Tiles (3 animated shimmer frames)
   const waterTiles: HTMLCanvasElement[] = [];
   for (let v = 0; v < 3; v++) {
-    const [c, ctx] = makeCanvas(TILE_W + 2, TILE_H + 2);
+    const [c, ctx] = makeCanvas(TILE_W + 4, TILE_H + 4);
     const cx = c.width / 2;
     const cy = c.height / 2;
 
-    diamondPath(ctx, cx, cy, TILE_W + 1.5, TILE_H + 1.5);
+    diamondPath(ctx, cx, cy, TILE_W + 2, TILE_H + 2);
     ctx.save();
     ctx.clip();
-    const grad = ctx.createLinearGradient(cx - 28, cy - 12, cx + 28, cy + 16);
-    grad.addColorStop(0, '#3C9DC2');
-    grad.addColorStop(0.55, '#2A7FA3');
-    grad.addColorStop(1, '#236988');
+    const grad = ctx.createLinearGradient(cx - 32, cy - 16, cx + 32, cy + 18);
+    grad.addColorStop(0, '#328EB0');
+    grad.addColorStop(0.55, '#227292');
+    grad.addColorStop(1, '#1B5D7A');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, c.width, c.height);
 
-    ctx.strokeStyle = 'rgba(220, 248, 255, 0.45)';
-    ctx.lineWidth = 1.4;
-    const shift = v * 7 - 7;
+    // Subtle organic water caustics
+    ctx.strokeStyle = 'rgba(204, 242, 255, 0.32)';
+    ctx.lineWidth = 1.25;
+    const shift = v * 6 - 6;
     ctx.beginPath();
-    ctx.moveTo(cx - 16 + shift, cy - 3);
-    ctx.quadraticCurveTo(cx - 6 + shift, cy - 6, cx + 4 + shift, cy - 3);
-    ctx.moveTo(cx - 4 - shift * 0.6, cy + 5);
-    ctx.quadraticCurveTo(cx + 6 - shift * 0.6, cy + 2, cx + 15 - shift * 0.6, cy + 5);
+    ctx.moveTo(cx - 18 + shift, cy - 4);
+    ctx.quadraticCurveTo(cx - 8 + shift, cy - 6.5, cx + 3 + shift, cy - 3.5);
+    ctx.moveTo(cx - 5 - shift * 0.6, cy + 6);
+    ctx.quadraticCurveTo(cx + 6 - shift * 0.6, cy + 3, cx + 17 - shift * 0.6, cy + 6);
     ctx.stroke();
     ctx.restore();
     waterTiles.push(c);
   }
 
-  // 4. Rocky Ground Tiles
+  // 4. Rocky Ground Tiles (gritty pebble & stone noise)
   const rockGroundTiles: HTMLCanvasElement[] = [];
   for (let v = 0; v < 3; v++) {
-    const [c, ctx] = makeCanvas(TILE_W + 2, TILE_H + 2);
-    const cx = c.width / 2;
-    const cy = c.height / 2;
-    const rand = seededRand(700 + v * 31);
-
-    diamondPath(ctx, cx, cy, TILE_W + 1.5, TILE_H + 1.5);
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = v % 2 === 0 ? '#B79C79' : '#AB8F6D';
-    ctx.fillRect(0, 0, c.width, c.height);
-
-    for (let i = 0; i < 16; i++) {
-      ctx.fillStyle = rand() > 0.5 ? 'rgba(92,70,48,0.28)' : 'rgba(230,214,190,0.22)';
-      ctx.beginPath();
-      ctx.ellipse(rand() * c.width, rand() * c.height, 2 + rand() * 3, 1 + rand() * 1.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-    rockGroundTiles.push(c);
+    rockGroundTiles.push(
+      paintGrittyIsoTile(
+        v % 2 === 0 ? '#A88C68' : '#967B58',
+        '#7C6447',
+        700 + v * 31,
+        30,
+        0.08,
+        [68, 52, 34],
+        [218, 200, 174],
+      ),
+    );
   }
 
-  onProgress(56, 'Sculpting Sandstone Cliffs, Palms & Iron Veins...');
+  onProgress(56, 'Sculpting Craggy Sandstone Cliffs, Palms & Iron Veins...');
   await rafYield();
 
-  // 5. Stratified Sandstone Cliffs
+  // 5. Stratified Sandstone Cliffs (larger craggy rock mass)
   const cliffSprites: HTMLCanvasElement[] = [];
   for (let v = 0; v < 2; v++) {
-    const [c, ctx] = makeCanvas(76, 84);
-    const cx = 38;
-    const cy = 62;
-    const h = v === 0 ? 36 : 42;
-    ctx.fillStyle = 'rgba(28, 20, 12, 0.25)';
-    diamondPath(ctx, cx + 6, cy + 3, TILE_W * 0.96, TILE_H * 0.96);
+    const [c, ctx] = makeCanvas(92, 98);
+    const cx = 46;
+    const cy = 74;
+    const h = v === 0 ? 44 : 52;
+    ctx.fillStyle = 'rgba(28, 18, 10, 0.32)';
+    diamondPath(ctx, cx + 8, cy + 4, TILE_W * 0.96, TILE_H * 0.96);
     ctx.fill();
 
-    drawIsoBox(ctx, cx, cy, 31, 15.5, h, '#D1A97A', mapDef.cliffColor, '#7E5636', 'rgba(62,40,22,0.35)');
-    drawBrickCourses(ctx, cx, cy, 31, 15.5, h, 4);
-    drawIsoBox(ctx, cx + (v === 0 ? -4 : 5), cy - h + 2, 17, 9, 9, '#DCB98A', '#B58B5D', '#765031');
+    drawIsoBox(ctx, cx, cy, 36, 18, h, '#C99F6E', mapDef.cliffColor, '#6E4A2C', 'rgba(48,30,14,0.45)');
+    drawBrickCourses(ctx, cx, cy, 36, 18, h, 4);
+    drawIsoBox(ctx, cx + (v === 0 ? -5 : 6), cy - h + 3, 21, 10.5, 12, '#D7B284', '#A87E52', '#644225', 'rgba(48,30,14,0.35)');
+    // Craggy rock shoulder
+    drawIsoBox(ctx, cx + (v === 0 ? 15 : -14), cy + 5, 13, 6.5, 19, '#BC9163', '#8E663F', '#5E4025');
     cliffSprites.push(c);
   }
 
-  // 6. Multi-frond Palm Trees
+  // 6. Dense Multi-layered Palm Tree Clusters
   const palmSprites: HTMLCanvasElement[] = [];
   for (let v = 0; v < 3; v++) {
-    const [c, ctx] = makeCanvas(64, 78);
-    const cx = 32;
-    const by = 60;
-    const lean = (v - 1) * 5;
-    const treeH = 33 + v * 3;
+    const [c, ctx] = makeCanvas(76, 92);
+    const cx = 38;
+    const by = 72;
 
-    ctx.fillStyle = 'rgba(30, 22, 10, 0.24)';
-    ctx.beginPath();
-    ctx.ellipse(cx + 8, by + 2, 14, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = '#7C542F';
-    ctx.lineWidth = 4.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx, by);
-    ctx.quadraticCurveTo(cx + lean * 0.4, by - treeH * 0.55, cx + lean, by - treeH);
-    ctx.stroke();
-
-    const tx = cx + lean;
-    const ty = by - treeH;
-    const fronds = 7;
-    for (let i = 0; i < fronds; i++) {
-      const ang = (i / fronds) * Math.PI * 2 + v * 0.35;
-      const len = 15 + (i % 2) * 3;
-      const ex = tx + Math.cos(ang) * len;
-      const ey = ty + Math.sin(ang) * (len * 0.58) + 4;
-      ctx.strokeStyle = i % 2 === 0 ? '#3E7A3B' : '#519344';
-      ctx.lineWidth = 3.2;
+    const drawSinglePalm = (ox: number, oy: number, treeH: number, lean: number, seedOff: number) => {
+      ctx.fillStyle = 'rgba(26, 18, 8, 0.25)';
       ctx.beginPath();
-      ctx.moveTo(tx, ty);
-      ctx.quadraticCurveTo(tx + Math.cos(ang) * (len * 0.55), ty - 5 + Math.sin(ang) * 2, ex, ey);
+      ctx.ellipse(ox + 7, oy + 2, 14, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#6A4626';
+      ctx.lineWidth = 4.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.quadraticCurveTo(ox + lean * 0.4, oy - treeH * 0.55, ox + lean, oy - treeH);
       ctx.stroke();
-    }
-    ctx.fillStyle = '#5D3C20';
-    ctx.beginPath();
-    ctx.arc(tx - 2, ty + 2, 2.1, 0, Math.PI * 2);
-    ctx.arc(tx + 2, ty + 2, 2.1, 0, Math.PI * 2);
-    ctx.fill();
+      // Bark ring highlights
+      ctx.strokeStyle = 'rgba(196, 152, 98, 0.35)';
+      ctx.lineWidth = 1.4;
+      for (let k = 1; k <= 4; k++) {
+        const f = k / 5;
+        const rx = ox + lean * f * f;
+        const ry = oy - treeH * f;
+        ctx.beginPath();
+        ctx.moveTo(rx - 2.2, ry);
+        ctx.lineTo(rx + 2.2, ry);
+        ctx.stroke();
+      }
+
+      const tx = ox + lean;
+      const ty = oy - treeH;
+      const fronds = 8;
+      for (let i = 0; i < fronds; i++) {
+        const ang = (i / fronds) * Math.PI * 2 + seedOff;
+        const len = 17 + (i % 2) * 4;
+        const ex = tx + Math.cos(ang) * len;
+        const ey = ty + Math.sin(ang) * (len * 0.58) + 5;
+        ctx.strokeStyle = i % 3 === 0 ? '#2E622B' : i % 2 === 0 ? '#3E7A36' : '#569442';
+        ctx.lineWidth = 3.6;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.quadraticCurveTo(tx + Math.cos(ang) * (len * 0.55), ty - 6 + Math.sin(ang) * 2, ex, ey);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#533519';
+      ctx.beginPath();
+      ctx.arc(tx - 2.2, ty + 2, 2.3, 0, Math.PI * 2);
+      ctx.arc(tx + 2.2, ty + 2, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    // Main palm + smaller companion palm for lush oasis grove density
+    drawSinglePalm(cx + (v === 1 ? -9 : 8), by + 3, 28 + v * 2, v === 1 ? -4 : 5, v * 0.8 + 0.3);
+    drawSinglePalm(cx, by, 40 + v * 3, (v - 1) * 6, v * 0.35);
     palmSprites.push(c);
   }
 
   // 7. Granite Stone Outcrops
   const boulderSprites: HTMLCanvasElement[] = [];
   for (let v = 0; v < 3; v++) {
-    const [c, ctx] = makeCanvas(56, 48);
-    const cx = 28;
-    const by = 34;
-    ctx.fillStyle = 'rgba(26, 20, 14, 0.24)';
+    const [c, ctx] = makeCanvas(64, 54);
+    const cx = 32;
+    const by = 40;
+    ctx.fillStyle = 'rgba(26, 20, 14, 0.28)';
     ctx.beginPath();
-    ctx.ellipse(cx + 3, by + 2, 16, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 4, by + 2, 19, 8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    drawIsoBox(ctx, cx - 5, by, 10, 6, 10 + v * 2, '#BFC4CC', '#9EA4AD', '#737882', 'rgba(40,44,52,0.35)');
-    drawIsoBox(ctx, cx + 6, by + 2, 9, 5, 8 + ((v + 1) % 2) * 3, '#CFD3DA', '#A8AEB8', '#787D87', 'rgba(40,44,52,0.3)');
+    drawIsoBox(ctx, cx - 6, by, 12, 7, 12 + v * 2, '#C7CCD4', '#9DA3AD', '#6C727D', 'rgba(36,40,48,0.4)');
+    drawIsoBox(ctx, cx + 8, by + 3, 10, 5.5, 9 + ((v + 1) % 2) * 3, '#D4D9E0', '#A5ACB8', '#707682', 'rgba(36,40,48,0.36)');
     boulderSprites.push(c);
   }
 
   // 8. Iron Ore Outcrops (dark ironstone with glinting steel-blue veins)
   const ironSprites: HTMLCanvasElement[] = [];
   for (let v = 0; v < 3; v++) {
-    const [c, ctx] = makeCanvas(56, 48);
-    const cx = 28;
-    const by = 34;
-    ctx.fillStyle = 'rgba(18, 22, 28, 0.3)';
+    const [c, ctx] = makeCanvas(64, 54);
+    const cx = 32;
+    const by = 40;
+    ctx.fillStyle = 'rgba(18, 22, 28, 0.34)';
     ctx.beginPath();
-    ctx.ellipse(cx + 3, by + 2, 16, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 4, by + 2, 19, 8, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    drawIsoBox(ctx, cx - 4, by, 11, 6, 11 + v * 2, '#4A5568', '#334155', '#1E293B', 'rgba(15,23,42,0.45)');
-    drawIsoBox(ctx, cx + 6, by + 2, 9, 5, 8 + (v % 2) * 3, '#64748B', '#475569', '#263344', 'rgba(15,23,42,0.45)');
-    // Shimmering metallic ore glint
+    drawIsoBox(ctx, cx - 5, by, 13, 7, 13 + v * 2, '#4A5568', '#334155', '#1E293B', 'rgba(15,23,42,0.5)');
+    drawIsoBox(ctx, cx + 8, by + 3, 10, 5.5, 9 + (v % 2) * 3, '#64748B', '#475569', '#263344', 'rgba(15,23,42,0.48)');
     ctx.fillStyle = '#93C5FD';
-    ctx.fillRect(cx - 8, by - 10, 3.5, 2.2);
-    ctx.fillRect(cx + 4, by - 6, 3, 2);
-    ctx.fillStyle = '#BFDBFE';
-    ctx.fillRect(cx - 2, by - 13, 2.5, 2);
+    ctx.fillRect(cx - 10, by - 12, 4, 2.5);
+    ctx.fillRect(cx + 5, by - 7, 3.5, 2.2);
+    ctx.fillStyle = '#E0F2FE';
+    ctx.fillRect(cx - 3, by - 15, 2.8, 2);
     ironSprites.push(c);
   }
 
-  onProgress(76, 'Preparing Castle Fortresses, Outposts & Units...');
+  onProgress(76, 'Preparing Stronghold Keeps, Masonry & Garrisons...');
   await rafYield();
 
   return {
@@ -474,6 +606,8 @@ export async function buildIsoSpriteAtlas(
     waterTiles,
     rockGroundTiles,
     saltTiles,
+    oasisBlendSprite,
+    waterBlendSprite,
     cliffSprites,
     palmSprites,
     boulderSprites,
@@ -506,65 +640,166 @@ export function drawKeepSprite(
   maxHp: number,
   friendly: boolean,
 ): void {
-  ctx.fillStyle = 'rgba(28, 18, 8, 0.34)';
-  diamondPath(ctx, cx + 9, cy + 5, 114, 57);
+  // Dramatic ground cast shadow
+  ctx.fillStyle = 'rgba(24, 15, 6, 0.38)';
+  diamondPath(ctx, cx + 11, cy + 6, 134, 67);
   ctx.fill();
 
-  drawIsoBox(ctx, cx, cy, 48, 24, 34, '#E8D3A8', '#D1B37D', '#9B7D4E', 'rgba(65,44,22,0.38)');
-  drawBrickCourses(ctx, cx, cy, 48, 24, 34, 4);
+  // Imposing outer fortress base
+  drawIsoBox(ctx, cx, cy, 56, 28, 38, '#E7D1A4', '#CCA970', '#917142', 'rgba(54,36,16,0.45)');
+  drawBrickCourses(ctx, cx, cy, 56, 28, 38, 5);
 
-  // Corner turrets
+  // Corner turrets with chunky crenellated battlements
   for (const [ox, oy, h] of [
-    [-34, -8, 44],
-    [34, -8, 44],
-    [0, -24, 46],
-    [0, 12, 42],
+    [-40, -9, 50],
+    [40, -9, 50],
+    [0, -28, 52],
+    [0, 14, 47],
   ] as const) {
-    drawIsoBox(ctx, cx + ox, cy + oy, 11, 5.8, h, '#EFE0BF', '#D7BA87', '#9F8050', 'rgba(65,44,22,0.32)');
-    ctx.fillStyle = '#F5E7C8';
-    ctx.fillRect(cx + ox - 9, cy + oy - h - 5, 4, 4);
-    ctx.fillRect(cx + ox + 5, cy + oy - h - 5, 4, 4);
+    drawIsoBox(ctx, cx + ox, cy + oy, 13, 6.5, h, '#EFE0BF', '#D2B17A', '#937242', 'rgba(54,36,16,0.38)');
+    drawBrickCourses(ctx, cx + ox, cy + oy, 13, 6.5, h, 4);
+    ctx.fillStyle = '#F3E3C2';
+    ctx.strokeStyle = 'rgba(54,36,16,0.4)';
+    ctx.lineWidth = 0.6;
+    for (const mx of [-11, -3, 5]) {
+      ctx.fillRect(cx + ox + mx, cy + oy - h - 5, 5, 5);
+      ctx.strokeRect(cx + ox + mx, cy + oy - h - 5, 5, 5);
+    }
   }
 
-  // Central citadel tier
-  drawIsoBox(ctx, cx, cy - 28, 25, 12.5, 29, '#F1E2C2', '#D8BC8B', '#A38352', 'rgba(65,44,22,0.36)');
-  drawBrickCourses(ctx, cx, cy - 28, 25, 12.5, 29, 3);
+  // Central citadel tower tier
+  drawIsoBox(ctx, cx, cy - 32, 29, 14.5, 34, '#F1E1BE', '#D5B580', '#9B7A4A', 'rgba(54,36,16,0.44)');
+  drawBrickCourses(ctx, cx, cy - 32, 29, 14.5, 34, 4);
 
   // Royal colored stripe band
   ctx.fillStyle = primaryHex;
   ctx.beginPath();
-  ctx.moveTo(cx - 25, cy - 42);
-  ctx.lineTo(cx, cy - 29.5);
-  ctx.lineTo(cx, cy - 25.5);
-  ctx.lineTo(cx - 25, cy - 38);
+  ctx.moveTo(cx - 29, cy - 49);
+  ctx.lineTo(cx, cy - 34.5);
+  ctx.lineTo(cx, cy - 30);
+  ctx.lineTo(cx - 29, cy - 44.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - 34.5);
+  ctx.lineTo(cx + 29, cy - 49);
+  ctx.lineTo(cx + 29, cy - 44.5);
+  ctx.lineTo(cx, cy - 30);
   ctx.closePath();
   ctx.fill();
 
+  // Arched fortress gate
+  ctx.fillStyle = '#2B190C';
+  ctx.beginPath();
+  ctx.moveTo(cx - 28, cy + 14);
+  ctx.lineTo(cx - 14, cy + 21);
+  ctx.lineTo(cx - 14, cy + 5);
+  ctx.quadraticCurveTo(cx - 21, cy - 2, cx - 28, cy + 3);
+  ctx.closePath();
+  ctx.fill();
+  // Gate portcullis iron bars
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 1.1;
+  for (const bx of [-25, -21, -17]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + bx, cy + 2);
+    ctx.lineTo(cx + bx, cy + 16);
+    ctx.stroke();
+  }
+
+  // Crowned Lord character visibly standing atop the Keep roof!
+  const lordY = cy - 68;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(cx, lordY + 1, 6, 2.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Flowing cape
+  ctx.fillStyle = bannerHex;
+  ctx.beginPath();
+  ctx.moveTo(cx - 4, lordY - 12);
+  ctx.lineTo(cx - 9, lordY + 1);
+  ctx.lineTo(cx + 2, lordY + 1);
+  ctx.closePath();
+  ctx.fill();
+  // Steel armor torso & head
+  ctx.fillStyle = '#CBD5E1';
+  ctx.fillRect(cx - 3.6, lordY - 12, 7.2, 10);
   ctx.fillStyle = primaryHex;
+  ctx.fillRect(cx - 2.2, lordY - 11, 4.4, 8);
+  ctx.fillStyle = '#F3D2AE';
   ctx.beginPath();
-  ctx.moveTo(cx, cy - 29.5);
-  ctx.lineTo(cx + 25, cy - 42);
-  ctx.lineTo(cx + 25, cy - 38);
-  ctx.lineTo(cx, cy - 25.5);
+  ctx.arc(cx, lordY - 15.5, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+  // Golden Royal Crown
+  ctx.fillStyle = '#FACC15';
+  ctx.beginPath();
+  ctx.moveTo(cx - 3.6, lordY - 17.5);
+  ctx.lineTo(cx - 3.2, lordY - 21);
+  ctx.lineTo(cx - 1, lordY - 18.8);
+  ctx.lineTo(cx, lordY - 22);
+  ctx.lineTo(cx + 1, lordY - 18.8);
+  ctx.lineTo(cx + 3.2, lordY - 21);
+  ctx.lineTo(cx + 3.6, lordY - 17.5);
   ctx.closePath();
   ctx.fill();
-
-  // Arched gate
-  ctx.fillStyle = '#3B2514';
+  // Raised sword glint
+  ctx.strokeStyle = '#E2E8F0';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.moveTo(cx - 24, cy + 12);
-  ctx.lineTo(cx - 12, cy + 18);
-  ctx.lineTo(cx - 12, cy + 4);
-  ctx.quadraticCurveTo(cx - 18, cy - 2, cx - 24, cy + 2);
+  ctx.moveTo(cx + 4.5, lordY - 8);
+  ctx.lineTo(cx + 8, lordY - 20);
+  ctx.stroke();
+
+  // Campfire & Waiting Peasants right in front of the Keep!
+  const fx = cx - 22;
+  const fy = cy + 32;
+  // Stone fire pit ring
+  ctx.fillStyle = '#5C4A36';
+  ctx.beginPath();
+  ctx.ellipse(fx, fy, 8.5, 4.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#2B1B0F';
+  ctx.beginPath();
+  ctx.ellipse(fx, fy, 5.8, 3, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Flickering flame
+  const flick = Math.sin(time * 12) * 1.4;
+  ctx.fillStyle = '#F97316';
+  ctx.beginPath();
+  ctx.moveTo(fx - 4, fy);
+  ctx.quadraticCurveTo(fx, fy - 11 - flick, fx + 4, fy);
   ctx.closePath();
   ctx.fill();
+  ctx.fillStyle = '#FDE047';
+  ctx.beginPath();
+  ctx.moveTo(fx - 2.2, fy);
+  ctx.quadraticCurveTo(fx, fy - 6.5 - flick * 0.6, fx + 2.2, fy);
+  ctx.closePath();
+  ctx.fill();
+  // 3 waiting peasants around the campfire
+  for (const [px, py, tunic] of [
+    [fx - 12, fy - 2, '#926742'],
+    [fx + 11, fy - 1, '#6B7280'],
+    [fx + 2, fy + 7, '#7C5836'],
+  ] as const) {
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.beginPath();
+    ctx.ellipse(px, py + 1, 3.2, 1.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = tunic;
+    ctx.fillRect(px - 2.2, py - 6.5, 4.4, 6.5);
+    ctx.fillStyle = '#EBCBA6';
+    ctx.beginPath();
+    ctx.arc(px, py - 8.2, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  drawBanner(ctx, cx, cy - 64, bannerHex, time, 1.35);
-  drawBanner(ctx, cx - 34, cy - 48, bannerHex, time + 0.9, 0.8);
-  drawBanner(ctx, cx + 34, cy - 48, bannerHex, time + 1.8, 0.8);
+  drawBanner(ctx, cx + 18, cy - 72, bannerHex, time, 1.3);
+  drawBanner(ctx, cx - 40, cy - 55, bannerHex, time + 0.9, 0.88);
+  drawBanner(ctx, cx + 40, cy - 55, bannerHex, time + 1.8, 0.88);
 
   if (hp < maxHp) {
-    drawHealthBar(ctx, cx, cy - 88, 66, hp, maxHp, friendly);
+    drawHealthBar(ctx, cx, cy - 102, 74, hp, maxHp, friendly);
   }
 }
 
@@ -756,19 +991,32 @@ export function drawBuildingSprite(
     }
 
     case 'stockpile': {
-      diamondPath(ctx, cx, cy, 58, 29);
-      ctx.fillStyle = '#9D774A';
+      diamondPath(ctx, cx, cy, 68, 34);
+      ctx.fillStyle = '#8F6A40';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(60,40,20,0.45)';
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(54,36,16,0.5)';
+      ctx.lineWidth = 1.4;
       ctx.stroke();
 
-      const woodH = Math.min(14, 4 + Math.floor((stockSnapshot?.wood ?? 120) / 38));
-      const stoneH = Math.min(14, 4 + Math.floor((stockSnapshot?.stone ?? 100) / 38));
-      const ironH = Math.min(12, 3 + Math.floor((stockSnapshot?.iron ?? 30) / 14));
-      drawIsoBox(ctx, cx - 12, cy + 2, 9, 4.5, woodH, '#B17D47', '#8B5D32', '#684220');
-      drawIsoBox(ctx, cx + 10, cy - 1, 9, 4.5, stoneH, '#CBD0D8', '#A5ACB6', '#79808A');
-      drawIsoBox(ctx, cx + 2, cy + 8, 8, 4, ironH, '#64748B', '#475569', '#1E293B');
+      // Visible timber log stacks growing with wood stock
+      const woodTiers = Math.min(4, Math.max(1, Math.ceil((stockSnapshot?.wood ?? 120) / 80)));
+      for (let t = 0; t < woodTiers; t++) {
+        for (let l = 0; l < 3; l++) {
+          ctx.fillStyle = l % 2 === 0 ? '#7C4F28' : '#966436';
+          ctx.fillRect(cx - 24 + l * 4, cy - 2 - t * 3.5, 11, 3.2);
+          ctx.fillStyle = '#C99E6B';
+          ctx.beginPath();
+          ctx.arc(cx - 24 + l * 4, cy - 0.5 - t * 3.5, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // Visible cut sandstone blocks growing with stone stock
+      const stoneH = Math.min(18, 5 + Math.floor((stockSnapshot?.stone ?? 100) / 34));
+      drawIsoBox(ctx, cx + 12, cy - 2, 11, 5.5, stoneH, '#D5D9E0', '#ADB4BE', '#7A818C', 'rgba(42,46,54,0.38)');
+      drawBrickCourses(ctx, cx + 12, cy - 2, 11, 5.5, stoneH, Math.max(2, Math.floor(stoneH / 5)));
+      // Visible stacked iron ingots growing with iron stock
+      const ironH = Math.min(14, 3 + Math.floor((stockSnapshot?.iron ?? 30) / 14));
+      drawIsoBox(ctx, cx + 2, cy + 9, 9.5, 4.8, ironH, '#64748B', '#475569', '#1E293B', 'rgba(15,23,42,0.5)');
       break;
     }
 
@@ -777,27 +1025,63 @@ export function drawBuildingSprite(
       diamondPath(ctx, cx + 4, cy + 3, 52, 26);
       ctx.fill();
       drawIsoBox(ctx, cx, cy, 20, 10, 18, '#B88452', '#97663A', '#6E4826', 'rgba(55,36,18,0.38)');
-      // Raised thatched roof
+      // Raised timber deck & thatched roof
       ctx.fillStyle = '#D9B97E';
       ctx.beginPath();
-      ctx.moveTo(cx - 24, cy - 18);
-      ctx.lineTo(cx, cy - 33);
-      ctx.lineTo(cx + 24, cy - 18);
-      ctx.lineTo(cx, cy - 8);
+      ctx.moveTo(cx - 25, cy - 18);
+      ctx.lineTo(cx, cy - 34);
+      ctx.lineTo(cx + 25, cy - 18);
+      ctx.lineTo(cx, cy - 7);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#927245';
-      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = '#8B6B3F';
+      ctx.lineWidth = 0.9;
       ctx.stroke();
-      // Food crates (red apples & golden bread)
-      ctx.fillStyle = '#EF4444';
+      // Thatch ridge line
+      ctx.strokeStyle = '#F0D9A3';
       ctx.beginPath();
-      ctx.arc(cx - 9, cy - 1, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#F59E0B';
-      ctx.beginPath();
-      ctx.arc(cx + 2, cy + 3, 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(cx, cy - 34);
+      ctx.lineTo(cx, cy - 8);
+      ctx.stroke();
+
+      // Woven food baskets & grain sacks (grow visually with stock)
+      const foodAmt = stockSnapshot?.food ?? 60;
+      const drawBasket = (bx: number, by: number, rim: string, fill: string, items: string) => {
+        ctx.fillStyle = '#8E6234';
+        ctx.beginPath();
+        ctx.ellipse(bx, by + 1.5, 4.5, 2.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = fill;
+        ctx.fillRect(bx - 4.2, by - 2.2, 8.4, 3.6);
+        ctx.strokeStyle = rim;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.ellipse(bx, by - 2.2, 4.2, 2.2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = items;
+        ctx.beginPath();
+        ctx.arc(bx - 1.5, by - 2.5, 1.4, 0, Math.PI * 2);
+        ctx.arc(bx + 1.3, by - 2.3, 1.4, 0, Math.PI * 2);
+        ctx.arc(bx, by - 3.6, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      };
+      // Left: apples basket
+      drawBasket(cx - 10, cy + 2, '#C79B63', '#A6723B', '#DC2626');
+      // Right: golden bread loaves basket
+      if (foodAmt >= 20) drawBasket(cx + 3, cy + 5, '#D1A86E', '#9C6B38', '#F59E0B');
+      // Extra grain sack when well-stocked
+      if (foodAmt >= 60) {
+        ctx.fillStyle = '#DEC89B';
+        ctx.beginPath();
+        ctx.ellipse(cx + 12, cy + 1, 3.6, 4.4, 0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#7A5B32';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+      if (foodAmt >= 120) {
+        drawBasket(cx - 16, cy - 2, '#C79B63', '#8E5E30', '#EA580C');
+      }
       break;
     }
 

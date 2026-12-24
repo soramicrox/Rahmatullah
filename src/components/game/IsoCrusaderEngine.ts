@@ -34,6 +34,7 @@ import {
   type SkirmishConfig,
   type SlotHudSummary,
   type TaxRateId,
+  type ToolMode,
   type TradeResource,
   type UnitType,
   type WeaponStock,
@@ -218,15 +219,22 @@ export class IsoCrusaderEngine {
   private camX = 0;
   private camY = 0;
   private zoom = 0.92;
+  private initialZoomApplied = false;
+  private resizeObserver: ResizeObserver | null = null;
 
   // Input / Gestures
   private keysPressed = new Set<string>();
   private pointers = new Map<number, {x: number; y: number}>();
-  private pointerDownPos: {x: number; y: number; moved: boolean} | null = null;
+  private pointerDownPos: {x: number; y: number; moved: boolean; button: number; pointerType: string} | null = null;
   private lastPinchDist = 0;
   private hoverTile: {col: number; row: number} | null = null;
   private lastTapTime = 0;
   private lastTapTile: {col: number; row: number} | null = null;
+
+  // PC Left-drag box selection
+  private isBoxSelecting = false;
+  private boxSelectStart: {x: number; y: number} | null = null;
+  private boxSelectCurrent: {x: number; y: number} | null = null;
 
   // Drag-to-draw walls
   private wallDragStart: {col: number; row: number} | null = null;
@@ -263,6 +271,7 @@ export class IsoCrusaderEngine {
   private stance: CommandStance = 'defend';
   private selectedBuild: BuildingType | null = null;
   private activePower: ExtremePowerId | null = null;
+  private toolMode: ToolMode = 'none';
   private powerCharge = 55; // Start half-charged so players can test Extreme powers fast!
   private peaceTimeRemaining = 0;
 
@@ -374,9 +383,28 @@ export class IsoCrusaderEngine {
 
   selectBuild(type: BuildingType | null): void {
     this.selectedBuild = this.selectedBuild === type ? null : type;
-    if (this.selectedBuild) this.activePower = null;
+    if (this.selectedBuild) {
+      this.activePower = null;
+      this.toolMode = 'none';
+    }
     this.wallDragStart = null;
     this.wallDragPath = [];
+    this.emitHud();
+  }
+
+  setToolMode(mode: ToolMode): void {
+    this.toolMode = this.toolMode === mode ? 'none' : mode;
+    if (this.toolMode !== 'none') {
+      this.selectedBuild = null;
+      this.activePower = null;
+      this.wallDragStart = null;
+      this.wallDragPath = [];
+      this.showNotice(
+        this.toolMode === 'repair'
+          ? 'Repair Mode: tap any damaged friendly building'
+          : 'Demolish Mode: tap any friendly building to refund 50%',
+      );
+    }
     this.emitHud();
   }
 
@@ -399,6 +427,7 @@ export class IsoCrusaderEngine {
     }
     this.activePower = id;
     this.selectedBuild = null;
+    this.toolMode = 'none';
     this.emitHud();
   }
 
@@ -580,6 +609,44 @@ export class IsoCrusaderEngine {
       }
     }
     this.showNotice(count > 0 ? `Selected ${count} soldiers` : 'No army units ready');
+    this.emitHud();
+  }
+
+  selectNearby(): void {
+    const center = this.screenToGrid(this.viewW / 2, this.viewH / 2);
+    let count = 0;
+    for (const u of this.units) {
+      if (u.slotIndex !== this.humanSlotIndex || u.type === 'lord') {
+        u.selected = false;
+        continue;
+      }
+      if (Math.hypot(u.col - center.col, u.row - center.row) <= 14) {
+        u.selected = true;
+        count++;
+      } else {
+        u.selected = false;
+      }
+    }
+    this.showNotice(count > 0 ? `Selected ${count} nearby soldier(s)` : 'No soldiers in view');
+    this.emitHud();
+  }
+
+  selectArchers(): void {
+    let count = 0;
+    for (const u of this.units) {
+      if (u.slotIndex !== this.humanSlotIndex || u.type === 'lord') {
+        u.selected = false;
+        continue;
+      }
+      const def = getUnitById(u.type);
+      if (def.isRanged && u.type !== 'catapult') {
+        u.selected = true;
+        count++;
+      } else {
+        u.selected = false;
+      }
+    }
+    this.showNotice(count > 0 ? `Selected ${count} archer(s)` : 'No archers recruited yet');
     this.emitHud();
   }
 
@@ -2033,7 +2100,36 @@ export class IsoCrusaderEngine {
       }
     }
 
-    // Placement highlight / wall drag preview
+    // Layer 1b: Organic rounded shoreline blending decals (sand -> oasis grass -> water)
+    const oasisBlend = atlas.oasisBlendSprite;
+    const waterBlend = atlas.waterBlendSprite;
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        const tile = this.getTile(c, r);
+        if (!tile) continue;
+        if (tile.terrain === 'oasis') {
+          const iso = this.gridToIso(c, r);
+          ctx.drawImage(oasisBlend, iso.x - oasisBlend.width / 2, iso.y - oasisBlend.height / 2);
+        }
+      }
+    }
+    for (let r = minRow; r <= maxRow; r++) {
+      for (let c = minCol; c <= maxCol; c++) {
+        const tile = this.getTile(c, r);
+        if (!tile) continue;
+        if (tile.terrain === 'water') {
+          const iso = this.gridToIso(c, r);
+          ctx.drawImage(waterBlend, iso.x - waterBlend.width / 2, iso.y - waterBlend.height / 2);
+          // Subtle animated water shimmer highlight on interior water
+          ctx.fillStyle = `rgba(210, 248, 255, ${0.14 + 0.08 * Math.sin(this.elapsedTime * 2.5 + c * 1.1 + r)})`;
+          ctx.beginPath();
+          ctx.ellipse(iso.x + Math.sin(this.elapsedTime + c) * 3, iso.y - 2, 12, 3, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Placement highlight / wall drag preview / repair & demolish reticle
     if (this.phase === 'playing') {
       if (this.selectedBuild === 'wall' && this.wallDragPath.length > 0) {
         const stoneCost = this.wallDragPath.filter((p) => this.isBuildable(p.col, p.row)).length * 10;
@@ -2052,6 +2148,15 @@ export class IsoCrusaderEngine {
       } else if (this.hoverTile && this.selectedBuild) {
         const valid = this.isBuildable(this.hoverTile.col, this.hoverTile.row);
         this.drawTileDiamondOutline(ctx, this.hoverTile.col, this.hoverTile.row, valid ? '#22C55E' : '#EF4444', valid ? 'rgba(34,197,94,0.22)' : 'rgba(239,68,68,0.22)');
+      } else if (this.hoverTile && this.toolMode !== 'none') {
+        const isRepair = this.toolMode === 'repair';
+        this.drawTileDiamondOutline(
+          ctx,
+          this.hoverTile.col,
+          this.hoverTile.row,
+          isRepair ? '#38BDF8' : '#F43F5E',
+          isRepair ? 'rgba(56,189,248,0.24)' : 'rgba(244,63,94,0.24)',
+        );
       } else if (this.hoverTile && this.activePower) {
         const def = getPowerById(this.activePower);
         const hIso = this.gridToIso(this.hoverTile.col, this.hoverTile.row);
@@ -2077,28 +2182,28 @@ export class IsoCrusaderEngine {
           const sp = atlas.cliffSprites[tile.variant % atlas.cliffSprites.length];
           drawList.push({
             depth: c + r,
-            draw: () => ctx.drawImage(sp, iso.x - 38, iso.y - 62),
+            draw: () => ctx.drawImage(sp, iso.x - 46, iso.y - 74),
           });
         } else if (tile.resource === 'tree') {
           const iso = this.gridToIso(c, r);
           const sp = atlas.palmSprites[tile.variant % atlas.palmSprites.length];
           drawList.push({
             depth: c + r + 0.05,
-            draw: () => ctx.drawImage(sp, iso.x - 32, iso.y - 60),
+            draw: () => ctx.drawImage(sp, iso.x - 38, iso.y - 72),
           });
         } else if (tile.resource === 'stone') {
           const iso = this.gridToIso(c, r);
           const sp = atlas.boulderSprites[tile.variant % atlas.boulderSprites.length];
           drawList.push({
             depth: c + r + 0.04,
-            draw: () => ctx.drawImage(sp, iso.x - 28, iso.y - 34),
+            draw: () => ctx.drawImage(sp, iso.x - 32, iso.y - 40),
           });
         } else if (tile.resource === 'iron') {
           const iso = this.gridToIso(c, r);
           const sp = atlas.ironSprites[tile.variant % atlas.ironSprites.length];
           drawList.push({
             depth: c + r + 0.04,
-            draw: () => ctx.drawImage(sp, iso.x - 28, iso.y - 34),
+            draw: () => ctx.drawImage(sp, iso.x - 32, iso.y - 40),
           });
         }
       }
@@ -2310,6 +2415,22 @@ export class IsoCrusaderEngine {
     }
 
     ctx.restore();
+
+    // Screen-space PC left-drag box selection rectangle
+    if (this.isBoxSelecting && this.boxSelectStart && this.boxSelectCurrent) {
+      const x1 = Math.min(this.boxSelectStart.x, this.boxSelectCurrent.x);
+      const y1 = Math.min(this.boxSelectStart.y, this.boxSelectCurrent.y);
+      const rw = Math.abs(this.boxSelectCurrent.x - this.boxSelectStart.x);
+      const rh = Math.abs(this.boxSelectCurrent.y - this.boxSelectStart.y);
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.fillStyle = 'rgba(74, 222, 128, 0.16)';
+      ctx.strokeStyle = '#86EFAC';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(x1, y1, rw, rh);
+      ctx.strokeRect(x1, y1, rw, rh);
+      ctx.restore();
+    }
   }
 
   private drawTileDiamondOutline(
@@ -2386,12 +2507,25 @@ export class IsoCrusaderEngine {
   // ------------------------------------------------------------------
 
   private handleResize = (): void => {
-    const rect = this.canvas.getBoundingClientRect();
-    this.viewW = Math.max(1, rect.width);
-    this.viewH = Math.max(1, rect.height);
+    const host = this.canvas.parentElement ?? this.canvas;
+    const rect = host.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    if (w === this.viewW && h === this.viewH && this.canvas.width > 0 && this.canvas.height > 0) return;
+    this.viewW = w;
+    this.viewH = h;
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.canvas.width = Math.round(this.viewW * this.dpr);
     this.canvas.height = Math.round(this.viewH * this.dpr);
+    if (!this.initialZoomApplied && this.viewH > 1) {
+      this.initialZoomApplied = true;
+      this.zoom = this.viewH < 520 ? 0.72 : 0.9;
+    }
+    this.clampCamera();
+  };
+
+  private handleContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -2399,8 +2533,12 @@ export class IsoCrusaderEngine {
     if (e.code === 'Escape') {
       this.selectedBuild = null;
       this.activePower = null;
+      this.toolMode = 'none';
       this.wallDragStart = null;
       this.wallDragPath = [];
+      this.isBoxSelecting = false;
+      this.boxSelectStart = null;
+      this.boxSelectCurrent = null;
       this.emitHud();
     }
   };
@@ -2413,6 +2551,14 @@ export class IsoCrusaderEngine {
     e.preventDefault();
     this.adjustZoom(e.deltaY > 0 ? -0.1 : 0.1);
   };
+
+  private gridToScreen(col: number, row: number): {x: number; y: number} {
+    const iso = this.gridToIso(col, row);
+    return {
+      x: (iso.x - this.camX) * this.zoom + this.viewW / 2,
+      y: (iso.y - this.camY) * this.zoom + this.viewH / 2,
+    };
+  }
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.sound.unlock();
@@ -2427,10 +2573,21 @@ export class IsoCrusaderEngine {
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       this.wallDragStart = null;
       this.wallDragPath = [];
+      this.isBoxSelecting = false;
+      this.boxSelectStart = null;
+      this.boxSelectCurrent = null;
       return;
     }
 
-    this.pointerDownPos = {x, y, moved: false};
+    // PC Right-click: immediate Move / Attack / Climb command
+    if (e.button === 2 && this.phase === 'playing') {
+      const g = this.screenToGrid(x, y);
+      this.issueUnitCommand(g.col, g.row, Math.round(g.col), Math.round(g.row));
+      this.pointerDownPos = null;
+      return;
+    }
+
+    this.pointerDownPos = {x, y, moved: false, button: e.button, pointerType: e.pointerType};
 
     if (this.phase === 'playing' && this.selectedBuild === 'wall') {
       const g = this.screenToGrid(x, y);
@@ -2438,6 +2595,20 @@ export class IsoCrusaderEngine {
       const row = Math.round(g.row);
       this.wallDragStart = {col, row};
       this.wallDragPath = [{col, row}];
+      return;
+    }
+
+    // Prepare PC left-drag box selection when no build/power/tool is active
+    if (
+      this.phase === 'playing' &&
+      e.pointerType === 'mouse' &&
+      e.button === 0 &&
+      !this.selectedBuild &&
+      !this.activePower &&
+      this.toolMode === 'none'
+    ) {
+      this.boxSelectStart = {x, y};
+      this.boxSelectCurrent = {x, y};
     }
   };
 
@@ -2457,7 +2628,7 @@ export class IsoCrusaderEngine {
       const pts = Array.from(this.pointers.values());
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       if (this.lastPinchDist > 0) {
-        this.zoom = Math.max(0.45, Math.min(1.65, this.zoom * (dist / this.lastPinchDist)));
+        this.zoom = Math.max(0.42, Math.min(1.65, this.zoom * (dist / this.lastPinchDist)));
         this.clampCamera();
       }
       this.lastPinchDist = dist;
@@ -2480,7 +2651,14 @@ export class IsoCrusaderEngine {
       return;
     }
 
-    // 1-finger camera pan
+    // PC Left-drag box selection
+    if (this.boxSelectStart && this.pointerDownPos?.moved && this.pointerDownPos.button === 0 && this.pointerDownPos.pointerType === 'mouse') {
+      this.isBoxSelecting = true;
+      this.boxSelectCurrent = {x, y};
+      return;
+    }
+
+    // Touch 1-finger pan OR mouse middle/shift pan
     if (this.pointerDownPos?.moved) {
       this.camX -= dx / this.zoom;
       this.camY -= dy / this.zoom;
@@ -2498,8 +2676,39 @@ export class IsoCrusaderEngine {
 
     if (this.phase !== 'playing') {
       this.pointerDownPos = null;
+      this.isBoxSelecting = false;
+      this.boxSelectStart = null;
+      this.boxSelectCurrent = null;
       return;
     }
+
+    // Complete PC left-drag box selection
+    if (this.isBoxSelecting && this.boxSelectStart && this.boxSelectCurrent) {
+      const minX = Math.min(this.boxSelectStart.x, this.boxSelectCurrent.x);
+      const maxX = Math.max(this.boxSelectStart.x, this.boxSelectCurrent.x);
+      const minY = Math.min(this.boxSelectStart.y, this.boxSelectCurrent.y);
+      const maxY = Math.max(this.boxSelectStart.y, this.boxSelectCurrent.y);
+      let cnt = 0;
+      for (const u of this.units) {
+        if (u.slotIndex !== this.humanSlotIndex || u.type === 'lord') {
+          u.selected = false;
+          continue;
+        }
+        const sp = this.gridToScreen(u.col, u.row);
+        const inside = sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY;
+        u.selected = inside;
+        if (inside) cnt++;
+      }
+      if (cnt > 0) this.showNotice(`Selected ${cnt} soldier(s)`);
+      this.isBoxSelecting = false;
+      this.boxSelectStart = null;
+      this.boxSelectCurrent = null;
+      this.pointerDownPos = null;
+      this.emitHud();
+      return;
+    }
+    this.boxSelectStart = null;
+    this.boxSelectCurrent = null;
 
     // Finish drag-to-draw wall placement
     if (this.selectedBuild === 'wall' && this.wallDragStart) {
@@ -2540,13 +2749,68 @@ export class IsoCrusaderEngine {
       return;
     }
 
-    // 2. Building placement
+    // 2. Repair / Demolish Tools
+    if (this.toolMode !== 'none') {
+      const target = this.buildingGrid.get(this.tileKey(col, row));
+      if (!target || target.slotIndex !== this.humanSlotIndex) {
+        this.showNotice('Tap one of your own buildings');
+        return;
+      }
+      if (this.toolMode === 'repair') {
+        if (target.hp >= target.maxHp) {
+          this.showNotice('Building is already at full HP');
+          return;
+        }
+        const stoneCost = Math.max(5, Math.ceil((target.maxHp - target.hp) * 0.08));
+        if (this.resources.stone < stoneCost && this.resources.gold < stoneCost) {
+          this.showNotice(`Need ${stoneCost} Stone or Gold to repair`);
+          this.sound.playError();
+          return;
+        }
+        if (this.resources.stone >= stoneCost) this.resources.stone -= stoneCost;
+        else this.resources.gold -= stoneCost;
+        target.hp = target.maxHp;
+        this.sound.playStoneThud();
+        this.spawnRing(target.col, target.row, '#38BDF8', 1.15);
+        this.spawnFloatingText(target.col, target.row, 'REPAIRED', '#7DD3FC');
+        this.emitHud();
+        return;
+      } else {
+        const def = getBuildingById(target.type);
+        const refundWood = Math.floor((def.cost.wood ?? 0) * 0.5);
+        const refundStone = Math.floor((def.cost.stone ?? 0) * 0.5);
+        this.resources.wood += refundWood;
+        this.resources.stone += refundStone;
+        this.buildingGrid.delete(this.tileKey(target.col, target.row));
+        this.buildings = this.buildings.filter((b) => b.id !== target.id);
+        this.workers = this.workers.filter((w) => w.buildingId !== target.id);
+        for (const u of this.units) {
+          if (u.garrisonBuildingId === target.id) {
+            u.garrisonBuildingId = null;
+            u.elevationPx = 0;
+          }
+        }
+        this.recalculatePopulationCap();
+        this.sound.playStoneThud();
+        this.spawnRing(target.col, target.row, '#F43F5E', 1.2);
+        this.spawnFloatingText(
+          target.col,
+          target.row,
+          `+${refundWood}W +${refundStone}S`,
+          '#FDA4AF',
+        );
+        this.emitHud();
+        return;
+      }
+    }
+
+    // 3. Building placement
     if (this.selectedBuild) {
       this.tryPlaceHumanBuilding(this.selectedBuild, col, row);
       return;
     }
 
-    // 3. Double-tap same friendly unit type to select nearby squad
+    // 4. Double-tap same friendly unit type to select nearby squad
     const now = performance.now();
     const isDoubleTap =
       this.lastTapTile &&
@@ -2581,10 +2845,16 @@ export class IsoCrusaderEngine {
       return;
     }
 
-    // 4. Command selected units: climb friendly tower/wall OR attack enemy OR move!
+    // 5. Command selected units: climb friendly tower/wall OR attack enemy OR move!
+    this.issueUnitCommand(exactCol, exactRow, col, row);
+  }
+
+  private issueUnitCommand(exactCol: number, exactRow: number, col: number, row: number): void {
     const selected = this.units.filter((u) => u.slotIndex === this.humanSlotIndex && u.selected);
     if (selected.length === 0) return;
+    const humanTeam = this.slots[this.humanSlotIndex]?.team ?? 1;
 
+    // A. Climb friendly tower/wall/bastion
     const clickedBld = this.buildingGrid.get(this.tileKey(col, row));
     if (
       clickedBld &&
@@ -2597,6 +2867,8 @@ export class IsoCrusaderEngine {
           u.garrisonBuildingId = clickedBld.id;
           u.orderCol = clickedBld.col;
           u.orderRow = clickedBld.row;
+          u.focusTargetType = null;
+          u.focusTargetId = null;
           climbed++;
         }
       }
@@ -2608,37 +2880,119 @@ export class IsoCrusaderEngine {
       }
     }
 
-    // Move or attack target tile
+    // B. Attack enemy unit
+    const enemyUnit = this.units.find(
+      (u) => u.team !== humanTeam && Math.hypot(u.col - exactCol, u.row - exactRow) < 1.15,
+    );
+    if (enemyUnit) {
+      for (const u of selected) {
+        u.garrisonBuildingId = null;
+        u.elevationPx = 0;
+        u.focusTargetType = 'unit';
+        u.focusTargetId = enemyUnit.id;
+        u.orderCol = enemyUnit.col;
+        u.orderRow = enemyUnit.row;
+      }
+      this.spawnRing(enemyUnit.col, enemyUnit.row, '#EF4444', 1.1);
+      this.showNotice(`${selected.length} soldier(s) attacking!`);
+      return;
+    }
+
+    // C. Attack enemy building
+    if (clickedBld && clickedBld.team !== humanTeam) {
+      for (const u of selected) {
+        u.garrisonBuildingId = null;
+        u.elevationPx = 0;
+        u.focusTargetType = 'building';
+        u.focusTargetId = clickedBld.id;
+        u.orderCol = clickedBld.col;
+        u.orderRow = clickedBld.row;
+      }
+      this.spawnRing(clickedBld.col, clickedBld.row, '#EF4444', 1.2);
+      return;
+    }
+
+    // D. Attack enemy/neutral outpost
+    const clickedOp = this.outposts.find(
+      (op) => op.team !== humanTeam && Math.hypot(op.col - exactCol, op.row - exactRow) < 1.7,
+    );
+    if (clickedOp) {
+      for (const u of selected) {
+        u.garrisonBuildingId = null;
+        u.elevationPx = 0;
+        u.focusTargetType = 'outpost';
+        u.focusTargetId = clickedOp.id;
+        u.orderCol = clickedOp.col;
+        u.orderRow = clickedOp.row;
+      }
+      this.spawnRing(clickedOp.col, clickedOp.row, '#EF4444', 1.4);
+      return;
+    }
+
+    // E. Attack enemy Keep
+    const clickedKeep = this.slots.find(
+      (s) => s.alive && s.team !== humanTeam && Math.hypot(s.keepCol - exactCol, s.keepRow - exactRow) < 2.2,
+    );
+    if (clickedKeep) {
+      for (const u of selected) {
+        u.garrisonBuildingId = null;
+        u.elevationPx = 0;
+        u.focusTargetType = 'keep';
+        u.focusTargetId = clickedKeep.config.slotIndex;
+        u.orderCol = clickedKeep.keepCol;
+        u.orderRow = clickedKeep.keepRow;
+      }
+      this.spawnRing(clickedKeep.keepCol, clickedKeep.keepRow, '#EF4444', 1.8);
+      this.showNotice(`Charging ${clickedKeep.name}'s Keep!`);
+      return;
+    }
+
+    // F. Move formation
+    const cols = Math.ceil(Math.sqrt(selected.length));
     for (let i = 0; i < selected.length; i++) {
       const u = selected[i];
       u.garrisonBuildingId = null;
       u.elevationPx = 0;
-      u.orderCol = exactCol + ((i % 3) - 1) * 0.7;
-      u.orderRow = exactRow + Math.floor(i / 3) * 0.7 - 0.5;
+      u.focusTargetType = null;
+      u.focusTargetId = null;
+      const fx = (i % cols) - (cols - 1) / 2;
+      const fy = Math.floor(i / cols) - Math.floor(selected.length / cols) / 2;
+      u.orderCol = exactCol + fx * 0.72;
+      u.orderRow = exactRow + fy * 0.72;
     }
-    this.spawnRing(exactCol, exactRow, '#FDE047', 0.9);
+    this.spawnRing(exactCol, exactRow, '#4ADE80', 0.9);
   }
 
   private attachEvents(): void {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    this.canvas.addEventListener('contextmenu', this.handleContextMenu);
     this.canvas.addEventListener('wheel', this.handleWheel, {passive: false});
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
     this.canvas.addEventListener('pointerup', this.handlePointerUp);
     this.canvas.addEventListener('pointercancel', this.handlePointerUp);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const host = this.canvas.parentElement ?? this.canvas;
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(host);
+    }
   }
 
   private detachEvents(): void {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
     this.canvas.removeEventListener('wheel', this.handleWheel);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     this.canvas.removeEventListener('pointerup', this.handlePointerUp);
     this.canvas.removeEventListener('pointercancel', this.handlePointerUp);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
   }
 
   private emitHud(): void {
@@ -2662,6 +3016,12 @@ export class IsoCrusaderEngine {
     }));
 
     const head = this.trainingQueue[0];
+    const playerUnitsList = this.units.filter((u) => u.slotIndex === this.humanSlotIndex);
+    const archerCount = playerUnitsList.filter((u) => {
+      const d = getUnitById(u.type);
+      return d.isRanged && u.type !== 'catapult';
+    }).length;
+
     this.onHudUpdate({
       phase: this.phase,
       playMode: this.config.playMode,
@@ -2692,8 +3052,9 @@ export class IsoCrusaderEngine {
       populationCap: this.populationCap,
       workerCount: this.workers.length,
       slots: slotSummaries,
-      playerUnits: this.units.filter((u) => u.slotIndex === this.humanSlotIndex).length,
-      selectedUnitCount: this.units.filter((u) => u.slotIndex === this.humanSlotIndex && u.selected).length,
+      playerUnits: playerUnitsList.length,
+      archerCount,
+      selectedUnitCount: playerUnitsList.filter((u) => u.selected).length,
       armoryCount: myBlds.filter((b) => b.type === 'armory').length,
       barracksCount: myBlds.filter((b) => b.type === 'barracks').length,
       mercenaryCount: myBlds.filter((b) => b.type === 'mercenary').length,
@@ -2705,6 +3066,7 @@ export class IsoCrusaderEngine {
       stance: this.stance,
       selectedBuild: this.selectedBuild,
       activePower: this.activePower,
+      toolMode: this.toolMode,
       powerCharge: Math.floor(this.powerCharge),
       peaceTimeRemaining: Math.ceil(this.peaceTimeRemaining),
       elapsedSeconds: Math.floor(this.elapsedTime),
