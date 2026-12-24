@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   generateIsoMap,
   getAiLordById,
@@ -8,7 +8,7 @@ import {
 } from './isoData';
 
 /**
- * Live 2D Canvas preview of the actual 64x64 / 80x80 desert map inside the Skirmish Lobby.
+ * Live 2D Canvas preview of the actual 64x64 / 80x80 desert map inside the Skirmish Lobby & Trail.
  * Renders terrain, oases, water, cliffs, stone/iron deposits, outposts, and Keep spawn markers.
  */
 export function MapMinimapPreview({
@@ -21,7 +21,19 @@ export function MapMinimapPreview({
   className?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [flicker, setFlicker] = useState(false);
+  const firstRenderRef = useRef(true);
   const layout = useMemo(() => generateIsoMap(mapId), [mapId]);
+
+  useEffect(() => {
+    if (firstRenderRef.current) {
+      firstRenderRef.current = false;
+      return;
+    }
+    setFlicker(true);
+    const id = window.setTimeout(() => setFlicker(false), 95);
+    return () => window.clearTimeout(id);
+  }, [mapId]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -130,7 +142,7 @@ export function MapMinimapPreview({
       ref={canvasRef}
       width={220}
       height={160}
-      className={`block rounded-lg border border-[#C99A4E]/55 bg-[#0B1628] shadow-inner ${className}`}
+      className={`block rounded-lg border border-[#C99A4E]/55 bg-[#0B1628] shadow-inner ${flicker ? 'sh-minimap-flicker' : ''} ${className}`}
       aria-label="Live map minimap preview"
     />
   );

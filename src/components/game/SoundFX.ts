@@ -1,14 +1,43 @@
 /**
- * Lightweight 100% procedural Web Audio API sound effects synthesizer.
- * Zero external .mp3/.wav files. Mute state persisted in localStorage.
+ * Lightweight 100% procedural Web Audio API sound effects + soothing desert ambient melody.
+ * Zero external .mp3/.wav files. Mute & volume states respected across all audio.
  */
 
 const MUTE_STORAGE_KEY = 'empire_of_crowns_muted_v1';
+
+// D Hijaz desert modal scale frequencies (Hz) for soothing oud-like ambient notes
+const DESERT_MELODY_NOTES = [
+  293.66, // D4
+  311.13, // Eb4
+  369.99, // F#4
+  392.0,  // G4
+  440.0,  // A4
+  466.16, // Bb4
+  554.37, // C#5
+  587.33, // D5
+];
+
+const DESERT_PHRASES: ReadonlyArray<ReadonlyArray<number>> = [
+  [0, 2, 3, 4, 2, 1, 0],
+  [4, 5, 4, 3, 2, 3, 0],
+  [0, 3, 4, 6, 7, 4, 3],
+  [4, 2, 1, 0, 1, 2, 0],
+];
 
 export class SoundFX {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   public muted = false;
+  public musicVolume = 0.45;
+  public sfxVolume = 0.75;
+
+  // Ambient music scheduler state
+  private musicActive = false;
+  private musicTimer: number | null = null;
+  private musicPhraseIdx = 0;
+  private musicNoteIdx = 0;
+  private droneOsc: OscillatorNode | null = null;
+  private droneGain: GainNode | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -42,6 +71,18 @@ export class SoundFX {
       }
       this.noiseBuffer = buf;
     }
+    if (this.musicActive && !this.muted && this.musicVolume > 0.01 && !this.droneOsc) {
+      this.startDroneNode();
+    }
+  }
+
+  public setVolumes(music: number, sfx: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, music));
+    this.sfxVolume = Math.max(0, Math.min(1, sfx));
+    if (this.droneGain && this.ctx) {
+      const target = this.muted || !this.musicActive ? 0.0001 : 0.016 * this.musicVolume;
+      this.droneGain.gain.setTargetAtTime(Math.max(0.0001, target), this.ctx.currentTime, 0.2);
+    }
   }
 
   public setMuted(mute: boolean): void {
@@ -52,6 +93,10 @@ export class SoundFX {
       } catch {
         // ignore quota errors
       }
+    }
+    if (this.droneGain && this.ctx) {
+      const target = mute || !this.musicActive ? 0.0001 : 0.016 * this.musicVolume;
+      this.droneGain.gain.setTargetAtTime(Math.max(0.0001, target), this.ctx.currentTime, 0.15);
     }
   }
 
@@ -74,7 +119,10 @@ export class SoundFX {
     type: OscillatorType,
     vol: number,
     delay = 0,
+    ignoreSfxScale = false,
   ): void {
+    const scale = ignoreSfxScale ? 1 : this.sfxVolume;
+    if (scale <= 0.005) return;
     const ctx = this.getCtx();
     if (!ctx) return;
     const now = ctx.currentTime + delay;
@@ -84,15 +132,16 @@ export class SoundFX {
     osc.frequency.setValueAtTime(Math.max(40, freq), now);
     osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(vol, now + 0.012);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, vol * scale), now + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + dur + 0.02);
+    osc.stop(now + dur + 0.025);
   }
 
   private noiseBurst(dur: number, filterFreq: number, vol: number, delay = 0): void {
+    if (this.sfxVolume <= 0.005) return;
     const ctx = this.getCtx();
     if (!ctx || !this.noiseBuffer) return;
     const now = ctx.currentTime + delay;
@@ -103,13 +152,141 @@ export class SoundFX {
     filter.frequency.setValueAtTime(filterFreq, now);
     filter.frequency.exponentialRampToValueAtTime(Math.max(80, filterFreq * 0.25), now + dur);
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(vol, now);
+    gain.gain.setValueAtTime(Math.max(0.0002, vol * this.sfxVolume), now);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     src.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
     src.start(now);
     src.stop(now + dur + 0.02);
+  }
+
+  // ------------------------------------------------------------------
+  // Soothing Procedural Desert Ambient Melody
+  // ------------------------------------------------------------------
+
+  private startDroneNode(): void {
+    if (!this.ctx || this.droneOsc) return;
+    try {
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(73.42, this.ctx.currentTime); // Deep D2 drone
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(210, this.ctx.currentTime);
+      gain.gain.setValueAtTime(0.0001, this.ctx.currentTime);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start();
+      const target = this.muted ? 0.0001 : Math.max(0.0001, 0.016 * this.musicVolume);
+      gain.gain.linearRampToValueAtTime(target, this.ctx.currentTime + 1.8);
+      this.droneOsc = osc;
+      this.droneGain = gain;
+    } catch {
+      // ignore audio node errors
+    }
+  }
+
+  private scheduleNextMelodyNote = (): void => {
+    if (!this.musicActive) return;
+    const phrase = DESERT_PHRASES[this.musicPhraseIdx % DESERT_PHRASES.length];
+    const noteDegree = phrase[this.musicNoteIdx % phrase.length];
+    const freq = DESERT_MELODY_NOTES[noteDegree] ?? 293.66;
+
+    if (!this.muted && this.musicVolume > 0.01) {
+      const ctx = this.getCtx();
+      if (ctx) {
+        if (!this.droneOsc) this.startDroneNode();
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const filter = ctx.createBiquadFilter();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+        // Subtle warm vibrato feel via gentle pitch drift
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.996, now + 1.35);
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(1100, now);
+        const peak = 0.028 * this.musicVolume;
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(Math.max(0.0002, peak), now + 0.09);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.85);
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 1.9);
+
+        // Occasional harmonic fifth pluck (oud resonance)
+        if (this.musicNoteIdx === 0) {
+          this.tone(freq * 0.5, freq * 0.5, 1.9, 'triangle', 0.016 * this.musicVolume, 0.04, true);
+        }
+      }
+    }
+
+    this.musicNoteIdx++;
+    let waitMs = 1150 + Math.floor(Math.random() * 480);
+    if (this.musicNoteIdx >= phrase.length) {
+      this.musicNoteIdx = 0;
+      this.musicPhraseIdx = (this.musicPhraseIdx + 1) % DESERT_PHRASES.length;
+      waitMs = 2600 + Math.floor(Math.random() * 900);
+    }
+    this.musicTimer = window.setTimeout(this.scheduleNextMelodyNote, waitMs);
+  };
+
+  public startAmbientMusic(): void {
+    if (this.musicActive) return;
+    this.musicActive = true;
+    this.unlock();
+    if (!this.muted && this.musicVolume > 0.01) {
+      this.startDroneNode();
+    }
+    if (this.musicTimer !== null) window.clearTimeout(this.musicTimer);
+    this.musicTimer = window.setTimeout(this.scheduleNextMelodyNote, 600);
+  }
+
+  public stopAmbientMusic(): void {
+    this.musicActive = false;
+    if (this.musicTimer !== null) {
+      window.clearTimeout(this.musicTimer);
+      this.musicTimer = null;
+    }
+    if (this.droneOsc) {
+      try {
+        if (this.droneGain && this.ctx) {
+          this.droneGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.12);
+        }
+        this.droneOsc.stop(this.ctx ? this.ctx.currentTime + 0.35 : 0);
+      } catch {
+        // ignore stop errors
+      }
+      this.droneOsc = null;
+      this.droneGain = null;
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // Crisp Menu & In-Game SFX
+  // ------------------------------------------------------------------
+
+  /** Crisp metallic clink for medieval banner / button clicks */
+  public playMenuClick(): void {
+    this.tone(1180, 1580, 0.055, 'triangle', 0.048, 0);
+    this.tone(2240, 1980, 0.08, 'sine', 0.025, 0.012);
+  }
+
+  /** Soft parchment slide when switching sub-menus */
+  public playMenuSlide(): void {
+    this.noiseBurst(0.11, 1650, 0.032, 0);
+    this.tone(520, 660, 0.06, 'sine', 0.018, 0.01);
+  }
+
+  /** Soft hourglass / chime when saving or loading a battle */
+  public playSaveTick(): void {
+    this.tone(880, 1174.66, 0.1, 'sine', 0.045, 0);
+    this.tone(1318.5, 1760, 0.15, 'triangle', 0.035, 0.07);
   }
 
   /** Regal brass horn fanfare on Battle Start / Incoming Siege Wave */

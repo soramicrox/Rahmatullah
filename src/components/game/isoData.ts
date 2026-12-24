@@ -71,6 +71,8 @@ export interface WeaponStock {
 export type CommandStance = 'attack' | 'defend' | 'stand';
 export type ToolMode = 'none' | 'repair' | 'demolish';
 export type GamePhase = 'loading' | 'menu' | 'playing' | 'victory' | 'defeat';
+export type GameSpeed = 0.5 | 1 | 1.5 | 2;
+export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type TileTerrain = 'sand' | 'oasis' | 'water' | 'rock_ground' | 'cliff' | 'salt';
 export type ResourceNodeType = 'none' | 'tree' | 'stone' | 'iron';
@@ -153,6 +155,7 @@ export interface SkirmishConfig {
   peaceTimeSec: PeaceTimeOption;
   slots: PlayerSlotConfig[];
   trailMissionId?: number;
+  startingGold?: number;
 }
 
 export interface TrailMissionDefinition {
@@ -162,6 +165,8 @@ export interface TrailMissionDefinition {
   mapId: MapId;
   startCondition: StartCondition;
   peaceTimeSec: PeaceTimeOption;
+  startingGold: number;
+  matchupLabel: '1v1' | '1v2' | '2v2' | '1v3';
   enemies: Array<{lordId: AiLordId; team: 2 | 3 | 4; slotIndex: number}>;
   allies?: Array<{lordId: AiLordId; slotIndex: number}>;
   rewardTip: string;
@@ -320,6 +325,7 @@ export interface IsoHudSnapshot {
   powerCharge: number; // 0..100
   peaceTimeRemaining: number;
   elapsedSeconds: number;
+  gameSpeed: GameSpeed;
   muted: boolean;
   zoom: number;
   placementNotice: string | null;
@@ -640,69 +646,246 @@ export const AI_LORDS: readonly AiLordDefinition[] = [
   },
 ] as const;
 
-export const TRAIL_MISSIONS: readonly TrailMissionDefinition[] = [
-  {
-    id: 1,
-    name: 'I · Sands of Awakening',
-    subtitle: 'Defeat The Jackal in Valley of Kings',
-    mapId: 'valley_of_kings',
-    startCondition: 'crusader',
-    peaceTimeSec: 120,
-    enemies: [{lordId: 'the_jackal', team: 2, slotIndex: 1}],
-    rewardTip: 'Build Woodcutters, Orchards, and a Watchtower near your front gate.',
-  },
-  {
-    id: 2,
-    name: 'II · The Twin Lakes',
-    subtitle: 'Outflank Emir Tariq across Twin Oasis',
-    mapId: 'twin_oasis',
-    startCondition: 'crusader',
-    peaceTimeSec: 120,
-    enemies: [{lordId: 'emir_tariq', team: 2, slotIndex: 1}],
-    rewardTip: 'Use Marketplace trades and Mercenary Raiders to seize central Outposts.',
-  },
-  {
-    id: 3,
-    name: 'III · Ford of Iron',
-    subtitle: 'Crush Kaelen & The Jackal in Canyon Fortress',
-    mapId: 'canyon_fortress',
-    startCondition: 'crusader',
-    peaceTimeSec: 120,
-    enemies: [
-      {lordId: 'kaelen_mason', team: 2, slotIndex: 1},
-      {lordId: 'the_jackal', team: 2, slotIndex: 2},
-    ],
-    rewardTip: 'Drag-draw stone walls across the river ford and station archers aloft!',
-  },
-  {
-    id: 4,
-    name: 'IV · Iron Ridge Siege',
-    subtitle: 'Break Lord Vane & Lady Valeria with an allied Emir',
-    mapId: 'iron_ridge',
-    startCondition: 'deathmatch',
-    peaceTimeSec: 120,
-    allies: [{lordId: 'emir_tariq', slotIndex: 2}],
-    enemies: [
-      {lordId: 'lord_vane', team: 2, slotIndex: 1},
-      {lordId: 'lady_valeria', team: 2, slotIndex: 3},
-    ],
-    rewardTip: 'Mine Iron for Knights and breach Lord Vane’s fortress with Catapults.',
-  },
-  {
-    id: 5,
-    name: 'V · Crown of Extremes',
-    subtitle: 'Survive Malakor, Lady Valeria & Lord Vane (80×80)',
-    mapId: 'salt_basin',
-    startCondition: 'deathmatch',
-    peaceTimeSec: 120,
-    enemies: [
-      {lordId: 'malakor', team: 2, slotIndex: 1},
-      {lordId: 'lord_vane', team: 2, slotIndex: 2},
-      {lordId: 'lady_valeria', team: 2, slotIndex: 3},
-    ],
-    rewardTip: 'Unleash Arrow Volleys, Boulder Strikes, and Assassins to capture every outpost!',
-  },
-] as const;
+const TRAIL_REGION_NAMES: readonly string[] = [
+  'Sands of Awakening',
+  'The Twin Lakes',
+  'Ford of Iron',
+  'Iron Ridge Siege',
+  'Crown of Extremes',
+  'Sunlit Outpost',
+  'Red Dune Crossing',
+  'Jackal’s Ambush',
+  'Oasis of Blades',
+  'Broken Causeway',
+  'Saffron Garrison',
+  'Mirage Pass',
+  'Stonewell Basin',
+  'Ashen Caravan',
+  'Scorpion Watch',
+  'Dry Riverbank',
+  'Golden Spire',
+  'Ramparts of Dust',
+  'Twin Bastions',
+  'Siege of the Ford',
+  'Emerald Palms',
+  'Iron Mesa Gate',
+  'Saltwind Plains',
+  'Vanguard’s Reach',
+  'Sunburst Citadel',
+  'Cracked Monolith',
+  'Amber Canyon',
+  'Warlord’s Bridge',
+  'Shadowed Palms',
+  'Crimson Horsemen',
+  'Palisade of Ash',
+  'Dune Keep Assault',
+  'Quarry Stronghold',
+  'Threefold Banner',
+  'Ironcrest Stand',
+  'Storm of Arrows',
+  'Desert Gauntlet',
+  'Gilded Bastion',
+  'Sovereign’s Trail',
+  'Siege of Salt Basin',
+  'Scorched Ramparts',
+  'Crownbreakers',
+  'Ashen Vanguard',
+  'Twin Warlords',
+  'Pillars of Fire',
+  'Final Outpost',
+  'Royal Reckoning',
+  'Kingslayer Ford',
+  'Last Fortress',
+  'Emperor of Sands',
+];
+
+const TRAIL_TIPS: readonly string[] = [
+  'Build Woodcutters, Orchards, and a Watchtower near your front gate.',
+  'Use Marketplace trades and Mercenary Raiders to seize central Outposts.',
+  'Drag-draw stone walls across the river ford and station archers aloft!',
+  'Mine Iron for Knights and breach fortified walls with Catapults.',
+  'Unleash Arrow Volleys and Boulder Strikes on clustered siege engines!',
+  'Balance Tax Rates & Food Rations in the Royal Ledger to keep Pop > 50.',
+  'Hire Assassins from the Mercenary Camp to scale walls and ambush archers.',
+  'Protect your Granary and Stockpile with a front Gatehouse & Bastion.',
+];
+
+const TRAIL_MAP_CYCLE: readonly MapId[] = [
+  'valley_of_kings',
+  'twin_oasis',
+  'canyon_fortress',
+  'iron_ridge',
+  'salt_basin',
+];
+
+const TRAIL_LORD_POOL: readonly AiLordId[] = [
+  'the_jackal',
+  'emir_tariq',
+  'kaelen_mason',
+  'lord_vane',
+  'lady_valeria',
+  'malakor',
+];
+
+function buildTrailMissions50(): TrailMissionDefinition[] {
+  const iconic: TrailMissionDefinition[] = [
+    {
+      id: 1,
+      name: 'I · Sands of Awakening',
+      subtitle: 'Defeat The Jackal in Valley of Kings',
+      mapId: 'valley_of_kings',
+      startCondition: 'crusader',
+      peaceTimeSec: 120,
+      startingGold: 1000,
+      matchupLabel: '1v1',
+      enemies: [{lordId: 'the_jackal', team: 2, slotIndex: 1}],
+      rewardTip: TRAIL_TIPS[0],
+    },
+    {
+      id: 2,
+      name: 'II · The Twin Lakes',
+      subtitle: 'Outflank Emir Tariq across Twin Oasis',
+      mapId: 'twin_oasis',
+      startCondition: 'crusader',
+      peaceTimeSec: 120,
+      startingGold: 1200,
+      matchupLabel: '1v1',
+      enemies: [{lordId: 'emir_tariq', team: 2, slotIndex: 1}],
+      rewardTip: TRAIL_TIPS[1],
+    },
+    {
+      id: 3,
+      name: 'III · Ford of Iron',
+      subtitle: 'Crush Kaelen & The Jackal in Canyon Fortress',
+      mapId: 'canyon_fortress',
+      startCondition: 'crusader',
+      peaceTimeSec: 120,
+      startingGold: 1600,
+      matchupLabel: '1v2',
+      enemies: [
+        {lordId: 'kaelen_mason', team: 2, slotIndex: 1},
+        {lordId: 'the_jackal', team: 2, slotIndex: 2},
+      ],
+      rewardTip: TRAIL_TIPS[2],
+    },
+    {
+      id: 4,
+      name: 'IV · Iron Ridge Siege',
+      subtitle: 'Break Lord Vane & Lady Valeria with an allied Emir',
+      mapId: 'iron_ridge',
+      startCondition: 'deathmatch',
+      peaceTimeSec: 120,
+      startingGold: 2400,
+      matchupLabel: '2v2',
+      allies: [{lordId: 'emir_tariq', slotIndex: 2}],
+      enemies: [
+        {lordId: 'lord_vane', team: 2, slotIndex: 1},
+        {lordId: 'lady_valeria', team: 2, slotIndex: 3},
+      ],
+      rewardTip: TRAIL_TIPS[3],
+    },
+    {
+      id: 5,
+      name: 'V · Crown of Extremes',
+      subtitle: 'Survive Malakor, Lady Valeria & Lord Vane (80×80)',
+      mapId: 'salt_basin',
+      startCondition: 'deathmatch',
+      peaceTimeSec: 120,
+      startingGold: 3500,
+      matchupLabel: '1v3',
+      enemies: [
+        {lordId: 'malakor', team: 2, slotIndex: 1},
+        {lordId: 'lord_vane', team: 2, slotIndex: 2},
+        {lordId: 'lady_valeria', team: 2, slotIndex: 3},
+      ],
+      rewardTip: TRAIL_TIPS[4],
+    },
+  ];
+
+  const list: TrailMissionDefinition[] = [...iconic];
+  for (let id = 6; id <= 50; id++) {
+    const mapId = TRAIL_MAP_CYCLE[(id * 3 + Math.floor(id / 5)) % TRAIL_MAP_CYCLE.length];
+    const mapDef = MAPS.find((m) => m.id === mapId) ?? MAPS[0];
+    const tier = Math.min(5, Math.floor((id - 1) / 10) + 1); // 1..5
+    const pattern = id % 4; // cycles 1v1, 1v2, 2v2, 1v3
+
+    const pickLord = (offset: number): AiLordId => {
+      const minIdx = Math.min(4, Math.floor((id - 1) / 12));
+      const maxIdx = Math.min(5, 2 + Math.floor(tier * 0.8));
+      const span = Math.max(1, maxIdx - minIdx + 1);
+      return TRAIL_LORD_POOL[minIdx + ((id * 7 + offset * 3) % span)];
+    };
+
+    let matchupLabel: '1v1' | '1v2' | '2v2' | '1v3' = '1v1';
+    let enemies: TrailMissionDefinition['enemies'] = [];
+    let allies: TrailMissionDefinition['allies'] | undefined;
+    let startingGold = 1000 + tier * 350 + (id % 5) * 100;
+    let startCondition: StartCondition = id >= 28 ? 'deathmatch' : id >= 12 ? 'crusader' : 'standard';
+
+    if (id === 50) {
+      matchupLabel = '1v3';
+      startCondition = 'deathmatch';
+      startingGold = 4500;
+      enemies = [
+        {lordId: 'malakor', team: 2, slotIndex: 1},
+        {lordId: 'lady_valeria', team: 2, slotIndex: 2},
+        {lordId: 'lord_vane', team: 2, slotIndex: 3},
+      ];
+    } else if (pattern === 1) {
+      matchupLabel = '1v1';
+      enemies = [{lordId: pickLord(1), team: 2, slotIndex: 1}];
+      startingGold = Math.max(900, startingGold - 200);
+    } else if (pattern === 2) {
+      matchupLabel = '1v2';
+      enemies = [
+        {lordId: pickLord(1), team: 2, slotIndex: 1},
+        {lordId: pickLord(2), team: 2, slotIndex: 2},
+      ];
+    } else if (pattern === 3) {
+      matchupLabel = '2v2';
+      allies = [{lordId: pickLord(0), slotIndex: 2}];
+      enemies = [
+        {lordId: pickLord(1), team: 2, slotIndex: 1},
+        {lordId: pickLord(3), team: 2, slotIndex: 3},
+      ];
+    } else {
+      matchupLabel = '1v3';
+      enemies = [
+        {lordId: pickLord(1), team: 2, slotIndex: 1},
+        {lordId: pickLord(2), team: 2, slotIndex: 2},
+        {lordId: pickLord(3), team: 2, slotIndex: 3},
+      ];
+      startingGold += 600;
+      if (id >= 18) startCondition = 'deathmatch';
+    }
+
+    const title = TRAIL_REGION_NAMES[id - 1] ?? `Desert Siege ${id}`;
+    const enemyNames = enemies
+      .map((e) => AI_LORDS.find((l) => l.id === e.lordId)?.name ?? e.lordId)
+      .join(' & ');
+
+    list.push({
+      id,
+      name: `${id} · ${title}`,
+      subtitle: `${matchupLabel} vs ${enemyNames} on ${mapDef.name}`,
+      mapId: id === 50 ? 'salt_basin' : mapId,
+      startCondition,
+      peaceTimeSec: id >= 36 ? 0 : 120,
+      startingGold,
+      matchupLabel,
+      enemies,
+      allies,
+      rewardTip: TRAIL_TIPS[(id - 1) % TRAIL_TIPS.length],
+    });
+  }
+  return list;
+}
+
+export const TRAIL_MISSIONS: readonly TrailMissionDefinition[] = buildTrailMissions50();
+
+export function getTrailMissionById(id: number): TrailMissionDefinition {
+  return TRAIL_MISSIONS.find((m) => m.id === id) ?? TRAIL_MISSIONS[0];
+}
 
 export const START_CONDITION_RESOURCES: Record<StartCondition, Resources> = {
   standard: {wood: 200, stone: 130, iron: 30, food: 90, gold: 280},

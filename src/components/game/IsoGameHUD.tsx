@@ -48,6 +48,7 @@ import {
   type BuildingType,
   type CommandStance,
   type ExtremePowerId,
+  type GameSpeed,
   type IsoHudSnapshot,
   type RationLevelId,
   type TaxRateId,
@@ -82,6 +83,7 @@ interface IsoGameHUDProps {
   onTradeResource: (res: TradeResource, action: 'buy' | 'sell') => void;
   onTradeWeapon: (weapon: WeaponType, action: 'buy' | 'sell') => void;
   onZoom: (delta: number) => void;
+  onSetGameSpeed: (speed: GameSpeed) => void;
   onToggleMute: () => void;
   onRequestExit: () => void;
 }
@@ -121,6 +123,7 @@ export function IsoGameHUD({
   onTradeResource,
   onTradeWeapon,
   onZoom,
+  onSetGameSpeed,
   onToggleMute,
   onRequestExit,
 }: IsoGameHUDProps) {
@@ -222,6 +225,19 @@ export function IsoGameHUD({
           </div>
 
           <div className="pointer-events-auto flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                const speeds: GameSpeed[] = [0.5, 1, 1.5, 2];
+                const idx = speeds.indexOf(snapshot.gameSpeed);
+                onSetGameSpeed(speeds[(idx + 1) % speeds.length]);
+              }}
+              aria-label="Game speed"
+              title="Toggle Game Speed (0.5x / 1x / 1.5x / 2x)"
+              className="sh-stone-bar inline-flex h-7 cursor-pointer items-center justify-center rounded-md px-1.5 font-mono text-[9.5px] font-black text-[#F5A623] hover:border-[#F5A623] sm:h-8 sm:px-2 sm:text-[10.5px]"
+            >
+              {snapshot.gameSpeed}×
+            </button>
             <button
               type="button"
               onClick={() => togglePanel('help')}

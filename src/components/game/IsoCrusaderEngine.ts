@@ -24,6 +24,8 @@ import {
   type CommandStance,
   type ExtremePowerId,
   type GamePhase,
+  type GameSpeed,
+  type GraphicsQuality,
   type GridTile,
   type IsoHudSnapshot,
   type IsoMapLayout,
@@ -40,6 +42,7 @@ import {
   type WeaponStock,
   type WeaponType,
 } from './isoData';
+import type {SerializedMatchState} from './gameProfiles';
 import {
   buildIsoSpriteAtlas,
   drawBuildingSprite,
@@ -206,6 +209,10 @@ export class IsoCrusaderEngine {
   private size: number;
 
   private phase: GamePhase = 'loading';
+  private paused = false;
+  private gameSpeed: GameSpeed = 1;
+  private graphicsQuality: GraphicsQuality = 'high';
+  private pendingOutcome: {victory: boolean; timer: number; fxTimer: number; col: number; row: number} | null = null;
   private rafId = 0;
   private lastFrameTime = 0;
   private elapsedTime = 0;
@@ -373,14 +380,193 @@ export class IsoCrusaderEngine {
     }
   }
 
-  enterBattlefield(): void {
+  enterBattlefield(opts?: {startMusic?: boolean; skipResetTime?: boolean}): void {
     this.sound.unlock();
     this.phase = 'playing';
-    this.elapsedTime = 0;
-    this.focusCameraOnHumanKeep();
-    if (this.config.playMode !== 'freebuild') {
+    this.paused = false;
+    this.pendingOutcome = null;
+    if (!opts?.skipResetTime) {
+      this.elapsedTime = 0;
+    }
+    if (!opts?.skipResetTime) {
+      this.focusCameraOnHumanKeep();
+    }
+    if (this.config.playMode !== 'freebuild' && !opts?.skipResetTime) {
       this.sound.playHorn();
     }
+    if (opts?.startMusic !== false) {
+      this.sound.startAmbientMusic();
+    }
+    this.emitHud();
+  }
+
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  setGameSpeed(speed: GameSpeed): void {
+    this.gameSpeed = speed;
+    this.emitHud();
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    const prevW = this.viewW;
+    this.viewW = 0;
+    this.handleResize();
+    if (this.viewW === 0) this.viewW = prevW;
+  }
+
+  setAudioVolumes(musicVolume: number, sfxVolume: number): void {
+    this.sound.setVolumes(musicVolume, sfxVolume);
+  }
+
+  exportSaveState(): SerializedMatchState {
+    return {
+      nextEntityId: this.nextEntityId,
+      elapsedTime: this.elapsedTime,
+      humanSlotIndex: this.humanSlotIndex,
+      slots: this.slots.map((s) => ({
+        config: s.config,
+        name: s.name,
+        team: s.team,
+        primaryHex: s.primaryHex,
+        secondaryHex: s.secondaryHex,
+        bannerHex: s.bannerHex,
+        isHuman: s.isHuman,
+        lordId: s.lord?.id ?? null,
+        keepCol: s.keepCol,
+        keepRow: s.keepRow,
+        keepHp: s.keepHp,
+        keepMaxHp: s.keepMaxHp,
+        alive: s.alive,
+        resources: {...s.resources},
+        aiBuildTimer: s.aiBuildTimer,
+        aiTrainTimer: s.aiTrainTimer,
+        aiAttackTimer: s.aiAttackTimer,
+        aiWallRingBuilt: s.aiWallRingBuilt,
+        aiPhase: s.aiPhase,
+      })),
+      buildings: this.buildings.map((b) => ({...b})),
+      outposts: this.outposts.map((o) => ({...o})),
+      workers: this.workers.map((w) => ({...w})),
+      units: this.units.map((u) => ({
+        id: u.id,
+        slotIndex: u.slotIndex,
+        team: u.team,
+        type: u.type,
+        col: u.col,
+        row: u.row,
+        hp: u.hp,
+        maxHp: u.maxHp,
+        damage: u.damage,
+        range: u.range,
+        speed: u.speed,
+        attackCooldown: u.attackCooldown,
+        attackTimer: u.attackTimer,
+        bob: u.bob,
+        selected: u.selected,
+        orderCol: u.orderCol,
+        orderRow: u.orderRow,
+        focusTargetType: u.focusTargetType,
+        focusTargetId: u.focusTargetId,
+        garrisonBuildingId: u.garrisonBuildingId,
+        elevationPx: u.elevationPx,
+      })),
+      weapons: {...this.weapons},
+      appleStock: this.appleStock,
+      breadStock: this.breadStock,
+      taxRate: this.taxRate,
+      rationLevel: this.rationLevel,
+      popularity: this.popularity,
+      popularityTarget: this.popularityTarget,
+      populationUsed: this.populationUsed,
+      populationCap: this.populationCap,
+      stance: this.stance,
+      powerCharge: this.powerCharge,
+      peaceTimeRemaining: this.peaceTimeRemaining,
+      trainingQueue: this.trainingQueue.map((t) => ({...t})),
+      buildingsConstructed: this.buildingsConstructed,
+      unitsTrained: this.unitsTrained,
+      enemiesDefeated: this.enemiesDefeated,
+      outpostsCaptured: this.outpostsCaptured,
+      camX: this.camX,
+      camY: this.camY,
+      zoom: this.zoom,
+      gameSpeed: this.gameSpeed,
+    };
+  }
+
+  importSaveState(save: SerializedMatchState): void {
+    this.nextEntityId = save.nextEntityId;
+    this.elapsedTime = save.elapsedTime;
+    this.humanSlotIndex = save.humanSlotIndex;
+    this.slots = save.slots.map((s) => ({
+      config: s.config,
+      name: s.name,
+      team: s.team,
+      primaryHex: s.primaryHex,
+      secondaryHex: s.secondaryHex,
+      bannerHex: s.bannerHex,
+      isHuman: s.isHuman,
+      lord: s.lordId ? getAiLordById(s.lordId) : null,
+      keepCol: s.keepCol,
+      keepRow: s.keepRow,
+      keepHp: s.keepHp,
+      keepMaxHp: s.keepMaxHp,
+      alive: s.alive,
+      resources: {...s.resources},
+      aiBuildTimer: s.aiBuildTimer,
+      aiTrainTimer: s.aiTrainTimer,
+      aiAttackTimer: s.aiAttackTimer,
+      aiWallRingBuilt: s.aiWallRingBuilt,
+      aiPhase: s.aiPhase,
+    }));
+    const humanSlot = this.slots[this.humanSlotIndex] ?? this.slots[0];
+    if (humanSlot) {
+      this.resources = humanSlot.resources;
+    }
+    this.buildings = save.buildings.map((b) => ({...b}));
+    this.buildingGrid.clear();
+    for (const b of this.buildings) {
+      this.buildingGrid.set(this.tileKey(b.col, b.row), b);
+    }
+    this.outposts = save.outposts.map((o) => ({...o}));
+    this.workers = save.workers.map((w) => ({...w}));
+    this.units = save.units.map((u) => ({
+      ...u,
+      hitFlash: 0,
+      attackAnim: 0,
+    }));
+    this.projectiles = [];
+    this.particles = [];
+    this.weapons = {...save.weapons};
+    this.appleStock = save.appleStock;
+    this.breadStock = save.breadStock;
+    this.taxRate = save.taxRate;
+    this.rationLevel = save.rationLevel;
+    this.popularity = save.popularity;
+    this.popularityTarget = save.popularityTarget;
+    this.populationUsed = save.populationUsed;
+    this.populationCap = save.populationCap;
+    this.stance = save.stance;
+    this.powerCharge = save.powerCharge;
+    this.peaceTimeRemaining = save.peaceTimeRemaining;
+    this.trainingQueue = save.trainingQueue.map((t) => ({...t}));
+    this.buildingsConstructed = save.buildingsConstructed;
+    this.unitsTrained = save.unitsTrained;
+    this.enemiesDefeated = save.enemiesDefeated;
+    this.outpostsCaptured = save.outpostsCaptured;
+    this.camX = save.camX;
+    this.camY = save.camY;
+    this.zoom = save.zoom;
+    this.gameSpeed = save.gameSpeed;
+    this.matchSummary = null;
+    this.pendingOutcome = null;
+    this.selectedBuild = null;
+    this.activePower = null;
+    this.toolMode = 'none';
+    this.clampCamera();
     this.emitHud();
   }
 
@@ -721,6 +907,7 @@ export class IsoCrusaderEngine {
   dispose(): void {
     this.disposed = true;
     window.cancelAnimationFrame(this.rafId);
+    this.sound.stopAmbientMusic();
     if (this.pendingSingleTapTimer !== null) {
       window.clearTimeout(this.pendingSingleTapTimer);
       this.pendingSingleTapTimer = null;
@@ -772,20 +959,24 @@ export class IsoCrusaderEngine {
       const fac = slotCfg.isHuman ? getFactionById(this.config.playerFaction) : null;
       const lord = !slotCfg.isHuman ? getAiLordById(slotCfg.lordId ?? 'emir_tariq') : null;
 
+      const overrideGold = this.config.startingGold;
       const res: Resources = slotCfg.isHuman
         ? {
             wood: this.config.playMode === 'freebuild' ? 2000 : startRes.wood,
             stone: this.config.playMode === 'freebuild' ? 2000 : startRes.stone,
             iron: this.config.playMode === 'freebuild' ? 800 : startRes.iron,
             food: this.config.playMode === 'freebuild' ? 900 : startRes.food,
-            gold: this.config.playMode === 'freebuild' ? 9999 : startRes.gold,
+            gold:
+              this.config.playMode === 'freebuild'
+                ? 9999
+                : overrideGold ?? startRes.gold,
           }
         : {
             wood: startRes.wood * (lord?.economyFocus ?? 1),
             stone: startRes.stone * (lord?.castleStrength ?? 1),
             iron: startRes.iron + 40,
             food: startRes.food,
-            gold: startRes.gold * (lord?.goldBoost ?? 1),
+            gold: (overrideGold ? Math.max(startRes.gold, overrideGold * 0.85) : startRes.gold) * (lord?.goldBoost ?? 1),
           };
 
       const st: SlotState = {
@@ -1219,11 +1410,44 @@ export class IsoCrusaderEngine {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
-    this.elapsedTime += dt;
 
     this.updateCameraKeyboard(dt);
-    if (this.phase === 'playing') {
-      this.updateSimulation(dt);
+    if (this.phase === 'playing' && !this.paused) {
+      if (this.pendingOutcome) {
+        // Dramatic 1.5s crumbling Keep FX before showing Victory / Defeat modal
+        this.pendingOutcome.timer -= dt;
+        this.pendingOutcome.fxTimer -= dt;
+        if (this.pendingOutcome.fxTimer <= 0) {
+          this.pendingOutcome.fxTimer = 0.22;
+          this.spawnRing(
+            this.pendingOutcome.col + (Math.random() - 0.5) * 2.2,
+            this.pendingOutcome.row + (Math.random() - 0.5) * 2.2,
+            Math.random() > 0.4 ? '#F59E0B' : '#EF4444',
+            2.6,
+          );
+          this.spawnFloatingText(
+            this.pendingOutcome.col + (Math.random() - 0.5) * 1.4,
+            this.pendingOutcome.row,
+            this.pendingOutcome.victory ? '✦' : '!',
+            this.pendingOutcome.victory ? '#FDE047' : '#FCA5A5',
+          );
+        }
+        // Tick down existing particles/rings cleanly
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          this.particles[i].life -= dt;
+          if (this.particles[i].kind === 'text') this.particles[i].z += dt * 16;
+          if (this.particles[i].life <= 0) this.particles.splice(i, 1);
+        }
+        if (this.pendingOutcome.timer <= 0) {
+          const outcome = this.pendingOutcome.victory;
+          this.pendingOutcome = null;
+          this.finishMatch(outcome);
+        }
+      } else {
+        const simDt = dt * this.gameSpeed;
+        this.elapsedTime += simDt;
+        this.updateSimulation(simDt);
+      }
     }
 
     this.render();
@@ -2026,31 +2250,47 @@ export class IsoCrusaderEngine {
   }
 
   private checkVictoryDefeat(): void {
-    if (this.config.playMode === 'freebuild') return;
+    if (this.config.playMode === 'freebuild' || this.pendingOutcome) return;
 
+    let fallenKeep: {col: number; row: number} | null = null;
     for (const st of this.slots) {
       if (st.alive && st.keepHp <= 0) {
         st.alive = false;
-        this.spawnRing(st.keepCol, st.keepRow, '#EF4444', 4);
+        fallenKeep = {col: st.keepCol, row: st.keepRow};
+        this.spawnRing(st.keepCol, st.keepRow, '#EF4444', 4.2);
+        this.sound.playBoulderBoom();
       }
     }
 
     const human = this.slots[this.humanSlotIndex];
     if (!human.alive) {
-      this.finishMatch(false);
+      const target = fallenKeep ?? {col: human.keepCol, row: human.keepRow};
+      this.camX = this.gridToIso(target.col, target.row).x;
+      this.camY = this.gridToIso(target.col, target.row).y;
+      this.clampCamera();
+      this.sound.stopAmbientMusic();
+      this.sound.playDefeat();
+      this.pendingOutcome = {victory: false, timer: 1.5, fxTimer: 0.05, col: target.col, row: target.row};
       return;
     }
 
     const anyEnemyAlive = this.slots.some((s) => s.alive && s.team !== human.team);
     if (!anyEnemyAlive) {
-      this.finishMatch(true);
+      const target = fallenKeep ?? {col: human.keepCol, row: human.keepRow};
+      if (fallenKeep) {
+        this.camX = this.gridToIso(target.col, target.row).x;
+        this.camY = this.gridToIso(target.col, target.row).y;
+        this.clampCamera();
+      }
+      this.sound.stopAmbientMusic();
+      this.sound.playVictory();
+      this.pendingOutcome = {victory: true, timer: 1.5, fxTimer: 0.05, col: target.col, row: target.row};
     }
   }
 
   private finishMatch(victory: boolean): void {
     this.phase = victory ? 'victory' : 'defeat';
-    if (victory) this.sound.playVictory();
-    else this.sound.playDefeat();
+    this.sound.stopAmbientMusic();
 
     const {isNewRecord} = recordMatchResult(
       this.config.playerFaction,
@@ -2595,7 +2835,13 @@ export class IsoCrusaderEngine {
     if (w === this.viewW && h === this.viewH && this.canvas.width > 0 && this.canvas.height > 0) return;
     this.viewW = w;
     this.viewH = h;
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    const rawDpr = window.devicePixelRatio || 1;
+    this.dpr =
+      this.graphicsQuality === 'low'
+        ? 1
+        : this.graphicsQuality === 'medium'
+          ? Math.min(1.5, rawDpr)
+          : Math.min(2, rawDpr);
     this.canvas.width = Math.round(this.viewW * this.dpr);
     this.canvas.height = Math.round(this.viewH * this.dpr);
     if (!this.initialZoomApplied && this.viewH > 1) {
@@ -3416,6 +3662,7 @@ export class IsoCrusaderEngine {
       powerCharge: Math.floor(this.powerCharge),
       peaceTimeRemaining: Math.ceil(this.peaceTimeRemaining),
       elapsedSeconds: Math.floor(this.elapsedTime),
+      gameSpeed: this.gameSpeed,
       muted: this.sound.muted,
       zoom: this.zoom,
       placementNotice: this.placementNotice,
