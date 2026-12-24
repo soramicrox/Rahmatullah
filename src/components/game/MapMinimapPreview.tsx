@@ -40,7 +40,8 @@ export function MapMinimapPreview({
 
     for (let r = 0; r < s; r++) {
       for (let c = 0; c < s; c++) {
-        const t = layout.tiles[r][c];
+        const t = layout.tiles[r]?.[c];
+        if (!t) continue;
         let color = '#D9B97E';
         if (t.terrain === 'oasis') color = '#609148';
         else if (t.terrain === 'water') color = '#2F88B0';

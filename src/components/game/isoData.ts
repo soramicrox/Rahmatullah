@@ -1416,8 +1416,8 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
   const size = mapDef.size;
   const mid = Math.floor(size / 2);
 
-  // 4 well-spaced keep spawns (South, North, West, East)
-  const keepSpawns =
+  // 4 well-spaced keep spawns (South, North, West, East) — strictly integer grid coordinates
+  const keepSpawns = (
     size >= 80
       ? [
           {col: mid, row: size - 13}, // Slot 0: Human South
@@ -1430,7 +1430,8 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
           {col: mid, row: 9}, // Slot 1: North
           {col: 10, row: mid}, // Slot 2: West
           {col: size - 11, row: mid}, // Slot 3: East
-        ];
+        ]
+  ).map((p) => ({col: Math.floor(p.col), row: Math.floor(p.row)}));
 
   const tiles: GridTile[][] = [];
   for (let row = 0; row < size; row++) {
@@ -1448,14 +1449,21 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
     tiles.push(arr);
   }
 
-  const inBounds = (c: number, r: number) => c >= 0 && r >= 0 && c < size && r < size;
-  const setTerrain = (c: number, r: number, terrain: TileTerrain) => {
-    if (inBounds(c, r)) tiles[r][c].terrain = terrain;
+  const inBounds = (c: number, r: number): boolean =>
+    Number.isInteger(c) && Number.isInteger(r) && c >= 0 && r >= 0 && c < size && r < size;
+  const setTerrain = (c: number, r: number, terrain: TileTerrain): void => {
+    const ic = Math.floor(c);
+    const ir = Math.floor(r);
+    if (!inBounds(ic, ir)) return;
+    const rowArr = tiles[ir];
+    if (rowArr?.[ic]) rowArr[ic].terrain = terrain;
   };
-  const setResource = (c: number, r: number, resource: ResourceNodeType) => {
-    if (!inBounds(c, r)) return;
-    const t = tiles[r][c];
-    if (!t.reserved && t.terrain !== 'water' && t.terrain !== 'cliff') {
+  const setResource = (c: number, r: number, resource: ResourceNodeType): void => {
+    const ic = Math.floor(c);
+    const ir = Math.floor(r);
+    if (!inBounds(ic, ir)) return;
+    const t = tiles[ir]?.[ic];
+    if (t && !t.reserved && t.terrain !== 'water' && t.terrain !== 'cliff') {
       t.resource = resource;
     }
   };
@@ -1466,22 +1474,32 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
     resource: ResourceNodeType,
     seed: number,
     density = 0.65,
-  ) => {
-    for (let r = cy - radius; r <= cy + radius; r++) {
-      for (let c = cx - radius; c <= cx + radius; c++) {
-        const d = Math.hypot(c - cx, r - cy);
-        const h = ((c * 37 + r * 73 + seed * 19) & 0xff) / 255;
+  ): void => {
+    const icx = Math.floor(cx);
+    const icy = Math.floor(cy);
+    const rad = Math.ceil(radius);
+    const iseed = Math.floor(seed);
+    for (let r = icy - rad; r <= icy + rad; r++) {
+      if (r < 0 || r >= size) continue;
+      for (let c = icx - rad; c <= icx + rad; c++) {
+        if (c < 0 || c >= size) continue;
+        const d = Math.hypot(c - icx, r - icy);
+        const h = ((c * 37 + r * 73 + iseed * 19) & 0xff) / 255;
         if (d <= radius && h < density) {
           setResource(c, r, resource);
         }
       }
     }
   };
-  const paintPool = (cx: number, cy: number, waterR: number, grassR: number) => {
+  const paintPool = (cx: number, cy: number, waterR: number, grassR: number): void => {
+    const icx = Math.floor(cx);
+    const icy = Math.floor(cy);
     const rad = Math.ceil(grassR) + 1;
-    for (let r = cy - rad; r <= cy + rad; r++) {
-      for (let c = cx - rad; c <= cx + rad; c++) {
-        const d = Math.hypot(c - cx, r - cy);
+    for (let r = icy - rad; r <= icy + rad; r++) {
+      if (r < 0 || r >= size) continue;
+      for (let c = icx - rad; c <= icx + rad; c++) {
+        if (c < 0 || c >= size) continue;
+        const d = Math.hypot(c - icx, r - icy);
         if (d < waterR) setTerrain(c, r, 'water');
         else if (d < grassR) setTerrain(c, r, 'oasis');
       }
@@ -1637,15 +1655,25 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
     ];
   }
 
+  // Ensure all outpost spawn coordinates are strictly integers
+  outpostSpawns = outpostSpawns.map((op) => ({
+    ...op,
+    col: Math.floor(op.col),
+    row: Math.floor(op.row),
+  }));
+
   // Reserve clear sandy buildable pads around all 4 Keep spawns
   for (const k of keepSpawns) {
-    for (let r = k.row - 5; r <= k.row + 5; r++) {
-      for (let c = k.col - 5; c <= k.col + 5; c++) {
-        if (inBounds(c, r)) {
-          tiles[r][c].terrain = 'sand';
-          tiles[r][c].resource = 'none';
-          if (Math.abs(r - k.row) <= 2 && Math.abs(c - k.col) <= 2) {
-            tiles[r][c].reserved = true;
+    const kc = Math.floor(k.col);
+    const kr = Math.floor(k.row);
+    for (let r = kr - 5; r <= kr + 5; r++) {
+      for (let c = kc - 5; c <= kc + 5; c++) {
+        const tile = inBounds(c, r) ? tiles[r]?.[c] : undefined;
+        if (tile) {
+          tile.terrain = 'sand';
+          tile.resource = 'none';
+          if (Math.abs(r - kr) <= 2 && Math.abs(c - kc) <= 2) {
+            tile.reserved = true;
           }
         }
       }
@@ -1654,13 +1682,16 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
 
   // Clear outpost pads
   for (const op of outpostSpawns) {
-    for (let r = op.row - 1; r <= op.row + 1; r++) {
-      for (let c = op.col - 1; c <= op.col + 1; c++) {
-        if (inBounds(c, r)) {
-          if (tiles[r][c].terrain === 'water' || tiles[r][c].terrain === 'cliff') {
-            tiles[r][c].terrain = 'sand';
+    const oc = Math.floor(op.col);
+    const or = Math.floor(op.row);
+    for (let r = or - 1; r <= or + 1; r++) {
+      for (let c = oc - 1; c <= oc + 1; c++) {
+        const tile = inBounds(c, r) ? tiles[r]?.[c] : undefined;
+        if (tile) {
+          if (tile.terrain === 'water' || tile.terrain === 'cliff') {
+            tile.terrain = 'sand';
           }
-          tiles[r][c].resource = 'none';
+          tile.resource = 'none';
         }
       }
     }

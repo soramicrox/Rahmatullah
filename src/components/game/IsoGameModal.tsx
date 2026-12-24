@@ -215,7 +215,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       }
     } catch (err) {
       console.error('[Empire of Crowns] Isometric Canvas init failed:', err);
-      setLoadError(err instanceof Error ? err.message : String(err));
+      const detail = err instanceof Error ? err.stack || err.message : String(err);
+      setLoadError(detail);
     }
   };
 
@@ -415,7 +416,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             {loadError ? (
               <div className="mt-6 w-full rounded-2xl border border-rose-400/35 bg-rose-950/55 p-5 text-left">
                 <p className="text-sm font-semibold text-rose-200">Canvas Error</p>
-                <p className="mt-1 text-xs leading-relaxed text-rose-100/80">{loadError}</p>
+                <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/35 p-2 font-mono text-[10px] leading-relaxed text-rose-100/85">
+                  {loadError}
+                </pre>
                 <button
                   type="button"
                   onClick={handleExitToPortfolio}

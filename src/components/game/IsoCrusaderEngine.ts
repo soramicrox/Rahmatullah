@@ -24,6 +24,7 @@ import {
   type CommandStance,
   type ExtremePowerId,
   type GamePhase,
+  type GridTile,
   type IsoHudSnapshot,
   type IsoMapLayout,
   type MatchSummary,
@@ -310,28 +311,40 @@ export class IsoCrusaderEngine {
   }
 
   private tileKey(col: number, row: number): string {
-    return `${col},${row}`;
+    return `${Math.floor(col)},${Math.floor(row)}`;
+  }
+
+  private getTile(col: number, row: number): GridTile | null {
+    const ic = Math.floor(col);
+    const ir = Math.floor(row);
+    if (ic < 0 || ir < 0 || ic >= this.size || ir >= this.size) return null;
+    return this.mapLayout.tiles[ir]?.[ic] ?? null;
   }
 
   async init(onProgress: (percent: number, label: string) => void): Promise<void> {
-    this.handleResize();
-    const mapDef = getMapById(this.config.mapId);
-    this.atlas = await buildIsoSpriteAtlas(mapDef, onProgress);
+    try {
+      this.handleResize();
+      const mapDef = getMapById(this.config.mapId);
+      this.atlas = await buildIsoSpriteAtlas(mapDef, onProgress);
 
-    onProgress(86, 'Baking 64×64 Terrain Minimap Cache...');
-    this.buildMinimapTerrainCache();
+      onProgress(86, `Baking ${mapDef.size}×${mapDef.size} Terrain Minimap Cache...`);
+      this.buildMinimapTerrainCache();
 
-    onProgress(92, 'Deploying Lords, Outposts & Starting Garrisons...');
-    this.setupMatchEntities();
-    this.focusCameraOnHumanKeep();
+      onProgress(92, 'Deploying Lords, Outposts & Starting Garrisons...');
+      this.setupMatchEntities();
+      this.focusCameraOnHumanKeep();
 
-    this.attachEvents();
-    this.lastFrameTime = performance.now();
-    this.phase = 'menu';
+      this.attachEvents();
+      this.lastFrameTime = performance.now();
+      this.phase = 'menu';
 
-    onProgress(100, 'Battlefield Ready!');
-    this.emitHud();
-    this.loop(this.lastFrameTime);
+      onProgress(100, 'Battlefield Ready!');
+      this.emitHud();
+      this.loop(this.lastFrameTime);
+    } catch (err) {
+      console.error('[Empire of Crowns] Engine init error:', err);
+      throw err;
+    }
   }
 
   enterBattlefield(): void {
@@ -807,7 +820,8 @@ export class IsoCrusaderEngine {
 
     for (let r = 0; r < this.size; r++) {
       for (let col = 0; col < this.size; col++) {
-        const t = this.mapLayout.tiles[r][col];
+        const t = this.getTile(col, r);
+        if (!t) continue;
         let color = '#D9B97E';
         if (t.terrain === 'oasis') color = '#5D9144';
         else if (t.terrain === 'water') color = '#2A84AC';
@@ -833,35 +847,41 @@ export class IsoCrusaderEngine {
   }
 
   private isBuildable(col: number, row: number): boolean {
-    if (col < 0 || row < 0 || col >= this.size || row >= this.size) return false;
-    const tile = this.mapLayout.tiles[row][col];
+    const ic = Math.floor(col);
+    const ir = Math.floor(row);
+    const tile = this.getTile(ic, ir);
+    if (!tile) return false;
     if (tile.terrain === 'water' || tile.terrain === 'cliff') return false;
     if (tile.reserved) return false;
-    if (this.buildingGrid.has(this.tileKey(col, row))) return false;
-    if (this.outposts.some((o) => Math.abs(o.col - col) <= 1 && Math.abs(o.row - row) <= 1)) return false;
+    if (this.buildingGrid.has(this.tileKey(ic, ir))) return false;
+    if (this.outposts.some((o) => Math.abs(o.col - ic) <= 1 && Math.abs(o.row - ir) <= 1)) return false;
     return true;
   }
 
   private placeBuildingRaw(slotIndex: number, type: BuildingType, col: number, row: number): BuildingEntity | null {
-    if (!this.isBuildable(col, row)) return null;
+    const ic = Math.floor(col);
+    const ir = Math.floor(row);
+    if (!this.isBuildable(ic, ir)) return null;
     const def = getBuildingById(type);
     const st = this.slots[slotIndex];
+    if (!st) return null;
     const bld: BuildingEntity = {
       id: this.nextEntityId++,
       slotIndex,
       team: st.team,
       type,
-      col,
-      row,
+      col: ic,
+      row: ir,
       hp: def.maxHp,
       maxHp: def.maxHp,
       attackTimer: 0.4,
     };
     this.buildings.push(bld);
-    this.buildingGrid.set(this.tileKey(col, row), bld);
+    this.buildingGrid.set(this.tileKey(ic, ir), bld);
 
     // Clear minor tree/stone/iron under placed building
-    this.mapLayout.tiles[row][col].resource = 'none';
+    const placedTile = this.getTile(ic, ir);
+    if (placedTile) placedTile.resource = 'none';
 
     // Spawn real walking peasant worker for economy & weapon buildings (human slot!)
     if (def.hasWorker && def.workerOutput && st.isHuman) {
@@ -1383,7 +1403,7 @@ export class IsoCrusaderEngine {
               w.timer = w.outputType === 'sword_armor' ? 3.2 : 2.6;
             } else {
               w.state = 'gathering';
-              const tile = this.mapLayout.tiles[w.workRow]?.[w.workCol];
+              const tile = this.getTile(w.workCol, w.workRow);
               const oasisBonus =
                 (w.outputType === 'apple' || w.outputType === 'wheat') && tile?.terrain === 'oasis'
                   ? 0.65
@@ -1455,27 +1475,29 @@ export class IsoCrusaderEngine {
     radius: number,
   ): Array<{col: number; row: number; type: BuildingType}> {
     const plan: Array<{col: number; row: number; type: BuildingType}> = [];
-    const r = radius;
-    const frontRow = keepRow + frontDir * r;
-    const backRow = keepRow - frontDir * r;
+    const r = Math.floor(radius);
+    const kc = Math.floor(keepCol);
+    const kr = Math.floor(keepRow);
+    const frontRow = kr + frontDir * r;
+    const backRow = kr - frontDir * r;
     // 4 Corner Watchtowers first for strong visible castle silhouettes
-    plan.push({col: keepCol - r, row: frontRow, type: 'watchtower'});
-    plan.push({col: keepCol + r, row: frontRow, type: 'watchtower'});
-    plan.push({col: keepCol - r, row: backRow, type: 'watchtower'});
-    plan.push({col: keepCol + r, row: backRow, type: 'watchtower'});
+    plan.push({col: kc - r, row: frontRow, type: 'watchtower'});
+    plan.push({col: kc + r, row: frontRow, type: 'watchtower'});
+    plan.push({col: kc - r, row: backRow, type: 'watchtower'});
+    plan.push({col: kc + r, row: backRow, type: 'watchtower'});
     // Front wall with centered Gatehouse
     for (let dx = -r + 1; dx <= r - 1; dx++) {
-      plan.push({col: keepCol + dx, row: frontRow, type: dx === 0 ? 'gatehouse' : 'wall'});
+      plan.push({col: kc + dx, row: frontRow, type: dx === 0 ? 'gatehouse' : 'wall'});
     }
     // Side walls
     for (let i = 1; i < r * 2; i++) {
       const rr = Math.min(frontRow, backRow) + i;
-      plan.push({col: keepCol - r, row: rr, type: 'wall'});
-      plan.push({col: keepCol + r, row: rr, type: 'wall'});
+      plan.push({col: kc - r, row: rr, type: 'wall'});
+      plan.push({col: kc + r, row: rr, type: 'wall'});
     }
     // Back wall
     for (let dx = -r + 1; dx <= r - 1; dx++) {
-      plan.push({col: keepCol + dx, row: backRow, type: 'wall'});
+      plan.push({col: kc + dx, row: backRow, type: 'wall'});
     }
     return plan;
   }
@@ -1772,7 +1794,7 @@ export class IsoCrusaderEngine {
           const stepRow = u.row + (dy / dist) * u.speed * dt;
           const tileR = Math.round(stepRow);
           const tileC = Math.round(stepCol);
-          const nextTile = this.mapLayout.tiles[tileR]?.[tileC];
+          const nextTile = this.getTile(tileC, tileR);
           const blockedTerrain = nextTile && (nextTile.terrain === 'water' || nextTile.terrain === 'cliff');
           const bld = this.buildingGrid.get(this.tileKey(tileC, tileR));
 
@@ -1998,7 +2020,8 @@ export class IsoCrusaderEngine {
     // Layer 1: Culled Terrain Tiles
     for (let r = minRow; r <= maxRow; r++) {
       for (let c = minCol; c <= maxCol; c++) {
-        const tile = this.mapLayout.tiles[r][c];
+        const tile = this.getTile(c, r);
+        if (!tile) continue;
         const iso = this.gridToIso(c, r);
         let sprite: HTMLCanvasElement;
         if (tile.terrain === 'oasis') sprite = atlas.oasisTiles[tile.variant % atlas.oasisTiles.length];
@@ -2047,7 +2070,8 @@ export class IsoCrusaderEngine {
 
     for (let r = minRow; r <= maxRow; r++) {
       for (let c = minCol; c <= maxCol; c++) {
-        const tile = this.mapLayout.tiles[r][c];
+        const tile = this.getTile(c, r);
+        if (!tile) continue;
         if (tile.terrain === 'cliff') {
           const iso = this.gridToIso(c, r);
           const sp = atlas.cliffSprites[tile.variant % atlas.cliffSprites.length];
