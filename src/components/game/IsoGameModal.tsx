@@ -35,6 +35,7 @@ import {
   loadGameStats,
   loadTrailProgress,
   type AiLordId,
+  type BuildCategory,
   type BuildingType,
   type CommandStance,
   type ExtremePowerId,
@@ -56,7 +57,7 @@ import {
 } from './isoData';
 import type {IsoCrusaderEngine} from './IsoCrusaderEngine';
 import {EmpireCrestLogo} from './EmpireCrestLogo';
-import {IsoGameHUD} from './IsoGameHUD';
+import {IsoGameHUD, type HudOverlayPanel} from './IsoGameHUD';
 import {LordPortraitSvg} from './LordPortraitSvg';
 import {MapMinimapPreview} from './MapMinimapPreview';
 import {DesertKnightHeroSvg} from './StrongholdArt';
@@ -134,6 +135,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   );
   const [snapshot, setSnapshot] = useState<IsoHudSnapshot | null>(null);
   const [showPauseMenu, setShowPauseMenu] = useState(false);
+  const [hudPanel, setHudPanel] = useState<HudOverlayPanel>('none');
+  const [hudCategory, setHudCategory] = useState<BuildCategory>('castle');
+  const hudPanelRef = useRef<HudOverlayPanel>('none');
+
+  useEffect(() => {
+    hudPanelRef.current = hudPanel;
+  }, [hudPanel]);
 
   const [isMobilePortrait, setIsMobilePortrait] = useState<boolean>(() => detectMobilePortrait());
   const [allowPortraitOverride, setAllowPortraitOverride] = useState(false);
@@ -192,14 +200,38 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
     try {
       const mod = await import('./IsoCrusaderEngine');
-      const instance = new mod.IsoCrusaderEngine(canvas, config, (next) => {
-        setSnapshot(next);
-        if (next.phase === 'victory' || next.phase === 'defeat') {
-          setStats(loadGameStats());
-          setTrailProgress(loadTrailProgress());
-          setStage(next.phase);
-        }
-      });
+      const instance = new mod.IsoCrusaderEngine(
+        canvas,
+        config,
+        (next) => {
+          setSnapshot(next);
+          if (next.phase === 'victory' || next.phase === 'defeat') {
+            setStats(loadGameStats());
+            setTrailProgress(loadTrailProgress());
+            setStage(next.phase);
+          }
+        },
+        {
+          onOpenBuildingPanel: (panel) => {
+            if (panel === 'military') {
+              setHudCategory('military');
+              setHudPanel('none');
+            } else if (panel === 'armory') {
+              setHudCategory('armory');
+              setHudPanel('none');
+            } else {
+              setHudPanel(panel);
+            }
+          },
+          onCancelUi: () => {
+            if (hudPanelRef.current !== 'none') {
+              setHudPanel('none');
+              return true;
+            }
+            return false;
+          },
+        },
+      );
 
       engineRef.current = instance;
       activeConfigRef.current = config;
@@ -366,6 +398,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       role="dialog"
       aria-modal="true"
       aria-label="Empire of Crowns Desert Siege RTS"
+      onContextMenu={(e) => e.preventDefault()}
       className="fixed inset-0 z-[9999] h-dvh w-screen overflow-hidden select-none bg-[#0F1E36] text-[#FAF8F3]"
     >
       {/* Always-mounted full-size HTML5 2D Isometric Canvas */}
@@ -378,6 +411,10 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       {snapshot && stage === 'playing' && (
         <IsoGameHUD
           snapshot={snapshot}
+          openPanel={hudPanel}
+          onChangeOpenPanel={setHudPanel}
+          category={hudCategory}
+          onChangeCategory={setHudCategory}
           onBindMinimap={(c) => engineRef.current?.setMinimapCanvas(c)}
           onJumpMinimap={(nx, ny) => engineRef.current?.jumpCameraFromMinimap(nx, ny)}
           onSelectBuild={(t: BuildingType | null) => engineRef.current?.selectBuild(t)}
@@ -470,7 +507,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             paddingBottom: 'max(0.4rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
-          <div className="sh-menu-panel sh-stone-bar relative grid h-full max-h-[540px] w-full max-w-4xl grid-cols-[1.08fr_0.92fr] items-center gap-3 overflow-hidden rounded-2xl p-4 sm:gap-6 sm:rounded-3xl sm:p-7">
+          <div className="sh-menu-panel sh-stone-bar relative grid max-h-[calc(100dvh-16px)] w-full max-w-[min(920px,calc(100vw-16px))] grid-cols-[1.08fr_0.92fr] items-center gap-3 overflow-y-auto rounded-2xl p-3 sm:gap-6 sm:rounded-3xl sm:p-7">
             {/* LEFT COLUMN: Crest + Stacked Stone/Bronze Banner Buttons */}
             <div className="flex min-w-0 flex-col justify-between gap-2">
               <div className="flex items-center gap-2.5 sm:gap-3.5">
@@ -579,7 +616,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             </div>
 
             {/* RIGHT COLUMN: Dramatic Desert Knight & Fortress Archway SVG */}
-            <div className="relative flex h-full min-h-[210px] items-center justify-center overflow-hidden rounded-xl border-2 border-[#C99A4E]/75 bg-[#1B140E] shadow-inner sm:min-h-[360px] sm:rounded-2xl">
+            <div className="relative flex h-full min-h-[180px] items-center justify-center overflow-hidden rounded-xl border-2 border-[#C99A4E]/75 bg-[#1B140E] shadow-inner sm:min-h-[340px] sm:rounded-2xl">
               <DesertKnightHeroSvg className="h-full w-full object-cover" />
             </div>
           </div>
@@ -589,12 +626,12 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       {/* 2. CLASSIC STRONGHOLD SKIRMISH LOBBY (Top Map+Minimap, Middle Horizontal Lord Cards, Bottom Controls) */}
       {stage === 'lobby' && (
         <div
-          className="fixed inset-0 z-30 flex flex-col justify-between gap-1.5 bg-[#0F1E36]/78 p-1.5 backdrop-blur-[2px] sm:gap-2 sm:p-3"
+          className="fixed inset-0 z-30 flex h-dvh w-screen max-w-full flex-col justify-between gap-1 overflow-hidden bg-[#0F1E36]/78 p-1.5 backdrop-blur-[2px] sm:gap-2 sm:p-3"
           style={{
             paddingLeft: 'max(0.4rem, env(safe-area-inset-left, 0px))',
             paddingRight: 'max(0.4rem, env(safe-area-inset-right, 0px))',
-            paddingTop: 'max(0.35rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0px))',
+            paddingTop: 'max(0.3rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.3rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
           {/* Compact Header */}
@@ -860,41 +897,43 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       {/* 3. EXTREME TRAIL (5 Progressive Missions + Skip Mission Token) */}
       {stage === 'trail' && (
         <div
-          className="fixed inset-0 z-30 flex flex-col justify-between bg-[#0F1E36]/78 p-3 backdrop-blur-[2px] sm:p-5"
+          className="fixed inset-0 z-30 flex flex-col justify-between gap-1.5 overflow-hidden bg-[#0F1E36]/78 p-2 backdrop-blur-[2px] sm:p-4"
           style={{
-            paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: 'max(0.5rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.5rem, env(safe-area-inset-right, 0px))',
+            paddingTop: 'max(0.4rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.4rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[#C99A4E]/65 bg-[#2A2016]/95 px-3.5 py-2 shadow-lg">
-            <div className="flex items-center gap-2.5">
+          <div className="sh-stone-bar flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 sm:rounded-xl sm:px-3.5 sm:py-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setStage('menu')}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1 text-xs font-bold text-[#F7EED4] hover:bg-white/20"
+                className="inline-flex cursor-pointer items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-[11px] font-bold text-[#F7EED4] hover:bg-white/20"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Menu</span>
               </button>
-              <h2 className="font-serif text-base font-extrabold text-[#F5A623] sm:text-lg">
+              <h2 className="font-serif text-xs font-extrabold text-[#F5A623] sm:text-lg">
                 Extreme Trail · 5 Challenges
               </h2>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="rounded-lg border border-[#F5A623]/45 bg-[#1B150E] px-2.5 py-1 font-mono text-xs font-bold text-[#FDE68A]">
-                Skip Tokens: {trailProgress.skipTokens}
+            <div className="flex items-center gap-1.5">
+              <span className="rounded border border-[#F5A623]/45 bg-[#1B150E] px-2 py-0.5 font-mono text-[10px] font-bold text-[#FDE68A]">
+                Tokens: {trailProgress.skipTokens}
               </span>
               <button
                 type="button"
                 onClick={handleExitToPortfolio}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/20 px-2.5 py-1 text-xs font-semibold text-[#F7EED4] hover:bg-[#F5A623] hover:text-[#1E160E]"
+                className="inline-flex cursor-pointer items-center rounded border border-white/20 p-1 text-[#F7EED4] hover:bg-[#F5A623] hover:text-[#1E160E]"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
 
-          <div className="my-auto grid max-h-[calc(100vh-120px)] grid-cols-1 gap-2.5 overflow-y-auto py-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="my-auto grid max-h-[calc(100dvh-76px)] max-w-[calc(100vw-16px)] grid-cols-1 gap-2 overflow-y-auto py-1 sm:grid-cols-2 lg:grid-cols-5">
             {TRAIL_MISSIONS.map((m) => {
               const unlocked = m.id <= trailProgress.unlockedMission;
               const cleared = trailProgress.completedMissions.includes(m.id);
@@ -902,7 +941,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
               return (
                 <div
                   key={m.id}
-                  className={`flex flex-col justify-between rounded-2xl border-2 p-3.5 shadow-xl ${
+                  className={`flex flex-col justify-between rounded-xl border-2 p-2.5 shadow-xl sm:rounded-2xl sm:p-3.5 ${
                     cleared
                       ? 'border-emerald-400/70 bg-[#182921]/94'
                       : unlocked
@@ -912,55 +951,55 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                 >
                   <div>
                     <div className="flex items-center justify-between">
-                      <span className="font-mono text-[10px] font-bold uppercase text-[#F5A623]">
+                      <span className="font-mono text-[9.5px] font-bold uppercase text-[#F5A623]">
                         {mapDef.size}×{mapDef.size}
                       </span>
                       {cleared ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                       ) : !unlocked ? (
-                        <Lock className="h-4 w-4 text-slate-400" />
+                        <Lock className="h-3.5 w-3.5 text-slate-400" />
                       ) : null}
                     </div>
-                    <h3 className="mt-1 font-serif text-sm font-extrabold text-[#F9F0D6]">
+                    <h3 className="mt-0.5 font-serif text-xs font-extrabold text-[#F9F0D6] sm:text-sm">
                       {m.name}
                     </h3>
-                    <p className="mt-1 text-[11px] leading-snug text-[#D6C3A0]">{m.subtitle}</p>
-                    <div className="mt-3 flex flex-wrap gap-1.5">
+                    <p className="mt-0.5 text-[10px] leading-snug text-[#D6C3A0]">{m.subtitle}</p>
+                    <div className="mt-2 flex flex-wrap gap-1">
                       {m.enemies.map((en) => (
                         <LordPortraitSvg
                           key={en.slotIndex}
                           lordId={en.lordId}
-                          className="h-9 w-9"
+                          className="h-8 w-8"
                         />
                       ))}
                     </div>
-                    <p className="mt-2.5 text-[10px] leading-relaxed text-[#BCA985]">
+                    <p className="mt-1.5 text-[9.5px] leading-relaxed text-[#BCA985]">
                       {m.rewardTip}
                     </p>
                   </div>
 
-                  <div className="mt-3 flex flex-col gap-1.5">
+                  <div className="mt-2 flex flex-col gap-1">
                     <button
                       type="button"
                       disabled={!unlocked}
                       onClick={() => void handleStartTrailMission(m.id)}
-                      className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-lg text-xs font-bold ${
+                      className={`inline-flex min-h-[32px] cursor-pointer items-center justify-center gap-1 rounded-lg text-[11px] font-bold ${
                         unlocked
                           ? 'bg-[#F5A623] text-[#1A130B] hover:bg-[#FDE047]'
                           : 'cursor-not-allowed bg-white/10 text-slate-400'
                       }`}
                     >
-                      <Play className="h-3.5 w-3.5 fill-current" />
-                      <span>{cleared ? 'Replay' : 'Play Mission'}</span>
+                      <Play className="h-3 w-3 fill-current" />
+                      <span>{cleared ? 'Replay' : 'Play'}</span>
                     </button>
                     {unlocked && !cleared && trailProgress.skipTokens > 0 && m.id < TRAIL_MISSIONS.length && (
                       <button
                         type="button"
                         onClick={() => handleSkipMission(m.id)}
-                        className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-400/45 bg-amber-950/40 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-900/50"
+                        className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-lg border border-amber-400/45 bg-amber-950/40 py-0.5 text-[9.5px] font-bold text-amber-200 hover:bg-amber-900/50"
                       >
                         <SkipForward className="h-3 w-3" />
-                        <span>Use Skip Token</span>
+                        <span>Skip</span>
                       </button>
                     )}
                   </div>
@@ -969,7 +1008,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             })}
           </div>
 
-          <div className="text-center font-mono text-[10px] text-[#E6D3AA]/80">
+          <div className="shrink-0 text-center font-mono text-[9.5px] text-[#E6D3AA]/80">
             Progress &amp; Skip Tokens are saved automatically in localStorage.
           </div>
         </div>
@@ -977,18 +1016,18 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* 4. FREE BUILD PICKER */}
       {stage === 'freebuild' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/75 p-4 backdrop-blur-[2px]">
-          <div className="flex w-full max-w-lg flex-col gap-4 rounded-2xl border-2 border-[#C99A4E]/75 bg-[#231C14]/96 p-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[#C99A4E]/35 pb-2.5">
+        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/75 p-2 backdrop-blur-[2px]">
+          <div className="sh-stone-bar flex max-h-[calc(100dvh-16px)] w-full max-w-[min(512px,calc(100vw-16px))] flex-col gap-2.5 overflow-y-auto rounded-2xl p-3 sm:gap-4 sm:p-5">
+            <div className="flex items-center justify-between border-b border-[#C99A4E]/35 pb-2">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setStage('menu')}
-                  className="cursor-pointer rounded-lg bg-white/10 px-2 py-1 text-xs font-bold text-[#F7EED4] hover:bg-white/20"
+                  className="cursor-pointer rounded-lg bg-white/10 px-2 py-1 text-[11px] font-bold text-[#F7EED4] hover:bg-white/20"
                 >
                   ← Back
                 </button>
-                <h2 className="font-serif text-lg font-extrabold text-[#F5A623]">
+                <h2 className="font-serif text-sm font-extrabold text-[#F5A623] sm:text-lg">
                   Free Build Sandbox
                 </h2>
               </div>
@@ -1004,7 +1043,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             <MapMinimapPreview
               mapId={mapId}
               slots={[{slotIndex: 0, enabled: true, isHuman: true, team: 1, factionId: playerFaction}]}
-              className="h-36 w-full"
+              className="sh-lobby-minimap h-28 w-full sm:h-36"
             />
 
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
@@ -1013,14 +1052,14 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                   key={m.id}
                   type="button"
                   onClick={() => setMapId(m.id)}
-                  className={`cursor-pointer rounded-lg border px-2 py-1.5 text-left text-[11px] font-bold ${
+                  className={`cursor-pointer rounded-lg border px-2 py-1 text-left text-[10.5px] font-bold ${
                     mapId === m.id
                       ? 'border-[#F5A623] bg-[#F5A623]/20 text-[#FDE68A]'
                       : 'border-white/12 bg-white/5 text-[#EEDBB3]'
                   }`}
                 >
-                  <div>{m.name}</div>
-                  <div className="font-mono text-[9px] text-[#C4B18E]">
+                  <div className="truncate">{m.name}</div>
+                  <div className="font-mono text-[8.5px] text-[#C4B18E]">
                     {m.size}×{m.size}
                   </div>
                 </button>
@@ -1030,7 +1069,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             <button
               type="button"
               onClick={() => void handleStartFreeBuild()}
-              className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-black text-[#0F1E36] hover:bg-emerald-400"
+              className="inline-flex min-h-[38px] w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-[#0F1E36] hover:bg-emerald-400 sm:min-h-[44px] sm:text-sm"
             >
               <Shield className="h-4 w-4" />
               <span>Start Building on {selectedMap.name}</span>
@@ -1041,13 +1080,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* PAUSE MENU */}
       {showPauseMenu && stage === 'playing' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1E36]/75 p-4 backdrop-blur-[2px]">
-          <div className="flex w-full max-w-xs flex-col gap-2.5 rounded-2xl border-2 border-[#C99A4E]/75 bg-[#261E16] p-5 text-center shadow-2xl">
-            <h3 className="font-serif text-xl font-extrabold text-[#F9F0D6]">Battle Paused</h3>
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1E36]/75 p-2 backdrop-blur-[2px]">
+          <div className="sh-stone-bar flex max-h-[calc(100dvh-16px)] w-full max-w-[min(320px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-2xl p-4 text-center sm:p-5">
+            <h3 className="font-serif text-lg font-extrabold text-[#F9F0D6] sm:text-xl">Battle Paused</h3>
             <button
               type="button"
               onClick={() => setShowPauseMenu(false)}
-              className="min-h-[42px] cursor-pointer rounded-xl bg-[#F5A623] font-bold text-[#1A130B] hover:bg-[#FDE047]"
+              className="min-h-[36px] cursor-pointer rounded-xl bg-[#F5A623] text-xs font-bold text-[#1A130B] hover:bg-[#FDE047] sm:min-h-[42px] sm:text-sm"
             >
               Resume Battle
             </button>
@@ -1082,8 +1121,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* VICTORY / DEFEAT OVERLAY */}
       {(stage === 'victory' || stage === 'defeat') && snapshot?.matchSummary && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1E36]/82 p-4 backdrop-blur-[2px]">
-          <div className="flex w-full max-w-md flex-col items-center rounded-3xl border-2 border-[#F5A623] bg-gradient-to-b from-[#2E2419] to-[#131E33] p-6 text-center shadow-2xl">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1E36]/82 p-2 backdrop-blur-[2px]">
+          <div className="flex max-h-[calc(100dvh-16px)] w-full max-w-[min(448px,calc(100vw-16px))] flex-col items-center overflow-y-auto rounded-3xl border-2 border-[#F5A623] bg-gradient-to-b from-[#2E2419] to-[#131E33] p-4 text-center shadow-2xl sm:p-6">
             <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F5A623]/20 text-[#F5A623]">
               {stage === 'victory' ? (
                 <Trophy className="h-8 w-8" />

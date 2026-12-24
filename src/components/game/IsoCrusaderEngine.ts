@@ -228,8 +228,13 @@ export class IsoCrusaderEngine {
   private pointerDownPos: {x: number; y: number; moved: boolean; button: number; pointerType: string} | null = null;
   private lastPinchDist = 0;
   private hoverTile: {col: number; row: number} | null = null;
-  private lastTapTime = 0;
-  private lastTapTile: {col: number; row: number} | null = null;
+
+  // Touch Gesture State Machine (1-finger pan, 2-finger pinch, Double-Tap cancel, Double-Tap+Hold+Drag box/wall)
+  private touchMode: 'idle' | 'pan_or_tap' | 'double_pending' | 'double_drag_box' | 'double_drag_wall' | 'pinch' = 'idle';
+  private lastTouchTapUpTime = 0;
+  private lastTouchTapUpPos: {x: number; y: number} | null = null;
+  private pendingSingleTapTimer: number | null = null;
+  private activeGestureLabel: string | null = null;
 
   // PC Left-drag box selection
   private isBoxSelecting = false;
@@ -239,6 +244,10 @@ export class IsoCrusaderEngine {
   // Drag-to-draw walls
   private wallDragStart: {col: number; row: number} | null = null;
   private wallDragPath: Array<{col: number; row: number}> = [];
+
+  // Optional UI hooks (wired from IsoGameModal -> IsoGameHUD)
+  private onOpenBuildingPanel?: (panel: 'military' | 'armory' | 'market' | 'ledger') => void;
+  private onCancelUi?: () => boolean;
 
   // Entities
   private nextEntityId = 1;
@@ -293,6 +302,10 @@ export class IsoCrusaderEngine {
     canvas: HTMLCanvasElement,
     config: SkirmishConfig,
     onHudUpdate: (snapshot: IsoHudSnapshot) => void,
+    hooks?: {
+      onOpenBuildingPanel?: (panel: 'military' | 'armory' | 'market' | 'ledger') => void;
+      onCancelUi?: () => boolean;
+    },
   ) {
     this.canvas = canvas;
     const context = canvas.getContext('2d', {alpha: false});
@@ -300,6 +313,8 @@ export class IsoCrusaderEngine {
     this.ctx = context;
     this.config = config;
     this.onHudUpdate = onHudUpdate;
+    this.onOpenBuildingPanel = hooks?.onOpenBuildingPanel;
+    this.onCancelUi = hooks?.onCancelUi;
     this.mapLayout = generateIsoMap(config.mapId);
     this.size = this.mapLayout.size;
   }
@@ -704,6 +719,10 @@ export class IsoCrusaderEngine {
   dispose(): void {
     this.disposed = true;
     window.cancelAnimationFrame(this.rafId);
+    if (this.pendingSingleTapTimer !== null) {
+      window.clearTimeout(this.pendingSingleTapTimer);
+      this.pendingSingleTapTimer = null;
+    }
     this.detachEvents();
     this.atlas?.dispose();
     this.atlas = null;
@@ -2133,21 +2152,31 @@ export class IsoCrusaderEngine {
     if (this.phase === 'playing') {
       if (this.selectedBuild === 'wall' && this.wallDragPath.length > 0) {
         const stoneCost = this.wallDragPath.filter((p) => this.isBuildable(p.col, p.row)).length * 10;
+        const canPayAll = this.resources.stone >= stoneCost;
         for (const p of this.wallDragPath) {
-          const valid = this.isBuildable(p.col, p.row);
-          this.drawTileDiamondOutline(ctx, p.col, p.row, valid ? '#F5A623' : '#EF4444', valid ? 'rgba(245,166,35,0.28)' : 'rgba(239,68,68,0.28)');
+          const valid = this.isBuildable(p.col, p.row) && canPayAll;
+          this.drawTileDiamondOutline(ctx, p.col, p.row, valid ? '#22C55E' : '#EF4444', valid ? 'rgba(34,197,94,0.30)' : 'rgba(239,68,68,0.28)');
         }
         const endP = this.wallDragPath[this.wallDragPath.length - 1];
         const eIso = this.gridToIso(endP.col, endP.row);
         ctx.fillStyle = '#0F1E36';
         ctx.fillRect(eIso.x - 24, eIso.y - 38, 48, 18);
-        ctx.fillStyle = this.resources.stone >= stoneCost ? '#FDE047' : '#FCA5A5';
+        ctx.fillStyle = canPayAll ? '#86EFAC' : '#FCA5A5';
         ctx.font = 'bold 11px monospace';
         ctx.textAlign = 'center';
         ctx.fillText(`${stoneCost}S`, eIso.x, eIso.y - 25);
       } else if (this.hoverTile && this.selectedBuild) {
-        const valid = this.isBuildable(this.hoverTile.col, this.hoverTile.row);
-        this.drawTileDiamondOutline(ctx, this.hoverTile.col, this.hoverTile.row, valid ? '#22C55E' : '#EF4444', valid ? 'rgba(34,197,94,0.22)' : 'rgba(239,68,68,0.22)');
+        const bDef = getBuildingById(this.selectedBuild);
+        const valid =
+          this.isBuildable(this.hoverTile.col, this.hoverTile.row) &&
+          canAfford(this.resources, bDef.cost, 1);
+        this.drawTileDiamondOutline(
+          ctx,
+          this.hoverTile.col,
+          this.hoverTile.row,
+          valid ? '#22C55E' : '#EF4444',
+          valid ? 'rgba(34,197,94,0.28)' : 'rgba(239,68,68,0.28)',
+        );
       } else if (this.hoverTile && this.toolMode !== 'none') {
         const isRepair = this.toolMode === 'repair';
         this.drawTileDiamondOutline(
@@ -2417,6 +2446,7 @@ export class IsoCrusaderEngine {
     ctx.restore();
 
     // Screen-space PC left-drag box selection rectangle
+    // Screen-space Selection Box (Marquee) & active touch gesture pill
     if (this.isBoxSelecting && this.boxSelectStart && this.boxSelectCurrent) {
       const x1 = Math.min(this.boxSelectStart.x, this.boxSelectCurrent.x);
       const y1 = Math.min(this.boxSelectStart.y, this.boxSelectCurrent.y);
@@ -2426,9 +2456,31 @@ export class IsoCrusaderEngine {
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.fillStyle = 'rgba(74, 222, 128, 0.16)';
       ctx.strokeStyle = '#86EFAC';
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.8;
       ctx.fillRect(x1, y1, rw, rh);
       ctx.strokeRect(x1, y1, rw, rh);
+      ctx.restore();
+    }
+
+    if (this.activeGestureLabel) {
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      const label = this.activeGestureLabel;
+      ctx.font = 'bold 11px monospace';
+      const tw = ctx.measureText(label).width + 20;
+      const bx = this.viewW / 2 - tw / 2;
+      const by = this.viewH < 520 ? 36 : 48;
+      ctx.fillStyle = 'rgba(15, 30, 54, 0.9)';
+      ctx.strokeStyle = '#F5A623';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, by, tw, 22, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FDE68A';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, this.viewW / 2, by + 11);
       ctx.restore();
     }
   }
@@ -2528,18 +2580,67 @@ export class IsoCrusaderEngine {
     e.preventDefault();
   };
 
-  private handleKeyDown = (e: KeyboardEvent): void => {
-    this.keysPressed.add(e.code);
-    if (e.code === 'Escape') {
-      this.selectedBuild = null;
-      this.activePower = null;
-      this.toolMode = 'none';
+  private handleMouseDownPreventMiddle = (e: MouseEvent): void => {
+    if (e.button === 1) e.preventDefault();
+  };
+
+  cancelActiveOrDeselect(): void {
+    let changed = false;
+    if (this.wallDragStart || this.wallDragPath.length > 0) {
       this.wallDragStart = null;
       this.wallDragPath = [];
+      changed = true;
+    }
+    if (this.isBoxSelecting || this.boxSelectStart) {
       this.isBoxSelecting = false;
       this.boxSelectStart = null;
       this.boxSelectCurrent = null;
-      this.emitHud();
+      this.activeGestureLabel = null;
+      changed = true;
+    }
+    if (this.selectedBuild !== null) {
+      this.selectedBuild = null;
+      this.showNotice('Build cancelled');
+      changed = true;
+    } else if (this.toolMode !== 'none') {
+      this.toolMode = 'none';
+      this.showNotice('Tool cancelled');
+      changed = true;
+    } else if (this.activePower !== null) {
+      this.activePower = null;
+      this.showNotice('Power cancelled');
+      changed = true;
+    } else if (this.onCancelUi?.()) {
+      changed = true;
+    } else {
+      let hadSel = false;
+      for (const u of this.units) {
+        if (u.selected) {
+          u.selected = false;
+          hadSel = true;
+        }
+      }
+      if (hadSel) changed = true;
+    }
+    if (changed) this.emitHud();
+  }
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    if (
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight' ||
+      e.code === 'Space'
+    ) {
+      e.preventDefault();
+    }
+    this.keysPressed.add(e.code);
+    if (e.code === 'Escape') {
+      this.cancelActiveOrDeselect();
+    } else if (e.code === 'Space' && this.phase === 'playing') {
+      this.focusCameraOnHumanKeep();
+      this.showNotice('Centered on Keep');
     }
   };
 
@@ -2568,40 +2669,74 @@ export class IsoCrusaderEngine {
     const y = e.clientY - rect.top;
     this.pointers.set(e.pointerId, {x, y});
 
+    // Two-finger pinch zoom (touch)
     if (this.pointers.size === 2) {
+      if (this.pendingSingleTapTimer !== null) {
+        window.clearTimeout(this.pendingSingleTapTimer);
+        this.pendingSingleTapTimer = null;
+      }
       const pts = Array.from(this.pointers.values());
       this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      this.touchMode = 'pinch';
       this.wallDragStart = null;
       this.wallDragPath = [];
       this.isBoxSelecting = false;
       this.boxSelectStart = null;
       this.boxSelectCurrent = null;
+      this.activeGestureLabel = null;
       return;
     }
 
-    // PC Right-click: immediate Move / Attack / Climb command
+    // PC Right-Click = Authentic Stronghold Universal Cancel / Deselect
     if (e.button === 2 && this.phase === 'playing') {
-      const g = this.screenToGrid(x, y);
-      this.issueUnitCommand(g.col, g.row, Math.round(g.col), Math.round(g.row));
+      this.cancelActiveOrDeselect();
       this.pointerDownPos = null;
       return;
     }
 
     this.pointerDownPos = {x, y, moved: false, button: e.button, pointerType: e.pointerType};
 
-    if (this.phase === 'playing' && this.selectedBuild === 'wall') {
+    // TOUCH GESTURE STATE MACHINE
+    if (e.pointerType === 'touch') {
+      const now = performance.now();
+      const withinDoubleWindow =
+        this.lastTouchTapUpPos &&
+        now - this.lastTouchTapUpTime <= 350 &&
+        Math.hypot(this.lastTouchTapUpPos.x - x, this.lastTouchTapUpPos.y - y) < 42;
+
+      if (withinDoubleWindow) {
+        // Cancel the first tap's pending single-tap action immediately
+        if (this.pendingSingleTapTimer !== null) {
+          window.clearTimeout(this.pendingSingleTapTimer);
+          this.pendingSingleTapTimer = null;
+        }
+        this.touchMode = 'double_pending';
+        this.boxSelectStart = {x, y};
+        this.boxSelectCurrent = {x, y};
+      } else {
+        this.touchMode = 'pan_or_tap';
+      }
+      return;
+    }
+
+    // PC MOUSE CONTROLS
+    // Middle mouse drag pans camera
+    if (e.button === 1) return;
+
+    // Left-click with Wall tool active begins drag-to-draw walls
+    if (this.phase === 'playing' && e.button === 0 && this.selectedBuild === 'wall') {
       const g = this.screenToGrid(x, y);
       const col = Math.round(g.col);
       const row = Math.round(g.row);
       this.wallDragStart = {col, row};
       this.wallDragPath = [{col, row}];
+      this.activeGestureLabel = 'Drag Wall...';
       return;
     }
 
-    // Prepare PC left-drag box selection when no build/power/tool is active
+    // Left-click with no build/power/tool prepares Marquee Box Selection
     if (
       this.phase === 'playing' &&
-      e.pointerType === 'mouse' &&
       e.button === 0 &&
       !this.selectedBuild &&
       !this.activePower &&
@@ -2642,7 +2777,59 @@ export class IsoCrusaderEngine {
       this.pointerDownPos.moved = true;
     }
 
-    // Drag-to-draw walls!
+    // TOUCH MOVES
+    if (e.pointerType === 'touch') {
+      if (this.touchMode === 'double_pending' && this.pointerDownPos?.moved) {
+        if (this.phase === 'playing' && this.selectedBuild === 'wall') {
+          this.touchMode = 'double_drag_wall';
+          const startG = this.screenToGrid(this.pointerDownPos.x, this.pointerDownPos.y);
+          this.wallDragStart = {col: Math.round(startG.col), row: Math.round(startG.row)};
+          this.wallDragPath = this.computeWallPath(this.wallDragStart, {
+            col: Math.round(g.col),
+            row: Math.round(g.row),
+          });
+          this.activeGestureLabel = 'Drag Wall...';
+        } else if (this.phase === 'playing') {
+          this.touchMode = 'double_drag_box';
+          this.isBoxSelecting = true;
+          this.boxSelectCurrent = {x, y};
+          this.activeGestureLabel = 'Box Select...';
+        }
+        return;
+      }
+
+      if (this.touchMode === 'double_drag_wall' && this.wallDragStart) {
+        this.wallDragPath = this.computeWallPath(this.wallDragStart, {
+          col: Math.round(g.col),
+          row: Math.round(g.row),
+        });
+        return;
+      }
+
+      if (this.touchMode === 'double_drag_box') {
+        this.boxSelectCurrent = {x, y};
+        return;
+      }
+
+      // 1-Finger Drag smoothly pans the map camera
+      if (this.touchMode === 'pan_or_tap' && this.pointerDownPos?.moved) {
+        this.camX -= dx / this.zoom;
+        this.camY -= dy / this.zoom;
+        this.clampCamera();
+      }
+      return;
+    }
+
+    // PC MOUSE MOVES
+    // Middle-Mouse Drag pans camera
+    if (this.pointerDownPos?.button === 1 && this.pointerDownPos.moved) {
+      this.camX -= dx / this.zoom;
+      this.camY -= dy / this.zoom;
+      this.clampCamera();
+      return;
+    }
+
+    // Wall drag-to-draw (Left-click hold & drag)
     if (this.phase === 'playing' && this.selectedBuild === 'wall' && this.wallDragStart) {
       this.wallDragPath = this.computeWallPath(this.wallDragStart, {
         col: Math.round(g.col),
@@ -2651,99 +2838,167 @@ export class IsoCrusaderEngine {
       return;
     }
 
-    // PC Left-drag box selection
-    if (this.boxSelectStart && this.pointerDownPos?.moved && this.pointerDownPos.button === 0 && this.pointerDownPos.pointerType === 'mouse') {
+    // Left-click hold & drag Marquee Box Select
+    if (
+      this.boxSelectStart &&
+      this.pointerDownPos?.moved &&
+      this.pointerDownPos.button === 0
+    ) {
       this.isBoxSelecting = true;
       this.boxSelectCurrent = {x, y};
-      return;
-    }
-
-    // Touch 1-finger pan OR mouse middle/shift pan
-    if (this.pointerDownPos?.moved) {
-      this.camX -= dx / this.zoom;
-      this.camY -= dy / this.zoom;
-      this.clampCamera();
+      this.activeGestureLabel = 'Box Select...';
     }
   };
+
+  private commitBoxSelection(): void {
+    if (!this.boxSelectStart || !this.boxSelectCurrent) return;
+    const minX = Math.min(this.boxSelectStart.x, this.boxSelectCurrent.x);
+    const maxX = Math.max(this.boxSelectStart.x, this.boxSelectCurrent.x);
+    const minY = Math.min(this.boxSelectStart.y, this.boxSelectCurrent.y);
+    const maxY = Math.max(this.boxSelectStart.y, this.boxSelectCurrent.y);
+    let cnt = 0;
+    for (const u of this.units) {
+      if (u.slotIndex !== this.humanSlotIndex || u.type === 'lord') {
+        u.selected = false;
+        continue;
+      }
+      const sp = this.gridToScreen(u.col, u.row);
+      const inside = sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY;
+      u.selected = inside;
+      if (inside) cnt++;
+    }
+    this.showNotice(cnt > 0 ? `Selected ${cnt} soldier(s)` : 'No troops inside box');
+    this.isBoxSelecting = false;
+    this.boxSelectStart = null;
+    this.boxSelectCurrent = null;
+    this.activeGestureLabel = null;
+    this.emitHud();
+  }
+
+  private commitWallDrag(): void {
+    if (!this.wallDragStart) return;
+    let placed = 0;
+    for (const p of this.wallDragPath) {
+      if (this.isBuildable(p.col, p.row) && this.resources.stone >= 10) {
+        this.resources.stone -= 10;
+        this.placeBuildingRaw(this.humanSlotIndex, 'wall', p.col, p.row);
+        this.buildingsConstructed++;
+        placed++;
+      }
+    }
+    if (placed > 0) {
+      this.sound.playStoneThud();
+      this.showNotice(`Built ${placed} Stone Wall section${placed > 1 ? 's' : ''}`);
+      this.emitHud();
+    }
+    this.wallDragStart = null;
+    this.wallDragPath = [];
+    this.activeGestureLabel = null;
+  }
 
   private handlePointerUp = (e: PointerEvent): void => {
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const wasMoved = this.pointerDownPos?.moved ?? false;
+    const downBtn = this.pointerDownPos?.button ?? 0;
     this.pointers.delete(e.pointerId);
     if (this.pointers.size < 2) this.lastPinchDist = 0;
 
     if (this.phase !== 'playing') {
       this.pointerDownPos = null;
+      this.touchMode = 'idle';
       this.isBoxSelecting = false;
       this.boxSelectStart = null;
       this.boxSelectCurrent = null;
+      this.activeGestureLabel = null;
       return;
     }
 
-    // Complete PC left-drag box selection
-    if (this.isBoxSelecting && this.boxSelectStart && this.boxSelectCurrent) {
-      const minX = Math.min(this.boxSelectStart.x, this.boxSelectCurrent.x);
-      const maxX = Math.max(this.boxSelectStart.x, this.boxSelectCurrent.x);
-      const minY = Math.min(this.boxSelectStart.y, this.boxSelectCurrent.y);
-      const maxY = Math.max(this.boxSelectStart.y, this.boxSelectCurrent.y);
-      let cnt = 0;
-      for (const u of this.units) {
-        if (u.slotIndex !== this.humanSlotIndex || u.type === 'lord') {
-          u.selected = false;
-          continue;
-        }
-        const sp = this.gridToScreen(u.col, u.row);
-        const inside = sp.x >= minX && sp.x <= maxX && sp.y >= minY && sp.y <= maxY;
-        u.selected = inside;
-        if (inside) cnt++;
+    // TOUCH RELEASE
+    if (e.pointerType === 'touch') {
+      if (this.touchMode === 'pinch') {
+        if (this.pointers.size === 0) this.touchMode = 'idle';
+        this.pointerDownPos = null;
+        return;
       }
-      if (cnt > 0) this.showNotice(`Selected ${cnt} soldier(s)`);
-      this.isBoxSelecting = false;
-      this.boxSelectStart = null;
-      this.boxSelectCurrent = null;
+
+      if (this.touchMode === 'double_drag_box') {
+        this.commitBoxSelection();
+        this.touchMode = 'idle';
+        this.lastTouchTapUpTime = 0;
+        this.lastTouchTapUpPos = null;
+        this.pointerDownPos = null;
+        return;
+      }
+
+      if (this.touchMode === 'double_drag_wall') {
+        this.commitWallDrag();
+        this.touchMode = 'idle';
+        this.lastTouchTapUpTime = 0;
+        this.lastTouchTapUpPos = null;
+        this.pointerDownPos = null;
+        return;
+      }
+
+      // Quick Double-Tap (no drag movement) -> Universal Cancel / Deselect
+      if (this.touchMode === 'double_pending') {
+        this.cancelActiveOrDeselect();
+        this.touchMode = 'idle';
+        this.lastTouchTapUpTime = 0;
+        this.lastTouchTapUpPos = null;
+        this.pointerDownPos = null;
+        return;
+      }
+
+      // Single Tap (debounce briefly so a fast 2nd tap cancels without firing a stray tap!)
+      if (this.touchMode === 'pan_or_tap' && !wasMoved) {
+        this.lastTouchTapUpTime = performance.now();
+        this.lastTouchTapUpPos = {x, y};
+        const g = this.screenToGrid(x, y);
+        const col = Math.round(g.col);
+        const row = Math.round(g.row);
+        if (this.pendingSingleTapTimer !== null) window.clearTimeout(this.pendingSingleTapTimer);
+        this.pendingSingleTapTimer = window.setTimeout(() => {
+          this.pendingSingleTapTimer = null;
+          if (this.phase === 'playing') {
+            this.handleMapClickOrTap(g.col, g.row, col, row);
+          }
+        }, 215);
+      }
+
+      this.touchMode = 'idle';
       this.pointerDownPos = null;
-      this.emitHud();
+      return;
+    }
+
+    // PC MOUSE RELEASE
+    if (this.isBoxSelecting && this.boxSelectStart && this.boxSelectCurrent) {
+      this.commitBoxSelection();
+      this.pointerDownPos = null;
       return;
     }
     this.boxSelectStart = null;
     this.boxSelectCurrent = null;
 
-    // Finish drag-to-draw wall placement
-    if (this.selectedBuild === 'wall' && this.wallDragStart) {
-      let placed = 0;
-      for (const p of this.wallDragPath) {
-        if (this.isBuildable(p.col, p.row) && this.resources.stone >= 10) {
-          this.resources.stone -= 10;
-          this.placeBuildingRaw(this.humanSlotIndex, 'wall', p.col, p.row);
-          this.buildingsConstructed++;
-          placed++;
-        }
-      }
-      if (placed > 0) {
-        this.sound.playStoneThud();
-        this.showNotice(`Built ${placed} Stone Wall section${placed > 1 ? 's' : ''}!`);
-        this.emitHud();
-      }
-      this.wallDragStart = null;
-      this.wallDragPath = [];
+    if (downBtn === 0 && this.selectedBuild === 'wall' && this.wallDragStart) {
+      this.commitWallDrag();
       this.pointerDownPos = null;
       return;
     }
 
-    if (!wasMoved) {
+    if (downBtn === 0 && !wasMoved) {
       const g = this.screenToGrid(x, y);
       const col = Math.round(g.col);
       const row = Math.round(g.row);
-      this.handleMapTap(g.col, g.row, col, row);
+      this.handleMapClickOrTap(g.col, g.row, col, row);
     }
 
     this.pointerDownPos = null;
   };
 
-  private handleMapTap(exactCol: number, exactRow: number, col: number, row: number): void {
-    // 1. Extreme Tactical Power cast
+  private handleMapClickOrTap(exactCol: number, exactRow: number, col: number, row: number): void {
+    // 1. Tactical Aid Power targeting
     if (this.activePower) {
       this.castExtremePower(this.activePower, exactCol, exactRow);
       return;
@@ -2775,33 +3030,32 @@ export class IsoCrusaderEngine {
         this.spawnFloatingText(target.col, target.row, 'REPAIRED', '#7DD3FC');
         this.emitHud();
         return;
-      } else {
-        const def = getBuildingById(target.type);
-        const refundWood = Math.floor((def.cost.wood ?? 0) * 0.5);
-        const refundStone = Math.floor((def.cost.stone ?? 0) * 0.5);
-        this.resources.wood += refundWood;
-        this.resources.stone += refundStone;
-        this.buildingGrid.delete(this.tileKey(target.col, target.row));
-        this.buildings = this.buildings.filter((b) => b.id !== target.id);
-        this.workers = this.workers.filter((w) => w.buildingId !== target.id);
-        for (const u of this.units) {
-          if (u.garrisonBuildingId === target.id) {
-            u.garrisonBuildingId = null;
-            u.elevationPx = 0;
-          }
-        }
-        this.recalculatePopulationCap();
-        this.sound.playStoneThud();
-        this.spawnRing(target.col, target.row, '#F43F5E', 1.2);
-        this.spawnFloatingText(
-          target.col,
-          target.row,
-          `+${refundWood}W +${refundStone}S`,
-          '#FDA4AF',
-        );
-        this.emitHud();
-        return;
       }
+      const def = getBuildingById(target.type);
+      const refundWood = Math.floor((def.cost.wood ?? 0) * 0.5);
+      const refundStone = Math.floor((def.cost.stone ?? 0) * 0.5);
+      this.resources.wood += refundWood;
+      this.resources.stone += refundStone;
+      this.buildingGrid.delete(this.tileKey(target.col, target.row));
+      this.buildings = this.buildings.filter((b) => b.id !== target.id);
+      this.workers = this.workers.filter((w) => w.buildingId !== target.id);
+      for (const u of this.units) {
+        if (u.garrisonBuildingId === target.id) {
+          u.garrisonBuildingId = null;
+          u.elevationPx = 0;
+        }
+      }
+      this.recalculatePopulationCap();
+      this.sound.playStoneThud();
+      this.spawnRing(target.col, target.row, '#F43F5E', 1.2);
+      this.spawnFloatingText(
+        target.col,
+        target.row,
+        `+${refundWood}W +${refundStone}S`,
+        '#FDA4AF',
+      );
+      this.emitHud();
+      return;
     }
 
     // 3. Building placement
@@ -2810,43 +3064,55 @@ export class IsoCrusaderEngine {
       return;
     }
 
-    // 4. Double-tap same friendly unit type to select nearby squad
-    const now = performance.now();
-    const isDoubleTap =
-      this.lastTapTile &&
-      now - this.lastTapTime < 340 &&
-      Math.hypot(this.lastTapTile.col - exactCol, this.lastTapTile.row - exactRow) < 2;
-    this.lastTapTime = now;
-    this.lastTapTile = {col: exactCol, row: exactRow};
+    const human = this.slots[this.humanSlotIndex];
+    const humanTeam = human?.team ?? 1;
+    const selected = this.units.filter((u) => u.slotIndex === this.humanSlotIndex && u.selected);
 
+    // 4. Selecting a friendly troop
     const clickedFriendly = this.units.find(
-      (u) => u.slotIndex === this.humanSlotIndex && Math.hypot(u.col - exactCol, u.row - exactRow) < 0.85,
+      (u) => u.slotIndex === this.humanSlotIndex && u.type !== 'lord' && Math.hypot(u.col - exactCol, u.row - exactRow) < 0.85,
     );
-
     if (clickedFriendly) {
-      if (isDoubleTap) {
-        let cnt = 0;
-        for (const u of this.units) {
-          if (
-            u.slotIndex === this.humanSlotIndex &&
-            u.type === clickedFriendly.type &&
-            Math.hypot(u.col - clickedFriendly.col, u.row - clickedFriendly.row) <= 10
-          ) {
-            u.selected = true;
-            cnt++;
-          }
-        }
-        this.showNotice(`Selected ${cnt}× ${getUnitById(clickedFriendly.type).shortName}`);
-      } else {
-        for (const u of this.units) u.selected = false;
-        clickedFriendly.selected = true;
-      }
+      for (const u of this.units) u.selected = false;
+      clickedFriendly.selected = true;
       this.emitHud();
       return;
     }
 
-    // 5. Command selected units: climb friendly tower/wall OR attack enemy OR move!
-    this.issueUnitCommand(exactCol, exactRow, col, row);
+    // 5. Friendly interactive buildings (Barracks, Merc Camp, Workshop, Armory, Market, Keep) open their panel
+    const clickedBld = this.buildingGrid.get(this.tileKey(col, row));
+    if (clickedBld && clickedBld.slotIndex === this.humanSlotIndex) {
+      if (
+        clickedBld.type === 'barracks' ||
+        clickedBld.type === 'mercenary' ||
+        clickedBld.type === 'workshop'
+      ) {
+        this.onOpenBuildingPanel?.('military');
+        this.showNotice(`Opened ${getBuildingById(clickedBld.type).name}`);
+        return;
+      }
+      if (clickedBld.type === 'armory') {
+        this.onOpenBuildingPanel?.('armory');
+        this.showNotice('Opened Armory');
+        return;
+      }
+      if (clickedBld.type === 'marketplace') {
+        this.onOpenBuildingPanel?.('market');
+        this.showNotice('Opened Marketplace');
+        return;
+      }
+    }
+
+    if (human && human.alive && Math.hypot(human.keepCol - exactCol, human.keepRow - exactRow) < 1.85) {
+      this.onOpenBuildingPanel?.('ledger');
+      this.showNotice('Opened Royal Ledger');
+      return;
+    }
+
+    // 6. If troops are ALREADY selected, order Climb Wall/Tower, Attack Enemy, or Move!
+    if (selected.length > 0) {
+      this.issueUnitCommand(exactCol, exactRow, col, row);
+    }
   }
 
   private issueUnitCommand(exactCol: number, exactRow: number, col: number, row: number): void {
@@ -2968,6 +3234,7 @@ export class IsoCrusaderEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     this.canvas.addEventListener('contextmenu', this.handleContextMenu);
+    this.canvas.addEventListener('mousedown', this.handleMouseDownPreventMiddle);
     this.canvas.addEventListener('wheel', this.handleWheel, {passive: false});
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     this.canvas.addEventListener('pointermove', this.handlePointerMove);
@@ -2986,6 +3253,7 @@ export class IsoCrusaderEngine {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
+    this.canvas.removeEventListener('mousedown', this.handleMouseDownPreventMiddle);
     this.canvas.removeEventListener('wheel', this.handleWheel);
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
