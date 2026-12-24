@@ -401,7 +401,7 @@ export function IsoGameHUD({
             <p><strong className="text-[#FDE68A]">PC Left-Click / Drag:</strong> Box select, place buildings/walls, move, attack, climb towers, or open Keep/Barracks/Market.</p>
             <p><strong className="text-[#FDE68A]">PC Right-Click / Esc:</strong> Universal Cancel (stops build/tool/power, closes panel, or deselects troops).</p>
             <p><strong className="text-[#FDE68A]">PC Camera:</strong> WASD / Arrows, Middle-Drag, Wheel Zoom, <kbd className="rounded bg-white/15 px-1">Space</kbd> center Keep.</p>
-            <p><strong className="text-[#86EFAC]">Touch:</strong> 1-Finger Pan · 2-Finger Pinch Zoom · Quick Double-Tap = Cancel · <strong>Double-Tap + Hold &amp; Drag</strong> = Box Select / Drag Wall.</p>
+            <p><strong className="text-[#86EFAC]">Touch:</strong> 1-Finger Drag Pan · 2-Finger Pinch Zoom · Quick Double-Tap = Cancel · <strong>Hold (0.25s) + Drag</strong> = Box Select / Wall Drag.</p>
           </div>
         </div>
       )}

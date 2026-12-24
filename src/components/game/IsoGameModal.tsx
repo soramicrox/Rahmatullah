@@ -204,6 +204,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         canvas,
         config,
         (next) => {
+          if (engineRef.current !== instance) return;
           setSnapshot(next);
           if (next.phase === 'victory' || next.phase === 'defeat') {
             setStats(loadGameStats());
@@ -213,6 +214,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         },
         {
           onOpenBuildingPanel: (panel) => {
+            if (engineRef.current !== instance) return;
             if (panel === 'military') {
               setHudCategory('military');
               setHudPanel('none');
@@ -224,6 +226,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             }
           },
           onCancelUi: () => {
+            if (engineRef.current !== instance) return false;
             if (hudPanelRef.current !== 'none') {
               setHudPanel('none');
               return true;
@@ -237,9 +240,15 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       activeConfigRef.current = config;
 
       await instance.init((percent, label) => {
+        if (engineRef.current !== instance) return;
         setLoadPercent(percent);
         setLoadLabel(label);
       });
+
+      if (engineRef.current !== instance) {
+        instance.dispose();
+        return;
+      }
 
       if (targetStageAfterReady === 'playing') {
         instance.enterBattlefield();
@@ -284,6 +293,27 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleReturnToMenu = () => {
+    engineRef.current?.dispose();
+    engineRef.current = null;
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = '#0F1E36';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
+    }
+    setSnapshot(null);
+    setShowPauseMenu(false);
+    setHudPanel('none');
+    setHudCategory('castle');
+    setStage('menu');
+  };
 
   const handleExitToPortfolio = () => {
     engineRef.current?.dispose();
@@ -499,39 +529,53 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       {/* 1. AUTHENTIC STRONGHOLD MAIN MENU (Left Stone Banners + Right Desert Knight SVG) */}
       {stage === 'menu' && (
         <div
-          className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/68 p-2 backdrop-blur-[2px] sm:p-4"
+          className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/76 p-1.5 backdrop-blur-[2px] sm:p-4"
           style={{
-            paddingLeft: 'max(0.5rem, env(safe-area-inset-left, 0px))',
-            paddingRight: 'max(0.5rem, env(safe-area-inset-right, 0px))',
+            paddingLeft: 'max(0.4rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.4rem, env(safe-area-inset-right, 0px))',
             paddingTop: 'max(0.4rem, env(safe-area-inset-top, 0px))',
             paddingBottom: 'max(0.4rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
-          <div className="sh-menu-panel sh-stone-bar relative grid max-h-[calc(100dvh-16px)] w-full max-w-[min(920px,calc(100vw-16px))] grid-cols-[1.08fr_0.92fr] items-center gap-3 overflow-y-auto rounded-2xl p-3 sm:gap-6 sm:rounded-3xl sm:p-7">
+          {/* Always-visible Exit button in top-right corner */}
+          <button
+            type="button"
+            onClick={handleExitToPortfolio}
+            className="fixed z-40 inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#C99A4E]/60 bg-[#1B150E]/92 px-2.5 py-1 text-[10.5px] font-bold text-[#F7EED4] shadow-lg transition-colors hover:border-[#F5A623] hover:bg-[#F5A623] hover:text-[#1D150E] sm:px-3 sm:py-1.5 sm:text-xs"
+            style={{
+              top: 'max(0.45rem, env(safe-area-inset-top, 0px))',
+              right: 'max(0.45rem, env(safe-area-inset-right, 0px))',
+            }}
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={2.3} />
+            <span>Keluar ke Portofolio</span>
+          </button>
+
+          <div className="sh-menu-panel sh-stone-bar relative grid max-h-[calc(100dvh-12px)] w-full max-w-[min(920px,calc(100vw-16px))] grid-cols-[1.1fr_0.9fr] items-center gap-3 overflow-y-auto rounded-2xl p-2.5 sm:gap-6 sm:rounded-3xl sm:p-7">
             {/* LEFT COLUMN: Crest + Stacked Stone/Bronze Banner Buttons */}
-            <div className="flex min-w-0 flex-col justify-between gap-2">
-              <div className="flex items-center gap-2.5 sm:gap-3.5">
-                <EmpireCrestLogo className="h-12 w-12 shrink-0 drop-shadow-[0_6px_18px_rgba(245,166,35,0.3)] sm:h-20 sm:w-20" />
+            <div className="flex min-w-0 flex-col justify-between gap-1.5 sm:gap-2">
+              <div className="flex items-center gap-2 sm:gap-3.5">
+                <EmpireCrestLogo className="sh-menu-crest h-11 w-11 shrink-0 drop-shadow-[0_6px_18px_rgba(245,166,35,0.3)] sm:h-20 sm:w-20" />
                 <div className="min-w-0">
-                  <p className="font-mono text-[8.5px] font-bold uppercase tracking-[0.22em] text-[#E6C98C] sm:text-[10px]">
+                  <p className="font-mono text-[8px] font-bold uppercase tracking-[0.22em] text-[#E6C98C] sm:text-[10px]">
                     Desert Siege RTS
                   </p>
-                  <h1 className="font-serif text-lg font-extrabold leading-tight tracking-wide text-[#F9F0D6] sm:text-3xl">
+                  <h1 className="sh-menu-title font-serif text-base font-extrabold leading-tight tracking-wide text-[#F9F0D6] sm:text-3xl">
                     EMPIRE OF <span className="text-[#F5A623]">CROWNS</span>
                   </h1>
-                  <span className="font-mono text-[8.5px] font-black tracking-[0.28em] text-[#F5A623] sm:text-[10px]">
+                  <span className="font-mono text-[8px] font-black tracking-[0.26em] text-[#F5A623] sm:text-[10px]">
                     EXTREME EDITION
                   </span>
                 </div>
               </div>
 
-              <div className="mt-1 flex flex-col gap-1.5 sm:mt-3 sm:gap-2.5">
+              <div className="mt-0.5 flex flex-col gap-1.5 sm:mt-3 sm:gap-2.5">
                 <button
                   type="button"
                   onClick={() => setStage('lobby')}
-                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
+                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-1.5 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2 sm:gap-2.5">
                     <Swords className="h-4 w-4 shrink-0 text-[#F5A623] sm:h-5 sm:w-5" strokeWidth={2.2} />
                     <div>
                       <div className="font-serif text-xs font-extrabold text-[#FDE68A] sm:text-base">
@@ -548,9 +592,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                 <button
                   type="button"
                   onClick={() => setStage('trail')}
-                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
+                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-1.5 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2 sm:gap-2.5">
                     <Flame className="h-4 w-4 shrink-0 text-orange-400 sm:h-5 sm:w-5" strokeWidth={2.2} />
                     <div>
                       <div className="font-serif text-xs font-extrabold text-[#F9F0D6] sm:text-base">
@@ -569,9 +613,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                 <button
                   type="button"
                   onClick={() => setStage('freebuild')}
-                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
+                  className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-lg px-3 py-1.5 text-left transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-3"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2 sm:gap-2.5">
                     <Shield className="h-4 w-4 shrink-0 text-emerald-400 sm:h-5 sm:w-5" strokeWidth={2.2} />
                     <div>
                       <div className="font-serif text-xs font-extrabold text-[#F9F0D6] sm:text-base">
@@ -583,19 +627,10 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                     </div>
                   </div>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={handleExitToPortfolio}
-                  className="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-white/20 bg-black/35 px-3 py-1.5 text-[11px] font-bold text-[#EEDBB3] transition-colors hover:border-[#F5A623] hover:bg-[#F5A623] hover:text-[#1D150E] sm:py-2 sm:text-xs"
-                >
-                  <X className="h-3.5 w-3.5" strokeWidth={2.2} />
-                  <span>Keluar ke Portofolio</span>
-                </button>
               </div>
 
               {/* Compact Record Strip */}
-              <div className="flex flex-wrap items-center gap-3 border-t border-[#C99A4E]/30 pt-1.5 text-[9.5px] text-[#E6D3AA] tabular-nums sm:pt-2.5 sm:text-[11px]">
+              <div className="flex flex-wrap items-center gap-3 border-t border-[#C99A4E]/30 pt-1 text-[9.5px] text-[#E6D3AA] tabular-nums sm:pt-2.5 sm:text-[11px]">
                 <span className="inline-flex items-center gap-1">
                   <Trophy className="h-3 w-3 text-[#F5A623]" strokeWidth={2} />
                   <strong>{stats.matchesWon}</strong> Wins
@@ -616,7 +651,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             </div>
 
             {/* RIGHT COLUMN: Dramatic Desert Knight & Fortress Archway SVG */}
-            <div className="relative flex h-full min-h-[180px] items-center justify-center overflow-hidden rounded-xl border-2 border-[#C99A4E]/75 bg-[#1B140E] shadow-inner sm:min-h-[340px] sm:rounded-2xl">
+            <div className="sh-menu-hero relative flex h-full min-h-[175px] items-center justify-center overflow-hidden rounded-xl border-2 border-[#C99A4E]/75 bg-[#1B140E] shadow-inner sm:min-h-[340px] sm:rounded-2xl">
               <DesertKnightHeroSvg className="h-full w-full object-cover" />
             </div>
           </div>
@@ -626,7 +661,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       {/* 2. CLASSIC STRONGHOLD SKIRMISH LOBBY (Top Map+Minimap, Middle Horizontal Lord Cards, Bottom Controls) */}
       {stage === 'lobby' && (
         <div
-          className="fixed inset-0 z-30 flex h-dvh w-screen max-w-full flex-col justify-between gap-1 overflow-hidden bg-[#0F1E36]/78 p-1.5 backdrop-blur-[2px] sm:gap-2 sm:p-3"
+          className="fixed inset-0 z-30 flex h-dvh max-h-dvh w-screen max-w-full flex-col justify-between gap-1 overflow-hidden bg-[#0F1E36]/80 p-1.5 backdrop-blur-[2px] sm:gap-2 sm:p-3"
           style={{
             paddingLeft: 'max(0.4rem, env(safe-area-inset-left, 0px))',
             paddingRight: 'max(0.4rem, env(safe-area-inset-right, 0px))',
@@ -659,21 +694,21 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             </button>
           </div>
 
-          {/* Center Body: Top Row (Map list + Minimap) & Middle Row (Horizontal 4 Lord Portrait Cards) */}
-          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto sm:gap-2">
+          {/* Scrollable Middle Body: Map+Minimap strip & Full Unclipped Lord Cards */}
+          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5 sm:gap-2">
             {/* TOP ROW: Map Selector List (left) + Live Minimap Preview (right) */}
-            <div className="sh-stone-bar grid shrink-0 grid-cols-[1.25fr_0.75fr] gap-2 rounded-xl p-2 sm:grid-cols-12 sm:p-2.5">
+            <div className="sh-stone-bar grid shrink-0 grid-cols-[1.3fr_0.7fr] gap-2 rounded-xl p-1.5 sm:grid-cols-12 sm:p-2.5">
               <div className="flex min-w-0 flex-col gap-1 sm:col-span-7">
                 <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-[#F5A623]">
+                  <span className="flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-[#F5A623] sm:text-[9.5px]">
                     <MapIcon className="h-3 w-3" />
                     Battlefield Map
                   </span>
-                  <span className="font-mono text-[9px] text-[#D6C3A0]">
+                  <span className="font-mono text-[8.5px] text-[#D6C3A0] sm:text-[9px]">
                     {selectedMap.size}×{selectedMap.size}
                   </span>
                 </div>
-                <div className="grid max-h-[86px] grid-cols-1 gap-1 overflow-y-auto pr-0.5 sm:max-h-[126px] sm:grid-cols-2">
+                <div className="sh-lobby-maps grid max-h-[74px] grid-cols-2 gap-1 overflow-y-auto pr-0.5 sm:max-h-[120px]">
                   {MAPS.map((m) => {
                     const active = m.id === mapId;
                     return (
@@ -681,19 +716,21 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                         key={m.id}
                         type="button"
                         onClick={() => setMapId(m.id)}
-                        className={`flex cursor-pointer items-center justify-between rounded border px-2 py-1 text-left transition-all ${
+                        className={`flex cursor-pointer items-center justify-between rounded border px-1.5 py-0.5 text-left transition-all sm:px-2 sm:py-1 ${
                           active
                             ? 'border-[#F5A623] bg-[#F5A623]/22 text-[#FDE68A]'
                             : 'border-white/10 bg-black/25 text-[#EEDBB3] hover:border-white/30'
                         }`}
                       >
                         <div className="min-w-0 pr-1">
-                          <p className="truncate text-[10.5px] font-bold leading-tight">{m.name}</p>
+                          <p className="truncate text-[10px] font-bold leading-tight sm:text-[10.5px]">
+                            {m.name}
+                          </p>
                           <p className="hidden truncate text-[9px] text-[#C4B18E] sm:block">
                             {m.tagline}
                           </p>
                         </div>
-                        <span className="shrink-0 rounded bg-black/45 px-1 py-0.5 font-mono text-[8.5px] font-bold">
+                        <span className="shrink-0 rounded bg-black/45 px-1 py-0.5 font-mono text-[8px] font-bold sm:text-[8.5px]">
                           {m.size}
                         </span>
                       </button>
@@ -706,22 +743,24 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                 <MapMinimapPreview
                   mapId={mapId}
                   slots={slots}
-                  className="sh-lobby-minimap h-[92px] w-full sm:h-[132px]"
+                  className="sh-lobby-minimap h-[74px] w-full sm:h-[124px]"
                 />
               </div>
             </div>
 
-            {/* MIDDLE ROW: Horizontal Row of 4 Lord Portrait Cards (Face-to-Face) */}
-            <div className="sh-stone-bar flex min-h-0 flex-1 flex-col gap-1 rounded-xl p-2 sm:p-2.5">
+            {/* MIDDLE ROW: Horizontal Row of 4 Lord Portrait Cards (Never Sliced!) */}
+            <div className="sh-lobby-lords sh-stone-bar flex min-h-[142px] shrink-0 flex-col gap-1 rounded-xl p-1.5 sm:min-h-0 sm:flex-1 sm:p-2.5">
               <div className="flex shrink-0 items-center justify-between">
-                <span className="flex items-center gap-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-[#F5A623]">
+                <span className="flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-[#F5A623] sm:text-[9.5px]">
                   <Users className="h-3 w-3" />
                   Lords &amp; Teams (1v1 · 2v2 · FFA)
                 </span>
-                <span className="font-mono text-[9px] text-[#D6C3A0]">Slot 1 vs AI Lords</span>
+                <span className="font-mono text-[8.5px] text-[#D6C3A0] sm:text-[9px]">
+                  Slot 1 vs AI Lords
+                </span>
               </div>
 
-              <div className="grid min-h-0 flex-1 grid-cols-4 gap-1.5 sm:gap-2.5">
+              <div className="grid flex-1 grid-cols-4 gap-1 sm:gap-2.5">
                 {slots.map((slot) => {
                   const fac = getFactionById(playerFaction);
                   const lord = getAiLordById(slot.lordId ?? 'emir_tariq');
@@ -732,7 +771,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                         key={slot.slotIndex}
                         type="button"
                         onClick={() => updateSlot(slot.slotIndex, {enabled: true})}
-                        className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#C99A4E]/45 bg-black/25 p-1.5 text-center text-[10px] font-semibold text-[#C9B38C] hover:border-[#F5A623] hover:text-[#F5A623]"
+                        className="flex min-h-[112px] cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#C99A4E]/45 bg-black/25 p-1 text-center text-[10px] font-semibold text-[#C9B38C] hover:border-[#F5A623] hover:text-[#F5A623]"
                       >
                         <Plus className="h-4 w-4" />
                         <span>Add AI</span>
@@ -743,10 +782,10 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                   return (
                     <div
                       key={slot.slotIndex}
-                      className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border border-[#C99A4E]/50 bg-gradient-to-b from-[#33271B] to-[#1D160F] p-1.5 sm:p-2"
+                      className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border border-[#C99A4E]/50 bg-gradient-to-b from-[#33271B] to-[#1D160F] p-1 sm:p-2"
                     >
                       <div className="flex items-start justify-between gap-1">
-                        <span className="rounded bg-[#0F1E36] px-1.5 py-0.5 font-mono text-[8.5px] font-bold text-[#FDE68A]">
+                        <span className="rounded bg-[#0F1E36] px-1 py-0.5 font-mono text-[8px] font-bold text-[#FDE68A] sm:px-1.5 sm:text-[8.5px]">
                           T{slot.team}
                         </span>
                         {!slot.isHuman ? (
@@ -756,10 +795,10 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                             aria-label="Remove AI Lord"
                             className="cursor-pointer rounded bg-rose-950/60 p-0.5 text-rose-300 hover:bg-rose-800"
                           >
-                            <Trash2 className="h-3 w-3" />
+                            <Trash2 className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
                           </button>
                         ) : (
-                          <span className="rounded bg-[#F5A623] px-1 py-0.5 font-mono text-[8px] font-black text-[#1B140C]">
+                          <span className="rounded bg-[#F5A623] px-1 py-0.5 font-mono text-[7.5px] font-black text-[#1B140C] sm:text-[8px]">
                             YOU
                           </span>
                         )}
@@ -769,11 +808,11 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                         <LordPortraitSvg
                           lordId={slot.isHuman ? 'player' : lord.id}
                           accentHex={slot.isHuman ? fac.bannerHex : lord.bannerHex}
-                          className="h-10 w-10 sm:h-14 sm:w-14"
+                          className="sh-lord-portrait h-8 w-8 sm:h-14 sm:w-14"
                         />
                         {slot.isHuman ? (
-                          <div className="mt-1 flex w-full flex-col items-center gap-1">
-                            <p className="truncate text-[10px] font-extrabold text-[#FDE68A] sm:text-xs">
+                          <div className="mt-0.5 flex w-full flex-col items-center gap-0.5 sm:mt-1 sm:gap-1">
+                            <p className="truncate text-[9.5px] font-extrabold text-[#FDE68A] sm:text-xs">
                               {fac.shortName}
                             </p>
                             <div className="flex flex-wrap justify-center gap-0.5">
@@ -783,7 +822,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                                   type="button"
                                   onClick={() => setPlayerFaction(f.id)}
                                   title={f.name}
-                                  className={`h-3.5 w-3.5 cursor-pointer rounded-full border sm:h-4 sm:w-4 ${
+                                  className={`h-3 w-3 cursor-pointer rounded-full border sm:h-4 sm:w-4 ${
                                     playerFaction === f.id
                                       ? 'scale-110 border-[#FDE047] ring-1 ring-[#F5A623]'
                                       : 'border-white/30 opacity-70 hover:opacity-100'
@@ -794,7 +833,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                             </div>
                           </div>
                         ) : (
-                          <div className="mt-1 w-full">
+                          <div className="mt-0.5 w-full sm:mt-1">
                             <select
                               value={lord.id}
                               onChange={(e) =>
@@ -802,7 +841,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                                   lordId: e.target.value as AiLordId,
                                 })
                               }
-                              className="w-full cursor-pointer rounded border border-[#C99A4E]/50 bg-[#120E0A] px-1 py-0.5 text-[9.5px] font-bold text-[#F9F0D6] sm:text-[10.5px]"
+                              className="w-full cursor-pointer rounded border border-[#C99A4E]/50 bg-[#120E0A] px-1 py-0.5 text-[9px] font-bold text-[#F9F0D6] sm:text-[10.5px]"
                             >
                               {AI_LORDS.map((l) => (
                                 <option key={l.id} value={l.id}>
@@ -810,7 +849,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                                 </option>
                               ))}
                             </select>
-                            <div className="mt-0.5 font-mono text-[8.5px] text-amber-400">
+                            <div className="mt-0.5 truncate font-mono text-[8px] text-amber-400 sm:text-[8.5px]">
                               {'★'.repeat(lord.difficultyStars)} · {lord.archetype}
                             </div>
                           </div>
@@ -825,7 +864,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                             team: Number(e.target.value) as 1 | 2 | 3 | 4,
                           })
                         }
-                        className="w-full cursor-pointer rounded border border-[#C99A4E]/45 bg-[#0F1E36] py-0.5 text-center font-mono text-[9px] font-bold text-[#FDE68A]"
+                        className="w-full cursor-pointer rounded border border-[#C99A4E]/45 bg-[#0F1E36] py-0.5 text-center font-mono text-[8.5px] font-bold text-[#FDE68A] sm:text-[9px]"
                       >
                         <option value={1}>Team 1</option>
                         <option value={2}>Team 2</option>
@@ -840,7 +879,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           </div>
 
           {/* BOTTOM SETUP BAR */}
-          <div className="sh-stone-bar flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 sm:rounded-xl sm:px-3 sm:py-2">
+          <div className="sh-stone-bar flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg px-2 py-1 sm:gap-2 sm:rounded-xl sm:px-3 sm:py-2">
             <div className="flex flex-wrap items-center gap-2 sm:gap-3">
               <div className="flex items-center gap-1">
                 <span className="font-mono text-[9.5px] font-bold uppercase text-[#C9B38C]">
@@ -1100,18 +1139,15 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             </button>
             <button
               type="button"
-              onClick={() => {
-                setShowPauseMenu(false);
-                setStage('menu');
-              }}
-              className="min-h-[40px] cursor-pointer rounded-xl border border-[#C99A4E]/45 bg-white/5 text-sm font-semibold text-[#EEDBB3] hover:bg-white/15"
+              onClick={handleReturnToMenu}
+              className="min-h-[36px] cursor-pointer rounded-xl border border-[#C99A4E]/45 bg-white/5 text-xs font-semibold text-[#EEDBB3] hover:bg-white/15 sm:min-h-[40px] sm:text-sm"
             >
               Main Menu
             </button>
             <button
               type="button"
               onClick={handleExitToPortfolio}
-              className="min-h-[40px] cursor-pointer rounded-xl border border-rose-400/35 bg-rose-950/40 text-sm font-semibold text-rose-200 hover:bg-rose-900/60"
+              className="min-h-[36px] cursor-pointer rounded-xl border border-rose-400/35 bg-rose-950/40 text-xs font-semibold text-rose-200 hover:bg-rose-900/60 sm:min-h-[40px] sm:text-sm"
             >
               Keluar ke Portofolio
             </button>
@@ -1121,61 +1157,61 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* VICTORY / DEFEAT OVERLAY */}
       {(stage === 'victory' || stage === 'defeat') && snapshot?.matchSummary && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1E36]/82 p-2 backdrop-blur-[2px]">
-          <div className="flex max-h-[calc(100dvh-16px)] w-full max-w-[min(448px,calc(100vw-16px))] flex-col items-center overflow-y-auto rounded-3xl border-2 border-[#F5A623] bg-gradient-to-b from-[#2E2419] to-[#131E33] p-4 text-center shadow-2xl sm:p-6">
-            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#F5A623]/20 text-[#F5A623]">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1E36]/84 p-2 backdrop-blur-[2px]">
+          <div className="sh-end-modal flex max-h-[calc(100dvh-16px)] w-full max-w-[min(430px,calc(100vw-16px))] flex-col items-center overflow-y-auto rounded-2xl border-2 border-[#F5A623] bg-gradient-to-b from-[#2E2419] to-[#131E33] p-3 text-center shadow-2xl sm:rounded-3xl sm:p-6">
+            <div className="mb-1.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[#F5A623]/20 text-[#F5A623] sm:mb-3 sm:h-14 sm:w-14 sm:rounded-2xl">
               {stage === 'victory' ? (
-                <Trophy className="h-8 w-8" />
+                <Trophy className="h-5 w-5 sm:h-8 sm:w-8" />
               ) : (
-                <X className="h-8 w-8 text-rose-400" />
+                <X className="h-5 w-5 text-rose-400 sm:h-8 sm:w-8" />
               )}
             </div>
-            <h2 className="font-serif text-3xl font-extrabold text-[#F9F0D6]">
+            <h2 className="font-serif text-xl font-extrabold leading-tight text-[#F9F0D6] sm:text-3xl">
               {stage === 'victory' ? 'VICTORY!' : 'DEFEAT'}
             </h2>
             {snapshot.matchSummary.isNewRecord && (
-              <span className="mt-1 rounded-full bg-emerald-500/20 px-3 py-0.5 font-mono text-[10.5px] font-bold text-emerald-300">
+              <span className="mt-1 rounded-full bg-emerald-500/20 px-3 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
                 New Fastest Record!
               </span>
             )}
-            <div className="mt-4 grid w-full grid-cols-2 gap-2 text-xs">
-              <div className="rounded-xl bg-black/30 p-2.5">
+            <div className="mt-2.5 grid w-full grid-cols-2 gap-1.5 text-[10.5px] sm:mt-4 sm:gap-2 sm:text-xs">
+              <div className="rounded-lg bg-black/30 p-1.5 sm:rounded-xl sm:p-2.5">
                 <span className="text-[#C4B18E]">Time</span>
-                <p className="font-mono text-base font-bold text-[#F9F0D6]">
+                <p className="font-mono text-sm font-bold text-[#F9F0D6] sm:text-base">
                   {formatDuration(snapshot.matchSummary.elapsedSeconds)}
                 </p>
               </div>
-              <div className="rounded-xl bg-black/30 p-2.5">
+              <div className="rounded-lg bg-black/30 p-1.5 sm:rounded-xl sm:p-2.5">
                 <span className="text-[#C4B18E]">Defeated</span>
-                <p className="font-mono text-base font-bold text-[#F9F0D6]">
+                <p className="font-mono text-sm font-bold text-[#F9F0D6] sm:text-base">
                   {snapshot.matchSummary.enemiesDefeated}
                 </p>
               </div>
-              <div className="rounded-xl bg-black/30 p-2.5">
+              <div className="rounded-lg bg-black/30 p-1.5 sm:rounded-xl sm:p-2.5">
                 <span className="text-[#C4B18E]">Built</span>
-                <p className="font-mono text-base font-bold text-[#F9F0D6]">
+                <p className="font-mono text-sm font-bold text-[#F9F0D6] sm:text-base">
                   {snapshot.matchSummary.buildingsConstructed}
                 </p>
               </div>
-              <div className="rounded-xl bg-black/30 p-2.5">
+              <div className="rounded-lg bg-black/30 p-1.5 sm:rounded-xl sm:p-2.5">
                 <span className="text-[#C4B18E]">Outposts</span>
-                <p className="font-mono text-base font-bold text-[#F9F0D6]">
+                <p className="font-mono text-sm font-bold text-[#F9F0D6] sm:text-base">
                   {snapshot.matchSummary.outpostsCaptured}
                 </p>
               </div>
             </div>
-            <div className="mt-5 flex w-full flex-col gap-2 sm:flex-row">
+            <div className="mt-3 flex w-full gap-2 sm:mt-5">
               <button
                 type="button"
                 onClick={() => void handleRetryCurrent()}
-                className="flex-1 cursor-pointer rounded-xl bg-[#F5A623] py-2.5 text-sm font-black text-[#1A130B] hover:bg-[#FDE047]"
+                className="flex-1 cursor-pointer rounded-lg bg-[#F5A623] py-2 text-xs font-black text-[#1A130B] hover:bg-[#FDE047] sm:rounded-xl sm:py-2.5 sm:text-sm"
               >
                 Play Again
               </button>
               <button
                 type="button"
-                onClick={() => setStage('menu')}
-                className="flex-1 cursor-pointer rounded-xl border border-[#C99A4E]/60 bg-white/10 py-2.5 text-sm font-bold text-[#F9F0D6] hover:bg-white/20"
+                onClick={handleReturnToMenu}
+                className="flex-1 cursor-pointer rounded-lg border border-[#C99A4E]/60 bg-white/10 py-2 text-xs font-bold text-[#F9F0D6] hover:bg-white/20 sm:rounded-xl sm:py-2.5 sm:text-sm"
               >
                 Main Menu
               </button>

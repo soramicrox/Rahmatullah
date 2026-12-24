@@ -229,11 +229,13 @@ export class IsoCrusaderEngine {
   private lastPinchDist = 0;
   private hoverTile: {col: number; row: number} | null = null;
 
-  // Touch Gesture State Machine (1-finger pan, 2-finger pinch, Double-Tap cancel, Double-Tap+Hold+Drag box/wall)
-  private touchMode: 'idle' | 'pan_or_tap' | 'double_pending' | 'double_drag_box' | 'double_drag_wall' | 'pinch' = 'idle';
+  // Touch Gesture State Machine (1-finger pan, 2-finger pinch, Quick Double-Tap cancel, Long-Press 250ms + Drag box/wall)
+  private touchMode: 'idle' | 'holding_or_pan' | 'long_drag_box' | 'long_drag_wall' | 'pinch' = 'idle';
   private lastTouchTapUpTime = 0;
   private lastTouchTapUpPos: {x: number; y: number} | null = null;
   private pendingSingleTapTimer: number | null = null;
+  private longPressTimer: number | null = null;
+  private longPressPulse: {x: number; y: number; startedAt: number; color: string} | null = null;
   private activeGestureLabel: string | null = null;
 
   // PC Left-drag box selection
@@ -723,6 +725,8 @@ export class IsoCrusaderEngine {
       window.clearTimeout(this.pendingSingleTapTimer);
       this.pendingSingleTapTimer = null;
     }
+    this.clearLongPressTimer();
+    this.longPressPulse = null;
     this.detachEvents();
     this.atlas?.dispose();
     this.atlas = null;
@@ -2462,6 +2466,31 @@ export class IsoCrusaderEngine {
       ctx.restore();
     }
 
+    // Subtle expanding pulse ring when Long-Press (250ms) engages Box Select / Wall Drag
+    if (this.longPressPulse) {
+      const elapsed = (performance.now() - this.longPressPulse.startedAt) / 420;
+      if (elapsed >= 1) {
+        this.longPressPulse = null;
+      } else {
+        const radius = 12 + elapsed * 34;
+        const alpha = 1 - elapsed;
+        ctx.save();
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.strokeStyle = this.longPressPulse.color;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(this.longPressPulse.x, this.longPressPulse.y, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = alpha * 0.35;
+        ctx.fillStyle = this.longPressPulse.color;
+        ctx.beginPath();
+        ctx.arc(this.longPressPulse.x, this.longPressPulse.y, 10 * (1 - elapsed * 0.4), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     if (this.activeGestureLabel) {
       ctx.save();
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -2584,11 +2613,21 @@ export class IsoCrusaderEngine {
     if (e.button === 1) e.preventDefault();
   };
 
+  private clearLongPressTimer(): void {
+    if (this.longPressTimer !== null) {
+      window.clearTimeout(this.longPressTimer);
+      this.longPressTimer = null;
+    }
+  }
+
   cancelActiveOrDeselect(): void {
     let changed = false;
+    this.clearLongPressTimer();
+    this.longPressPulse = null;
     if (this.wallDragStart || this.wallDragPath.length > 0) {
       this.wallDragStart = null;
       this.wallDragPath = [];
+      this.activeGestureLabel = null;
       changed = true;
     }
     if (this.isBoxSelecting || this.boxSelectStart) {
@@ -2671,6 +2710,8 @@ export class IsoCrusaderEngine {
 
     // Two-finger pinch zoom (touch)
     if (this.pointers.size === 2) {
+      this.clearLongPressTimer();
+      this.longPressPulse = null;
       if (this.pendingSingleTapTimer !== null) {
         window.clearTimeout(this.pendingSingleTapTimer);
         this.pendingSingleTapTimer = null;
@@ -2696,25 +2737,69 @@ export class IsoCrusaderEngine {
 
     this.pointerDownPos = {x, y, moved: false, button: e.button, pointerType: e.pointerType};
 
-    // TOUCH GESTURE STATE MACHINE
+    // TOUCH GESTURE STATE MACHINE: Instant 1-finger drag pans, Single Tap acts, Quick Double-Tap cancels, Long-Press (250ms) + Drag draws Box Select / Wall Drag
     if (e.pointerType === 'touch') {
-      const now = performance.now();
-      const withinDoubleWindow =
-        this.lastTouchTapUpPos &&
-        now - this.lastTouchTapUpTime <= 350 &&
-        Math.hypot(this.lastTouchTapUpPos.x - x, this.lastTouchTapUpPos.y - y) < 42;
+      this.clearLongPressTimer();
+      this.touchMode = 'holding_or_pan';
+      this.boxSelectStart = {x, y};
+      this.boxSelectCurrent = {x, y};
 
-      if (withinDoubleWindow) {
-        // Cancel the first tap's pending single-tap action immediately
-        if (this.pendingSingleTapTimer !== null) {
-          window.clearTimeout(this.pendingSingleTapTimer);
-          this.pendingSingleTapTimer = null;
-        }
-        this.touchMode = 'double_pending';
-        this.boxSelectStart = {x, y};
-        this.boxSelectCurrent = {x, y};
-      } else {
-        this.touchMode = 'pan_or_tap';
+      if (this.phase === 'playing') {
+        const startX = x;
+        const startY = y;
+        this.longPressTimer = window.setTimeout(() => {
+          this.longPressTimer = null;
+          if (
+            this.disposed ||
+            this.phase !== 'playing' ||
+            this.touchMode !== 'holding_or_pan' ||
+            !this.pointerDownPos ||
+            this.pointerDownPos.moved ||
+            this.pointers.size !== 1
+          ) {
+            return;
+          }
+
+          // Cancel any queued single-tap before entering long-drag mode
+          if (this.pendingSingleTapTimer !== null) {
+            window.clearTimeout(this.pendingSingleTapTimer);
+            this.pendingSingleTapTimer = null;
+          }
+
+          try {
+            navigator.vibrate?.(12);
+          } catch {
+            // ignore unsupported vibration API
+          }
+
+          if (this.selectedBuild === 'wall') {
+            this.touchMode = 'long_drag_wall';
+            const sg = this.screenToGrid(startX, startY);
+            const col = Math.round(sg.col);
+            const row = Math.round(sg.row);
+            this.wallDragStart = {col, row};
+            this.wallDragPath = [{col, row}];
+            this.activeGestureLabel = 'Wall Drag';
+            this.longPressPulse = {
+              x: startX,
+              y: startY,
+              startedAt: performance.now(),
+              color: '#F5A623',
+            };
+          } else {
+            this.touchMode = 'long_drag_box';
+            this.isBoxSelecting = true;
+            this.boxSelectStart = {x: startX, y: startY};
+            this.boxSelectCurrent = {x: startX, y: startY};
+            this.activeGestureLabel = 'Box Select';
+            this.longPressPulse = {
+              x: startX,
+              y: startY,
+              startedAt: performance.now(),
+              color: '#86EFAC',
+            };
+          }
+        }, 250);
       }
       return;
     }
@@ -2779,26 +2864,7 @@ export class IsoCrusaderEngine {
 
     // TOUCH MOVES
     if (e.pointerType === 'touch') {
-      if (this.touchMode === 'double_pending' && this.pointerDownPos?.moved) {
-        if (this.phase === 'playing' && this.selectedBuild === 'wall') {
-          this.touchMode = 'double_drag_wall';
-          const startG = this.screenToGrid(this.pointerDownPos.x, this.pointerDownPos.y);
-          this.wallDragStart = {col: Math.round(startG.col), row: Math.round(startG.row)};
-          this.wallDragPath = this.computeWallPath(this.wallDragStart, {
-            col: Math.round(g.col),
-            row: Math.round(g.row),
-          });
-          this.activeGestureLabel = 'Drag Wall...';
-        } else if (this.phase === 'playing') {
-          this.touchMode = 'double_drag_box';
-          this.isBoxSelecting = true;
-          this.boxSelectCurrent = {x, y};
-          this.activeGestureLabel = 'Box Select...';
-        }
-        return;
-      }
-
-      if (this.touchMode === 'double_drag_wall' && this.wallDragStart) {
+      if (this.touchMode === 'long_drag_wall' && this.wallDragStart) {
         this.wallDragPath = this.computeWallPath(this.wallDragStart, {
           col: Math.round(g.col),
           row: Math.round(g.row),
@@ -2806,13 +2872,14 @@ export class IsoCrusaderEngine {
         return;
       }
 
-      if (this.touchMode === 'double_drag_box') {
+      if (this.touchMode === 'long_drag_box') {
         this.boxSelectCurrent = {x, y};
         return;
       }
 
-      // 1-Finger Drag smoothly pans the map camera
-      if (this.touchMode === 'pan_or_tap' && this.pointerDownPos?.moved) {
+      // Instant 1-Finger Drag (>8px before 250ms) cancels long-press and smoothly pans camera
+      if (this.touchMode === 'holding_or_pan' && this.pointerDownPos?.moved) {
+        this.clearLongPressTimer();
         this.camX -= dx / this.zoom;
         this.camY -= dy / this.zoom;
         this.clampCamera();
@@ -2905,12 +2972,15 @@ export class IsoCrusaderEngine {
     this.pointers.delete(e.pointerId);
     if (this.pointers.size < 2) this.lastPinchDist = 0;
 
+    this.clearLongPressTimer();
+
     if (this.phase !== 'playing') {
       this.pointerDownPos = null;
       this.touchMode = 'idle';
       this.isBoxSelecting = false;
       this.boxSelectStart = null;
       this.boxSelectCurrent = null;
+      this.longPressPulse = null;
       this.activeGestureLabel = null;
       return;
     }
@@ -2923,7 +2993,7 @@ export class IsoCrusaderEngine {
         return;
       }
 
-      if (this.touchMode === 'double_drag_box') {
+      if (this.touchMode === 'long_drag_box') {
         this.commitBoxSelection();
         this.touchMode = 'idle';
         this.lastTouchTapUpTime = 0;
@@ -2932,7 +3002,7 @@ export class IsoCrusaderEngine {
         return;
       }
 
-      if (this.touchMode === 'double_drag_wall') {
+      if (this.touchMode === 'long_drag_wall') {
         this.commitWallDrag();
         this.touchMode = 'idle';
         this.lastTouchTapUpTime = 0;
@@ -2941,30 +3011,38 @@ export class IsoCrusaderEngine {
         return;
       }
 
-      // Quick Double-Tap (no drag movement) -> Universal Cancel / Deselect
-      if (this.touchMode === 'double_pending') {
-        this.cancelActiveOrDeselect();
-        this.touchMode = 'idle';
-        this.lastTouchTapUpTime = 0;
-        this.lastTouchTapUpPos = null;
-        this.pointerDownPos = null;
-        return;
-      }
+      // Quick tap & release (<250ms, <8px movement)
+      if (this.touchMode === 'holding_or_pan' && !wasMoved) {
+        const now = performance.now();
+        const isDoubleTap =
+          this.lastTouchTapUpPos !== null &&
+          now - this.lastTouchTapUpTime <= 300 &&
+          Math.hypot(this.lastTouchTapUpPos.x - x, this.lastTouchTapUpPos.y - y) < 42;
 
-      // Single Tap (debounce briefly so a fast 2nd tap cancels without firing a stray tap!)
-      if (this.touchMode === 'pan_or_tap' && !wasMoved) {
-        this.lastTouchTapUpTime = performance.now();
-        this.lastTouchTapUpPos = {x, y};
-        const g = this.screenToGrid(x, y);
-        const col = Math.round(g.col);
-        const row = Math.round(g.row);
-        if (this.pendingSingleTapTimer !== null) window.clearTimeout(this.pendingSingleTapTimer);
-        this.pendingSingleTapTimer = window.setTimeout(() => {
-          this.pendingSingleTapTimer = null;
-          if (this.phase === 'playing') {
-            this.handleMapClickOrTap(g.col, g.row, col, row);
+        if (isDoubleTap) {
+          // Quick Double-Tap = PC Right-Click universal cancel / deselect
+          if (this.pendingSingleTapTimer !== null) {
+            window.clearTimeout(this.pendingSingleTapTimer);
+            this.pendingSingleTapTimer = null;
           }
-        }, 215);
+          this.lastTouchTapUpTime = 0;
+          this.lastTouchTapUpPos = null;
+          this.cancelActiveOrDeselect();
+        } else {
+          // Single Tap (briefly debounced so a quick 2nd tap cancels without firing a stray action)
+          this.lastTouchTapUpTime = now;
+          this.lastTouchTapUpPos = {x, y};
+          const g = this.screenToGrid(x, y);
+          const col = Math.round(g.col);
+          const row = Math.round(g.row);
+          if (this.pendingSingleTapTimer !== null) window.clearTimeout(this.pendingSingleTapTimer);
+          this.pendingSingleTapTimer = window.setTimeout(() => {
+            this.pendingSingleTapTimer = null;
+            if (this.phase === 'playing') {
+              this.handleMapClickOrTap(g.col, g.row, col, row);
+            }
+          }, 220);
+        }
       }
 
       this.touchMode = 'idle';

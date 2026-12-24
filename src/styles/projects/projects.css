@@ -139,10 +139,45 @@
 
   .sh-menu-panel {
     padding: 10px 12px !important;
+    max-height: calc(100dvh - 12px) !important;
+    gap: 10px !important;
+  }
+
+  .sh-menu-crest {
+    height: 44px !important;
+    width: 44px !important;
+  }
+
+  .sh-menu-title {
+    font-size: 16px !important;
+  }
+
+  .sh-menu-hero {
+    min-height: 165px !important;
+    max-height: calc(100dvh - 38px) !important;
+  }
+
+  .sh-lobby-maps {
+    max-height: 68px !important;
   }
 
   .sh-lobby-minimap {
-    height: 76px !important;
+    height: 68px !important;
+  }
+
+  .sh-lobby-lords {
+    min-height: 138px !important;
+    padding: 6px !important;
+  }
+
+  .sh-lord-portrait {
+    height: 32px !important;
+    width: 32px !important;
+  }
+
+  .sh-end-modal {
+    padding: 12px !important;
+    max-height: calc(100dvh - 16px) !important;
   }
 }
 
