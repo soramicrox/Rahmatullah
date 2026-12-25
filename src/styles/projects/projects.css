@@ -49,9 +49,11 @@
     0 4px 12px rgba(0, 0, 0, 0.42);
 }
 
-.sh-banner-btn:hover {
-  background: linear-gradient(180deg, #624D36 0%, #3C2E20 100%);
-  border-color: #F5A623;
+@media (hover: hover) {
+  .sh-banner-btn:hover {
+    background: linear-gradient(180deg, #624D36 0%, #3C2E20 100%);
+    border-color: #F5A623;
+  }
 }
 
 /* Mobile landscape compact layout: zero clipping at 640x360 - 844x390! */
@@ -296,9 +298,11 @@
   transition: transform 120ms ease, filter 120ms ease, border-color 120ms ease;
 }
 
-.eoc-btn-dark:hover {
-  border-color: #ffe08a;
-  filter: brightness(1.12);
+@media (hover: hover) {
+  .eoc-btn-dark:hover {
+    border-color: #ffe08a;
+    filter: brightness(1.12);
+  }
 }
 
 .eoc-btn-parchment {
@@ -315,13 +319,15 @@
   transition: transform 120ms ease, filter 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
-.eoc-btn-parchment:hover {
-  border-color: #f3c45d;
-  filter: brightness(1.06);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 250, 228, 0.9),
-    0 0 14px rgba(245, 185, 66, 0.4),
-    0 5px 16px rgba(0, 0, 0, 0.48);
+@media (hover: hover) {
+  .eoc-btn-parchment:hover {
+    border-color: #f3c45d;
+    filter: brightness(1.06);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 250, 228, 0.9),
+      0 0 14px rgba(245, 185, 66, 0.4),
+      0 5px 16px rgba(0, 0, 0, 0.48);
+  }
 }
 
 .eoc-btn-gold {
@@ -335,14 +341,16 @@
   transition: transform 120ms ease, filter 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
-.eoc-btn-gold:hover {
-  border-color: #fff3c0;
-  filter: brightness(1.06);
-  box-shadow:
-    0 0 16px rgba(245, 184, 58, 0.58),
-    inset 0 1px 0 rgba(255, 255, 235, 0.92),
-    inset 0 -2px 5px rgba(102, 56, 4, 0.45),
-    0 6px 16px rgba(0, 0, 0, 0.54);
+@media (hover: hover) {
+  .eoc-btn-gold:hover {
+    border-color: #fff3c0;
+    filter: brightness(1.06);
+    box-shadow:
+      0 0 16px rgba(245, 184, 58, 0.58),
+      inset 0 1px 0 rgba(255, 255, 235, 0.92),
+      inset 0 -2px 5px rgba(102, 56, 4, 0.45),
+      0 6px 16px rgba(0, 0, 0, 0.54);
+  }
 }
 
 .eoc-btn-gold:focus-visible {
@@ -364,13 +372,15 @@
   transition: transform 120ms ease, filter 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
-.eoc-btn-crimson:hover {
-  border-color: #f6cd76;
-  filter: brightness(1.1);
-  box-shadow:
-    0 0 16px rgba(240, 140, 72, 0.42),
-    inset 0 1px 0 rgba(255, 210, 180, 0.48),
-    0 6px 18px rgba(0, 0, 0, 0.6);
+@media (hover: hover) {
+  .eoc-btn-crimson:hover {
+    border-color: #f6cd76;
+    filter: brightness(1.1);
+    box-shadow:
+      0 0 16px rgba(240, 140, 72, 0.42),
+      inset 0 1px 0 rgba(255, 210, 180, 0.48),
+      0 6px 18px rgba(0, 0, 0, 0.6);
+  }
 }
 
 .eoc-btn-crimson:focus-visible {
@@ -379,6 +389,32 @@
   box-shadow:
     0 0 0 2.5px rgba(255, 224, 138, 0.8),
     0 6px 16px rgba(0, 0, 0, 0.55);
+}
+
+/* Layered Banner Grid Buttons (zero glow at rest, contour glow ONLY on hover/selected) */
+.eoc-banner-item {
+  transition: transform 140ms ease, filter 140ms ease;
+  filter: none;
+}
+
+@media (hover: hover) {
+  .eoc-banner-item:hover:not([aria-pressed='true']) {
+    transform: scale(1.035);
+    filter: drop-shadow(0 0 6px rgba(255, 214, 102, 0.72));
+  }
+}
+
+.eoc-banner-item[aria-pressed='true'] {
+  transform: scale(1.035);
+  filter:
+    drop-shadow(0 0 2px rgba(255, 238, 168, 0.98))
+    drop-shadow(0 0 8px rgba(255, 198, 66, 0.9));
+}
+
+.eoc-banner-item:focus-visible {
+  outline: 2px solid rgba(255, 220, 120, 0.9);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .eoc-glow-card {

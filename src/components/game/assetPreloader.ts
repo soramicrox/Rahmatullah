@@ -3,8 +3,9 @@ export const EOC_ASSET_WIDTH = 1672;
 export const EOC_ASSET_HEIGHT = 941;
 
 /**
- * Individually optimized lossy WebP UI assets (native 1672x941, metadata stripped,
- * q50–q60 tuned per image, ~157–271 KB each, 1.53 MB total vs 23.22 MB raw PNGs).
+ * Sharp optimized lossy WebP UI assets (native 1672x941, method=6, q88,
+ * ~353–531 KB each, ~3.24 MB total vs 23.22 MB raw PNGs) with baked-in default
+ * button/card/banner glows cleanly removed on the 5 interactive selection screens.
  * Original PNG backups remain untouched in /public/assets/aistudio/.
  */
 export const EOC_ASSETS = {

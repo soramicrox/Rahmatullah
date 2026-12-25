@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {Check, Trash2} from 'lucide-react';
 import type {FactionId, MapId, PlayMode} from './isoData';
 import type {CommanderProfile} from './gameProfiles';
@@ -6,7 +6,6 @@ import {
   BANNER_CATALOG,
   BANNER_COLORS,
   FIVE_KINGDOMS,
-  HeraldicBannerSvg,
   KingdomEmblemImg,
   LordCardPortraitSvg,
   getKingdomById,
@@ -19,7 +18,12 @@ import {
   getShowcaseMapByIndex,
 } from './MapSceneThumbnail';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
-import {EXTRACTED_ICONS} from './extractedAssets';
+import {
+  EXTRACTED_BANNER_URLS,
+  EXTRACTED_ICONS,
+  EXTRACTED_PREVIEW_BANNER_ROYAL,
+} from './extractedAssets';
+import {composePreviewBanner} from './bannerComposer';
 
 export type WizardStep = 'mode' | 'profile' | 'kingdom' | 'map';
 export type MapSizeLabel = 'Small' | 'Medium' | 'Large' | 'Huge';
@@ -96,6 +100,7 @@ export function NewGameWizard({
 }: NewGameWizardProps) {
   const [mapPage, setMapPage] = useState<0 | 1>(showcaseMapIndex >= 9 ? 1 : 0);
   const [flickerNonce, setFlickerNonce] = useState(0);
+  const [previewBannerUrl, setPreviewBannerUrl] = useState<string>(EXTRACTED_PREVIEW_BANNER_ROYAL);
 
   const activeKingdom = getKingdomById(selectedKingdomId);
   const activeKingdomIndex = FIVE_KINGDOMS.findIndex((k) => k.id === activeKingdom.id);
@@ -109,6 +114,24 @@ export function NewGameWizard({
   const isDefaultBanner =
     profileBannerId === 'crown' &&
     profileBannerColor.toLowerCase() === BANNER_COLORS[0].hex.toLowerCase();
+
+  useEffect(() => {
+    if (isDefaultBanner) {
+      setPreviewBannerUrl(EXTRACTED_PREVIEW_BANNER_ROYAL);
+      return;
+    }
+    let cancelled = false;
+    void composePreviewBanner(profileBannerId, profileBannerColor)
+      .then((url) => {
+        if (!cancelled) setPreviewBannerUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewBannerUrl(EXTRACTED_PREVIEW_BANNER_ROYAL);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDefaultBanner, profileBannerId, profileBannerColor]);
 
   const cycleBannerColor = (dir: -1 | 1) => {
     onUiClick();
@@ -268,36 +291,44 @@ export function NewGameWizard({
           }}
         />
 
-        {/* 6×2 Heraldic Banner Hitboxes (cleanly dim baked-in Crown glow when another banner is selected) */}
+        {/* 6×2 Layered Crisp Heraldic Banner Buttons on spotless empty parchment grid */}
         {BANNER_CATALOG.map((b, idx) => {
           const row = Math.floor(idx / 6);
           const col = idx % 6;
           const isSelected = profileBannerId === b.id;
-          const isBakedDefault = idx === 0;
+          // Exact 1:1 native pixel grid positions (1672x941): centers [511,611,711,810.5,910.5,1011.5], y_top 398/524
+          const colCenters = [511, 611, 711, 810.5, 910.5, 1011.5];
+          const cx = colCenters[col] ?? 511;
+          const topPx = (row === 0 ? 398 : 524) - 4;
           return (
-            <AssetHitbox
+            <button
               key={b.id}
+              type="button"
               aria-label={b.label}
               title={b.label}
               aria-pressed={isSelected}
-              left={`${27.55 + col * 6.02}%`}
-              top={row === 0 ? '42.4%' : '56.0%'}
-              width="5.55%"
-              height="12.7%"
-              roundedClass="rounded-[4px]"
-              active={isSelected && !isBakedDefault}
-              variant="subtle"
-              className={
-                isBakedDefault && !isSelected
-                  ? 'border border-[#6D512A]/80 bg-[#1B130B]/30 shadow-[inset_0_0_0_2px_rgba(36,24,12,0.55)]'
-                  : ''
-              }
               onClick={() => {
                 onUiClick();
                 onChangeBannerId(b.id);
                 onChangeBannerColor(b.defaultColor);
               }}
-            />
+              style={{
+                left: `${((cx - 50) / 1672) * 100}%`,
+                top: `${(topPx / 941) * 100}%`,
+                width: `${(100 / 1672) * 100}%`,
+                height: `${(128 / 941) * 100}%`,
+              }}
+              className="eoc-banner-item absolute cursor-pointer bg-transparent p-0"
+            >
+              <img
+                src={EXTRACTED_BANNER_URLS[b.id]}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                decoding="async"
+                className="pointer-events-none block h-full w-full select-none object-contain"
+              />
+            </button>
           );
         })}
 
@@ -335,19 +366,21 @@ export function NewGameWizard({
           onClick={() => cycleBannerColor(1)}
         />
 
-        {/* Right Preview Banner (untouched original when default crown+navy; real extracted banner WebP when customized) */}
+        {/* Right High-Res Preview Banner (exact pixel-locked crop x=1160..1446, y=248..700 — ZERO dark box!) */}
         {!isDefaultBanner && (
-          <div
-            className="pointer-events-none absolute flex items-center justify-center rounded-b-lg bg-[#140E09]/88 p-2 shadow-xl"
-            style={{left: '70.7%', top: '33.0%', width: '14.2%', height: '35.5%'}}
-          >
-            <HeraldicBannerSvg
-              symbol={profileBannerId}
-              colorHex={profileBannerColor}
-              detailed
-              className="h-full w-full drop-shadow-[0_6px_12px_rgba(0,0,0,0.8)]"
-            />
-          </div>
+          <img
+            src={previewBannerUrl}
+            alt={`Selected ${profileBannerId} banner preview`}
+            draggable={false}
+            decoding="async"
+            style={{
+              left: '69.378%',
+              top: '26.355%',
+              width: '17.105%',
+              height: '48.034%',
+            }}
+            className="pointer-events-none absolute block select-none object-contain"
+          />
         )}
 
         {profileSavedToast && (
@@ -417,7 +450,7 @@ export function NewGameWizard({
           onClick={() => cycleKingdom(1)}
         />
 
-        {/* 5 Lord Portrait Cards (suppress baked-in Royal Empire glow when another Lord is selected) */}
+        {/* 5 Lord Portrait Cards (baked-in glow cleanly removed; uniform dynamic highlight) */}
         {FIVE_KINGDOMS.map((k, idx) => {
           const rect = LORD_CARD_RECTS[idx];
           const isSelected = k.id === activeKingdom.id;
@@ -432,13 +465,8 @@ export function NewGameWizard({
               width={rect.width}
               height="53.6%"
               roundedClass="rounded-[4px]"
-              active={isSelected && k.id !== 'royal_empire'}
+              active={isSelected}
               variant="subtle"
-              className={
-                !isSelected && k.id === 'royal_empire'
-                  ? 'border-2 border-[#3C2812]/90 bg-[#120C06]/42 shadow-[inset_0_0_0_3px_rgba(18,12,6,0.75)]'
-                  : ''
-              }
               onClick={() => {
                 onUiClick();
                 onSelectKingdom(k.id, k.engineFactionId);
@@ -564,13 +592,8 @@ export function NewGameWizard({
               width="15.5%"
               height="15.9%"
               roundedClass="rounded-[3px]"
-              active={isSelected && m.index !== 0}
+              active={isSelected}
               variant="subtle"
-              className={
-                m.index === 0 && !isSelected
-                  ? 'border border-[#5E411C]/90 bg-[#1B130B]/28 shadow-[inset_0_0_0_3px_rgba(32,20,8,0.68)]'
-                  : ''
-              }
               onClick={() => pickMap(m.index)}
             />
           );

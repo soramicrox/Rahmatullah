@@ -28,7 +28,28 @@ export const EXTRACTED_BANNER_URLS: Record<BannerSymbolId | 'camel' | 'scales', 
   scales: '/assets/extracted/emblems/emblem_05_merchant.webp',
 };
 
-export const EXTRACTED_BANNER_LARGE_ROYAL = '/assets/extracted/banners/banner_large_royal_crown.webp';
+export const EXTRACTED_BANNER_LARGE_ROYAL = '/assets/extracted/banners/preview_banner_royal_crown.webp';
+export const EXTRACTED_PREVIEW_BANNER_ROYAL = '/assets/extracted/banners/preview_banner_royal_crown.webp';
+export const EXTRACTED_PREVIEW_BANNER_BLANK = '/assets/extracted/banners/preview_banner_blank.webp';
+
+/**
+ * 12 isolated transparent heraldic emblem WebPs (lossless) used to compose
+ * razor-sharp live Create Profile preview banners on any cloth color.
+ */
+export const EXTRACTED_BANNER_EMBLEM_URLS: Record<BannerSymbolId, string> = {
+  crown: '/assets/extracted/emblems/banner_emblem_crown.webp',
+  lion: '/assets/extracted/emblems/banner_emblem_lion.webp',
+  fleur: '/assets/extracted/emblems/banner_emblem_fleur.webp',
+  crescent: '/assets/extracted/emblems/banner_emblem_crescent.webp',
+  eagle: '/assets/extracted/emblems/banner_emblem_eagle.webp',
+  maltese: '/assets/extracted/emblems/banner_emblem_maltese.webp',
+  templar: '/assets/extracted/emblems/banner_emblem_templar.webp',
+  stag: '/assets/extracted/emblems/banner_emblem_stag.webp',
+  dragon: '/assets/extracted/emblems/banner_emblem_dragon.webp',
+  tower: '/assets/extracted/emblems/banner_emblem_tower.webp',
+  skull: '/assets/extracted/emblems/banner_emblem_skull.webp',
+  tree: '/assets/extracted/emblems/banner_emblem_tree.webp',
+};
 
 export const EXTRACTED_KINGDOM_EMBLEM_URLS: Record<KingdomCardId, string> = {
   royal_empire: '/assets/extracted/emblems/emblem_01_royal_empire.webp',
