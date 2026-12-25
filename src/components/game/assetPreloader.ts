@@ -3,8 +3,9 @@ export const EOC_ASSET_WIDTH = 1672;
 export const EOC_ASSET_HEIGHT = 941;
 
 /**
- * Lossless WebP versions (100% pixel-identical, AE=0 verified) with original PNG
- * backups preserved untouched in /public/assets/aistudio/.
+ * Individually optimized lossy WebP UI assets (native 1672x941, metadata stripped,
+ * q50–q60 tuned per image, ~157–271 KB each, 1.53 MB total vs 23.22 MB raw PNGs).
+ * Original PNG backups remain untouched in /public/assets/aistudio/.
  */
 export const EOC_ASSETS = {
   loading: '/assets/aistudio/All_loading_screen_7b51bf01.webp',
@@ -19,7 +20,22 @@ export const EOC_ASSETS = {
 
 export type EocAssetKey = keyof typeof EOC_ASSETS;
 
-/** Original PNG backup URLs used strictly as an automatic fallback if WebP decoding fails. */
+/**
+ * All 7 menu UI images preloaded & decoded during Stage 1 ONLY
+ * (after the initial Loading Screen image is displayed).
+ * Excludes all gameplay assets (engine, atlas, terrain, units, buildings).
+ */
+export const EOC_MENU_UI_ASSETS: ReadonlyArray<{key: Exclude<EocAssetKey, 'loading'>; url: string; label: string}> = [
+  {key: 'mainMenu', url: EOC_ASSETS.mainMenu, label: 'Main Menu'},
+  {key: 'selectMode', url: EOC_ASSETS.selectMode, label: 'Game Mode Selection'},
+  {key: 'createProfile', url: EOC_ASSETS.createProfile, label: 'Character Selection'},
+  {key: 'lordSelection', url: EOC_ASSETS.lordSelection, label: 'Lord Selection'},
+  {key: 'mapSelection', url: EOC_ASSETS.mapSelection, label: 'Map Selection'},
+  {key: 'skirmishSetup', url: EOC_ASSETS.skirmishSetup, label: 'Skirmish Setup'},
+  {key: 'options', url: EOC_ASSETS.options, label: 'Options'},
+];
+
+/** Original PNG backup URLs used strictly as an automatic fallback if WebP fails. */
 export const EOC_ASSET_PNG_FALLBACKS: Record<string, string> = {
   [EOC_ASSETS.loading]: '/assets/aistudio/All_loading_screen_7b51bf01.png',
   [EOC_ASSETS.mainMenu]: '/assets/aistudio/main_menu_4e6c3b2d.png',
@@ -31,16 +47,27 @@ export const EOC_ASSET_PNG_FALLBACKS: Record<string, string> = {
   [EOC_ASSETS.options]: '/assets/aistudio/options_menu_ba95808b.png',
 };
 
-type FetchPriorityHint = 'high' | 'low' | 'auto';
+export type FetchPriorityHint = 'high' | 'low' | 'auto';
 
-// Persistent in-memory cache keeping decoded HTMLImageElement instances warm
+const LOAD_TIMEOUT_MS = 12_000;
+const MAX_ATTEMPTS_PER_URL = 2;
+
+// Persistent in-memory cache keeping decoded HTMLImageElement bitmaps pinned in RAM
 const decodedCache = new Map<string, string>(); // requestedUrl -> resolvedUrl (webp or fallback png)
-const imageRefs = new Map<string, HTMLImageElement>();
+const imageRefs = new Map<string, HTMLImageElement>(); // resolvedUrl -> decoded HTMLImageElement
 const inFlight = new Map<string, Promise<string>>();
 let lastShownResolvedUrl: string | null = null;
 
 export function getCachedResolvedAssetUrl(url: string): string | null {
   return decodedCache.get(url) ?? null;
+}
+
+export function isAssetDecoded(url: string): boolean {
+  return decodedCache.has(url);
+}
+
+export function getDecodedAssetCount(): number {
+  return decodedCache.size;
 }
 
 export function getLastShownAssetUrl(): string | null {
@@ -51,7 +78,7 @@ export function markAssetShown(resolvedUrl: string): void {
   lastShownResolvedUrl = resolvedUrl;
 }
 
-function loadAndDecodeSingle(url: string, priority: FetchPriorityHint): Promise<void> {
+function loadAndDecodeOnce(url: string, priority: FetchPriorityHint): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.decoding = 'async';
@@ -60,39 +87,77 @@ function loadAndDecodeSingle(url: string, priority: FetchPriorityHint): Promise<
     } catch {
       // ignore unsupported fetchPriority property
     }
-    img.src = url;
+
+    let settled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      img.onload = null;
+      img.onerror = null;
+      reject(new Error(`Timed out loading ${url}`));
+    }, LOAD_TIMEOUT_MS);
+
+    const succeed = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      resolve(img);
+    };
+
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      reject(err instanceof Error ? err : new Error(`Failed to load ${url}`));
+    };
 
     const finalize = () => {
-      imageRefs.set(url, img);
       if (typeof img.decode === 'function') {
         img
           .decode()
-          .then(() => resolve())
+          .then(succeed)
           .catch(() => {
-            // If decode rejects on an otherwise loaded image, still allow naturalWidth check
-            if (img.naturalWidth > 0) resolve();
-            else reject(new Error(`Failed to decode ${url}`));
+            if (img.naturalWidth > 0) succeed();
+            else fail(new Error(`Failed to decode ${url}`));
           });
+      } else if (img.naturalWidth > 0) {
+        succeed();
       } else {
-        resolve();
+        fail(new Error(`Image loaded with zero dimensions: ${url}`));
       }
     };
 
+    img.onload = finalize;
+    img.onerror = () => fail(new Error(`Network error loading ${url}`));
+    img.src = url;
+
     if (img.complete && img.naturalWidth > 0) {
       finalize();
-      return;
     }
-
-    img.onload = finalize;
-    img.onerror = () => reject(new Error(`Failed to load ${url}`));
   });
 }
 
+async function loadWithRetries(url: string, priority: FetchPriorityHint): Promise<HTMLImageElement> {
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_URL; attempt++) {
+    try {
+      return await loadAndDecodeOnce(url, priority);
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(`Failed to load ${url}`);
+      if (attempt < MAX_ATTEMPTS_PER_URL) {
+        await new Promise<void>((r) => window.setTimeout(r, 350 * attempt));
+      }
+    }
+  }
+  throw lastError ?? new Error(`Failed to load ${url}`);
+}
+
 /**
- * Downloads and asynchronously decodes a UI asset once, deduplicating concurrent
- * requests and falling back to the original PNG backup only if WebP fails.
+ * Strictly downloads, retries, and asynchronously decodes a UI asset once,
+ * deduplicating concurrent requests and falling back to the original PNG backup
+ * only if the optimized WebP fails. Rejects if both WebP and PNG backup fail.
  */
-export function preloadAsset(
+export function preloadAssetStrict(
   url: string,
   priority: FetchPriorityHint = 'auto',
 ): Promise<string> {
@@ -102,26 +167,28 @@ export function preloadAsset(
   const pending = inFlight.get(url);
   if (pending) return pending;
 
-  const task = loadAndDecodeSingle(url, priority)
-    .then(() => {
+  const task = loadWithRetries(url, priority)
+    .then((img) => {
+      imageRefs.set(url, img);
       decodedCache.set(url, url);
       inFlight.delete(url);
       return url;
     })
-    .catch(async () => {
+    .catch(async (webpErr) => {
       const fallback = EOC_ASSET_PNG_FALLBACKS[url];
       if (!fallback) {
         inFlight.delete(url);
-        return url;
+        throw webpErr;
       }
       try {
-        await loadAndDecodeSingle(fallback, priority);
+        const img = await loadWithRetries(fallback, priority);
+        imageRefs.set(fallback, img);
         decodedCache.set(url, fallback);
         inFlight.delete(url);
         return fallback;
       } catch {
         inFlight.delete(url);
-        return fallback;
+        throw webpErr;
       }
     });
 
@@ -129,18 +196,49 @@ export function preloadAsset(
   return task;
 }
 
-/** Returns the single next likely screen asset to prefetch speculatively in the background. */
-export function getNextLikelyAsset(
-  stage: string,
-  wizardStep: string,
-): string | null {
-  if (stage === 'boot') return EOC_ASSETS.mainMenu;
-  if (stage === 'menu') return EOC_ASSETS.selectMode;
-  if (stage === 'wizard') {
-    if (wizardStep === 'mode') return EOC_ASSETS.createProfile;
-    if (wizardStep === 'profile') return EOC_ASSETS.lordSelection;
-    if (wizardStep === 'kingdom') return EOC_ASSETS.mapSelection;
-    if (wizardStep === 'map') return EOC_ASSETS.skirmishSetup;
-  }
-  return null;
+/**
+ * Non-throwing preload wrapper for UI components. Returns resolved URL on success
+ * or falls back to the original PNG URL on failure without blocking forever.
+ */
+export function preloadAsset(
+  url: string,
+  priority: FetchPriorityHint = 'auto',
+): Promise<string> {
+  return preloadAssetStrict(url, priority).catch(
+    () => EOC_ASSET_PNG_FALLBACKS[url] ?? url,
+  );
+}
+
+export interface StageOnePreloadResult {
+  loaded: number;
+  total: number;
+  failed: Array<{key: string; label: string; url: string}>;
+}
+
+/**
+ * Stage 1 preload: downloads and decodes ALL 7 menu UI images (excluding gameplay
+ * assets) while reporting accurate per-asset progress. Never triggers duplicate
+ * requests for images already cached in memory.
+ */
+export async function preloadStageOneMenuAssets(
+  onProgress: (info: {loaded: number; total: number; lastLabel: string}) => void,
+): Promise<StageOnePreloadResult> {
+  const total = EOC_MENU_UI_ASSETS.length;
+  let loaded = 0;
+  const failed: Array<{key: string; label: string; url: string}> = [];
+
+  const tasks = EOC_MENU_UI_ASSETS.map(async (item, index) => {
+    const priority: FetchPriorityHint = index === 0 ? 'high' : 'auto';
+    try {
+      await preloadAssetStrict(item.url, priority);
+      loaded += 1;
+      onProgress({loaded, total, lastLabel: item.label});
+    } catch {
+      failed.push({key: item.key, label: item.label, url: item.url});
+      onProgress({loaded, total, lastLabel: `Failed: ${item.label}`});
+    }
+  });
+
+  await Promise.all(tasks);
+  return {loaded, total, failed};
 }

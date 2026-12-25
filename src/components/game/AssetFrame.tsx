@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode} from 'react';
-import {Loader2} from 'lucide-react';
+import {Loader2, RotateCcw} from 'lucide-react';
 import {
   EOC_ASSETS,
   EOC_ASSET_HEIGHT,
@@ -7,7 +7,7 @@ import {
   getCachedResolvedAssetUrl,
   getLastShownAssetUrl,
   markAssetShown,
-  preloadAsset,
+  preloadAssetStrict,
 } from './assetPreloader';
 
 export {EOC_ASSETS, EOC_ASSET_HEIGHT, EOC_ASSET_WIDTH};
@@ -20,14 +20,15 @@ interface AssetFrameProps {
   zIndexClass?: string;
   className?: string;
   fetchPriority?: 'high' | 'low' | 'auto';
+  onAssetReady?: (resolvedUrl: string) => void;
   children: ReactNode;
 }
 
 /**
  * Aspect-ratio-locked full-viewport container rendering an uploaded 1672x941 WebP
  * (with automatic PNG backup fallback) completely uncropped via explicit viewport-fit
- * sizing + object-fit: contain. Keeps the previous decoded screen visible with a subtle
- * themed loading indicator while the next screen decodes asynchronously.
+ * sizing + object-fit: contain. Instantaneous when decoded in RAM cache; includes
+ * retry UI if a non-cached image fails to load instead of hanging forever.
  */
 export function AssetFrame({
   src,
@@ -35,15 +36,21 @@ export function AssetFrame({
   zIndexClass = 'z-30',
   className = '',
   fetchPriority = 'auto',
+  onAssetReady,
   children,
 }: AssetFrameProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
+  const onAssetReadyRef = useRef(onAssetReady);
+  onAssetReadyRef.current = onAssetReady;
+
   const [boxSize, setBoxSize] = useState<{width: number; height: number} | null>(null);
 
   // Instantaneous lookup if already decoded in memory
   const cachedUrl = getCachedResolvedAssetUrl(src);
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => cachedUrl);
   const [isReady, setIsReady] = useState<boolean>(() => Boolean(cachedUrl));
+  const [loadFailed, setLoadFailed] = useState<boolean>(false);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
   const [prevSrc, setPrevSrc] = useState<string | null>(() => getLastShownAssetUrl());
 
   // Measure outer viewport container precisely so the inner 1672:941 stage never crops or shifts
@@ -96,26 +103,36 @@ export function AssetFrame({
     if (alreadyCached) {
       setResolvedSrc(alreadyCached);
       setIsReady(true);
+      setLoadFailed(false);
       setPrevSrc(alreadyCached);
       markAssetShown(alreadyCached);
+      onAssetReadyRef.current?.(alreadyCached);
       return;
     }
 
     let cancelled = false;
     setPrevSrc(getLastShownAssetUrl());
     setIsReady(false);
+    setLoadFailed(false);
 
-    void preloadAsset(src, fetchPriority).then((finalUrl) => {
-      if (cancelled) return;
-      setResolvedSrc(finalUrl);
-      setIsReady(true);
-      markAssetShown(finalUrl);
-    });
+    void preloadAssetStrict(src, fetchPriority)
+      .then((finalUrl) => {
+        if (cancelled) return;
+        setResolvedSrc(finalUrl);
+        setIsReady(true);
+        setLoadFailed(false);
+        markAssetShown(finalUrl);
+        onAssetReadyRef.current?.(finalUrl);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoadFailed(true);
+      });
 
     return () => {
       cancelled = true;
     };
-  }, [src, fetchPriority]);
+  }, [src, fetchPriority, retryNonce]);
 
   const stageStyle = boxSize
     ? {
@@ -169,15 +186,31 @@ export function AssetFrame({
           {children}
         </div>
 
-        {/* Sleek themed loading badge while a non-cached screen downloads/decodes */}
+        {/* Sleek themed loading or retry badge while a non-cached screen downloads/decodes */}
         {!isReady && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#120B05]/35">
-            <div className="flex items-center gap-2.5 rounded-lg border-2 border-[#D4A449]/85 bg-gradient-to-b from-[#2A1D10]/95 to-[#160F08]/95 px-5 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.75)]">
-              <Loader2 className="h-5 w-5 animate-spin text-[#F5C64E]" />
-              <span className="eoc-font-display text-xs font-bold tracking-wider text-[#F7E5B8] sm:text-sm">
-                Loading Screen...
-              </span>
-            </div>
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#120B05]/35">
+            {loadFailed ? (
+              <div className="flex flex-col items-center gap-2.5 rounded-lg border-2 border-[#D4A449]/90 bg-gradient-to-b from-[#2A1D10]/95 to-[#160F08]/95 px-6 py-4 text-center shadow-[0_8px_28px_rgba(0,0,0,0.8)]">
+                <span className="eoc-font-display text-xs font-bold tracking-wider text-[#F7E5B8] sm:text-sm">
+                  Unable to load screen artwork
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                  className="eoc-btn-gold eoc-font-display inline-flex cursor-pointer items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-extrabold"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            ) : (
+              <div className="pointer-events-none flex items-center gap-2.5 rounded-lg border-2 border-[#D4A449]/85 bg-gradient-to-b from-[#2A1D10]/95 to-[#160F08]/95 px-5 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.75)]">
+                <Loader2 className="h-5 w-5 animate-spin text-[#F5C64E]" />
+                <span className="eoc-font-display text-xs font-bold tracking-wider text-[#F7E5B8] sm:text-sm">
+                  {src === EOC_ASSETS.loading ? 'Opening Empire of Crowns...' : 'Loading Screen...'}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>

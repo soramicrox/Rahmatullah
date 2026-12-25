@@ -59,7 +59,6 @@ import {
   type SavedBattleRecord,
 } from './gameProfiles';
 import type {IsoCrusaderEngine} from './IsoCrusaderEngine';
-import type {IsoSpriteAtlas} from './IsoSpriteAtlas';
 import {SoundFX} from './SoundFX';
 import {ExtremeTrail50View} from './ExtremeTrail50View';
 import {IsoGameHUD, type HudOverlayPanel} from './IsoGameHUD';
@@ -84,7 +83,7 @@ import {
 } from './SkirmishSetupView';
 import {OptionsParchmentView} from './OptionsParchmentView';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
-import {getNextLikelyAsset, preloadAsset} from './assetPreloader';
+import {preloadStageOneMenuAssets} from './assetPreloader';
 
 type ModalStage =
   | 'boot'
@@ -188,8 +187,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const localContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<IsoCrusaderEngine | null>(null);
-  const prewarmedAtlasRef = useRef<IsoSpriteAtlas | null>(null);
-  const prewarmedMapIdRef = useRef<MapId | null>(null);
+  const bootStartedRef = useRef<boolean>(false);
   const activeConfigRef = useRef<SkirmishConfig | null>(null);
   const menuSfxRef = useRef<SoundFX | null>(null);
   const recordedOutcomeRef = useRef<boolean>(false);
@@ -252,8 +250,11 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
   // Boot & Pre-Battle Loading state
   const [bootProgress, setBootProgress] = useState(0);
-  const [bootLabel, setBootLabel] = useState('Loading Game Engine & Core Modules...');
+  const [bootLabel, setBootLabel] = useState('Preparing Loading Screen...');
   const [bootFading, setBootFading] = useState(false);
+  const [bootScreenReady, setBootScreenReady] = useState(false);
+  const [bootFailedAssets, setBootFailedAssets] = useState<Array<{key: string; label: string; url: string}>>([]);
+  const [bootRetryNonce, setBootRetryNonce] = useState(0);
   const [loadPercent, setLoadPercent] = useState(0);
   const [loadLabel, setLoadLabel] = useState('Generating Battlefield...');
   const [loadMatchupLabel, setLoadMatchupLabel] = useState('Desert Siege');
@@ -314,9 +315,6 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       document.body.style.overflow = prevOverflow;
       engineRef.current?.dispose();
       engineRef.current = null;
-      prewarmedAtlasRef.current?.dispose();
-      prewarmedAtlasRef.current = null;
-      prewarmedMapIdRef.current = null;
       menuSfxRef.current?.stopAmbientMusic();
       exitFullscreenAndOrientation();
     };
@@ -341,54 +339,42 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     return () => window.clearInterval(id);
   }, [stage]);
 
-  // Smart predictive preloading: fetch ONLY the single next likely screen while current screen is active
+  // STAGE 1 — Initial UI Loading ONLY (Loading Screen first, then all 7 menu UI images).
+  // Strictly EXCLUDES gameplay engine, sprite atlas, terrain, buildings, and unit assets.
   useEffect(() => {
-    const nextUrl = getNextLikelyAsset(stage, wizardStep);
-    if (!nextUrl) return;
-    const priority = stage === 'boot' ? 'high' : 'low';
-    void preloadAsset(nextUrl, priority);
-  }, [stage, wizardStep]);
+    if (!bootScreenReady) return;
+    if (bootStartedRef.current && bootRetryNonce === 0) return;
+    bootStartedRef.current = true;
 
-  // [LOCKED] Real Pre-Render Loading Screen #1 (Portfolio -> Game Main Menu)
-  useEffect(() => {
     let active = true;
     const raf = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
 
-    // Immediately preload both Loading Screen & Main Menu WebP with HIGH fetch priority
-    const mainMenuPreload = preloadAsset(EOC_ASSETS.mainMenu, 'high');
-    void preloadAsset(EOC_ASSETS.loading, 'high');
+    const runStageOneUiBoot = async () => {
+      setBootFailedAssets([]);
+      setBootProgress(12);
+      setBootLabel('Preparing menu interface (0/7)...');
+      await raf();
 
-    const runRealBoot = async () => {
-      try {
-        setBootProgress(8);
-        setBootLabel('Loading Game Engine & Core Modules...');
-        await raf();
-        const [, atlasMod] = await Promise.all([
-          import('./IsoCrusaderEngine'),
-          import('./IsoSpriteAtlas'),
-        ]);
+      const result = await preloadStageOneMenuAssets(({loaded, total, lastLabel}) => {
         if (!active) return;
-        setBootProgress(35);
-        await raf();
+        const pct = Math.min(92, Math.max(12, Math.round(12 + (loaded / total) * 80)));
+        setBootProgress(pct);
+        setBootLabel(`Loading ${lastLabel} (${loaded}/${total})...`);
+      });
 
-        setBootLabel('Pre-Rendering Terrain, Brick & Sprite Texture Cache...');
-        await raf();
-        const defaultMapId: MapId = 'valley_of_kings';
-        const builtAtlas = await atlasMod.buildIsoSpriteAtlas(getMapById(defaultMapId), (pct) => {
-          if (!active) return;
-          setBootProgress(Math.min(70, Math.max(35, Math.round(35 + (pct / 100) * 35))));
-        });
-        if (!active) {
-          builtAtlas.dispose();
-          return;
-        }
-        prewarmedAtlasRef.current = builtAtlas;
-        prewarmedMapIdRef.current = defaultMapId;
-        setBootProgress(70);
-        await raf();
+      if (!active) return;
 
-        setBootLabel('Initializing Audio Synthesizer & Commander Data...');
-        await raf();
+      if (result.failed.length > 0) {
+        setBootFailedAssets(result.failed);
+        setBootLabel(`${result.failed.length} menu image(s) failed to load.`);
+        return;
+      }
+
+      setBootProgress(96);
+      setBootLabel('Initializing Audio & Commander Profiles...');
+      await raf();
+
+      try {
         const sfx = new SoundFX();
         menuSfxRef.current = sfx;
         const store = loadProfilesStore();
@@ -397,40 +383,40 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         const prof = store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0];
         const opts = prof?.options ?? loadStandaloneOptions();
         sfx.setVolumes(opts.musicVolume * opts.masterVolume, opts.sfxVolume * opts.masterVolume);
-        if (!active) return;
-        setBootProgress(95);
-        await raf();
-
-        setBootLabel('Ready!');
-        setBootProgress(100);
-        // Ensure Main Menu WebP is decoded before leaving Boot screen (no black screen flash!)
-        await Promise.race([
-          mainMenuPreload,
-          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
-        ]);
-        await raf();
-        if (!active) return;
-        setBootFading(true);
-        window.setTimeout(() => {
-          if (!active) return;
-          setStage('menu');
-          setBootFading(false);
-        }, 240);
       } catch (err) {
-        console.error('[Empire of Crowns] Boot pre-render error:', err);
-        if (active) {
-          setBootLabel('Ready!');
-          setBootProgress(100);
-          setStage('menu');
-        }
+        console.warn('[Empire of Crowns] Audio/profile init warning:', err);
       }
+
+      if (!active) return;
+      setBootProgress(100);
+      setBootLabel('Ready!');
+      await raf();
+      if (!active) return;
+      setBootFading(true);
+      window.setTimeout(() => {
+        if (!active) return;
+        setStage('menu');
+        setBootFading(false);
+      }, 220);
     };
 
-    void runRealBoot();
+    void runStageOneUiBoot();
     return () => {
       active = false;
     };
-  }, []);
+  }, [bootScreenReady, bootRetryNonce]);
+
+  const handleRetryStageOne = () => {
+    setBootFailedAssets([]);
+    setBootRetryNonce((n) => n + 1);
+  };
+
+  const handleContinueAfterStageOneError = () => {
+    setBootFailedAssets([]);
+    setBootProgress(100);
+    setBootLabel('Ready!');
+    setStage('menu');
+  };
 
   useEffect(() => {
     if (stage === 'playing') {
@@ -530,9 +516,10 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           },
         },
         {
-          prewarmedAtlas: prewarmedAtlasRef.current,
-          prewarmedMapId: prewarmedMapIdRef.current,
-          ownsAtlas: !(prewarmedAtlasRef.current && prewarmedMapIdRef.current === config.mapId),
+          // Stage 2 ALWAYS loads gameplay sprite atlas & textures fresh during gameplay loading
+          prewarmedAtlas: null,
+          prewarmedMapId: null,
+          ownsAtlas: true,
         },
       );
 
@@ -982,6 +969,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           alt="Empire of Crowns Loading"
           zIndexClass="z-30"
           fetchPriority="high"
+          onAssetReady={() => setBootScreenReady(true)}
           className={`transition-opacity duration-300 ${bootFading ? 'opacity-0' : 'opacity-100'}`}
         >
           {/* Dynamic rotating Tip overlay inside exact original dark strip */}
@@ -1029,6 +1017,34 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
               {bootLabel}
             </span>
           </div>
+
+          {bootFailedAssets.length > 0 && (
+            <div className="absolute top-1/2 left-1/2 z-20 w-[min(420px,88%)] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-[#D4A449]/90 bg-[#1B1209]/95 p-4 text-center shadow-[0_10px_36px_rgba(0,0,0,0.85)]">
+              <p className="eoc-font-display text-sm font-bold text-[#F7DC8C]">
+                Menu Artwork Load Failed
+              </p>
+              <p className="eoc-font-body mt-1 text-xs text-[#E8D2A1]">
+                Failed: {bootFailedAssets.map((a) => a.label).join(', ')}
+              </p>
+              <div className="mt-3 flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRetryStageOne}
+                  className="eoc-btn-gold eoc-font-display inline-flex cursor-pointer items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-extrabold"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Retry</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleContinueAfterStageOneError}
+                  className="eoc-btn-dark eoc-font-display cursor-pointer rounded-md px-3.5 py-1.5 text-xs font-bold"
+                >
+                  Continue Anyway
+                </button>
+              </div>
+            </div>
+          )}
         </AssetFrame>
       )}
 
@@ -1094,8 +1110,6 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             top="56.1%"
             width="23.6%"
             height="7.1%"
-            onMouseEnter={() => void preloadAsset(EOC_ASSETS.options, 'auto')}
-            onFocus={() => void preloadAsset(EOC_ASSETS.options, 'auto')}
             onClick={() => goStage('options', true)}
           />
           <AssetHitbox
@@ -1399,18 +1413,28 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
           {loadError ? (
             <div className="absolute top-1/2 left-1/2 z-10 w-[min(460px,90%)] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-rose-400/65 bg-[#2A100E]/95 p-4 text-left shadow-2xl">
-              <p className="eoc-font-display text-sm font-bold text-rose-200">Canvas Error</p>
+              <p className="eoc-font-display text-sm font-bold text-rose-200">Battlefield Load Error</p>
               <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/45 p-2 font-mono text-[10px] text-rose-100/90">
                 {loadError}
               </pre>
-              <button
-                type="button"
-                onClick={handleReturnToMenu}
-                className="eoc-btn-parchment eoc-font-display mt-3 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-md px-4 py-2 text-xs font-bold"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                <span>Back to Main Menu</span>
-              </button>
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleRetryCurrent()}
+                  className="eoc-btn-gold eoc-font-display inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-4 py-2 text-xs font-extrabold"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Retry</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReturnToMenu}
+                  className="eoc-btn-parchment eoc-font-display inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-md px-4 py-2 text-xs font-bold"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Main Menu</span>
+                </button>
+              </div>
             </div>
           ) : (
             <>
