@@ -23,6 +23,7 @@ import {MapMinimapPreview} from './MapMinimapPreview';
 interface ExtremeTrail50ViewProps {
   playerFaction: FactionId;
   progress: ExtremeTrailProgress;
+  stepBadge?: string;
   onBack: () => void;
   onExit: () => void;
   onStartMission: (missionId: number) => void;
@@ -68,6 +69,7 @@ function buildPreviewSlots(
 export function ExtremeTrail50View({
   playerFaction,
   progress,
+  stepBadge,
   onBack,
   onExit,
   onStartMission,
@@ -134,9 +136,16 @@ export function ExtremeTrail50View({
             <ArrowLeft className="h-3 w-3" />
             <span>Back</span>
           </button>
-          <h2 className="font-serif text-xs font-extrabold text-[#F5A623] sm:text-base">
-            Extreme Trail · {progress.completedMissions.length}/50 Cleared
-          </h2>
+          <div className="min-w-0">
+            {stepBadge && (
+              <p className="font-mono text-[8.5px] font-bold uppercase tracking-[0.18em] text-[#F5A623] sm:text-[9px]">
+                {stepBadge}
+              </p>
+            )}
+            <h2 className="truncate font-serif text-xs font-extrabold text-[#F5A623] sm:text-base">
+              Extreme Trail · {progress.completedMissions.length}/50 Cleared
+            </h2>
+          </div>
         </div>
         <div className="flex items-center gap-1.5">
           <span className="rounded border border-[#F5A623]/45 bg-[#1B150E] px-2 py-0.5 font-mono text-[9.5px] font-bold text-[#FDE68A] sm:text-[10px]">

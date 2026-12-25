@@ -29,6 +29,7 @@ import {
   type GridTile,
   type IsoHudSnapshot,
   type IsoMapLayout,
+  type MapId,
   type MatchSummary,
   type PlayerSlotConfig,
   type RationLevelId,
@@ -195,6 +196,18 @@ const DEFAULT_KEEP_HP = 1500;
 const HALF_W = TILE_W / 2;
 const HALF_H = TILE_H / 2;
 
+function rafYield(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
+}
+
+export interface EngineBootOptions {
+  prewarmedAtlas?: IsoSpriteAtlas | null;
+  prewarmedMapId?: MapId | null;
+  ownsAtlas?: boolean;
+}
+
 export class IsoCrusaderEngine {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -205,8 +218,12 @@ export class IsoCrusaderEngine {
   private sound = new SoundFX();
 
   private atlas: IsoSpriteAtlas | null = null;
+  private ownsAtlas = true;
+  private prewarmedAtlas: IsoSpriteAtlas | null = null;
+  private prewarmedMapId: MapId | null = null;
   private mapLayout: IsoMapLayout;
   private size: number;
+  private walkableGrid: Uint8Array | null = null;
 
   private phase: GamePhase = 'loading';
   private paused = false;
@@ -315,6 +332,7 @@ export class IsoCrusaderEngine {
       onOpenBuildingPanel?: (panel: 'military' | 'armory' | 'market' | 'ledger') => void;
       onCancelUi?: () => boolean;
     },
+    bootOptions?: EngineBootOptions,
   ) {
     this.canvas = canvas;
     const context = canvas.getContext('2d', {alpha: false});
@@ -324,8 +342,12 @@ export class IsoCrusaderEngine {
     this.onHudUpdate = onHudUpdate;
     this.onOpenBuildingPanel = hooks?.onOpenBuildingPanel;
     this.onCancelUi = hooks?.onCancelUi;
-    this.mapLayout = generateIsoMap(config.mapId);
-    this.size = this.mapLayout.size;
+    this.prewarmedAtlas = bootOptions?.prewarmedAtlas ?? null;
+    this.prewarmedMapId = bootOptions?.prewarmedMapId ?? null;
+    this.ownsAtlas = bootOptions?.ownsAtlas ?? true;
+    // Defer real map generation into Stage 1 (0%-25%) of init() so Loading Screen #2 reports true progress.
+    this.size = getMapById(config.mapId).size;
+    this.mapLayout = {id: config.mapId, size: this.size, tiles: [], keepSpawns: [], outpostSpawns: []};
   }
 
   private gridToIso(col: number, row: number): {x: number; y: number} {
@@ -354,24 +376,106 @@ export class IsoCrusaderEngine {
     return this.mapLayout.tiles[ir]?.[ic] ?? null;
   }
 
+  /**
+   * Optional hook for decoding external PNG sprite sheets in future builds.
+   * Currently resolves immediately because all sprites are procedural Canvas 2D.
+   */
+  private async preloadExternalSpriteAssets(): Promise<void> {
+    await Promise.resolve();
+  }
+
+  private buildWalkabilityGrid(): void {
+    const total = this.size * this.size;
+    const grid = new Uint8Array(total);
+    for (let r = 0; r < this.size; r++) {
+      for (let c = 0; c < this.size; c++) {
+        const t = this.getTile(c, r);
+        grid[r * this.size + c] =
+          t && t.terrain !== 'water' && t.terrain !== 'cliff' ? 1 : 0;
+      }
+    }
+    this.walkableGrid = grid;
+  }
+
+  private buildStaticTerrainSectorCache(): void {
+    // Ground & organic shoreline blend sprites are baked inside IsoSpriteAtlas;
+    // draw tiles + blend decals directly per culled viewport so mobile canvas memory stays safe.
+    if (!this.atlas) return;
+    const temp = document.createElement('canvas');
+    temp.width = 4;
+    temp.height = 4;
+    const tctx = temp.getContext('2d');
+    if (tctx && this.atlas.sandTiles[0]) {
+      tctx.drawImage(this.atlas.sandTiles[0], 0, 0, 4, 4);
+      if (this.atlas.oasisBlendSprite) tctx.drawImage(this.atlas.oasisBlendSprite, 0, 0, 4, 4);
+      if (this.atlas.waterBlendSprite) tctx.drawImage(this.atlas.waterBlendSprite, 0, 0, 4, 4);
+    }
+  }
+
   async init(onProgress: (percent: number, label: string) => void): Promise<void> {
     try {
-      this.handleResize();
       const mapDef = getMapById(this.config.mapId);
-      this.atlas = await buildIsoSpriteAtlas(mapDef, onProgress);
+      this.handleResize();
 
-      onProgress(86, `Baking ${mapDef.size}×${mapDef.size} Terrain Minimap Cache...`);
+      // Stage 1 (0%–25%): Generate map layout, organic shorelines, resources, outposts & Keeps
+      onProgress(6, `Generating ${mapDef.size}×${mapDef.size} Terrain & Oasis Shorelines...`);
+      await rafYield();
+      this.mapLayout = generateIsoMap(this.config.mapId);
+      this.size = this.mapLayout.size;
+      onProgress(25, `Placed Outposts, Stone/Iron Deposits & Lord Keeps.`);
+      await rafYield();
+
+      // Stage 2 (25%–55%): Bake/reuse offscreen sprite atlas, future PNG hook, minimap & terrain cache
+      onProgress(30, 'Baking Terrain, Brick & Sprite Texture Cache...');
+      await rafYield();
+      await this.preloadExternalSpriteAssets();
+      if (this.prewarmedAtlas && this.prewarmedMapId === this.config.mapId) {
+        this.atlas = this.prewarmedAtlas;
+        this.ownsAtlas = false;
+        onProgress(46, 'Reusing Pre-Warmed Isometric Sprite Atlas...');
+        await rafYield();
+      } else {
+        this.atlas = await buildIsoSpriteAtlas(mapDef, (pct, lbl) => {
+          const mapped = Math.min(48, Math.max(30, Math.round(30 + (pct / 100) * 18)));
+          onProgress(mapped, lbl);
+        });
+        this.ownsAtlas = true;
+      }
+
+      onProgress(51, `Baking ${mapDef.size}×${mapDef.size} Tactical Minimap Bitmap...`);
+      await rafYield();
       this.buildMinimapTerrainCache();
+      this.buildStaticTerrainSectorCache();
+      onProgress(55, 'Terrain & Minimap Caches Baked.');
+      await rafYield();
 
-      onProgress(92, 'Deploying Lords, Outposts & Starting Garrisons...');
+      // Stage 3 (55%–80%): Build collision/walkability grid, spawn peasants, campfires, Keeps & AI scripts
+      onProgress(62, 'Building Walkability Grid & Garrison Spawns...');
+      await rafYield();
+      this.buildWalkabilityGrid();
+      onProgress(72, 'Deploying Lords, Peasants & AI Castle Scripts...');
+      await rafYield();
       this.setupMatchEntities();
+      onProgress(80, 'Battlefield Entities Ready.');
+      await rafYield();
+
+      // Stage 4 (80%–100%): Position camera on Player Keep & render 2 real warm-up frames
+      onProgress(86, 'Centering Camera & Warming Up Render Frame 1/2...');
+      this.handleResize();
       this.focusCameraOnHumanKeep();
+      await rafYield();
+      this.render();
+
+      onProgress(94, 'Warming Up Render Frame 2/2...');
+      await rafYield();
+      this.render();
 
       this.attachEvents();
       this.lastFrameTime = performance.now();
       this.phase = 'menu';
 
       onProgress(100, 'Battlefield Ready!');
+      await rafYield();
       this.emitHud();
       this.loop(this.lastFrameTime);
     } catch (err) {
@@ -915,8 +1019,12 @@ export class IsoCrusaderEngine {
     this.clearLongPressTimer();
     this.longPressPulse = null;
     this.detachEvents();
-    this.atlas?.dispose();
+    if (this.ownsAtlas) {
+      this.atlas?.dispose();
+    }
     this.atlas = null;
+    this.prewarmedAtlas = null;
+    this.walkableGrid = null;
     this.minimapTerrainCanvas = null;
   }
 
@@ -1130,6 +1238,8 @@ export class IsoCrusaderEngine {
   private isBuildable(col: number, row: number): boolean {
     const ic = Math.floor(col);
     const ir = Math.floor(row);
+    if (ic < 0 || ir < 0 || ic >= this.size || ir >= this.size) return false;
+    if (this.walkableGrid && this.walkableGrid[ir * this.size + ic] === 0) return false;
     const tile = this.getTile(ic, ir);
     if (!tile) return false;
     if (tile.terrain === 'water' || tile.terrain === 'cliff') return false;

@@ -5,17 +5,14 @@ import {
   Award,
   BookOpen,
   Clock,
-  Flame,
   FolderOpen,
   Hourglass,
-  Map as MapIcon,
   Play,
   Plus,
   RotateCcw,
   RotateCw,
   Save,
   Settings,
-  Shield,
   Swords,
   Trash2,
   Trophy,
@@ -28,7 +25,6 @@ import {
   AI_LORDS,
   FACTIONS,
   LOADING_TIPS,
-  MAPS,
   createDefaultSlots,
   formatDuration,
   getAiLordById,
@@ -46,6 +42,7 @@ import {
   type IsoHudSnapshot,
   type MapId,
   type PeaceTimeOption,
+  type PlayMode,
   type PlayerSlotConfig,
   type RationLevelId,
   type SkirmishConfig,
@@ -75,12 +72,13 @@ import {
   type SavedBattleRecord,
 } from './gameProfiles';
 import type {IsoCrusaderEngine} from './IsoCrusaderEngine';
+import type {IsoSpriteAtlas} from './IsoSpriteAtlas';
 import {SoundFX} from './SoundFX';
 import {EmpireCrestLogo} from './EmpireCrestLogo';
 import {ExtremeTrail50View} from './ExtremeTrail50View';
 import {IsoGameHUD, type HudOverlayPanel} from './IsoGameHUD';
 import {LordPortraitSvg} from './LordPortraitSvg';
-import {MapMinimapPreview} from './MapMinimapPreview';
+import {NewGameWizard, type WizardStep} from './NewGameWizard';
 import {DesertKnightHeroSvg} from './StrongholdArt';
 
 type ModalStage =
@@ -88,13 +86,12 @@ type ModalStage =
   | 'profile_create'
   | 'profile_manage'
   | 'menu'
-  | 'newgame'
+  | 'wizard'
   | 'load'
   | 'options'
   | 'credits'
   | 'lobby'
   | 'trail'
-  | 'freebuild'
   | 'loading'
   | 'playing'
   | 'victory'
@@ -135,6 +132,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const localContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<IsoCrusaderEngine | null>(null);
+  const prewarmedAtlasRef = useRef<IsoSpriteAtlas | null>(null);
+  const prewarmedMapIdRef = useRef<MapId | null>(null);
   const activeConfigRef = useRef<SkirmishConfig | null>(null);
   const menuSfxRef = useRef<SoundFX | null>(null);
   const recordedOutcomeRef = useRef<boolean>(false);
@@ -173,7 +172,14 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
   // Navigation stage & transient overlays
   const [stage, setStage] = useState<ModalStage>('boot');
-  const [bootProgress, setBootProgress] = useState(12);
+  const [wizardStep, setWizardStep] = useState<WizardStep>('mode');
+  const [selectedMode, setSelectedMode] = useState<PlayMode>('skirmish');
+  const [creatingNewProfile, setCreatingNewProfile] = useState(false);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
+  const [bootProgress, setBootProgress] = useState(0);
+  const [bootLabel, setBootLabel] = useState('Loading Game Engine & Core Modules...');
+  const [bootTipIndex, setBootTipIndex] = useState(0);
+  const [bootFading, setBootFading] = useState(false);
   const [loadPercent, setLoadPercent] = useState(0);
   const [loadLabel, setLoadLabel] = useState('Preparing Procedural Isometric Canvas...');
   const [loadMatchupLabel, setLoadMatchupLabel] = useState('Desert Siege');
@@ -244,6 +250,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       document.body.style.overflow = prevOverflow;
       engineRef.current?.dispose();
       engineRef.current = null;
+      prewarmedAtlasRef.current?.dispose();
+      prewarmedAtlasRef.current = null;
+      prewarmedMapIdRef.current = null;
       menuSfxRef.current?.stopAmbientMusic();
       exitFullscreenAndOrientation();
     };
@@ -259,48 +268,97 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     };
   }, []);
 
-  // Pre-Battle loading tips ticker
+  // Boot & Pre-Battle loading tips ticker
   useEffect(() => {
-    if (stage !== 'loading') return;
+    if (stage !== 'loading' && stage !== 'boot') return;
     const id = window.setInterval(() => {
       setTipIndex((p) => (p + 1) % LOADING_TIPS.length);
-    }, 2400);
+      setBootTipIndex((p) => (p + 1) % LOADING_TIPS.length);
+    }, 2200);
     return () => window.clearInterval(id);
   }, [stage]);
 
-  // 1.2s Boot Splash Screen (pre-fetches IsoCrusaderEngine module while animating progress bar)
+  // [LOCKED] Real Pre-Render Loading Screen #1 (Portfolio -> Game Main Menu)
+  // Dynamically imports engine chunks, pre-renders procedural sprite atlas, primes audio & profiles.
   useEffect(() => {
     let active = true;
-    const start = performance.now();
-    const durationMs = 1200;
-    // Kick off chunk prefetch silently during boot splash
-    void import('./IsoCrusaderEngine').catch(() => {});
+    const raf = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
 
-    const tick = () => {
-      if (!active) return;
-      const pct = Math.min(100, Math.round(((performance.now() - start) / durationMs) * 100));
-      setBootProgress(pct);
-      if (pct >= 100) {
+    const runRealBoot = async () => {
+      try {
+        // 0%–35%: Load Game Engine & Core Modules
+        if (!active) return;
+        setBootProgress(8);
+        setBootLabel('Loading Game Engine & Core Modules...');
+        await raf();
+        const [, atlasMod] = await Promise.all([
+          import('./IsoCrusaderEngine'),
+          import('./IsoSpriteAtlas'),
+        ]);
+        if (!active) return;
+        setBootProgress(35);
+        await raf();
+
+        // 35%–70%: Actually pre-render & cache procedural terrain/brick/sprite atlas
+        setBootLabel('Pre-Rendering Terrain, Brick & Sprite Texture Cache...');
+        await raf();
+        const defaultMapId: MapId = 'valley_of_kings';
+        const defaultMap = getMapById(defaultMapId);
+        const builtAtlas = await atlasMod.buildIsoSpriteAtlas(defaultMap, (pct) => {
+          if (!active) return;
+          const mapped = Math.min(70, Math.max(35, Math.round(35 + (pct / 100) * 35)));
+          setBootProgress(mapped);
+        });
+        if (!active) {
+          builtAtlas.dispose();
+          return;
+        }
+        prewarmedAtlasRef.current = builtAtlas;
+        prewarmedMapIdRef.current = defaultMapId;
+        setBootProgress(70);
+        await raf();
+
+        // 70%–95%: Initialize Audio Synthesizer & Commander Profile Data
+        setBootLabel('Initializing Audio Synthesizer & Commander Data...');
+        await raf();
+        const sfx = new SoundFX();
+        menuSfxRef.current = sfx;
         const store = loadProfilesStore();
         setProfiles(store.profiles);
         setActiveProfileIdState(store.activeProfileId);
-        if (store.profiles.length === 0) {
-          setEditingProfileId(null);
-          setProfileNameInput('');
-          setProfilePortraitInput('player');
-          setProfileColorInput(SHIELD_COLOR_OPTIONS[0]);
-          setStage('profile_create');
-        } else {
+        const activeProf =
+          store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0];
+        if (activeProf) {
+          sfx.setVolumes(activeProf.options.musicVolume, activeProf.options.sfxVolume);
+        }
+        if (!active) return;
+        setBootProgress(95);
+        await raf();
+
+        // 95%–100%: Ready -> smoothly fade directly into 5-button Main Menu (no pre-menu profile gate!)
+        setBootLabel('Ready!');
+        setBootProgress(100);
+        await raf();
+        if (!active) return;
+        setBootFading(true);
+        window.setTimeout(() => {
+          if (!active) return;
+          setStage('menu');
+          setBootFading(false);
+        }, 260);
+      } catch (err) {
+        console.error('[Empire of Crowns] Boot pre-render error:', err);
+        if (active) {
+          setBootLabel('Ready!');
+          setBootProgress(100);
           setStage('menu');
         }
-        return;
       }
-      rafId = window.requestAnimationFrame(tick);
     };
-    let rafId = window.requestAnimationFrame(tick);
+
+    void runRealBoot();
     return () => {
       active = false;
-      window.cancelAnimationFrame(rafId);
     };
   }, []);
 
@@ -399,6 +457,11 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             return false;
           },
         },
+        {
+          prewarmedAtlas: prewarmedAtlasRef.current,
+          prewarmedMapId: prewarmedMapIdRef.current,
+          ownsAtlas: !(prewarmedAtlasRef.current && prewarmedMapIdRef.current === config.mapId),
+        },
       );
 
       engineRef.current = instance;
@@ -470,7 +533,95 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     onClose();
   };
 
-  // Profile handlers
+  // New Game Wizard helpers
+  const syncProfileFormFromActive = (profile: CommanderProfile | null) => {
+    if (profile) {
+      setCreatingNewProfile(false);
+      setProfileNameInput(profile.name);
+      setProfilePortraitInput(profile.portraitId);
+      setProfileColorInput(profile.shieldColorHex);
+    } else {
+      setCreatingNewProfile(true);
+      setProfileNameInput('');
+      setProfilePortraitInput('player');
+      setProfileColorInput(SHIELD_COLOR_OPTIONS[0]);
+    }
+  };
+
+  const openNewGameWizard = () => {
+    playSlide();
+    setSelectedMode('skirmish');
+    syncProfileFormFromActive(activeProfile);
+    setWizardStep('mode');
+    setStage('wizard');
+  };
+
+  const flashProfileSaved = () => {
+    setProfileSavedToast(true);
+    window.setTimeout(() => setProfileSavedToast(false), 1200);
+  };
+
+  const handleWizardNext = () => {
+    if (wizardStep === 'mode') {
+      syncProfileFormFromActive(activeProfile);
+      setWizardStep('profile');
+      return;
+    }
+    if (wizardStep === 'profile') {
+      // Auto-save profile immediately to localStorage!
+      if (!creatingNewProfile && activeProfile) {
+        const store = updateProfileIdentity(activeProfile.id, {
+          name: profileNameInput || activeProfile.name,
+          portraitId: profilePortraitInput,
+          shieldColorHex: profileColorInput,
+        });
+        refreshProfileState(store);
+      } else {
+        const {store} = createCommanderProfile(
+          profileNameInput || 'Commander',
+          profilePortraitInput,
+          profileColorInput,
+        );
+        refreshProfileState(store);
+        setCreatingNewProfile(false);
+      }
+      flashProfileSaved();
+      setWizardStep('kingdom');
+      return;
+    }
+    if (wizardStep === 'kingdom') {
+      if (selectedMode === 'trail') {
+        setStage('trail');
+      } else {
+        setWizardStep('map');
+      }
+      return;
+    }
+    if (wizardStep === 'map' && selectedMode === 'skirmish') {
+      setStage('lobby');
+    }
+  };
+
+  const handleWizardBack = () => {
+    if (wizardStep === 'mode') {
+      setStage('menu');
+      return;
+    }
+    if (wizardStep === 'profile') {
+      setWizardStep('mode');
+      return;
+    }
+    if (wizardStep === 'kingdom') {
+      syncProfileFormFromActive(activeProfile);
+      setWizardStep('profile');
+      return;
+    }
+    if (wizardStep === 'map') {
+      setWizardStep('kingdom');
+    }
+  };
+
+  // Profile handlers (Options / Manage)
   const handleSaveProfileForm = () => {
     playClick();
     if (editingProfileId) {
@@ -481,7 +632,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       });
       refreshProfileState(store);
       setEditingProfileId(null);
-      setStage('menu');
+      setStage('options');
     } else {
       const {store} = createCommanderProfile(
         profileNameInput || 'Commander',
@@ -735,30 +886,49 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         />
       )}
 
-      {/* 0. BOOT SPLASH SCREEN (1.2s) */}
+      {/* [LOCKED] 0. REAL PRE-RENDER BOOT LOADING SCREEN #1 (Portfolio -> Game) */}
       {stage === 'boot' && (
-        <div className="fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#0F1E36] px-6">
+        <div
+          className={`fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#0F1E36] px-6 transition-opacity duration-300 ${
+            bootFading ? 'opacity-0' : 'opacity-100'
+          }`}
+        >
           <div
             aria-hidden="true"
-            className="launcher-grid-pattern pointer-events-none absolute inset-0 opacity-55"
+            className="launcher-grid-pattern pointer-events-none absolute inset-0 opacity-60"
           />
-          <div className="relative z-10 flex w-full max-w-sm flex-col items-center text-center">
-            <EmpireCrestLogo className="mb-3 h-20 w-20 drop-shadow-[0_12px_28px_rgba(245,166,35,0.34)] sm:h-24 sm:w-24" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute h-[340px] w-[340px] rounded-full bg-[#F5A623]/10 blur-[80px]"
+          />
+          <div className="relative z-10 flex w-full max-w-md flex-col items-center text-center">
+            <EmpireCrestLogo className="mb-2 h-20 w-20 drop-shadow-[0_12px_28px_rgba(245,166,35,0.38)] sm:mb-3 sm:h-24 sm:w-24" />
             <p className="font-mono text-[10px] font-bold uppercase tracking-[0.26em] text-[#F5A623]">
               Desert Siege RTS
             </p>
             <h1 className="mt-1 font-serif text-2xl font-extrabold tracking-wide text-[#F7EED4] sm:text-3xl">
               EMPIRE OF <span className="text-[#F5A623]">CROWNS</span>
             </h1>
-            <div className="mt-5 h-2 w-full max-w-[260px] overflow-hidden rounded-full border border-[#C99A4E]/45 bg-[#1B150E]">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-[#D97706] to-[#FDE047] transition-[width] duration-75"
-                style={{width: `${bootProgress}%`}}
-              />
+
+            <div className="mt-4 w-full sm:mt-5">
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                <span className="truncate font-medium text-[#EEDBB3]">{bootLabel}</span>
+                <span className="shrink-0 font-mono font-bold text-[#F5A623] tabular-nums">
+                  {bootProgress}%
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#C99A4E]/45 bg-[#1B150E]">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-[#D97706] via-[#F5A623] to-[#FDE047] transition-[width] duration-150"
+                  style={{width: `${bootProgress}%`}}
+                />
+              </div>
             </div>
-            <p className="mt-2 font-mono text-[10px] text-[#D6C3A0]">
-              Initializing Royal Archives · {bootProgress}%
-            </p>
+
+            <div className="mt-3.5 w-full rounded-xl border border-[#C99A4E]/30 bg-[#1B150E]/75 px-3.5 py-2 text-[10.5px] leading-relaxed text-[#EEDBB3] sm:text-[11px]">
+              <span className="mr-1.5 font-mono font-bold text-[#F5A623]">TIP</span>
+              {LOADING_TIPS[bootTipIndex]}
+            </div>
           </div>
         </div>
       )}
@@ -973,37 +1143,6 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
-          {/* Active Profile Badge (Top-Left Corner — clickable to switch/create/delete) */}
-          {activeProfile && (
-            <button
-              type="button"
-              onClick={() => goStage('profile_manage', true)}
-              className="sh-stone-bar fixed z-40 flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left transition-colors hover:border-[#FDE047]"
-              style={{
-                top: 'max(0.4rem, env(safe-area-inset-top, 0px))',
-                left: 'max(0.4rem, env(safe-area-inset-left, 0px))',
-              }}
-              title="Switch / Create / Delete Commander Profile"
-            >
-              <LordPortraitSvg
-                lordId={activeProfile.portraitId}
-                accentHex={activeProfile.shieldColorHex}
-                className="h-6 w-6 shrink-0 sm:h-7 sm:w-7"
-              />
-              <div className="hidden min-w-0 sm:block">
-                <p className="max-w-[110px] truncate text-[10.5px] font-extrabold leading-none text-[#F9F0D6]">
-                  {activeProfile.name}
-                </p>
-                <p className="mt-0.5 font-mono text-[8px] text-[#F5A623]">
-                  Trail {activeTrail.completedMissions.length}/50 · {activeStats.matchesWon}W
-                </p>
-              </div>
-              <span className="max-w-[82px] truncate text-[10px] font-bold text-[#F9F0D6] sm:hidden">
-                {activeProfile.name}
-              </span>
-            </button>
-          )}
-
           <div className="sh-menu-panel sh-stone-bar relative grid max-h-[calc(100dvh-10px)] w-full max-w-[min(860px,calc(100vw-14px))] grid-cols-[1.06fr_0.94fr] items-center gap-2.5 overflow-y-auto rounded-2xl p-2.5 sm:gap-6 sm:rounded-3xl sm:p-6">
             {/* LEFT: Crest + ONLY 5 Clean Vertical Medieval Buttons */}
             <div className="flex min-w-0 flex-col justify-center gap-1.5 sm:gap-2">
@@ -1022,7 +1161,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
               <div className="mt-0.5 flex flex-col gap-1 sm:mt-2 sm:gap-2">
                 <button
                   type="button"
-                  onClick={() => goStage('newgame', true)}
+                  onClick={openNewGameWizard}
                   className="sh-banner-btn sh-menu-btn-5 flex cursor-pointer items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs font-extrabold text-[#FDE68A] transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-2.5 sm:text-sm"
                 >
                   <span className="flex items-center gap-2">
@@ -1083,87 +1222,56 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         </div>
       )}
 
-      {/* SELECT GAME MODE SUB-SCREEN (from New Game) */}
-      {stage === 'newgame' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/82 p-2 backdrop-blur-[2px]">
-          <div className="sh-stone-bar flex max-h-[calc(100dvh-14px)] w-full max-w-[min(560px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-2xl p-3 sm:gap-3 sm:p-5">
-            <div className="flex items-center justify-between border-b border-[#C99A4E]/35 pb-1.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => goStage('menu', true)}
-                  className="cursor-pointer rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
-                >
-                  ← Back
-                </button>
-                <h2 className="font-serif text-sm font-extrabold text-[#F5A623] sm:text-xl">
-                  Select Game Mode
-                </h2>
-              </div>
-              <EmpireCrestLogo className="h-7 w-7" />
-            </div>
-
-            <div className="flex flex-col gap-1.5 sm:gap-2.5">
-              <button
-                type="button"
-                onClick={() => goStage('lobby', true)}
-                className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-xl px-3.5 py-2.5 text-left transition-transform hover:translate-x-1 sm:py-3.5"
-              >
-                <div className="flex items-center gap-3">
-                  <Swords className="h-5 w-5 shrink-0 text-[#F5A623]" />
-                  <div>
-                    <div className="font-serif text-sm font-extrabold text-[#FDE68A] sm:text-base">
-                      Crusader Skirmish
-                    </div>
-                    <div className="text-[10px] text-[#D6C3A0] sm:text-xs">
-                      Custom 64×64 &amp; 80×80 battles · Up to 4 Lords &amp; Teams
-                    </div>
-                  </div>
-                </div>
-                <Play className="h-4 w-4 fill-[#F5A623] text-[#F5A623]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => goStage('trail', true)}
-                className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-xl px-3.5 py-2.5 text-left transition-transform hover:translate-x-1 sm:py-3.5"
-              >
-                <div className="flex items-center gap-3">
-                  <Flame className="h-5 w-5 shrink-0 text-orange-400" />
-                  <div>
-                    <div className="font-serif text-sm font-extrabold text-[#F9F0D6] sm:text-base">
-                      Extreme Trail (50 Missions)
-                    </div>
-                    <div className="text-[10px] text-[#D6C3A0] sm:text-xs">
-                      Escalating desert campaign · {activeTrail.completedMissions.length}/50 cleared
-                    </div>
-                  </div>
-                </div>
-                <span className="font-mono text-xs font-bold text-orange-300">
-                  {activeTrail.completedMissions.length}/50
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => goStage('freebuild', true)}
-                className="sh-banner-btn flex cursor-pointer items-center justify-between rounded-xl px-3.5 py-2.5 text-left transition-transform hover:translate-x-1 sm:py-3.5"
-              >
-                <div className="flex items-center gap-3">
-                  <Shield className="h-5 w-5 shrink-0 text-emerald-400" />
-                  <div>
-                    <div className="font-serif text-sm font-extrabold text-[#F9F0D6] sm:text-base">
-                      Castle Builder (Free Build)
-                    </div>
-                    <div className="text-[10px] text-[#D6C3A0] sm:text-xs">
-                      Peaceful sandbox economy &amp; fortress design
-                    </div>
-                  </div>
-                </div>
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* NEW GAME STEP-BY-STEP WIZARD (Steps 1–4: Mode, Auto-Save Profile, Kingdom, Map) */}
+      {stage === 'wizard' && (
+        <NewGameWizard
+          step={wizardStep}
+          selectedMode={selectedMode}
+          profiles={profiles}
+          activeProfileId={activeProfile?.id ?? null}
+          profileNameInput={profileNameInput}
+          profilePortraitInput={profilePortraitInput}
+          profileColorInput={profileColorInput}
+          creatingNewProfile={creatingNewProfile}
+          profileSavedToast={profileSavedToast}
+          playerFaction={playerFaction}
+          mapId={mapId}
+          trailClearedCount={activeTrail.completedMissions.length}
+          onSelectMode={setSelectedMode}
+          onSelectExistingProfile={(id) => {
+            const store = setActiveProfile(id);
+            refreshProfileState(store);
+            const picked = store.profiles.find((p) => p.id === id) ?? null;
+            syncProfileFormFromActive(picked);
+          }}
+          onStartCreateNewProfile={() => {
+            setCreatingNewProfile(true);
+            setProfileNameInput('');
+            setProfilePortraitInput('player');
+            setProfileColorInput(
+              SHIELD_COLOR_OPTIONS[Math.floor(Math.random() * SHIELD_COLOR_OPTIONS.length)],
+            );
+          }}
+          onDeleteProfile={(id) => {
+            const store = deleteCommanderProfile(id);
+            refreshProfileState(store);
+            const nextActive =
+              store.profiles.find((p) => p.id === store.activeProfileId) ??
+              store.profiles[0] ??
+              null;
+            syncProfileFormFromActive(nextActive);
+          }}
+          onChangeProfileName={setProfileNameInput}
+          onChangeProfilePortrait={setProfilePortraitInput}
+          onChangeProfileColor={setProfileColorInput}
+          onSelectFaction={setPlayerFaction}
+          onSelectMap={setMapId}
+          onBack={handleWizardBack}
+          onNext={handleWizardNext}
+          onStartBuild={() => void handleStartFreeBuild()}
+          onExit={handleExitToPortfolio}
+          onUiClick={playClick}
+        />
       )}
 
       {/* LOAD SAVED BATTLE */}
@@ -1442,98 +1550,56 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         </div>
       )}
 
-      {/* 2. CLASSIC STRONGHOLD SKIRMISH LOBBY (Unclipped 4 Lord Cards on 360px height!) */}
+      {/* 2. STEP 5 OF 5 — SKIRMISH SETUP (AI Opponents, Teams & Rules) */}
       {stage === 'lobby' && (
         <div
-          className="fixed inset-0 z-30 flex h-dvh max-h-dvh w-screen max-w-full flex-col justify-between gap-1 overflow-hidden bg-[#0F1E36]/82 p-1.5 backdrop-blur-[2px] sm:gap-2 sm:p-3"
+          className="fixed inset-0 z-30 flex h-dvh max-h-dvh w-screen max-w-full flex-col justify-between gap-1.5 overflow-hidden bg-[#0F1E36]/86 p-1.5 backdrop-blur-[2px] sm:gap-2.5 sm:p-3"
           style={{
-            paddingLeft: 'max(0.4rem, env(safe-area-inset-left, 0px))',
-            paddingRight: 'max(0.4rem, env(safe-area-inset-right, 0px))',
-            paddingTop: 'max(0.3rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.3rem, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: 'max(0.45rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.45rem, env(safe-area-inset-right, 0px))',
+            paddingTop: 'max(0.35rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
-          {/* Compact Header */}
-          <div className="sh-stone-bar flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1 sm:rounded-xl sm:px-3 sm:py-1.5">
-            <div className="flex items-center gap-2">
+          {/* Breadcrumb Header */}
+          <div className="sh-stone-bar flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1 sm:rounded-xl sm:px-3.5 sm:py-1.5">
+            <div className="flex min-w-0 items-center gap-2">
               <button
                 type="button"
-                onClick={() => goStage('newgame', true)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
+                onClick={() => {
+                  playSlide();
+                  setWizardStep('map');
+                  setStage('wizard');
+                }}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
               >
                 <ArrowLeft className="h-3 w-3" />
                 <span>Back</span>
               </button>
-              <h2 className="font-serif text-xs font-extrabold text-[#F9F0D6] sm:text-base">
-                Skirmish Lobby · <span className="text-[#F5A623]">{selectedMap.name}</span>
-              </h2>
+              <div className="min-w-0">
+                <p className="font-mono text-[8.5px] font-bold uppercase tracking-[0.18em] text-[#F5A623] sm:text-[9.5px]">
+                  New Game · Step 5 of 5
+                </p>
+                <h2 className="truncate font-serif text-xs font-extrabold leading-tight text-[#F9F0D6] sm:text-base">
+                  Skirmish Setup · <span className="text-[#F5A623]">{selectedMap.name}</span>
+                </h2>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={handleExitToPortfolio}
-              className="inline-flex cursor-pointer items-center gap-1 rounded border border-white/20 px-2 py-0.5 text-[10px] font-semibold text-[#F7EED4] hover:bg-[#F5A623] hover:text-[#1E160E]"
-            >
-              <X className="h-3 w-3" />
-              <span className="hidden sm:inline">Exit</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <EmpireCrestLogo className="h-6 w-6 sm:h-7 sm:w-7" />
+              <button
+                type="button"
+                onClick={handleExitToPortfolio}
+                aria-label="Exit to portfolio"
+                className="inline-flex cursor-pointer items-center rounded border border-white/20 p-1 text-[#F7EED4] hover:bg-[#F5A623] hover:text-[#1E160E]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
-          {/* Scrollable Middle Body */}
+          {/* Scrollable Middle Body — All 4 Lord Cards Front & Center */}
           <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5 sm:gap-2">
-            {/* Compact Map + Minimap Strip */}
-            <div className="sh-stone-bar grid shrink-0 grid-cols-[1.3fr_0.7fr] gap-2 rounded-xl p-1.5 sm:grid-cols-12 sm:p-2.5">
-              <div className="flex min-w-0 flex-col gap-1 sm:col-span-7">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-[#F5A623] sm:text-[9.5px]">
-                    <MapIcon className="h-3 w-3" />
-                    Battlefield Map
-                  </span>
-                  <span className="font-mono text-[8.5px] text-[#D6C3A0] sm:text-[9px]">
-                    {selectedMap.size}×{selectedMap.size}
-                  </span>
-                </div>
-                <div className="sh-lobby-maps grid max-h-[72px] grid-cols-2 gap-1 overflow-y-auto pr-0.5 sm:max-h-[110px]">
-                  {MAPS.map((m) => {
-                    const active = m.id === mapId;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => {
-                          playClick();
-                          setMapId(m.id);
-                        }}
-                        className={`flex cursor-pointer items-center justify-between rounded border px-1.5 py-0.5 text-left transition-all sm:px-2 sm:py-1 ${
-                          active
-                            ? 'border-[#F5A623] bg-[#F5A623]/22 text-[#FDE68A]'
-                            : 'border-white/10 bg-black/25 text-[#EEDBB3] hover:border-white/30'
-                        }`}
-                      >
-                        <div className="min-w-0 pr-1">
-                          <p className="truncate text-[10px] font-bold leading-tight sm:text-[10.5px]">
-                            {m.name}
-                          </p>
-                          <p className="hidden truncate text-[9px] text-[#C4B18E] sm:block">
-                            {m.tagline}
-                          </p>
-                        </div>
-                        <span className="shrink-0 rounded bg-black/45 px-1 py-0.5 font-mono text-[8px] font-bold">
-                          {m.size}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex flex-col justify-center sm:col-span-5">
-                <MapMinimapPreview
-                  mapId={mapId}
-                  slots={slots}
-                  className="sh-lobby-minimap h-[72px] w-full sm:h-[114px]"
-                />
-              </div>
-            </div>
 
             {/* 4 Lord Portrait Cards — Fully Visible & Unclipped */}
             <div className="sh-lobby-lords sh-stone-bar flex min-h-[144px] shrink-0 flex-col gap-1 rounded-xl p-1.5 sm:min-h-0 sm:flex-1 sm:p-2.5">
@@ -1729,90 +1795,28 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
               className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#F5A623] px-5 py-1.5 text-xs font-black text-[#1A130B] shadow-[0_6px_20px_rgba(245,166,35,0.42)] transition-all hover:scale-[1.02] hover:bg-[#FDE047] sm:min-h-[40px] sm:rounded-xl sm:px-6 sm:text-sm"
             >
               <Swords className="h-4 w-4" strokeWidth={2.3} />
-              <span>Start Battle</span>
+              <span>Start Game</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* 3. AUTHENTIC 50-MISSION EXTREME TRAIL */}
+      {/* 3. STEP 4 OF 4 — AUTHENTIC 50-MISSION EXTREME TRAIL */}
       {stage === 'trail' && (
         <ExtremeTrail50View
           playerFaction={playerFaction}
           progress={activeTrail}
-          onBack={() => goStage('newgame', true)}
+          stepBadge="New Game · Step 4 of 4"
+          onBack={() => {
+            playSlide();
+            setWizardStep('kingdom');
+            setStage('wizard');
+          }}
           onExit={handleExitToPortfolio}
           onStartMission={(id) => void handleStartTrailMission(id)}
           onSkipMission={handleSkipMission}
           onUiClick={playClick}
         />
-      )}
-
-      {/* 4. FREE BUILD PICKER */}
-      {stage === 'freebuild' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/80 p-2 backdrop-blur-[2px]">
-          <div className="sh-stone-bar flex max-h-[calc(100dvh-16px)] w-full max-w-[min(512px,calc(100vw-16px))] flex-col gap-2.5 overflow-y-auto rounded-2xl p-3 sm:gap-4 sm:p-5">
-            <div className="flex items-center justify-between border-b border-[#C99A4E]/35 pb-2">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => goStage('newgame', true)}
-                  className="cursor-pointer rounded-lg bg-white/10 px-2 py-1 text-[11px] font-bold text-[#F7EED4] hover:bg-white/20"
-                >
-                  ← Back
-                </button>
-                <h2 className="font-serif text-sm font-extrabold text-[#F5A623] sm:text-lg">
-                  Free Build Sandbox
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={handleExitToPortfolio}
-                className="cursor-pointer rounded-lg p-1 text-slate-300 hover:bg-white/10"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <MapMinimapPreview
-              mapId={mapId}
-              slots={[{slotIndex: 0, enabled: true, isHuman: true, team: 1, factionId: playerFaction}]}
-              className="sh-lobby-minimap h-28 w-full sm:h-36"
-            />
-
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-              {MAPS.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    playClick();
-                    setMapId(m.id);
-                  }}
-                  className={`cursor-pointer rounded-lg border px-2 py-1 text-left text-[10.5px] font-bold ${
-                    mapId === m.id
-                      ? 'border-[#F5A623] bg-[#F5A623]/20 text-[#FDE68A]'
-                      : 'border-white/12 bg-white/5 text-[#EEDBB3]'
-                  }`}
-                >
-                  <div className="truncate">{m.name}</div>
-                  <div className="font-mono text-[8.5px] text-[#C4B18E]">
-                    {m.size}×{m.size}
-                  </div>
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void handleStartFreeBuild()}
-              className="inline-flex min-h-[38px] w-full shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-[#0F1E36] hover:bg-emerald-400 sm:min-h-[44px] sm:text-sm"
-            >
-              <Shield className="h-4 w-4" />
-              <span>Start Building on {selectedMap.name}</span>
-            </button>
-          </div>
-        </div>
       )}
 
       {/* PRE-BATTLE LOADING SCREEN (0% -> 100%, ONLY when launching battle) */}
