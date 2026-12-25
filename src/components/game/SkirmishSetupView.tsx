@@ -1,23 +1,9 @@
 import {useState} from 'react';
-import {
-  ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
-  Dices,
-  Swords,
-} from 'lucide-react';
-import {
-  AI_LORDS,
-  type AiLordId,
-  type MapId,
-} from './isoData';
+import {Check} from 'lucide-react';
+import {AI_LORDS, type AiLordId, type MapId} from './isoData';
 import {
   BannerShieldSvg,
-  DesertCitadelBackdrop,
-  EmpireTitleLogo,
   FIVE_KINGDOMS,
-  OrnateHeaderPlaque,
-  getKingdomById,
   type BannerSymbolId,
   type KingdomCardId,
 } from './MedievalUI';
@@ -28,6 +14,7 @@ import {
   getShowcaseMapByIndex,
 } from './MapSceneThumbnail';
 import type {MapSizeLabel} from './NewGameWizard';
+import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
 
 export type SlotTypeMode = 'human' | 'ai' | 'empty';
 export type DifficultyLevel = 'Easy' | 'Normal' | 'Hard';
@@ -72,10 +59,43 @@ interface SkirmishSetupViewProps {
   onUiClick: () => void;
 }
 
+/** Exact vertical positions matching the 8 rows in skirmish_setup_3e925b73.png */
+const ROW_RECTS: ReadonlyArray<{top: string; height: string; midY: string}> = [
+  {top: '30.5%', height: '7.1%', midY: '34.05%'},
+  {top: '38.0%', height: '7.1%', midY: '41.55%'},
+  {top: '45.5%', height: '7.1%', midY: '49.05%'},
+  {top: '53.0%', height: '7.0%', midY: '56.50%'},
+  {top: '60.4%', height: '5.1%', midY: '62.95%'},
+  {top: '65.8%', height: '5.1%', midY: '68.35%'},
+  {top: '71.2%', height: '5.1%', midY: '73.75%'},
+  {top: '76.6%', height: '5.1%', midY: '79.15%'},
+];
+
+const INITIAL_DEFAULTS: ReadonlyArray<{
+  type: SlotTypeMode;
+  lordId: AiLordId;
+  team: 1 | 2 | 3 | 4;
+  difficulty: DifficultyLevel;
+}> = [
+  {type: 'human', lordId: 'emir_tariq', team: 1, difficulty: 'Normal'},
+  {type: 'ai', lordId: 'the_jackal', team: 2, difficulty: 'Hard'},
+  {type: 'ai', lordId: 'emir_tariq', team: 3, difficulty: 'Normal'},
+  {type: 'ai', lordId: 'lady_valeria', team: 4, difficulty: 'Easy'},
+  {type: 'empty', lordId: 'lord_vane', team: 1, difficulty: 'Normal'},
+  {type: 'empty', lordId: 'kaelen_mason', team: 2, difficulty: 'Normal'},
+  {type: 'empty', lordId: 'malakor', team: 3, difficulty: 'Hard'},
+  {type: 'empty', lordId: 'the_jackal', team: 4, difficulty: 'Easy'},
+];
+
+const TEAM_RADIO_TOPS: Record<TeamRulePreset, string> = {
+  none: '64.6%',
+  choice: '68.4%',
+  fixed: '72.2%',
+};
+
 export function SkirmishSetupView({
   playerBannerId,
   playerBannerColor,
-  selectedKingdomId,
   rows,
   showcaseMapIndex,
   mapSizeLabel,
@@ -100,7 +120,6 @@ export function SkirmishSetupView({
 }: SkirmishSetupViewProps) {
   const [flickerKey, setFlickerKey] = useState(0);
   const activeMap = getShowcaseMapByIndex(showcaseMapIndex);
-  const humanKingdom = getKingdomById(selectedKingdomId);
 
   const switchMap = (nextIdx: number) => {
     onUiClick();
@@ -124,423 +143,436 @@ export function SkirmishSetupView({
     });
   };
 
-  const getAiShieldMeta = (lordId: AiLordId, fallbackIdx: number) => {
-    const lord = AI_LORDS.find((l) => l.id === lordId) ?? AI_LORDS[0];
-    const kd = FIVE_KINGDOMS[fallbackIdx % FIVE_KINGDOMS.length];
-    return {color: lord.bannerHex, symbol: kd.bannerSymbol};
-  };
-
   return (
-    <div
-      className="fixed inset-0 z-30 flex h-dvh max-h-dvh w-screen max-w-full flex-col justify-between overflow-hidden"
-      style={{
-        paddingLeft: 'max(0.5rem, env(safe-area-inset-left, 0px))',
-        paddingRight: 'max(0.5rem, env(safe-area-inset-right, 0px))',
-        paddingTop: 'max(0.4rem, env(safe-area-inset-top, 0px))',
-        paddingBottom: 'max(0.4rem, env(safe-area-inset-bottom, 0px))',
-      }}
-    >
-      <DesertCitadelBackdrop variant="citadel" framed dim />
+    <AssetFrame src={EOC_ASSETS.skirmishSetup} alt="Skirmish Setup">
+      {/* LEFT TABLE: 8 Interactive Player Rows overlaid on exact artwork */}
+      {rows.map((row) => {
+        const rect = ROW_RECTS[row.slotIndex];
+        const def = INITIAL_DEFAULTS[row.slotIndex];
+        if (!rect || !def) return null;
 
-      {/* Top Header Row */}
-      <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-1">
-        <div className="eoc-mobile-compact-logo shrink-0">
-          <EmpireTitleLogo compact />
-        </div>
-        <div className="flex flex-1 justify-center">
-          <OrnateHeaderPlaque dark title="Skirmish Setup" />
-        </div>
-        <div className="hidden min-w-[170px] justify-end text-right md:flex">
-          <p className="eoc-font-body text-xs italic text-[#F6E8C2] drop-shadow-[0_2px_4px_rgba(0,0,0,0.85)]">
-            Choose your rivals, prepare for battle...
-          </p>
-        </div>
-      </div>
+        const isHuman = row.slotIndex === 0 || row.type === 'human';
+        const isEmpty = row.type === 'empty' && !isHuman;
+        const aiLord = AI_LORDS.find((l) => l.id === row.lordId) ?? AI_LORDS[0];
+        const lordChanged = row.slotIndex > 0 && (row.lordId !== def.lordId || row.type !== def.type);
+        const teamChanged = row.team !== def.team || (row.slotIndex >= 4 && !isEmpty);
+        const typeChanged = row.slotIndex > 0 && row.type !== def.type;
+        const diffChanged = row.slotIndex > 0 && (row.difficulty !== def.difficulty || row.type !== def.type);
+        const showCustomBanner =
+          row.slotIndex === 0 &&
+          (playerBannerId !== 'crown' || playerBannerColor.toLowerCase() !== '#1e3a70');
 
-      {/* Main Split: Player 1..8 Table (Left) + Map Preview / Game Settings / Teams (Right) */}
-      <div className="relative z-10 grid min-h-0 flex-1 grid-cols-[1.22fr_0.98fr] items-stretch gap-2 overflow-hidden px-1 py-1 sm:gap-3">
-        {/* LEFT: Aged Parchment 8-Player Table */}
-        <div className="eoc-parchment-panel flex min-h-0 flex-col overflow-hidden rounded-lg p-1.5 text-[#231507] sm:p-2.5">
-          {/* Column Headers */}
-          <div className="eoc-font-body grid shrink-0 grid-cols-[1.15fr_1.1fr_0.55fr_0.75fr_0.75fr] items-center gap-1 border-b-2 border-[#7E5B2B]/65 px-1 pb-1 text-[10px] font-bold text-[#2F1D0A] sm:text-xs">
-            <span>Player</span>
-            <span className="text-center">Lord</span>
-            <span className="text-center">Team</span>
-            <span className="text-center">Type</span>
-            <span className="text-center">Difficulty</span>
-          </div>
+        return (
+          <div key={row.slotIndex}>
+            {/* Optional custom Player 1 shield tint when user picked non-default banner */}
+            {showCustomBanner && (
+              <div
+                className="pointer-events-none absolute flex items-center justify-center"
+                style={{left: '4.4%', top: rect.top, width: '3.6%', height: rect.height}}
+              >
+                <BannerShieldSvg
+                  symbol={playerBannerId}
+                  colorHex={playerBannerColor}
+                  className="h-[82%] w-auto"
+                />
+              </div>
+            )}
 
-          {/* 8 Rows (scroll-safe on tiny phones) */}
-          <div className="flex min-h-0 flex-1 flex-col divide-y divide-[#8E6A36]/35 overflow-y-auto pr-0.5">
-            {rows.map((row) => {
-              const isHuman = row.slotIndex === 0 || row.type === 'human';
-              const isEmpty = row.type === 'empty' && !isHuman;
-              const aiMeta = getAiShieldMeta(row.lordId, row.slotIndex);
-              const aiLord = AI_LORDS.find((l) => l.id === row.lordId) ?? AI_LORDS[0];
-
-              return (
-                <div
-                  key={row.slotIndex}
-                  className={`grid min-h-[29px] flex-1 grid-cols-[1.15fr_1.1fr_0.55fr_0.75fr_0.75fr] items-center gap-1 px-1 py-0.5 transition-colors sm:min-h-[34px] ${
-                    row.slotIndex === 0
-                      ? 'rounded bg-gradient-to-r from-[#F9DC87]/75 via-[#F4C858]/55 to-[#EFC04D]/40'
-                      : isEmpty
-                        ? 'opacity-60'
-                        : 'hover:bg-[#FFF5D4]/30'
-                  }`}
-                >
-                  {/* Shield + Player Name */}
-                  <div className="flex min-w-0 items-center gap-1.5">
+            {/* Lord < Portrait > controls for slots 2..8 */}
+            {row.slotIndex > 0 && (
+              <>
+                <AssetHitbox
+                  aria-label={`Player ${row.slotIndex + 1} Previous Lord`}
+                  left="18.2%"
+                  top={rect.top}
+                  width="2.1%"
+                  height={rect.height}
+                  variant="subtle"
+                  onClick={() => cycleAiLord(row, -1)}
+                />
+                {lordChanged && (
+                  <div
+                    className="pointer-events-none absolute flex items-center justify-center rounded-[3px] bg-[#E2C692] px-[0.2%]"
+                    style={{left: '20.6%', top: rect.top, width: '5.3%', height: rect.height}}
+                  >
+                    {isEmpty ? (
+                      <span className="eoc-font-body text-[clamp(8px,1vw,12px)] font-bold text-[#5B4121]">
+                        -
+                      </span>
+                    ) : (
+                      <div className="flex h-[88%] items-center justify-center gap-0.5 overflow-hidden rounded border border-[#6E4B1E] bg-[#140E08]">
+                        <LordPortraitSvg
+                          lordId={row.lordId}
+                          accentHex={aiLord.bannerHex}
+                          className="h-full w-auto"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+                {row.slotIndex >= 4 && !isEmpty && !lordChanged && (
+                  <div
+                    className="pointer-events-none absolute flex items-center justify-center rounded-[3px] bg-[#E2C692]"
+                    style={{left: '20.6%', top: rect.top, width: '5.3%', height: rect.height}}
+                  >
+                    <LordPortraitSvg
+                      lordId={row.lordId}
+                      accentHex={aiLord.bannerHex}
+                      className="h-[86%] w-auto rounded border border-[#6E4B1E] bg-[#140E08]"
+                    />
+                  </div>
+                )}
+                {row.slotIndex >= 4 && !isEmpty && (
+                  <div
+                    className="pointer-events-none absolute flex items-center justify-center"
+                    style={{left: '4.4%', top: rect.top, width: '3.6%', height: rect.height}}
+                  >
                     <BannerShieldSvg
-                      symbol={isHuman ? playerBannerId : aiMeta.symbol}
-                      colorHex={isHuman ? playerBannerColor : aiMeta.color}
-                      disabled={isEmpty}
-                      className="h-5 w-4 shrink-0 sm:h-6 sm:w-5"
+                      symbol={FIVE_KINGDOMS[row.slotIndex % FIVE_KINGDOMS.length].bannerSymbol}
+                      colorHex={aiLord.bannerHex}
+                      className="h-[82%] w-auto"
                     />
-                    <span className="eoc-font-body truncate text-[10px] font-bold text-[#221406] sm:text-xs">
-                      Player {row.slotIndex + 1}
-                    </span>
                   </div>
-
-                  {/* Lord Switcher < Portrait > */}
-                  <div className="flex items-center justify-center gap-0.5 sm:gap-1">
-                    {row.slotIndex === 0 ? (
-                      <>
-                        <div className="h-5 w-5 overflow-hidden rounded border border-[#6E4B1E] bg-[#140E08] sm:h-6 sm:w-6">
-                          <LordPortraitSvg
-                            lordId="player"
-                            accentHex={humanKingdom.bannerColor}
-                            className="h-full w-full"
-                          />
-                        </div>
-                        <span className="eoc-font-body hidden truncate text-[10px] font-bold text-[#2B1B0A] lg:inline">
-                          {humanKingdom.name.split(' ')[0]}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          aria-label="Previous lord"
-                          onClick={() => cycleAiLord(row, -1)}
-                          className="eoc-btn-dark flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-sm sm:h-5 sm:w-5"
-                        >
-                          <ChevronLeft className="h-2.5 w-2.5" />
-                        </button>
-                        {isEmpty ? (
-                          <span className="eoc-font-body w-7 text-center text-xs font-bold text-[#5E4526]">
-                            -
-                          </span>
-                        ) : (
-                          <div
-                            className="h-5 w-5 shrink-0 overflow-hidden rounded border border-[#6E4B1E] bg-[#140E08] sm:h-6 sm:w-6"
-                            title={aiLord.name}
-                          >
-                            <LordPortraitSvg
-                              lordId={row.lordId}
-                              accentHex={aiLord.bannerHex}
-                              className="h-full w-full"
-                            />
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          aria-label="Next lord"
-                          onClick={() => cycleAiLord(row, 1)}
-                          className="eoc-btn-dark flex h-4 w-4 shrink-0 cursor-pointer items-center justify-center rounded-sm sm:h-5 sm:w-5"
-                        >
-                          <ChevronRight className="h-2.5 w-2.5" />
-                        </button>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Team Dropdown */}
-                  <select
-                    aria-label={`Player ${row.slotIndex + 1} Team`}
-                    disabled={isEmpty}
-                    value={row.team}
-                    onChange={(e) => {
-                      onUiClick();
-                      onUpdateRow(row.slotIndex, {
-                        team: Number(e.target.value) as 1 | 2 | 3 | 4,
-                      });
-                    }}
-                    className="eoc-select eoc-font-body w-full cursor-pointer rounded px-0.5 py-0 text-center text-[9.5px] font-bold disabled:opacity-45 sm:text-[11px]"
-                  >
-                    <option value={1}>1</option>
-                    <option value={2}>2</option>
-                    <option value={3}>3</option>
-                    <option value={4}>4</option>
-                  </select>
-
-                  {/* Type Dropdown */}
-                  <select
-                    aria-label={`Player ${row.slotIndex + 1} Type`}
-                    disabled={row.slotIndex === 0}
-                    value={row.slotIndex === 0 ? 'human' : row.type}
-                    onChange={(e) => {
-                      onUiClick();
-                      onUpdateRow(row.slotIndex, {type: e.target.value as SlotTypeMode});
-                    }}
-                    className="eoc-select eoc-font-body w-full cursor-pointer rounded px-0.5 py-0 text-center text-[9.5px] font-bold disabled:opacity-80 sm:text-[11px]"
-                  >
-                    {row.slotIndex === 0 ? (
-                      <option value="human">Human</option>
-                    ) : (
-                      <>
-                        <option value="ai">AI</option>
-                        <option value="empty">-</option>
-                      </>
-                    )}
-                  </select>
-
-                  {/* Difficulty Dropdown */}
-                  <select
-                    aria-label={`Player ${row.slotIndex + 1} Difficulty`}
-                    disabled={isHuman || isEmpty}
-                    value={row.difficulty}
-                    onChange={(e) => {
-                      onUiClick();
-                      onUpdateRow(row.slotIndex, {
-                        difficulty: e.target.value as DifficultyLevel,
-                      });
-                    }}
-                    className="eoc-select eoc-font-body w-full cursor-pointer rounded px-0.5 py-0 text-center text-[9.5px] font-bold disabled:opacity-45 sm:text-[11px]"
-                  >
-                    {isHuman || isEmpty ? (
-                      <option value={row.difficulty}>-</option>
-                    ) : (
-                      <>
-                        <option value="Easy">Easy</option>
-                        <option value="Normal">Normal</option>
-                        <option value="Hard">Hard</option>
-                      </>
-                    )}
-                  </select>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* RIGHT: Map Preview + Game Settings + Teams */}
-        <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto sm:gap-2">
-          {/* Map Preview Card */}
-          <div className="eoc-parchment-panel grid shrink-0 grid-cols-[1.2fr_0.8fr] gap-2 rounded-lg p-1.5 text-[#231507] sm:p-2.5">
-            <div className="flex min-w-0 flex-col gap-1">
-              <div className="eoc-font-display text-[9.5px] font-extrabold text-[#2B1B0A] sm:text-xs">
-                Map Preview
-              </div>
-              <div className="overflow-hidden rounded border-2 border-[#6D4B20] bg-[#140F0A]">
-                <MapSceneThumbnail
-                  style={activeMap.style}
-                  flickerKey={`${activeMap.index}-${flickerKey}`}
-                  className="h-[68px] w-full sm:h-[104px]"
+                )}
+                <AssetHitbox
+                  aria-label={`Player ${row.slotIndex + 1} Next Lord`}
+                  left="26.3%"
+                  top={rect.top}
+                  width="2.1%"
+                  height={rect.height}
+                  variant="subtle"
+                  onClick={() => cycleAiLord(row, 1)}
                 />
-              </div>
-              <div className="flex items-center justify-center gap-2">
-                <button
-                  type="button"
-                  aria-label="Previous map"
-                  onClick={() => switchMap(showcaseMapIndex - 1)}
-                  className="eoc-btn-dark flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm"
-                >
-                  <ChevronLeft className="h-3 w-3" />
-                </button>
-                <span className="eoc-font-display min-w-[42px] text-center text-[10px] font-extrabold text-[#241506] sm:text-xs">
-                  {activeMap.index + 1} / {SHOWCASE_MAPS.length}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Next map"
-                  onClick={() => switchMap(showcaseMapIndex + 1)}
-                  className="eoc-btn-dark flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm"
-                >
-                  <ChevronRight className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
+              </>
+            )}
 
-            <div className="flex min-w-0 flex-col justify-center gap-1">
-              <h4 className="eoc-font-display truncate text-xs font-extrabold text-[#1E1205] sm:text-sm">
-                {activeMap.name}
-              </h4>
-              <p className="eoc-font-body line-clamp-4 text-[9.5px] leading-snug text-[#3A2611] sm:text-[11px]">
-                {activeMap.description}
-              </p>
-            </div>
+            {/* Team Dropdown */}
+            <select
+              aria-label={`Player ${row.slotIndex + 1} Team`}
+              disabled={isEmpty}
+              value={row.team}
+              onChange={(e) => {
+                onUiClick();
+                onUpdateRow(row.slotIndex, {team: Number(e.target.value) as 1 | 2 | 3 | 4});
+              }}
+              className={`eoc-font-body absolute -translate-y-1/2 cursor-pointer rounded-[2px] px-[0.3%] text-center text-[clamp(8px,0.95vw,12px)] font-bold outline-none disabled:cursor-default ${
+                teamChanged
+                  ? 'border border-[#6B4A1E] bg-[#EAD2A2] text-[#221406]'
+                  : 'bg-transparent text-transparent'
+              }`}
+              style={{left: '30.5%', top: rect.midY, width: '4.4%', height: '3.4%'}}
+            >
+              <option value={1} className="bg-[#EAD2A2] text-[#221406]">1</option>
+              <option value={2} className="bg-[#EAD2A2] text-[#221406]">2</option>
+              <option value={3} className="bg-[#EAD2A2] text-[#221406]">3</option>
+              <option value={4} className="bg-[#EAD2A2] text-[#221406]">4</option>
+            </select>
+
+            {/* Type Dropdown */}
+            <select
+              aria-label={`Player ${row.slotIndex + 1} Type`}
+              disabled={row.slotIndex === 0}
+              value={row.slotIndex === 0 ? 'human' : row.type}
+              onChange={(e) => {
+                onUiClick();
+                onUpdateRow(row.slotIndex, {type: e.target.value as SlotTypeMode});
+              }}
+              className={`eoc-font-body absolute -translate-y-1/2 cursor-pointer rounded-[2px] px-[0.3%] text-center text-[clamp(8px,0.95vw,12px)] font-bold outline-none disabled:cursor-default ${
+                typeChanged
+                  ? 'border border-[#6B4A1E] bg-[#EAD2A2] text-[#221406]'
+                  : 'bg-transparent text-transparent'
+              }`}
+              style={{left: '36.8%', top: rect.midY, width: '6.8%', height: '3.4%'}}
+            >
+              {row.slotIndex === 0 ? (
+                <option value="human" className="bg-[#EAD2A2] text-[#221406]">Human</option>
+              ) : (
+                <>
+                  <option value="ai" className="bg-[#EAD2A2] text-[#221406]">AI</option>
+                  <option value="empty" className="bg-[#EAD2A2] text-[#221406]">-</option>
+                </>
+              )}
+            </select>
+
+            {/* Difficulty Dropdown */}
+            <select
+              aria-label={`Player ${row.slotIndex + 1} Difficulty`}
+              disabled={isHuman || isEmpty}
+              value={row.difficulty}
+              onChange={(e) => {
+                onUiClick();
+                onUpdateRow(row.slotIndex, {difficulty: e.target.value as DifficultyLevel});
+              }}
+              className={`eoc-font-body absolute -translate-y-1/2 cursor-pointer rounded-[2px] px-[0.3%] text-center text-[clamp(8px,0.95vw,12px)] font-bold outline-none disabled:cursor-default ${
+                diffChanged
+                  ? 'border border-[#6B4A1E] bg-[#EAD2A2] text-[#221406]'
+                  : 'bg-transparent text-transparent'
+              }`}
+              style={{left: '44.8%', top: rect.midY, width: '6.8%', height: '3.4%'}}
+            >
+              {isHuman || isEmpty ? (
+                <option value={row.difficulty} className="bg-[#EAD2A2] text-[#221406]">-</option>
+              ) : (
+                <>
+                  <option value="Easy" className="bg-[#EAD2A2] text-[#221406]">Easy</option>
+                  <option value="Normal" className="bg-[#EAD2A2] text-[#221406]">Normal</option>
+                  <option value="Hard" className="bg-[#EAD2A2] text-[#221406]">Hard</option>
+                </>
+              )}
+            </select>
           </div>
+        );
+      })}
 
-          {/* Bottom Split: Game Settings + Teams */}
-          <div className="grid min-h-0 flex-1 grid-cols-[1.35fr_0.65fr] gap-1.5 sm:gap-2">
-            {/* Game Settings */}
-            <div className="eoc-parchment-panel flex flex-col justify-between gap-1 rounded-lg p-1.5 text-[#231507] sm:p-2.5">
-              <p className="eoc-font-display border-b border-[#7E5B2B]/45 pb-0.5 text-center text-[9.5px] font-extrabold sm:text-xs">
-                Game Settings
-              </p>
-              <div className="eoc-font-body flex flex-col gap-0.5 text-[9.5px] font-bold sm:gap-1 sm:text-[11px]">
-                <label className="grid grid-cols-[1fr_1fr] items-center gap-1">
-                  <span>Map Size:</span>
-                  <select
-                    value={mapSizeLabel}
-                    onChange={(e) => {
-                      onUiClick();
-                      onChangeMapSize(e.target.value as MapSizeLabel);
-                    }}
-                    className="eoc-select cursor-pointer rounded px-1 py-0 text-[9.5px] font-bold sm:text-[11px]"
-                  >
-                    <option value="Small">Small</option>
-                    <option value="Medium">Medium</option>
-                    <option value="Large">Large</option>
-                    <option value="Huge">Huge</option>
-                  </select>
-                </label>
-                <label className="grid grid-cols-[1fr_1fr] items-center gap-1">
-                  <span>Starting Resources:</span>
-                  <select
-                    value={startingRes}
-                    onChange={(e) => {
-                      onUiClick();
-                      onChangeStartingRes(e.target.value as StartingResourcePreset);
-                    }}
-                    className="eoc-select cursor-pointer rounded px-1 py-0 text-[9.5px] font-bold sm:text-[11px]"
-                  >
-                    <option value="Low">Low</option>
-                    <option value="Normal">Normal</option>
-                    <option value="High">High</option>
-                    <option value="Deathmatch">Deathmatch</option>
-                  </select>
-                </label>
-                <label className="grid grid-cols-[1fr_1fr] items-center gap-1">
-                  <span>Game Speed:</span>
-                  <select
-                    value={speedPreset}
-                    onChange={(e) => {
-                      onUiClick();
-                      onChangeSpeed(e.target.value as GameSpeedPreset);
-                    }}
-                    className="eoc-select cursor-pointer rounded px-1 py-0 text-[9.5px] font-bold sm:text-[11px]"
-                  >
-                    <option value="Slow">Slow</option>
-                    <option value="Normal">Normal</option>
-                    <option value="Fast">Fast</option>
-                    <option value="Very Fast">Very Fast</option>
-                  </select>
-                </label>
-                <label className="grid grid-cols-[1fr_1fr] items-center gap-1">
-                  <span>Victory Condition:</span>
-                  <select
-                    value={victoryMode}
-                    onChange={(e) => {
-                      onUiClick();
-                      onChangeVictory(e.target.value as VictoryModePreset);
-                    }}
-                    className="eoc-select cursor-pointer rounded px-1 py-0 text-[9.5px] font-bold sm:text-[11px]"
-                  >
-                    <option value="Conquest">Conquest</option>
-                    <option value="King of the Hill">King of the Hill</option>
-                    <option value="Score">Score</option>
-                  </select>
-                </label>
-                <label className="grid grid-cols-[1fr_1fr] items-center gap-1">
-                  <span>Time Limit:</span>
-                  <select
-                    value={timeLimit}
-                    onChange={(e) => {
-                      onUiClick();
-                      onChangeTimeLimit(e.target.value as TimeLimitPreset);
-                    }}
-                    className="eoc-select cursor-pointer rounded px-1 py-0 text-[9.5px] font-bold sm:text-[11px]"
-                  >
-                    <option value="None">None</option>
-                    <option value="30 min">30 min</option>
-                    <option value="60 min">60 min</option>
-                    <option value="90 min">90 min</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-
-            {/* Teams Radio Panel */}
-            <div className="eoc-parchment-panel flex flex-col justify-between gap-1 rounded-lg p-1.5 text-[#231507] sm:p-2.5">
-              <p className="eoc-font-display border-b border-[#7E5B2B]/45 pb-0.5 text-center text-[9.5px] font-extrabold sm:text-xs">
-                Teams
-              </p>
-              <div className="eoc-font-body flex flex-col gap-1 text-[9.5px] font-bold sm:text-[11px]">
-                {([
-                  {id: 'none', label: 'No Teams'},
-                  {id: 'choice', label: 'Teams by Choice'},
-                  {id: 'fixed', label: 'Fixed Teams'},
-                ] as const).map((opt) => (
-                  <label key={opt.id} className="flex cursor-pointer items-center gap-1.5">
-                    <input
-                      type="radio"
-                      name="eoc-team-rule"
-                      checked={teamRule === opt.id}
-                      onChange={() => {
-                        onUiClick();
-                        onChangeTeamRule(opt.id);
-                      }}
-                      className="h-3 w-3 accent-[#C9881B]"
-                    />
-                    <span className="truncate">{opt.label}</span>
-                  </label>
-                ))}
-              </div>
-              <label className="eoc-font-body flex cursor-pointer items-center gap-1.5 border-t border-[#7E5B2B]/40 pt-1 text-[9.5px] font-bold sm:text-[11px]">
-                <input
-                  type="checkbox"
-                  checked={allowAllies}
-                  onChange={(e) => {
-                    onUiClick();
-                    onChangeAllowAllies(e.target.checked);
-                  }}
-                  className="eoc-checkbox"
-                />
-                <span>Allies</span>
-              </label>
-            </div>
+      {/* RIGHT TOP: Map Preview Card (untouched original when index 0!) */}
+      {showcaseMapIndex !== 0 && (
+        <>
+          <div
+            className="pointer-events-none absolute overflow-hidden rounded-[2px] border border-[#6D4B20] bg-[#140F0A]"
+            style={{left: '55.7%', top: '28.9%', width: '29.2%', height: '24.6%'}}
+          >
+            <MapSceneThumbnail
+              style={activeMap.style}
+              flickerKey={`${activeMap.index}-${flickerKey}`}
+              className="h-full w-full"
+            />
           </div>
-        </div>
-      </div>
+          <div
+            className="eoc-font-display pointer-events-none absolute flex items-center justify-center bg-[#18110B] text-[clamp(8px,1vw,13px)] font-bold text-[#F5DEAA]"
+            style={{left: '67.4%', top: '53.6%', width: '7.4%', height: '3.3%'}}
+          >
+            {activeMap.index + 1} / {SHOWCASE_MAPS.length}
+          </div>
+          <div
+            className="eoc-parchment-panel pointer-events-none absolute flex flex-col justify-center gap-[3%] overflow-hidden rounded-[2px] p-[0.6%] text-center text-[#221406]"
+            style={{left: '86.0%', top: '28.6%', width: '10.6%', height: '25.5%'}}
+          >
+            <h4 className="eoc-font-display text-[clamp(8px,0.9vw,12px)] font-extrabold leading-tight">
+              {activeMap.name}
+            </h4>
+            <p className="eoc-font-body line-clamp-5 text-[clamp(6.5px,0.72vw,9.5px)] leading-snug text-[#3A2611]">
+              {activeMap.description}
+            </p>
+          </div>
+        </>
+      )}
 
-      {/* Bottom Action Bar */}
-      <div className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-1 pt-0.5">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
+      {/* Map Preview < > arrows */}
+      <AssetHitbox
+        aria-label="Previous Map"
+        title="Previous Map"
+        left="64.9%"
+        top="53.3%"
+        width="2.1%"
+        height="3.9%"
+        variant="subtle"
+        onClick={() => switchMap(showcaseMapIndex - 1)}
+      />
+      <AssetHitbox
+        aria-label="Next Map"
+        title="Next Map"
+        left="75.3%"
+        top="53.3%"
+        width="2.1%"
+        height="3.9%"
+        variant="subtle"
+        onClick={() => switchMap(showcaseMapIndex + 1)}
+      />
+
+      {/* RIGHT BOTTOM LEFT: Game Settings Dropdowns (transparent when default!) */}
+      <select
+        aria-label="Map Size"
+        value={mapSizeLabel}
+        onChange={(e) => {
+          onUiClick();
+          onChangeMapSize(e.target.value as MapSizeLabel);
+        }}
+        className={`eoc-font-body absolute cursor-pointer rounded-[2px] px-[0.4%] text-[clamp(7.5px,0.9vw,11.5px)] font-bold outline-none ${
+          mapSizeLabel === 'Large'
+            ? 'bg-transparent text-transparent'
+            : 'border border-[#6B4A1E] bg-[#E8CFA0] text-[#221406]'
+        }`}
+        style={{left: '67.1%', top: '64.4%', width: '10.3%', height: '3.2%'}}
+      >
+        <option value="Small" className="bg-[#EAD2A2] text-[#221406]">Small</option>
+        <option value="Medium" className="bg-[#EAD2A2] text-[#221406]">Medium</option>
+        <option value="Large" className="bg-[#EAD2A2] text-[#221406]">Large</option>
+        <option value="Huge" className="bg-[#EAD2A2] text-[#221406]">Huge</option>
+      </select>
+
+      <select
+        aria-label="Starting Resources"
+        value={startingRes}
+        onChange={(e) => {
+          onUiClick();
+          onChangeStartingRes(e.target.value as StartingResourcePreset);
+        }}
+        className={`eoc-font-body absolute cursor-pointer rounded-[2px] px-[0.4%] text-[clamp(7.5px,0.9vw,11.5px)] font-bold outline-none ${
+          startingRes === 'Normal'
+            ? 'bg-transparent text-transparent'
+            : 'border border-[#6B4A1E] bg-[#E8CFA0] text-[#221406]'
+        }`}
+        style={{left: '67.1%', top: '68.1%', width: '10.3%', height: '3.2%'}}
+      >
+        <option value="Low" className="bg-[#EAD2A2] text-[#221406]">Low</option>
+        <option value="Normal" className="bg-[#EAD2A2] text-[#221406]">Normal</option>
+        <option value="High" className="bg-[#EAD2A2] text-[#221406]">High</option>
+        <option value="Deathmatch" className="bg-[#EAD2A2] text-[#221406]">Deathmatch</option>
+      </select>
+
+      <select
+        aria-label="Game Speed"
+        value={speedPreset}
+        onChange={(e) => {
+          onUiClick();
+          onChangeSpeed(e.target.value as GameSpeedPreset);
+        }}
+        className={`eoc-font-body absolute cursor-pointer rounded-[2px] px-[0.4%] text-[clamp(7.5px,0.9vw,11.5px)] font-bold outline-none ${
+          speedPreset === 'Normal'
+            ? 'bg-transparent text-transparent'
+            : 'border border-[#6B4A1E] bg-[#E8CFA0] text-[#221406]'
+        }`}
+        style={{left: '67.1%', top: '71.7%', width: '10.3%', height: '3.2%'}}
+      >
+        <option value="Slow" className="bg-[#EAD2A2] text-[#221406]">Slow</option>
+        <option value="Normal" className="bg-[#EAD2A2] text-[#221406]">Normal</option>
+        <option value="Fast" className="bg-[#EAD2A2] text-[#221406]">Fast</option>
+        <option value="Very Fast" className="bg-[#EAD2A2] text-[#221406]">Very Fast</option>
+      </select>
+
+      <select
+        aria-label="Victory Condition"
+        value={victoryMode}
+        onChange={(e) => {
+          onUiClick();
+          onChangeVictory(e.target.value as VictoryModePreset);
+        }}
+        className={`eoc-font-body absolute cursor-pointer rounded-[2px] px-[0.4%] text-[clamp(7.5px,0.9vw,11.5px)] font-bold outline-none ${
+          victoryMode === 'Conquest'
+            ? 'bg-transparent text-transparent'
+            : 'border border-[#6B4A1E] bg-[#E8CFA0] text-[#221406]'
+        }`}
+        style={{left: '67.1%', top: '75.3%', width: '10.3%', height: '3.2%'}}
+      >
+        <option value="Conquest" className="bg-[#EAD2A2] text-[#221406]">Conquest</option>
+        <option value="King of the Hill" className="bg-[#EAD2A2] text-[#221406]">King of the Hill</option>
+        <option value="Score" className="bg-[#EAD2A2] text-[#221406]">Score</option>
+      </select>
+
+      <select
+        aria-label="Time Limit"
+        value={timeLimit}
+        onChange={(e) => {
+          onUiClick();
+          onChangeTimeLimit(e.target.value as TimeLimitPreset);
+        }}
+        className={`eoc-font-body absolute cursor-pointer rounded-[2px] px-[0.4%] text-[clamp(7.5px,0.9vw,11.5px)] font-bold outline-none ${
+          timeLimit === 'None'
+            ? 'bg-transparent text-transparent'
+            : 'border border-[#6B4A1E] bg-[#E8CFA0] text-[#221406]'
+        }`}
+        style={{left: '67.1%', top: '78.9%', width: '10.3%', height: '3.2%'}}
+      >
+        <option value="None" className="bg-[#EAD2A2] text-[#221406]">None</option>
+        <option value="30 min" className="bg-[#EAD2A2] text-[#221406]">30 min</option>
+        <option value="60 min" className="bg-[#EAD2A2] text-[#221406]">60 min</option>
+        <option value="90 min" className="bg-[#EAD2A2] text-[#221406]">90 min</option>
+      </select>
+
+      {/* RIGHT BOTTOM RIGHT: Teams Radio Buttons + Allies Checkbox */}
+      {(['none', 'choice', 'fixed'] as const).map((id) => {
+        const selected = teamRule === id;
+        return (
+          <AssetHitbox
+            key={id}
+            aria-label={id === 'none' ? 'No Teams' : id === 'choice' ? 'Teams by Choice' : 'Fixed Teams'}
+            left="81.1%"
+            top={TEAM_RADIO_TOPS[id]}
+            width="14.5%"
+            height="3.4%"
+            variant="subtle"
             onClick={() => {
               onUiClick();
-              onBack();
+              onChangeTeamRule(id);
             }}
-            className="eoc-btn-dark eoc-font-display eoc-mobile-btn inline-flex cursor-pointer items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-bold sm:min-w-[140px] sm:py-2 sm:text-sm"
           >
-            <ArrowLeft className="h-3.5 w-3.5 text-[#F2CB6B]" />
-            <span>Back</span>
-          </button>
-          <button
-            type="button"
-            onClick={pickRandomMap}
-            className="eoc-btn-dark eoc-font-display eoc-mobile-btn inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-bold sm:px-5 sm:py-2 sm:text-sm"
-          >
-            <Dices className="h-3.5 w-3.5 text-[#F2CB6B]" />
-            <span>Random Map</span>
-          </button>
-        </div>
+            {/* Mask original yellow dot on 'No Teams' when another option is selected */}
+            {id === 'none' && !selected && (
+              <span
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-[#DFC390]"
+                style={{left: '4.5%', width: '8.5%', aspectRatio: '1 / 1'}}
+              />
+            )}
+            {/* Draw glowing golden dot on active non-default radio */}
+            {id !== 'none' && selected && (
+              <span
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full border border-[#5A3A10] bg-gradient-to-br from-[#FFE27D] to-[#C9881B] shadow-[0_0_6px_rgba(245,190,62,0.85)]"
+                style={{left: '4.5%', width: '8.5%', aspectRatio: '1 / 1'}}
+              />
+            )}
+          </AssetHitbox>
+        );
+      })}
 
-        <button
-          type="button"
-          onClick={() => {
-            onUiClick();
-            onStartGame();
-          }}
-          className="eoc-btn-crimson eoc-font-display eoc-mobile-btn inline-flex min-w-[155px] cursor-pointer items-center justify-center gap-2 rounded-md px-6 py-1.5 text-xs font-extrabold sm:min-w-[215px] sm:py-2.5 sm:text-sm"
-        >
-          <Swords className="h-4 w-4 text-[#F7DC94]" />
-          <span>Start Game</span>
-        </button>
-      </div>
-    </div>
+      {/* Allies Checkbox */}
+      <AssetHitbox
+        aria-label="Allow Allies"
+        aria-pressed={allowAllies}
+        left="81.1%"
+        top="77.9%"
+        width="10.5%"
+        height="4.0%"
+        variant="subtle"
+        onClick={() => {
+          onUiClick();
+          onChangeAllowAllies(!allowAllies);
+        }}
+      >
+        {allowAllies && (
+          <span
+            className="pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center justify-center rounded-[2px] bg-[#1D150D]"
+            style={{left: '4.2%', width: '16.5%', aspectRatio: '1 / 1'}}
+          >
+            <Check className="h-[85%] w-[85%] text-[#F5C64E]" strokeWidth={3.5} />
+          </span>
+        )}
+      </AssetHitbox>
+
+      {/* Bottom Action Bar */}
+      <AssetHitbox
+        aria-label="Back"
+        title="Back to Map Selection"
+        left="1.5%"
+        top="89.4%"
+        width="16.8%"
+        height="7.3%"
+        onClick={() => {
+          onUiClick();
+          onBack();
+        }}
+      />
+      <AssetHitbox
+        aria-label="Random Map"
+        title="Random Map"
+        left="19.0%"
+        top="89.4%"
+        width="18.2%"
+        height="7.3%"
+        onClick={pickRandomMap}
+      />
+      <AssetHitbox
+        aria-label="Start Game"
+        title="Start Skirmish Battle"
+        left="76.8%"
+        top="89.4%"
+        width="21.2%"
+        height="7.3%"
+        variant="crimson"
+        onClick={() => {
+          onUiClick();
+          onStartGame();
+        }}
+      />
+    </AssetFrame>
   );
 }

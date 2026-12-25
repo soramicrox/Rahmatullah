@@ -83,6 +83,7 @@ import {
   type VictoryModePreset,
 } from './SkirmishSetupView';
 import {OptionsParchmentView} from './OptionsParchmentView';
+import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
 
 type ModalStage =
   | 'boot'
@@ -955,163 +956,145 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* ============================================================
           SCREEN 1: REAL LOADING SCREEN #1 (Portfolio -> Game Main Menu)
+          Uses exact uploaded All_loading_screen_7b51bf01.png verbatim
           ============================================================ */}
       {stage === 'boot' && (
-        <div
-          className={`fixed inset-0 z-30 flex flex-col justify-between overflow-hidden transition-opacity duration-300 ${
-            bootFading ? 'opacity-0' : 'opacity-100'
-          }`}
-          style={{
-            paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
-            paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))',
-            paddingTop: 'max(0.65rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
-          }}
+        <AssetFrame
+          src={EOC_ASSETS.loading}
+          alt="Empire of Crowns Loading"
+          zIndexClass="z-30"
+          className={`transition-opacity duration-300 ${bootFading ? 'opacity-0' : 'opacity-100'}`}
         >
-          <DesertCitadelBackdrop variant="loading" framed />
-
-          <div className="relative z-10 flex items-start justify-start pt-1 pl-1 sm:pt-3 sm:pl-4">
-            <EmpireTitleLogo />
-          </div>
-
-          {/* Bottom Ornate Tip + Metallic Gold Progress Bar */}
-          <div className="relative z-10 mx-auto flex w-full max-w-[660px] flex-col items-center gap-1.5 px-2 pb-1 sm:gap-2 sm:pb-3">
-            <div className="eoc-ribbon-dark w-full max-w-[540px] rounded-md px-4 py-1 text-center">
-              <p className="eoc-font-body text-[11px] font-semibold text-[#F5E7C4] sm:text-sm">
-                <span className="font-bold text-[#F5C64E]">Tip: </span>
-                {LOADING_TIPS[tipIndex]}
-              </p>
-            </div>
-
-            <div className="eoc-progress-track relative h-4 w-full overflow-hidden rounded-sm sm:h-5">
-              <div
-                className="eoc-progress-fill h-full transition-[width] duration-150"
-                style={{width: `${bootProgress}%`}}
-              />
-            </div>
-
-            <div className="flex items-center gap-3 text-center">
-              <span className="h-[1px] w-10 bg-[#D8A84D]/70" />
-              <p className="eoc-font-display text-xs font-bold tracking-wider text-[#F7E5B8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] sm:text-sm">
-                Loading... {bootProgress}%
-              </p>
-              <span className="h-[1px] w-10 bg-[#D8A84D]/70" />
-            </div>
-            <p className="eoc-font-body -mt-1 text-[10px] text-[#E6D09E] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[11px]">
-              {bootLabel}
+          {/* Dynamic rotating Tip overlay inside exact original dark strip */}
+          <div
+            className="pointer-events-none absolute flex items-center justify-center bg-[#181008]/95 px-2 text-center"
+            style={{left: '24.6%', top: '84.0%', width: '53.0%', height: '4.1%'}}
+          >
+            <p className="eoc-font-body truncate text-[clamp(8px,1.25vw,15px)] font-semibold text-[#F5E7C4]">
+              <span className="font-bold text-[#F5C64E]">Tip: </span>
+              {LOADING_TIPS[tipIndex]}
             </p>
           </div>
-        </div>
+
+          {/* Dynamic golden metallic fill over exact original progress bar track */}
+          <div
+            className="pointer-events-none absolute overflow-hidden bg-[#120b05]"
+            style={{
+              left: '23.7%',
+              top: '89.7%',
+              width: '52.6%',
+              height: '2.2%',
+              borderRadius: '2px',
+            }}
+          >
+            <div
+              className="eoc-progress-fill h-full transition-[width] duration-150"
+              style={{width: `${Math.max(0, Math.min(100, bootProgress))}%`}}
+            />
+          </div>
+
+          {/* Live percentage + real boot stage readout inside bottom dark center */}
+          <div
+            className="pointer-events-none absolute flex items-center justify-center bg-[#160f08]"
+            style={{left: '43.4%', top: '93.7%', width: '13.2%', height: '3.2%'}}
+          >
+            <span className="eoc-font-display whitespace-nowrap text-[clamp(8px,1.25vw,15px)] font-bold tracking-wider text-[#F7DC8C]">
+              Loading... {bootProgress}%
+            </span>
+          </div>
+          <div
+            className="pointer-events-none absolute flex items-center justify-center"
+            style={{left: '25%', top: '97.0%', width: '50%', height: '2.6%'}}
+          >
+            <span className="eoc-font-body truncate text-[clamp(7px,0.9vw,11px)] text-[#E8D2A1] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+              {bootLabel}
+            </span>
+          </div>
+        </AssetFrame>
       )}
 
       {/* ============================================================
-          SCREEN 8: MAIN MENU (Left Logo + Ribbon + ONLY 5 Buttons!)
+          SCREEN 8: MAIN MENU (Exact uploaded main_menu_4e6c3b2d.png!)
           ============================================================ */}
       {stage === 'menu' && (
-        <div
-          className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden"
-          style={{
-            paddingLeft: 'max(0.9rem, env(safe-area-inset-left, 0px))',
-            paddingRight: 'max(0.9rem, env(safe-area-inset-right, 0px))',
-            paddingTop: 'max(0.6rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.55rem, env(safe-area-inset-bottom, 0px))',
-          }}
+        <AssetFrame
+          src={EOC_ASSETS.mainMenu}
+          alt="Empire of Crowns Main Menu"
+          zIndexClass="z-30"
         >
-          <DesertCitadelBackdrop variant="menu" />
-
-          {/* Subtle Top-Right Active Profile Chip (only when profile exists!) */}
+          {/* Subtle clickable active profile badge in top-right if profile exists */}
           {activeProfile && (
             <button
               type="button"
               onClick={openProfileDirect}
               title="Switch / Edit Commander Profile"
-              className="eoc-ribbon-dark fixed z-40 flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-left transition-colors hover:border-[#FFE08A]"
-              style={{
-                top: 'max(0.55rem, env(safe-area-inset-top, 0px))',
-                right: 'max(0.65rem, env(safe-area-inset-right, 0px))',
-              }}
+              className="eoc-ribbon-dark absolute z-10 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-left transition-colors hover:border-[#FFE08A]"
+              style={{top: '2.2%', right: '2.0%'}}
             >
               <BannerShieldSvg
                 symbol={activeProfile.bannerId ?? 'crown'}
                 colorHex={activeProfile.bannerColorHex ?? activeProfile.shieldColorHex}
-                className="h-5 w-4 shrink-0"
+                className="h-4 w-3.5 shrink-0 sm:h-5 sm:w-4"
               />
-              <span className="eoc-font-body max-w-[100px] truncate text-xs font-bold text-[#F5E4BA]">
+              <span className="eoc-font-body max-w-[100px] truncate text-[clamp(9px,1vw,12px)] font-bold text-[#F5E4BA]">
                 {activeProfile.name}
               </span>
             </button>
           )}
 
-          {/* Left Column: Title Crest + Build • Rule • Conquer + 5 Buttons */}
-          <div className="relative z-10 flex min-h-0 flex-1 flex-col items-start justify-center gap-2 pl-1 sm:gap-3 sm:pl-6 md:pl-12">
-            <div className="eoc-mobile-compact-logo">
-              <EmpireTitleLogo subtitle="Build • Rule • Conquer" />
-            </div>
-
-            <div className="flex w-full max-w-[235px] flex-col gap-1.5 sm:max-w-[270px] sm:gap-2">
-              <button
-                type="button"
-                onClick={openNewGameWizard}
-                className="eoc-btn-gold eoc-font-display eoc-mobile-btn flex cursor-pointer items-center gap-3 rounded-md px-4 py-2 text-left text-sm font-extrabold sm:px-5 sm:py-2.5 sm:text-[15px]"
-              >
-                <Swords className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2.2} />
-                <span>New Game</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => goStage('load', true)}
-                className="eoc-btn-parchment eoc-font-display eoc-mobile-btn flex cursor-pointer items-center justify-between rounded-md px-4 py-1.5 text-left text-sm font-bold sm:px-5 sm:py-2 sm:text-[15px]"
-              >
-                <span className="flex items-center gap-3">
-                  <FolderOpen className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2} />
-                  <span>Load Game</span>
-                </span>
-                {savedBattles.length > 0 && (
-                  <span className="rounded bg-[#2A1C0E]/85 px-1.5 py-0.5 font-mono text-[9.5px] text-[#F5D88A]">
-                    {savedBattles.length}
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => goStage('options', true)}
-                className="eoc-btn-parchment eoc-font-display eoc-mobile-btn flex cursor-pointer items-center gap-3 rounded-md px-4 py-1.5 text-left text-sm font-bold sm:px-5 sm:py-2 sm:text-[15px]"
-              >
-                <Settings className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2} />
-                <span>Options</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => goStage('credits', true)}
-                className="eoc-btn-parchment eoc-font-display eoc-mobile-btn flex cursor-pointer items-center gap-3 rounded-md px-4 py-1.5 text-left text-sm font-bold sm:px-5 sm:py-2 sm:text-[15px]"
-              >
-                <ScrollText className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2} />
-                <span>Credits</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleExitToPortfolio}
-                className="eoc-btn-parchment eoc-font-display eoc-mobile-btn flex cursor-pointer items-center gap-3 rounded-md px-4 py-1.5 text-left text-sm font-bold sm:px-5 sm:py-2 sm:text-[15px]"
-              >
-                <LogOut className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2} />
-                <span>Exit</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Bottom-Left Motto Ribbon */}
-          <div className="relative z-10 flex items-center pl-1 sm:pl-6 md:pl-12">
-            <div className="eoc-ribbon-dark rounded-sm px-4 py-0.5 sm:px-6 sm:py-1">
-              <p className="eoc-font-body text-[11px] font-semibold italic tracking-wide text-[#F3D999] sm:text-xs">
-                A Greater Empire Awaits...
-              </p>
-            </div>
-          </div>
-        </div>
+          {/* 5 Purely Transparent Hitboxes over the exact artwork buttons */}
+          <AssetHitbox
+            aria-label="New Game"
+            title="New Game"
+            left="9.9%"
+            top="38.9%"
+            width="23.6%"
+            height="7.1%"
+            onClick={openNewGameWizard}
+          />
+          <AssetHitbox
+            aria-label="Load Game"
+            title="Load Game"
+            left="9.9%"
+            top="47.5%"
+            width="23.6%"
+            height="7.1%"
+            onClick={() => goStage('load', true)}
+          >
+            {savedBattles.length > 0 && (
+              <span className="pointer-events-none absolute top-1/2 right-[5%] -translate-y-1/2 rounded bg-[#2A1C0E]/90 px-1.5 py-0.5 font-mono text-[clamp(8px,0.85vw,10px)] font-bold text-[#F5D88A]">
+                {savedBattles.length}
+              </span>
+            )}
+          </AssetHitbox>
+          <AssetHitbox
+            aria-label="Options"
+            title="Options"
+            left="9.9%"
+            top="56.1%"
+            width="23.6%"
+            height="7.1%"
+            onClick={() => goStage('options', true)}
+          />
+          <AssetHitbox
+            aria-label="Credits"
+            title="Credits"
+            left="9.9%"
+            top="64.6%"
+            width="23.6%"
+            height="7.1%"
+            onClick={() => goStage('credits', true)}
+          />
+          <AssetHitbox
+            aria-label="Exit"
+            title="Exit to Portfolio"
+            left="9.9%"
+            top="73.2%"
+            width="23.6%"
+            height="7.1%"
+            onClick={handleExitToPortfolio}
+          />
+        </AssetFrame>
       )}
 
       {/* SCREENS 2, 3, 4, 6: SELECT MODE -> CREATE PROFILE -> LORD SELECTION -> MAP SELECTION */}
@@ -1373,30 +1356,26 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* ============================================================
           PRE-BATTLE LOADING SCREEN #2 (Start Game -> Isometric Battle)
+          Uses exact uploaded All_loading_screen_7b51bf01.png verbatim
           ============================================================ */}
       {stage === 'loading' && (
-        <div
-          className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden"
-          style={{
-            paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
-            paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))',
-            paddingTop: 'max(0.65rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
-          }}
+        <AssetFrame
+          src={EOC_ASSETS.loading}
+          alt="Empire of Crowns Loading Battlefield"
+          zIndexClass="z-40"
         >
-          <DesertCitadelBackdrop variant="loading" framed />
-
-          <div className="relative z-10 flex flex-wrap items-start justify-between gap-2 pl-1 pt-1 sm:pl-4 sm:pt-3">
-            <EmpireTitleLogo />
-            <div className="eoc-ribbon-dark mr-2 rounded-md px-4 py-1 text-right">
-              <p className="eoc-font-display text-[11px] font-bold text-[#F5C84C] sm:text-xs">
-                {loadMatchupLabel}
-              </p>
-            </div>
+          {/* Subtle top-right matchup badge */}
+          <div
+            className="eoc-ribbon-dark pointer-events-none absolute rounded-md px-3 py-1 text-right"
+            style={{top: '3.2%', right: '3.2%'}}
+          >
+            <p className="eoc-font-display text-[clamp(8px,1.05vw,13px)] font-bold text-[#F5C84C]">
+              {loadMatchupLabel}
+            </p>
           </div>
 
           {loadError ? (
-            <div className="relative z-10 mx-auto w-full max-w-md rounded-lg border-2 border-rose-400/55 bg-[#2A100E]/92 p-4 text-left">
+            <div className="absolute top-1/2 left-1/2 z-10 w-[min(460px,90%)] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-rose-400/65 bg-[#2A100E]/95 p-4 text-left shadow-2xl">
               <p className="eoc-font-display text-sm font-bold text-rose-200">Canvas Error</p>
               <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/45 p-2 font-mono text-[10px] text-rose-100/90">
                 {loadError}
@@ -1411,32 +1390,55 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
               </button>
             </div>
           ) : (
-            <div className="relative z-10 mx-auto flex w-full max-w-[660px] flex-col items-center gap-1.5 px-2 pb-1 sm:gap-2 sm:pb-3">
-              <div className="eoc-ribbon-dark w-full max-w-[540px] rounded-md px-4 py-1 text-center">
-                <p className="eoc-font-body text-[11px] font-semibold text-[#F5E7C4] sm:text-sm">
+            <>
+              {/* Dynamic rotating Tip overlay inside exact original dark strip */}
+              <div
+                className="pointer-events-none absolute flex items-center justify-center bg-[#181008]/95 px-2 text-center"
+                style={{left: '24.6%', top: '84.0%', width: '53.0%', height: '4.1%'}}
+              >
+                <p className="eoc-font-body truncate text-[clamp(8px,1.25vw,15px)] font-semibold text-[#F5E7C4]">
                   <span className="font-bold text-[#F5C64E]">Tip: </span>
                   {LOADING_TIPS[tipIndex]}
                 </p>
               </div>
-              <div className="eoc-progress-track relative h-4 w-full overflow-hidden rounded-sm sm:h-5">
+
+              {/* Dynamic golden metallic fill over exact original progress bar track */}
+              <div
+                className="pointer-events-none absolute overflow-hidden bg-[#120b05]"
+                style={{
+                  left: '23.7%',
+                  top: '89.7%',
+                  width: '52.6%',
+                  height: '2.2%',
+                  borderRadius: '2px',
+                }}
+              >
                 <div
                   className="eoc-progress-fill h-full transition-[width] duration-150"
-                  style={{width: `${loadPercent}%`}}
+                  style={{width: `${Math.max(0, Math.min(100, loadPercent))}%`}}
                 />
               </div>
-              <div className="flex items-center gap-3 text-center">
-                <span className="h-[1px] w-10 bg-[#D8A84D]/70" />
-                <p className="eoc-font-display text-xs font-bold tracking-wider text-[#F7E5B8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] sm:text-sm">
+
+              {/* Live percentage + real init stage readout */}
+              <div
+                className="pointer-events-none absolute flex items-center justify-center bg-[#160f08]"
+                style={{left: '43.4%', top: '93.7%', width: '13.2%', height: '3.2%'}}
+              >
+                <span className="eoc-font-display whitespace-nowrap text-[clamp(8px,1.25vw,15px)] font-bold tracking-wider text-[#F7DC8C]">
                   Loading... {loadPercent}%
-                </p>
-                <span className="h-[1px] w-10 bg-[#D8A84D]/70" />
+                </span>
               </div>
-              <p className="eoc-font-body -mt-1 text-[10px] text-[#E6D09E] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[11px]">
-                {loadLabel}
-              </p>
-            </div>
+              <div
+                className="pointer-events-none absolute flex items-center justify-center"
+                style={{left: '25%', top: '97.0%', width: '50%', height: '2.6%'}}
+              >
+                <span className="eoc-font-body truncate text-[clamp(7px,0.9vw,11px)] text-[#E8D2A1] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                  {loadLabel}
+                </span>
+              </div>
+            </>
           )}
-        </div>
+        </AssetFrame>
       )}
 
       {/* IN-GAME PAUSE / SAVE / LOAD MENU */}
