@@ -3,45 +3,33 @@ import {createPortal} from 'react-dom';
 import {
   ArrowLeft,
   Award,
-  BookOpen,
   Clock,
   FolderOpen,
   Hourglass,
-  Play,
-  Plus,
+  LogOut,
   RotateCcw,
   RotateCw,
   Save,
+  ScrollText,
   Settings,
   Swords,
   Trash2,
   Trophy,
-  User,
-  Users,
-  Volume2,
   X,
 } from 'lucide-react';
 import {
-  AI_LORDS,
-  FACTIONS,
   LOADING_TIPS,
-  createDefaultSlots,
   formatDuration,
-  getAiLordById,
-  getFactionById,
   getMapById,
   getTrailMissionById,
-  type AiLordId,
   type BuildCategory,
   type BuildingType,
   type CommandStance,
   type ExtremePowerId,
   type FactionId,
   type GameSpeed,
-  type GraphicsQuality,
   type IsoHudSnapshot,
   type MapId,
-  type PeaceTimeOption,
   type PlayMode,
   type PlayerSlotConfig,
   type RationLevelId,
@@ -54,12 +42,11 @@ import {
   type WeaponType,
 } from './isoData';
 import {
-  PORTRAIT_OPTIONS,
-  SHIELD_COLOR_OPTIONS,
+  DEFAULT_GAME_OPTIONS,
   consumeProfileSkipToken,
   createCommanderProfile,
-  deleteCommanderProfile,
   deleteSavedBattle,
+  deleteCommanderProfile,
   loadProfileSaves,
   loadProfilesStore,
   recordProfileMatchResult,
@@ -74,17 +61,31 @@ import {
 import type {IsoCrusaderEngine} from './IsoCrusaderEngine';
 import type {IsoSpriteAtlas} from './IsoSpriteAtlas';
 import {SoundFX} from './SoundFX';
-import {EmpireCrestLogo} from './EmpireCrestLogo';
 import {ExtremeTrail50View} from './ExtremeTrail50View';
 import {IsoGameHUD, type HudOverlayPanel} from './IsoGameHUD';
-import {LordPortraitSvg} from './LordPortraitSvg';
-import {NewGameWizard, type WizardStep} from './NewGameWizard';
-import {DesertKnightHeroSvg} from './StrongholdArt';
+import {
+  BANNER_COLORS,
+  BannerShieldSvg,
+  DesertCitadelBackdrop,
+  EmpireTitleLogo,
+  OrnateHeaderPlaque,
+  type BannerSymbolId,
+  type KingdomCardId,
+} from './MedievalUI';
+import {NewGameWizard, type MapSizeLabel, type WizardStep} from './NewGameWizard';
+import {
+  SkirmishSetupView,
+  type GameSpeedPreset,
+  type SkirmishPlayerRow,
+  type StartingResourcePreset,
+  type TeamRulePreset,
+  type TimeLimitPreset,
+  type VictoryModePreset,
+} from './SkirmishSetupView';
+import {OptionsParchmentView} from './OptionsParchmentView';
 
 type ModalStage =
   | 'boot'
-  | 'profile_create'
-  | 'profile_manage'
   | 'menu'
   | 'wizard'
   | 'load'
@@ -99,6 +100,29 @@ type ModalStage =
 
 interface IsoGameModalProps {
   onClose: () => void;
+}
+
+const STANDALONE_OPTIONS_KEY = 'empire_of_crowns_global_options_v1';
+
+function loadStandaloneOptions(): GameOptions {
+  if (typeof window === 'undefined') return {...DEFAULT_GAME_OPTIONS};
+  try {
+    const raw = window.localStorage.getItem(STANDALONE_OPTIONS_KEY);
+    if (!raw) return {...DEFAULT_GAME_OPTIONS};
+    const p = JSON.parse(raw) as Partial<GameOptions>;
+    return {...DEFAULT_GAME_OPTIONS, ...p};
+  } catch {
+    return {...DEFAULT_GAME_OPTIONS};
+  }
+}
+
+function saveStandaloneOptions(opts: GameOptions): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STANDALONE_OPTIONS_KEY, JSON.stringify(opts));
+  } catch {
+    // ignore quota errors
+  }
 }
 
 function detectMobilePortrait(): boolean {
@@ -125,6 +149,36 @@ function exitFullscreenAndOrientation(): void {
   }
 }
 
+function createInitial8Rows(): SkirmishPlayerRow[] {
+  return [
+    {slotIndex: 0, type: 'human', lordId: 'emir_tariq', team: 1, difficulty: 'Normal'},
+    {slotIndex: 1, type: 'ai', lordId: 'the_jackal', team: 2, difficulty: 'Hard'},
+    {slotIndex: 2, type: 'ai', lordId: 'emir_tariq', team: 3, difficulty: 'Normal'},
+    {slotIndex: 3, type: 'ai', lordId: 'lady_valeria', team: 4, difficulty: 'Easy'},
+    {slotIndex: 4, type: 'empty', lordId: 'lord_vane', team: 1, difficulty: 'Normal'},
+    {slotIndex: 5, type: 'empty', lordId: 'kaelen_mason', team: 2, difficulty: 'Normal'},
+    {slotIndex: 6, type: 'empty', lordId: 'malakor', team: 3, difficulty: 'Hard'},
+    {slotIndex: 7, type: 'empty', lordId: 'the_jackal', team: 4, difficulty: 'Easy'},
+  ];
+}
+
+function speedPresetToGameSpeed(p: GameSpeedPreset): GameSpeed {
+  if (p === 'Slow') return 0.5;
+  if (p === 'Fast') return 1.5;
+  if (p === 'Very Fast') return 2;
+  return 1;
+}
+
+function resPresetToCondition(p: StartingResourcePreset): {
+  condition: StartCondition;
+  startingGold?: number;
+} {
+  if (p === 'Low') return {condition: 'standard', startingGold: 500};
+  if (p === 'High') return {condition: 'crusader', startingGold: 2800};
+  if (p === 'Deathmatch') return {condition: 'deathmatch'};
+  return {condition: 'crusader'};
+}
+
 export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(function IsoGameModal(
   {onClose},
   forwardedRef,
@@ -149,20 +203,25 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const [activeProfileId, setActiveProfileIdState] = useState<string | null>(
     () => loadProfilesStore().activeProfileId,
   );
-  const activeProfile =
-    profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? null;
+  const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? profiles[0] ?? null;
   const activeProfileIdRef = useRef<string | null>(activeProfileId);
   useEffect(() => {
     activeProfileIdRef.current = activeProfile?.id ?? null;
   }, [activeProfile]);
 
-  // Create/Edit Profile form state
-  const [profileNameInput, setProfileNameInput] = useState('');
-  const [profilePortraitInput, setProfilePortraitInput] = useState<'player' | AiLordId>('player');
-  const [profileColorInput, setProfileColorInput] = useState<string>(SHIELD_COLOR_OPTIONS[0]);
-  const [editingProfileId, setEditingProfileId] = useState<string | null>(null);
+  const [standaloneOptions, setStandaloneOptions] = useState<GameOptions>(() =>
+    loadStandaloneOptions(),
+  );
+  const activeOptions: GameOptions = activeProfile?.options ?? standaloneOptions;
 
-  // Saves list for active profile
+  // Profile form state (with 12 heraldic banners!)
+  const [profileNameInput, setProfileNameInput] = useState('Player');
+  const [profileBannerId, setProfileBannerId] = useState<BannerSymbolId>('crown');
+  const [profileBannerColor, setProfileBannerColor] = useState<string>(BANNER_COLORS[0].hex);
+  const [creatingNewProfile, setCreatingNewProfile] = useState(false);
+  const [profileSavedToast, setProfileSavedToast] = useState(false);
+
+  // Saves list
   const [savedBattles, setSavedBattles] = useState<SavedBattleRecord[]>(() =>
     activeProfile ? loadProfileSaves(activeProfile.id) : [],
   );
@@ -170,18 +229,31 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     setSavedBattles(activeProfile ? loadProfileSaves(activeProfile.id) : []);
   }, [activeProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Navigation stage & transient overlays
+  // Navigation stage & wizard state
   const [stage, setStage] = useState<ModalStage>('boot');
   const [wizardStep, setWizardStep] = useState<WizardStep>('mode');
   const [selectedMode, setSelectedMode] = useState<PlayMode>('skirmish');
-  const [creatingNewProfile, setCreatingNewProfile] = useState(false);
-  const [profileSavedToast, setProfileSavedToast] = useState(false);
+  const [selectedKingdomId, setSelectedKingdomId] = useState<KingdomCardId>('royal_empire');
+  const [playerFaction, setPlayerFaction] = useState<FactionId>('aurelian');
+  const [showcaseMapIndex, setShowcaseMapIndex] = useState(0);
+  const [mapId, setMapId] = useState<MapId>('twin_oasis');
+  const [mapSizeLabel, setMapSizeLabel] = useState<MapSizeLabel>('Large');
+
+  // 8-player Skirmish Setup state
+  const [skirmishRows, setSkirmishRows] = useState<SkirmishPlayerRow[]>(() => createInitial8Rows());
+  const [startingRes, setStartingRes] = useState<StartingResourcePreset>('Normal');
+  const [speedPreset, setSpeedPreset] = useState<GameSpeedPreset>('Normal');
+  const [victoryMode, setVictoryMode] = useState<VictoryModePreset>('Conquest');
+  const [timeLimit, setTimeLimit] = useState<TimeLimitPreset>('None');
+  const [teamRule, setTeamRule] = useState<TeamRulePreset>('none');
+  const [allowAllies, setAllowAllies] = useState(false);
+
+  // Boot & Pre-Battle Loading state
   const [bootProgress, setBootProgress] = useState(0);
   const [bootLabel, setBootLabel] = useState('Loading Game Engine & Core Modules...');
-  const [bootTipIndex, setBootTipIndex] = useState(0);
   const [bootFading, setBootFading] = useState(false);
   const [loadPercent, setLoadPercent] = useState(0);
-  const [loadLabel, setLoadLabel] = useState('Preparing Procedural Isometric Canvas...');
+  const [loadLabel, setLoadLabel] = useState('Generating Battlefield...');
   const [loadMatchupLabel, setLoadMatchupLabel] = useState('Desert Siege');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tipIndex, setTipIndex] = useState(0);
@@ -189,20 +261,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const [battleFadeKey, setBattleFadeKey] = useState(0);
   const [showFadeOverlay, setShowFadeOverlay] = useState(false);
 
-  // Skirmish & Builder state
-  const [mapId, setMapId] = useState<MapId>('valley_of_kings');
-  const [playerFaction, setPlayerFaction] = useState<FactionId>('aurelian');
-  const [startCondition, setStartCondition] = useState<StartCondition>('crusader');
-  const [peaceTimeSec, setPeaceTimeSec] = useState<PeaceTimeOption>(120);
-  const [slots, setSlots] = useState<PlayerSlotConfig[]>(() => createDefaultSlots('aurelian'));
-
+  // Active Match HUD state
   const [snapshot, setSnapshot] = useState<IsoHudSnapshot | null>(null);
   const [showPauseMenu, setShowPauseMenu] = useState(false);
   const [pauseSubPanel, setPauseSubPanel] = useState<'main' | 'load'>('main');
   const [hudPanel, setHudPanel] = useState<HudOverlayPanel>('none');
   const [hudCategory, setHudCategory] = useState<BuildCategory>('castle');
   const hudPanelRef = useRef<HudOverlayPanel>('none');
-
   useEffect(() => {
     hudPanelRef.current = hudPanel;
   }, [hudPanel]);
@@ -210,17 +275,14 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const [isMobilePortrait, setIsMobilePortrait] = useState<boolean>(() => detectMobilePortrait());
   const [allowPortraitOverride, setAllowPortraitOverride] = useState(false);
 
-  const selectedMap = getMapById(mapId);
-
-  // Lazily instantiate menu SFX synth
   const getMenuSfx = () => {
     if (!menuSfxRef.current) {
       menuSfxRef.current = new SoundFX();
     }
-    const opts = activeProfile?.options;
-    if (opts) {
-      menuSfxRef.current.setVolumes(opts.musicVolume, opts.sfxVolume);
-    }
+    menuSfxRef.current.setVolumes(
+      activeOptions.musicVolume * activeOptions.masterVolume,
+      activeOptions.sfxVolume * activeOptions.masterVolume,
+    );
     return menuSfxRef.current;
   };
 
@@ -242,7 +304,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     setStage(next);
   };
 
-  // Lock body scroll & unlock fullscreen cleanly on unmount
+  // Lock body scroll & cleanup on unmount
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -268,26 +330,22 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     };
   }, []);
 
-  // Boot & Pre-Battle loading tips ticker
+  // Rotate tactical tips during both loading screens
   useEffect(() => {
     if (stage !== 'loading' && stage !== 'boot') return;
     const id = window.setInterval(() => {
       setTipIndex((p) => (p + 1) % LOADING_TIPS.length);
-      setBootTipIndex((p) => (p + 1) % LOADING_TIPS.length);
-    }, 2200);
+    }, 2400);
     return () => window.clearInterval(id);
   }, [stage]);
 
   // [LOCKED] Real Pre-Render Loading Screen #1 (Portfolio -> Game Main Menu)
-  // Dynamically imports engine chunks, pre-renders procedural sprite atlas, primes audio & profiles.
   useEffect(() => {
     let active = true;
     const raf = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
 
     const runRealBoot = async () => {
       try {
-        // 0%–35%: Load Game Engine & Core Modules
-        if (!active) return;
         setBootProgress(8);
         setBootLabel('Loading Game Engine & Core Modules...');
         await raf();
@@ -299,15 +357,12 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         setBootProgress(35);
         await raf();
 
-        // 35%–70%: Actually pre-render & cache procedural terrain/brick/sprite atlas
         setBootLabel('Pre-Rendering Terrain, Brick & Sprite Texture Cache...');
         await raf();
         const defaultMapId: MapId = 'valley_of_kings';
-        const defaultMap = getMapById(defaultMapId);
-        const builtAtlas = await atlasMod.buildIsoSpriteAtlas(defaultMap, (pct) => {
+        const builtAtlas = await atlasMod.buildIsoSpriteAtlas(getMapById(defaultMapId), (pct) => {
           if (!active) return;
-          const mapped = Math.min(70, Math.max(35, Math.round(35 + (pct / 100) * 35)));
-          setBootProgress(mapped);
+          setBootProgress(Math.min(70, Math.max(35, Math.round(35 + (pct / 100) * 35))));
         });
         if (!active) {
           builtAtlas.dispose();
@@ -318,7 +373,6 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         setBootProgress(70);
         await raf();
 
-        // 70%–95%: Initialize Audio Synthesizer & Commander Profile Data
         setBootLabel('Initializing Audio Synthesizer & Commander Data...');
         await raf();
         const sfx = new SoundFX();
@@ -326,16 +380,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         const store = loadProfilesStore();
         setProfiles(store.profiles);
         setActiveProfileIdState(store.activeProfileId);
-        const activeProf =
-          store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0];
-        if (activeProf) {
-          sfx.setVolumes(activeProf.options.musicVolume, activeProf.options.sfxVolume);
-        }
+        const prof = store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0];
+        const opts = prof?.options ?? loadStandaloneOptions();
+        sfx.setVolumes(opts.musicVolume * opts.masterVolume, opts.sfxVolume * opts.masterVolume);
         if (!active) return;
         setBootProgress(95);
         await raf();
 
-        // 95%–100%: Ready -> smoothly fade directly into 5-button Main Menu (no pre-menu profile gate!)
         setBootLabel('Ready!');
         setBootProgress(100);
         await raf();
@@ -345,7 +396,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           if (!active) return;
           setStage('menu');
           setBootFading(false);
-        }, 260);
+        }, 240);
       } catch (err) {
         console.error('[Empire of Crowns] Boot pre-render error:', err);
         if (active) {
@@ -362,7 +413,6 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     };
   }, []);
 
-  // Apply pause flag cleanly to running engine when pause modal opens/closes
   useEffect(() => {
     if (stage === 'playing') {
       engineRef.current?.setPaused(showPauseMenu);
@@ -390,10 +440,12 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     setActiveProfileIdState(store.activeProfileId);
   };
 
+  // Real Pre-Battle Loading Screen #2
   const bootBattleEngine = async (
     config: SkirmishConfig,
     matchupBanner: string,
     restoreSave?: SavedBattleRecord,
+    speedOverride?: GameSpeed,
   ) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -408,7 +460,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     setHudCategory('castle');
     setLoadError(null);
     setLoadPercent(0);
-    setLoadLabel('Preparing Procedural Isometric Canvas...');
+    setLoadLabel('Generating Terrain & Oasis Shorelines...');
     setLoadMatchupLabel(matchupBanner);
     setStage('loading');
 
@@ -423,14 +475,15 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           if (next.phase === 'victory' || next.phase === 'defeat') {
             if (!recordedOutcomeRef.current && activeProfileIdRef.current) {
               recordedOutcomeRef.current = true;
-              const store = recordProfileMatchResult(
-                activeProfileIdRef.current,
-                config.playerFaction,
-                next.phase === 'victory',
-                next.matchSummary?.elapsedSeconds ?? next.elapsedSeconds,
-                config.trailMissionId,
+              refreshProfileState(
+                recordProfileMatchResult(
+                  activeProfileIdRef.current,
+                  config.playerFaction,
+                  next.phase === 'victory',
+                  next.matchSummary?.elapsedSeconds ?? next.elapsedSeconds,
+                  config.trailMissionId,
+                ),
               );
-              refreshProfileState(store);
             }
             setStage(next.phase);
           }
@@ -467,12 +520,12 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       engineRef.current = instance;
       activeConfigRef.current = config;
 
-      const opts = activeProfile?.options;
-      if (opts) {
-        instance.setAudioVolumes(opts.musicVolume, opts.sfxVolume);
-        instance.setGraphicsQuality(opts.graphicsQuality);
-        instance.setGameSpeed(opts.defaultSpeed);
-      }
+      instance.setAudioVolumes(
+        activeOptions.musicVolume * activeOptions.masterVolume,
+        activeOptions.sfxVolume * activeOptions.masterVolume,
+      );
+      instance.setGraphicsQuality(activeOptions.graphicsQuality);
+      instance.setGameSpeed(speedOverride ?? activeOptions.defaultSpeed);
 
       await instance.init((percent, label) => {
         if (engineRef.current !== instance) return;
@@ -533,26 +586,33 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     onClose();
   };
 
-  // New Game Wizard helpers
-  const syncProfileFormFromActive = (profile: CommanderProfile | null) => {
+  // Wizard Helpers
+  const syncProfileFormFrom = (profile: CommanderProfile | null) => {
     if (profile) {
       setCreatingNewProfile(false);
       setProfileNameInput(profile.name);
-      setProfilePortraitInput(profile.portraitId);
-      setProfileColorInput(profile.shieldColorHex);
+      setProfileBannerId(profile.bannerId ?? 'crown');
+      setProfileBannerColor(profile.bannerColorHex ?? profile.shieldColorHex ?? BANNER_COLORS[0].hex);
     } else {
       setCreatingNewProfile(true);
-      setProfileNameInput('');
-      setProfilePortraitInput('player');
-      setProfileColorInput(SHIELD_COLOR_OPTIONS[0]);
+      setProfileNameInput('Player');
+      setProfileBannerId('crown');
+      setProfileBannerColor(BANNER_COLORS[0].hex);
     }
   };
 
   const openNewGameWizard = () => {
     playSlide();
     setSelectedMode('skirmish');
-    syncProfileFormFromActive(activeProfile);
+    syncProfileFormFrom(activeProfile);
     setWizardStep('mode');
+    setStage('wizard');
+  };
+
+  const openProfileDirect = () => {
+    playSlide();
+    syncProfileFormFrom(activeProfile);
+    setWizardStep('profile');
     setStage('wizard');
   };
 
@@ -561,26 +621,30 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     window.setTimeout(() => setProfileSavedToast(false), 1200);
   };
 
+  const handleChooseModeAndAdvance = (mode: PlayMode) => {
+    setSelectedMode(mode);
+    syncProfileFormFrom(activeProfile);
+    setWizardStep('profile');
+  };
+
   const handleWizardNext = () => {
-    if (wizardStep === 'mode') {
-      syncProfileFormFromActive(activeProfile);
-      setWizardStep('profile');
-      return;
-    }
     if (wizardStep === 'profile') {
-      // Auto-save profile immediately to localStorage!
       if (!creatingNewProfile && activeProfile) {
-        const store = updateProfileIdentity(activeProfile.id, {
-          name: profileNameInput || activeProfile.name,
-          portraitId: profilePortraitInput,
-          shieldColorHex: profileColorInput,
-        });
-        refreshProfileState(store);
+        refreshProfileState(
+          updateProfileIdentity(activeProfile.id, {
+            name: profileNameInput || activeProfile.name,
+            shieldColorHex: profileBannerColor,
+            bannerId: profileBannerId,
+            bannerColorHex: profileBannerColor,
+          }),
+        );
       } else {
         const {store} = createCommanderProfile(
-          profileNameInput || 'Commander',
-          profilePortraitInput,
-          profileColorInput,
+          profileNameInput || 'Player',
+          'player',
+          profileBannerColor,
+          profileBannerId,
+          profileBannerColor,
         );
         refreshProfileState(store);
         setCreatingNewProfile(false);
@@ -603,64 +667,45 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   };
 
   const handleWizardBack = () => {
-    if (wizardStep === 'mode') {
-      setStage('menu');
-      return;
-    }
-    if (wizardStep === 'profile') {
-      setWizardStep('mode');
-      return;
-    }
-    if (wizardStep === 'kingdom') {
-      syncProfileFormFromActive(activeProfile);
+    if (wizardStep === 'mode') setStage('menu');
+    else if (wizardStep === 'profile') setWizardStep('mode');
+    else if (wizardStep === 'kingdom') {
+      syncProfileFormFrom(activeProfile);
       setWizardStep('profile');
-      return;
-    }
-    if (wizardStep === 'map') {
-      setWizardStep('kingdom');
-    }
+    } else if (wizardStep === 'map') setWizardStep('kingdom');
   };
 
-  // Profile handlers (Options / Manage)
-  const handleSaveProfileForm = () => {
-    playClick();
-    if (editingProfileId) {
-      const store = updateProfileIdentity(editingProfileId, {
-        name: profileNameInput,
-        portraitId: profilePortraitInput,
-        shieldColorHex: profileColorInput,
-      });
-      refreshProfileState(store);
-      setEditingProfileId(null);
-      setStage('options');
+  // Options Apply Handler (persists + applies brightness/audio/fullscreen live!)
+  const handleApplyOptions = (next: GameOptions) => {
+    if (activeProfile) {
+      refreshProfileState(updateProfileOptions(activeProfile.id, next));
     } else {
-      const {store} = createCommanderProfile(
-        profileNameInput || 'Commander',
-        profilePortraitInput,
-        profileColorInput,
-      );
-      refreshProfileState(store);
-      setStage('menu');
+      saveStandaloneOptions(next);
+      setStandaloneOptions(next);
     }
-  };
-
-  const handleUpdateOptions = (patch: Partial<GameOptions>) => {
-    if (!activeProfile) return;
-    const store = updateProfileOptions(activeProfile.id, patch);
-    refreshProfileState(store);
-    const updated = store.profiles.find((p) => p.id === activeProfile.id)?.options;
-    if (updated) {
-      getMenuSfx().setVolumes(updated.musicVolume, updated.sfxVolume);
-      engineRef.current?.setAudioVolumes(updated.musicVolume, updated.sfxVolume);
-      if (patch.graphicsQuality) engineRef.current?.setGraphicsQuality(patch.graphicsQuality);
-      if (patch.defaultSpeed) engineRef.current?.setGameSpeed(patch.defaultSpeed);
+    getMenuSfx().setVolumes(next.musicVolume * next.masterVolume, next.sfxVolume * next.masterVolume);
+    engineRef.current?.setAudioVolumes(
+      next.musicVolume * next.masterVolume,
+      next.sfxVolume * next.masterVolume,
+    );
+    engineRef.current?.setGraphicsQuality(next.graphicsQuality);
+    engineRef.current?.setGameSpeed(next.defaultSpeed);
+    try {
+      if (next.fullscreen && !document.fullscreenElement) {
+        void localContainerRef.current?.requestFullscreen?.().catch(() => {});
+      } else if (!next.fullscreen && document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
+      }
+    } catch {
+      // ignore unsupported fullscreen API
     }
+    setStage('menu');
   };
 
   // Save / Load match handlers
   const handleSaveActiveMatch = () => {
     if (!engineRef.current || !activeConfigRef.current || !activeProfile) return;
-    showHourglassThen('Menyimpan Peta...', () => {
+    showHourglassThen('Saving Battlefield...', () => {
       const engine = engineRef.current;
       const cfg = activeConfigRef.current;
       if (!engine || !cfg) return;
@@ -671,7 +716,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         cfg.playMode === 'trail' && cfg.trailMissionId
           ? getTrailMissionById(cfg.trailMissionId).name
           : cfg.playMode === 'freebuild'
-            ? `Sandbox · ${mapDef.name}`
+            ? `Builder · ${mapDef.name}`
             : `Skirmish · ${mapDef.name}`;
       const record: SavedBattleRecord = {
         id: `sav_${Date.now()}`,
@@ -688,14 +733,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         config: cfg,
         state: savedState,
       };
-      const updatedSaves = saveBattleForProfile(record);
-      setSavedBattles(updatedSaves);
+      setSavedBattles(saveBattleForProfile(record));
       setPauseSubPanel('main');
     });
   };
 
   const handleLoadSavedBattle = (record: SavedBattleRecord) => {
-    showHourglassThen('Memuat Peta...', async () => {
+    showHourglassThen('Loading Battlefield...', async () => {
       const mapDef = getMapById(record.mapId);
       await bootBattleEngine(record.config, `Resuming · ${mapDef.name}`, record);
     });
@@ -707,36 +751,64 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     setSavedBattles(deleteSavedBattle(activeProfile.id, saveId));
   };
 
-  // Match launch handlers
-  const updateSlot = (idx: number, patch: Partial<PlayerSlotConfig>) => {
-    setSlots((prev) => prev.map((s) => (s.slotIndex === idx ? {...s, ...patch} : s)));
-  };
-
+  // Launch Match from 8-Player Skirmish Setup (folds active up to 4 Keep spawns cleanly)
   const handleStartSkirmish = async () => {
-    playClick();
-    const syncedSlots = slots.map((s) =>
-      s.isHuman ? {...s, factionId: playerFaction, enabled: true} : s,
-    );
-    const hasEnemy = syncedSlots.some(
-      (s) => !s.isHuman && s.enabled && s.team !== syncedSlots[0].team,
-    );
-    if (!hasEnemy) {
-      syncedSlots[1] = {
-        ...syncedSlots[1],
+    const activeAi = skirmishRows
+      .filter((r) => r.slotIndex > 0 && r.type === 'ai')
+      .slice(0, 3);
+
+    const mappedSlots: PlayerSlotConfig[] = [
+      {slotIndex: 0, enabled: true, isHuman: true, team: skirmishRows[0].team, factionId: playerFaction},
+      {slotIndex: 1, enabled: false, isHuman: false, team: 2, lordId: 'the_jackal'},
+      {slotIndex: 2, enabled: false, isHuman: false, team: 3, lordId: 'emir_tariq'},
+      {slotIndex: 3, enabled: false, isHuman: false, team: 4, lordId: 'lady_valeria'},
+    ];
+
+    activeAi.forEach((row, idx) => {
+      const slotTeam =
+        teamRule === 'none'
+          ? ((idx + 2) as 2 | 3 | 4)
+          : teamRule === 'fixed'
+            ? ((idx % 2 === 0 ? 2 : 1) as 1 | 2)
+            : row.team;
+      mappedSlots[idx + 1] = {
+        slotIndex: idx + 1,
         enabled: true,
-        team: syncedSlots[0].team === 1 ? 2 : 1,
-        lordId: syncedSlots[1].lordId ?? 'emir_tariq',
+        isHuman: false,
+        team: slotTeam,
+        lordId: row.lordId,
+      };
+    });
+
+    // Guarantee at least one hostile opponent
+    if (!mappedSlots.some((s) => !s.isHuman && s.enabled && s.team !== mappedSlots[0].team)) {
+      mappedSlots[1] = {
+        slotIndex: 1,
+        enabled: true,
+        isHuman: false,
+        team: mappedSlots[0].team === 1 ? 2 : 1,
+        lordId: skirmishRows[1]?.lordId ?? 'emir_tariq',
       };
     }
+
+    const resCfg = resPresetToCondition(startingRes);
+    const chosenMapId: MapId = mapSizeLabel === 'Huge' ? 'salt_basin' : mapId;
+
     const desired: SkirmishConfig = {
       playMode: 'skirmish',
-      mapId,
+      mapId: chosenMapId,
       playerFaction,
-      startCondition,
-      peaceTimeSec,
-      slots: syncedSlots,
+      startCondition: resCfg.condition,
+      startingGold: resCfg.startingGold,
+      peaceTimeSec: 120,
+      slots: mappedSlots,
     };
-    await bootBattleEngine(desired, `Skirmish · ${getMapById(mapId).name}`);
+    await bootBattleEngine(
+      desired,
+      `Skirmish · ${getMapById(chosenMapId).name}`,
+      undefined,
+      speedPresetToGameSpeed(speedPreset),
+    );
   };
 
   const handleStartTrailMission = async (missionId: number) => {
@@ -779,16 +851,16 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   };
 
   const handleStartFreeBuild = async () => {
-    playClick();
+    const chosenMapId: MapId = mapSizeLabel === 'Huge' ? 'salt_basin' : mapId;
     const desired: SkirmishConfig = {
       playMode: 'freebuild',
-      mapId,
+      mapId: chosenMapId,
       playerFaction,
       startCondition: 'deathmatch',
       peaceTimeSec: 0,
       slots: [{slotIndex: 0, enabled: true, isHuman: true, team: 1, factionId: playerFaction}],
     };
-    await bootBattleEngine(desired, `Castle Builder · ${getMapById(mapId).name}`);
+    await bootBattleEngine(desired, `Castle Builder · ${getMapById(chosenMapId).name}`);
   };
 
   const handleSkipMission = (missionId: number) => {
@@ -816,12 +888,6 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     completedMissions: [],
     skipTokens: 2,
   };
-  const activeOptions = activeProfile?.options ?? {
-    musicVolume: 0.45,
-    sfxVolume: 0.75,
-    defaultSpeed: 1 as GameSpeed,
-    graphicsQuality: 'high' as GraphicsQuality,
-  };
 
   const modalContent = (
     <div
@@ -832,13 +898,14 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       onContextMenu={(e) => e.preventDefault()}
       className="fixed inset-0 z-[9999] h-dvh w-screen overflow-hidden select-none bg-[#0F1E36] text-[#FAF8F3]"
     >
-      {/* Always-mounted full-size HTML5 2D Isometric Canvas */}
+      {/* Always-mounted full-size HTML5 2D Isometric Canvas (live Brightness CSS filter!) */}
       <canvas
         ref={canvasRef}
         className="absolute inset-0 z-0 block h-full w-full touch-none outline-none"
+        style={{filter: `brightness(${activeOptions.brightness / 100})`}}
       />
 
-      {/* SMOOTH FADE-IN OVERLAY AFTER PRE-BATTLE LOADING */}
+      {/* SMOOTH FADE-IN AFTER PRE-BATTLE LOADING */}
       {showFadeOverlay && (
         <div
           key={battleFadeKey}
@@ -886,343 +953,168 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         />
       )}
 
-      {/* [LOCKED] 0. REAL PRE-RENDER BOOT LOADING SCREEN #1 (Portfolio -> Game) */}
+      {/* ============================================================
+          SCREEN 1: REAL LOADING SCREEN #1 (Portfolio -> Game Main Menu)
+          ============================================================ */}
       {stage === 'boot' && (
         <div
-          className={`fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#0F1E36] px-6 transition-opacity duration-300 ${
+          className={`fixed inset-0 z-30 flex flex-col justify-between overflow-hidden transition-opacity duration-300 ${
             bootFading ? 'opacity-0' : 'opacity-100'
           }`}
-        >
-          <div
-            aria-hidden="true"
-            className="launcher-grid-pattern pointer-events-none absolute inset-0 opacity-60"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute h-[340px] w-[340px] rounded-full bg-[#F5A623]/10 blur-[80px]"
-          />
-          <div className="relative z-10 flex w-full max-w-md flex-col items-center text-center">
-            <EmpireCrestLogo className="mb-2 h-20 w-20 drop-shadow-[0_12px_28px_rgba(245,166,35,0.38)] sm:mb-3 sm:h-24 sm:w-24" />
-            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.26em] text-[#F5A623]">
-              Desert Siege RTS
-            </p>
-            <h1 className="mt-1 font-serif text-2xl font-extrabold tracking-wide text-[#F7EED4] sm:text-3xl">
-              EMPIRE OF <span className="text-[#F5A623]">CROWNS</span>
-            </h1>
-
-            <div className="mt-4 w-full sm:mt-5">
-              <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] sm:text-xs">
-                <span className="truncate font-medium text-[#EEDBB3]">{bootLabel}</span>
-                <span className="shrink-0 font-mono font-bold text-[#F5A623] tabular-nums">
-                  {bootProgress}%
-                </span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#C99A4E]/45 bg-[#1B150E]">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-[#D97706] via-[#F5A623] to-[#FDE047] transition-[width] duration-150"
-                  style={{width: `${bootProgress}%`}}
-                />
-              </div>
-            </div>
-
-            <div className="mt-3.5 w-full rounded-xl border border-[#C99A4E]/30 bg-[#1B150E]/75 px-3.5 py-2 text-[10.5px] leading-relaxed text-[#EEDBB3] sm:text-[11px]">
-              <span className="mr-1.5 font-mono font-bold text-[#F5A623]">TIP</span>
-              {LOADING_TIPS[bootTipIndex]}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* CREATE / EDIT COMMANDER PROFILE */}
-      {stage === 'profile_create' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/86 p-2 backdrop-blur-[2px]">
-          <div className="sh-stone-bar flex max-h-[calc(100dvh-14px)] w-full max-w-[min(500px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-2xl p-3 sm:gap-3 sm:p-5">
-            <div className="flex items-center justify-between border-b border-[#C99A4E]/35 pb-1.5">
-              <div className="flex items-center gap-2">
-                {profiles.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingProfileId(null);
-                      goStage(editingProfileId ? 'options' : 'menu', true);
-                    }}
-                    className="cursor-pointer rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
-                  >
-                    ← Back
-                  </button>
-                )}
-                <h2 className="font-serif text-sm font-extrabold text-[#F5A623] sm:text-lg">
-                  {editingProfileId ? 'Edit Commander' : 'Create Commander Profile'}
-                </h2>
-              </div>
-              <EmpireCrestLogo className="h-7 w-7 sm:h-9 sm:w-9" />
-            </div>
-
-            <div className="grid grid-cols-[auto_1fr] items-center gap-3">
-              <LordPortraitSvg
-                lordId={profilePortraitInput}
-                accentHex={profileColorInput}
-                className="h-14 w-14 sm:h-20 sm:w-20"
-              />
-              <div className="flex min-w-0 flex-col gap-1.5">
-                <label className="font-mono text-[9.5px] font-bold uppercase tracking-wider text-[#E6C98C]">
-                  Commander Name
-                </label>
-                <input
-                  type="text"
-                  maxLength={22}
-                  value={profileNameInput}
-                  onChange={(e) => setProfileNameInput(e.target.value)}
-                  placeholder="e.g. Rahmatullah"
-                  className="w-full rounded-lg border border-[#C99A4E]/60 bg-[#140F0B] px-3 py-1.5 text-sm font-bold text-[#F9F0D6] outline-none focus:border-[#FDE047]"
-                />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-[9px] uppercase text-[#C9B38C]">Shield:</span>
-                  {SHIELD_COLOR_OPTIONS.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() => {
-                        playClick();
-                        setProfileColorInput(hex);
-                      }}
-                      className={`h-5 w-5 cursor-pointer rounded-full border-2 transition-transform ${
-                        profileColorInput === hex
-                          ? 'scale-110 border-[#FDE047]'
-                          : 'border-white/30 opacity-75 hover:opacity-100'
-                      }`}
-                      style={{backgroundColor: hex}}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <p className="mb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-[#E6C98C]">
-                Choose Portrait
-              </p>
-              <div className="grid grid-cols-7 gap-1 sm:gap-1.5">
-                {PORTRAIT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      playClick();
-                      setProfilePortraitInput(opt.id);
-                    }}
-                    className={`flex cursor-pointer flex-col items-center rounded-lg border p-0.5 transition-all ${
-                      profilePortraitInput === opt.id
-                        ? 'border-[#FDE047] bg-[#F5A623]/25'
-                        : 'border-white/15 bg-black/25 hover:border-white/35'
-                    }`}
-                  >
-                    <LordPortraitSvg
-                      lordId={opt.id}
-                      accentHex={profileColorInput}
-                      className="h-8 w-8 sm:h-11 sm:w-11"
-                    />
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleSaveProfileForm}
-              className="min-h-[38px] w-full cursor-pointer rounded-xl bg-[#F5A623] text-xs font-black text-[#1A130B] shadow-lg hover:bg-[#FDE047] sm:min-h-[42px] sm:text-sm"
-            >
-              {editingProfileId ? 'Save Profile Changes' : 'Begin Campaign →'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* SWITCH / MANAGE PROFILES */}
-      {stage === 'profile_manage' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/84 p-2 backdrop-blur-[2px]">
-          <div className="sh-stone-bar flex max-h-[calc(100dvh-14px)] w-full max-w-[min(520px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-2xl p-3 sm:p-5">
-            <div className="flex items-center justify-between border-b border-[#C99A4E]/35 pb-1.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => goStage('menu', true)}
-                  className="cursor-pointer rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
-                >
-                  ← Back
-                </button>
-                <h2 className="font-serif text-sm font-extrabold text-[#F5A623] sm:text-lg">
-                  Commander Profiles
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  playClick();
-                  setEditingProfileId(null);
-                  setProfileNameInput('');
-                  setProfilePortraitInput('player');
-                  setProfileColorInput(SHIELD_COLOR_OPTIONS[Math.floor(Math.random() * SHIELD_COLOR_OPTIONS.length)]);
-                  setStage('profile_create');
-                }}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#F5A623] px-2.5 py-1 text-[10.5px] font-black text-[#1A130B]"
-              >
-                <Plus className="h-3 w-3" />
-                <span>New</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              {profiles.map((p) => {
-                const isAct = p.id === activeProfile?.id;
-                return (
-                  <div
-                    key={p.id}
-                    className={`flex items-center justify-between gap-2 rounded-xl border p-2 ${
-                      isAct
-                        ? 'border-[#FDE047] bg-[#F5A623]/18'
-                        : 'border-white/15 bg-black/30'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClick();
-                        refreshProfileState(setActiveProfile(p.id));
-                        setStage('menu');
-                      }}
-                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-                    >
-                      <LordPortraitSvg
-                        lordId={p.portraitId}
-                        accentHex={p.shieldColorHex}
-                        className="h-10 w-10 shrink-0"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-extrabold text-[#F9F0D6]">
-                          {p.name}
-                        </p>
-                        <p className="font-mono text-[9px] text-[#D6C3A0]">
-                          Trail {p.trailProgress.completedMissions.length}/50 · {p.stats.matchesWon}W
-                        </p>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Delete profile"
-                      onClick={() => {
-                        playClick();
-                        const store = deleteCommanderProfile(p.id);
-                        refreshProfileState(store);
-                        if (store.profiles.length === 0) {
-                          setEditingProfileId(null);
-                          setProfileNameInput('');
-                          setStage('profile_create');
-                        }
-                      }}
-                      className="shrink-0 cursor-pointer rounded bg-rose-950/60 p-1.5 text-rose-300 hover:bg-rose-800"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 1. 5-BUTTON MEDIEVAL MAIN MENU */}
-      {stage === 'menu' && (
-        <div
-          className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/80 p-1.5 backdrop-blur-[2px] sm:p-4"
           style={{
-            paddingLeft: 'max(0.4rem, env(safe-area-inset-left, 0px))',
-            paddingRight: 'max(0.4rem, env(safe-area-inset-right, 0px))',
-            paddingTop: 'max(0.35rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))',
+            paddingTop: 'max(0.65rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
           }}
         >
-          <div className="sh-menu-panel sh-stone-bar relative grid max-h-[calc(100dvh-10px)] w-full max-w-[min(860px,calc(100vw-14px))] grid-cols-[1.06fr_0.94fr] items-center gap-2.5 overflow-y-auto rounded-2xl p-2.5 sm:gap-6 sm:rounded-3xl sm:p-6">
-            {/* LEFT: Crest + ONLY 5 Clean Vertical Medieval Buttons */}
-            <div className="flex min-w-0 flex-col justify-center gap-1.5 sm:gap-2">
-              <div className="flex items-center gap-2 sm:gap-3">
-                <EmpireCrestLogo className="sh-menu-crest h-10 w-10 shrink-0 drop-shadow-[0_6px_16px_rgba(245,166,35,0.3)] sm:h-16 sm:w-16" />
-                <div className="min-w-0">
-                  <p className="font-mono text-[7.5px] font-bold uppercase tracking-[0.22em] text-[#E6C98C] sm:text-[9.5px]">
-                    Desert Siege RTS
-                  </p>
-                  <h1 className="sh-menu-title font-serif text-sm font-extrabold leading-tight tracking-wide text-[#F9F0D6] sm:text-2xl">
-                    EMPIRE OF <span className="text-[#F5A623]">CROWNS</span>
-                  </h1>
-                </div>
-              </div>
+          <DesertCitadelBackdrop variant="loading" framed />
 
-              <div className="mt-0.5 flex flex-col gap-1 sm:mt-2 sm:gap-2">
-                <button
-                  type="button"
-                  onClick={openNewGameWizard}
-                  className="sh-banner-btn sh-menu-btn-5 flex cursor-pointer items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs font-extrabold text-[#FDE68A] transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-2.5 sm:text-sm"
-                >
-                  <span className="flex items-center gap-2">
-                    <Swords className="h-3.5 w-3.5 text-[#F5A623] sm:h-4 sm:w-4" />
-                    <span className="font-serif">New Game</span>
-                  </span>
-                  <Play className="h-3 w-3 fill-[#F5A623] text-[#F5A623]" />
-                </button>
+          <div className="relative z-10 flex items-start justify-start pt-1 pl-1 sm:pt-3 sm:pl-4">
+            <EmpireTitleLogo />
+          </div>
 
-                <button
-                  type="button"
-                  onClick={() => goStage('load', true)}
-                  className="sh-banner-btn sh-menu-btn-5 flex cursor-pointer items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs font-extrabold text-[#F9F0D6] transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-2.5 sm:text-sm"
-                >
-                  <span className="flex items-center gap-2">
-                    <FolderOpen className="h-3.5 w-3.5 text-amber-300 sm:h-4 sm:w-4" />
-                    <span className="font-serif">Load Game</span>
-                  </span>
-                  <span className="font-mono text-[9.5px] text-[#D6C3A0]">
-                    {savedBattles.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => goStage('options', true)}
-                  className="sh-banner-btn sh-menu-btn-5 flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-extrabold text-[#F9F0D6] transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-2.5 sm:text-sm"
-                >
-                  <Settings className="h-3.5 w-3.5 text-sky-300 sm:h-4 sm:w-4" />
-                  <span className="font-serif">Options</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => goStage('credits', true)}
-                  className="sh-banner-btn sh-menu-btn-5 flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-extrabold text-[#F9F0D6] transition-transform hover:translate-x-1 sm:rounded-xl sm:px-4 sm:py-2.5 sm:text-sm"
-                >
-                  <BookOpen className="h-3.5 w-3.5 text-emerald-300 sm:h-4 sm:w-4" />
-                  <span className="font-serif">Credits</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleExitToPortfolio}
-                  className="sh-banner-btn sh-menu-btn-5 flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-extrabold text-rose-200 transition-transform hover:translate-x-1 hover:border-rose-400 sm:rounded-xl sm:px-4 sm:py-2.5 sm:text-sm"
-                >
-                  <X className="h-3.5 w-3.5 text-rose-400 sm:h-4 sm:w-4" />
-                  <span className="font-serif">Exit</span>
-                </button>
-              </div>
+          {/* Bottom Ornate Tip + Metallic Gold Progress Bar */}
+          <div className="relative z-10 mx-auto flex w-full max-w-[660px] flex-col items-center gap-1.5 px-2 pb-1 sm:gap-2 sm:pb-3">
+            <div className="eoc-ribbon-dark w-full max-w-[540px] rounded-md px-4 py-1 text-center">
+              <p className="eoc-font-body text-[11px] font-semibold text-[#F5E7C4] sm:text-sm">
+                <span className="font-bold text-[#F5C64E]">Tip: </span>
+                {LOADING_TIPS[tipIndex]}
+              </p>
             </div>
 
-            {/* RIGHT: Dramatic Desert Knight SVG */}
-            <div className="sh-menu-hero relative flex h-full min-h-[165px] items-center justify-center overflow-hidden rounded-xl border-2 border-[#C99A4E]/75 bg-[#1B140E] shadow-inner sm:min-h-[320px] sm:rounded-2xl">
-              <DesertKnightHeroSvg className="h-full w-full object-cover" />
+            <div className="eoc-progress-track relative h-4 w-full overflow-hidden rounded-sm sm:h-5">
+              <div
+                className="eoc-progress-fill h-full transition-[width] duration-150"
+                style={{width: `${bootProgress}%`}}
+              />
+            </div>
+
+            <div className="flex items-center gap-3 text-center">
+              <span className="h-[1px] w-10 bg-[#D8A84D]/70" />
+              <p className="eoc-font-display text-xs font-bold tracking-wider text-[#F7E5B8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] sm:text-sm">
+                Loading... {bootProgress}%
+              </p>
+              <span className="h-[1px] w-10 bg-[#D8A84D]/70" />
+            </div>
+            <p className="eoc-font-body -mt-1 text-[10px] text-[#E6D09E] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[11px]">
+              {bootLabel}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================
+          SCREEN 8: MAIN MENU (Left Logo + Ribbon + ONLY 5 Buttons!)
+          ============================================================ */}
+      {stage === 'menu' && (
+        <div
+          className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden"
+          style={{
+            paddingLeft: 'max(0.9rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.9rem, env(safe-area-inset-right, 0px))',
+            paddingTop: 'max(0.6rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.55rem, env(safe-area-inset-bottom, 0px))',
+          }}
+        >
+          <DesertCitadelBackdrop variant="menu" />
+
+          {/* Subtle Top-Right Active Profile Chip (only when profile exists!) */}
+          {activeProfile && (
+            <button
+              type="button"
+              onClick={openProfileDirect}
+              title="Switch / Edit Commander Profile"
+              className="eoc-ribbon-dark fixed z-40 flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-left transition-colors hover:border-[#FFE08A]"
+              style={{
+                top: 'max(0.55rem, env(safe-area-inset-top, 0px))',
+                right: 'max(0.65rem, env(safe-area-inset-right, 0px))',
+              }}
+            >
+              <BannerShieldSvg
+                symbol={activeProfile.bannerId ?? 'crown'}
+                colorHex={activeProfile.bannerColorHex ?? activeProfile.shieldColorHex}
+                className="h-5 w-4 shrink-0"
+              />
+              <span className="eoc-font-body max-w-[100px] truncate text-xs font-bold text-[#F5E4BA]">
+                {activeProfile.name}
+              </span>
+            </button>
+          )}
+
+          {/* Left Column: Title Crest + Build • Rule • Conquer + 5 Buttons */}
+          <div className="relative z-10 flex min-h-0 flex-1 flex-col items-start justify-center gap-2 pl-1 sm:gap-3 sm:pl-6 md:pl-12">
+            <div className="eoc-mobile-compact-logo">
+              <EmpireTitleLogo subtitle="Build • Rule • Conquer" />
+            </div>
+
+            <div className="flex w-full max-w-[235px] flex-col gap-1.5 sm:max-w-[270px] sm:gap-2">
+              <button
+                type="button"
+                onClick={openNewGameWizard}
+                className="eoc-btn-gold eoc-font-display eoc-mobile-btn flex cursor-pointer items-center gap-3 rounded-md px-4 py-2 text-left text-sm font-extrabold sm:px-5 sm:py-2.5 sm:text-[15px]"
+              >
+                <Swords className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2.2} />
+                <span>New Game</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => goStage('load', true)}
+                className="eoc-btn-parchment eoc-font-display eoc-mobile-btn flex cursor-pointer items-center justify-between rounded-md px-4 py-1.5 text-left text-sm font-bold sm:px-5 sm:py-2 sm:text-[15px]"
+              >
+                <span className="flex items-center gap-3">
+                  <FolderOpen className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2} />
+                  <span>Load Game</span>
+                </span>
+                {savedBattles.length > 0 && (
+                  <span className="rounded bg-[#2A1C0E]/85 px-1.5 py-0.5 font-mono text-[9.5px] text-[#F5D88A]">
+                    {savedBattles.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => goStage('options', true)}
+                className="eoc-btn-parchment eoc-font-display eoc-mobile-btn flex cursor-pointer items-center gap-3 rounded-md px-4 py-1.5 text-left text-sm font-bold sm:px-5 sm:py-2 sm:text-[15px]"
+              >
+                <Settings className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2} />
+                <span>Options</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => goStage('credits', true)}
+                className="eoc-btn-parchment eoc-font-display eoc-mobile-btn flex cursor-pointer items-center gap-3 rounded-md px-4 py-1.5 text-left text-sm font-bold sm:px-5 sm:py-2 sm:text-[15px]"
+              >
+                <ScrollText className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2} />
+                <span>Credits</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExitToPortfolio}
+                className="eoc-btn-parchment eoc-font-display eoc-mobile-btn flex cursor-pointer items-center gap-3 rounded-md px-4 py-1.5 text-left text-sm font-bold sm:px-5 sm:py-2 sm:text-[15px]"
+              >
+                <LogOut className="h-4 w-4 shrink-0 sm:h-5 sm:w-5" strokeWidth={2} />
+                <span>Exit</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom-Left Motto Ribbon */}
+          <div className="relative z-10 flex items-center pl-1 sm:pl-6 md:pl-12">
+            <div className="eoc-ribbon-dark rounded-sm px-4 py-0.5 sm:px-6 sm:py-1">
+              <p className="eoc-font-body text-[11px] font-semibold italic tracking-wide text-[#F3D999] sm:text-xs">
+                A Greater Empire Awaits...
+              </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* NEW GAME STEP-BY-STEP WIZARD (Steps 1–4: Mode, Auto-Save Profile, Kingdom, Map) */}
+      {/* SCREENS 2, 3, 4, 6: SELECT MODE -> CREATE PROFILE -> LORD SELECTION -> MAP SELECTION */}
       {stage === 'wizard' && (
         <NewGameWizard
           step={wizardStep}
@@ -1230,578 +1122,94 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           profiles={profiles}
           activeProfileId={activeProfile?.id ?? null}
           profileNameInput={profileNameInput}
-          profilePortraitInput={profilePortraitInput}
-          profileColorInput={profileColorInput}
+          profileBannerId={profileBannerId}
+          profileBannerColor={profileBannerColor}
           creatingNewProfile={creatingNewProfile}
           profileSavedToast={profileSavedToast}
-          playerFaction={playerFaction}
-          mapId={mapId}
+          selectedKingdomId={selectedKingdomId}
+          showcaseMapIndex={showcaseMapIndex}
+          mapSizeLabel={mapSizeLabel}
           trailClearedCount={activeTrail.completedMissions.length}
-          onSelectMode={setSelectedMode}
+          onChooseModeAndAdvance={handleChooseModeAndAdvance}
           onSelectExistingProfile={(id) => {
             const store = setActiveProfile(id);
             refreshProfileState(store);
-            const picked = store.profiles.find((p) => p.id === id) ?? null;
-            syncProfileFormFromActive(picked);
+            syncProfileFormFrom(store.profiles.find((p) => p.id === id) ?? null);
           }}
           onStartCreateNewProfile={() => {
             setCreatingNewProfile(true);
-            setProfileNameInput('');
-            setProfilePortraitInput('player');
-            setProfileColorInput(
-              SHIELD_COLOR_OPTIONS[Math.floor(Math.random() * SHIELD_COLOR_OPTIONS.length)],
-            );
+            setProfileNameInput('Player');
+            setProfileBannerId('crown');
+            setProfileBannerColor(BANNER_COLORS[0].hex);
           }}
           onDeleteProfile={(id) => {
             const store = deleteCommanderProfile(id);
             refreshProfileState(store);
-            const nextActive =
-              store.profiles.find((p) => p.id === store.activeProfileId) ??
-              store.profiles[0] ??
-              null;
-            syncProfileFormFromActive(nextActive);
+            syncProfileFormFrom(
+              store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0] ?? null,
+            );
           }}
           onChangeProfileName={setProfileNameInput}
-          onChangeProfilePortrait={setProfilePortraitInput}
-          onChangeProfileColor={setProfileColorInput}
-          onSelectFaction={setPlayerFaction}
-          onSelectMap={setMapId}
+          onChangeBannerId={setProfileBannerId}
+          onChangeBannerColor={setProfileBannerColor}
+          onSelectKingdom={(kId, engineFacId) => {
+            setSelectedKingdomId(kId);
+            setPlayerFaction(engineFacId);
+          }}
+          onSelectShowcaseMap={(index, engineMapId) => {
+            setShowcaseMapIndex(index);
+            setMapId(engineMapId);
+          }}
+          onChangeMapSizeLabel={setMapSizeLabel}
           onBack={handleWizardBack}
           onNext={handleWizardNext}
           onStartBuild={() => void handleStartFreeBuild()}
-          onExit={handleExitToPortfolio}
           onUiClick={playClick}
         />
       )}
 
-      {/* LOAD SAVED BATTLE */}
-      {stage === 'load' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/82 p-2 backdrop-blur-[2px]">
-          <div className="sh-stone-bar flex max-h-[calc(100dvh-14px)] w-full max-w-[min(560px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-2xl p-3 sm:p-5">
-            <div className="flex items-center justify-between border-b border-[#C99A4E]/35 pb-1.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => goStage('menu', true)}
-                  className="cursor-pointer rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
-                >
-                  ← Back
-                </button>
-                <h2 className="font-serif text-sm font-extrabold text-[#F5A623] sm:text-lg">
-                  Load Saved Battle
-                </h2>
-              </div>
-              <span className="font-mono text-[9.5px] text-[#D6C3A0]">
-                {activeProfile?.name}
-              </span>
-            </div>
-
-            {savedBattles.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#C99A4E]/40 bg-black/25 px-4 py-8 text-center">
-                <FolderOpen className="mb-2 h-8 w-8 text-[#C99A4E]/60" />
-                <p className="text-xs font-bold text-[#EEDBB3]">No saved battles yet</p>
-                <p className="mt-1 text-[10.5px] text-[#B8A684]">
-                  Pause during any battle and choose “Save Match” to resume later.
-                </p>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                {savedBattles.map((sav) => (
-                  <div
-                    key={sav.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-[#C99A4E]/45 bg-black/30 p-2"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleLoadSavedBattle(sav)}
-                      className="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
-                    >
-                      <p className="truncate font-serif text-xs font-extrabold text-[#FDE68A] sm:text-sm">
-                        {sav.title}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[9px] text-[#D6C3A0]">
-                        {formatDuration(sav.elapsedSeconds)} · {sav.gold}G · {sav.unitCount} Troops ·{' '}
-                        {new Date(sav.savedAt).toLocaleDateString()}
-                      </p>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleLoadSavedBattle(sav)}
-                      className="shrink-0 cursor-pointer rounded-lg bg-[#F5A623] px-3 py-1 text-[10.5px] font-black text-[#1A130B] hover:bg-[#FDE047]"
-                    >
-                      Resume
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Delete save"
-                      onClick={() => handleDeleteSavedBattle(sav.id)}
-                      className="shrink-0 cursor-pointer rounded bg-rose-950/60 p-1.5 text-rose-300 hover:bg-rose-800"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* OPTIONS PANEL */}
-      {stage === 'options' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/82 p-2 backdrop-blur-[2px]">
-          <div className="sh-stone-bar flex max-h-[calc(100dvh-14px)] w-full max-w-[min(580px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto rounded-2xl p-3 sm:gap-3 sm:p-5">
-            <div className="flex items-center justify-between border-b border-[#C99A4E]/35 pb-1.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => goStage('menu', true)}
-                  className="cursor-pointer rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
-                >
-                  ← Back
-                </button>
-                <h2 className="font-serif text-sm font-extrabold text-[#F5A623] sm:text-lg">
-                  Options &amp; Controls
-                </h2>
-              </div>
-              <Volume2 className="h-4 w-4 text-[#F5A623]" />
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:gap-3">
-              {/* Music Volume */}
-              <div className="rounded-xl border border-white/12 bg-black/25 p-2.5">
-                <div className="mb-1 flex items-center justify-between text-[10.5px] font-bold text-[#F9F0D6]">
-                  <span>Desert Music Volume</span>
-                  <span className="font-mono text-[#F5A623]">
-                    {Math.round(activeOptions.musicVolume * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(activeOptions.musicVolume * 100)}
-                  onChange={(e) =>
-                    handleUpdateOptions({musicVolume: Number(e.target.value) / 100})
-                  }
-                  className="w-full accent-[#F5A623]"
-                />
-              </div>
-
-              {/* SFX Volume */}
-              <div className="rounded-xl border border-white/12 bg-black/25 p-2.5">
-                <div className="mb-1 flex items-center justify-between text-[10.5px] font-bold text-[#F9F0D6]">
-                  <span>SFX Volume</span>
-                  <span className="font-mono text-[#F5A623]">
-                    {Math.round(activeOptions.sfxVolume * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(activeOptions.sfxVolume * 100)}
-                  onChange={(e) =>
-                    handleUpdateOptions({sfxVolume: Number(e.target.value) / 100})
-                  }
-                  className="w-full accent-[#F5A623]"
-                />
-              </div>
-
-              {/* Default Game Speed */}
-              <div className="rounded-xl border border-white/12 bg-black/25 p-2.5">
-                <p className="mb-1.5 text-[10.5px] font-bold text-[#F9F0D6]">Default Game Speed</p>
-                <div className="grid grid-cols-4 gap-1">
-                  {([0.5, 1, 1.5, 2] as const).map((sp) => (
-                    <button
-                      key={sp}
-                      type="button"
-                      onClick={() => {
-                        playClick();
-                        handleUpdateOptions({defaultSpeed: sp});
-                      }}
-                      className={`cursor-pointer rounded py-1 font-mono text-[10.5px] font-bold ${
-                        activeOptions.defaultSpeed === sp
-                          ? 'bg-[#F5A623] text-[#1A130B]'
-                          : 'bg-white/10 text-[#EEDBB3]'
-                      }`}
-                    >
-                      {sp}×
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Graphics Quality */}
-              <div className="rounded-xl border border-white/12 bg-black/25 p-2.5">
-                <p className="mb-1.5 text-[10.5px] font-bold text-[#F9F0D6]">Graphics Quality</p>
-                <div className="grid grid-cols-3 gap-1">
-                  {(['low', 'medium', 'high'] as const).map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => {
-                        playClick();
-                        handleUpdateOptions({graphicsQuality: q});
-                      }}
-                      className={`cursor-pointer rounded py-1 text-[10.5px] font-bold capitalize ${
-                        activeOptions.graphicsQuality === q
-                          ? 'bg-emerald-500 text-[#0F1E36]'
-                          : 'bg-white/10 text-[#EEDBB3]'
-                      }`}
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Compact Controls Guide */}
-            <div className="rounded-xl border border-[#C99A4E]/35 bg-black/25 p-2 text-[10px] leading-relaxed text-[#EEDBB3]">
-              <p><strong className="text-[#FDE68A]">PC:</strong> Left-Click/Drag box select &amp; walls · Right-Click/Esc cancel · WASD/Arrows/Middle-Drag pan · Wheel zoom · Space center Keep.</p>
-              <p><strong className="text-[#86EFAC]">Touch:</strong> 1-finger swipe pan · 2-finger pinch zoom · Single tap act · <strong>Hold (0.25s) + Drag</strong> Box Select / Wall Drag · Quick double-tap cancel.</p>
-            </div>
-
-            {/* Profile Actions */}
-            {activeProfile && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#C99A4E]/30 pt-2">
-                <div className="flex items-center gap-2">
-                  <LordPortraitSvg
-                    lordId={activeProfile.portraitId}
-                    accentHex={activeProfile.shieldColorHex}
-                    className="h-8 w-8"
-                  />
-                  <span className="text-xs font-extrabold text-[#F9F0D6]">{activeProfile.name}</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playClick();
-                      setEditingProfileId(activeProfile.id);
-                      setProfileNameInput(activeProfile.name);
-                      setProfilePortraitInput(activeProfile.portraitId);
-                      setProfileColorInput(activeProfile.shieldColorHex);
-                      setStage('profile_create');
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-white/12 px-2.5 py-1 text-[10.5px] font-bold text-[#F9F0D6] hover:bg-white/20"
-                  >
-                    <User className="h-3 w-3" />
-                    <span>Edit Profile</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => goStage('profile_manage', true)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#C99A4E]/55 bg-[#F5A623]/15 px-2.5 py-1 text-[10.5px] font-bold text-[#FDE68A] hover:bg-[#F5A623]/30"
-                  >
-                    <Users className="h-3 w-3" />
-                    <span>Switch Profile</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* CREDITS (Royal Parchment) */}
-      {stage === 'credits' && (
-        <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#0F1E36]/82 p-2 backdrop-blur-[2px]">
-          <div className="sh-parchment flex max-h-[calc(100dvh-16px)] w-full max-w-[min(460px,calc(100vw-16px))] flex-col items-center gap-2 overflow-y-auto rounded-2xl p-4 text-center text-[#2C2014] shadow-2xl sm:gap-3 sm:p-6">
-            <EmpireCrestLogo className="h-14 w-14 sm:h-20 sm:w-20" />
-            <div>
-              <h2 className="font-serif text-lg font-extrabold text-[#1E140B] sm:text-2xl">
-                Empire of Crowns — Desert Siege RTS
-              </h2>
-              <p className="mt-1 text-xs font-bold text-[#7C4E12] sm:text-sm">
-                Created &amp; Directed by Rahmatullah (2026)
-              </p>
-              <p className="mt-2 text-[11px] leading-relaxed text-[#4B3824] sm:text-xs">
-                AI-Assisted Web Development · React, TypeScript, Tailwind CSS, Procedural Canvas 2D
-                Engine &amp; Web Audio API
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-3 border-t border-[#B59867] pt-2 font-mono text-[10px] font-bold text-[#5C4426]">
-              <span className="inline-flex items-center gap-1">
-                <Trophy className="h-3.5 w-3.5 text-[#9C6514]" />
-                {activeStats.matchesWon} Wins
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <Award className="h-3.5 w-3.5 text-[#9C6514]" />
-                {activeTrail.completedMissions.length}/50 Trail
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5 text-[#9C6514]" />
-                {activeStats.fastestVictorySeconds !== null
-                  ? formatDuration(activeStats.fastestVictorySeconds)
-                  : '—'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => goStage('menu', true)}
-              className="mt-1 inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl bg-[#2C2014] px-5 py-1.5 text-xs font-bold text-[#FDE68A] hover:bg-[#3F2E1C] sm:text-sm"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Main Menu</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 2. STEP 5 OF 5 — SKIRMISH SETUP (AI Opponents, Teams & Rules) */}
+      {/* SCREEN 7: 8-PLAYER SKIRMISH SETUP */}
       {stage === 'lobby' && (
-        <div
-          className="fixed inset-0 z-30 flex h-dvh max-h-dvh w-screen max-w-full flex-col justify-between gap-1.5 overflow-hidden bg-[#0F1E36]/86 p-1.5 backdrop-blur-[2px] sm:gap-2.5 sm:p-3"
-          style={{
-            paddingLeft: 'max(0.45rem, env(safe-area-inset-left, 0px))',
-            paddingRight: 'max(0.45rem, env(safe-area-inset-right, 0px))',
-            paddingTop: 'max(0.35rem, env(safe-area-inset-top, 0px))',
-            paddingBottom: 'max(0.35rem, env(safe-area-inset-bottom, 0px))',
+        <SkirmishSetupView
+          playerBannerId={activeProfile?.bannerId ?? profileBannerId}
+          playerBannerColor={activeProfile?.bannerColorHex ?? profileBannerColor}
+          selectedKingdomId={selectedKingdomId}
+          rows={skirmishRows}
+          showcaseMapIndex={showcaseMapIndex}
+          mapSizeLabel={mapSizeLabel}
+          startingRes={startingRes}
+          speedPreset={speedPreset}
+          victoryMode={victoryMode}
+          timeLimit={timeLimit}
+          teamRule={teamRule}
+          allowAllies={allowAllies}
+          onUpdateRow={(slotIndex, patch) => {
+            setSkirmishRows((prev) =>
+              prev.map((r) => (r.slotIndex === slotIndex ? {...r, ...patch} : r)),
+            );
           }}
-        >
-          {/* Breadcrumb Header */}
-          <div className="sh-stone-bar flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1 sm:rounded-xl sm:px-3.5 sm:py-1.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  playSlide();
-                  setWizardStep('map');
-                  setStage('wizard');
-                }}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-white/10 px-2 py-0.5 text-[10.5px] font-bold text-[#F7EED4] hover:bg-white/20"
-              >
-                <ArrowLeft className="h-3 w-3" />
-                <span>Back</span>
-              </button>
-              <div className="min-w-0">
-                <p className="font-mono text-[8.5px] font-bold uppercase tracking-[0.18em] text-[#F5A623] sm:text-[9.5px]">
-                  New Game · Step 5 of 5
-                </p>
-                <h2 className="truncate font-serif text-xs font-extrabold leading-tight text-[#F9F0D6] sm:text-base">
-                  Skirmish Setup · <span className="text-[#F5A623]">{selectedMap.name}</span>
-                </h2>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <EmpireCrestLogo className="h-6 w-6 sm:h-7 sm:w-7" />
-              <button
-                type="button"
-                onClick={handleExitToPortfolio}
-                aria-label="Exit to portfolio"
-                className="inline-flex cursor-pointer items-center rounded border border-white/20 p-1 text-[#F7EED4] hover:bg-[#F5A623] hover:text-[#1E160E]"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Scrollable Middle Body — All 4 Lord Cards Front & Center */}
-          <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5 sm:gap-2">
-
-            {/* 4 Lord Portrait Cards — Fully Visible & Unclipped */}
-            <div className="sh-lobby-lords sh-stone-bar flex min-h-[144px] shrink-0 flex-col gap-1 rounded-xl p-1.5 sm:min-h-0 sm:flex-1 sm:p-2.5">
-              <div className="flex shrink-0 items-center justify-between">
-                <span className="flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-[#F5A623] sm:text-[9.5px]">
-                  <Users className="h-3 w-3" />
-                  Lords &amp; Teams (1v1 · 2v2 · FFA)
-                </span>
-                <span className="font-mono text-[8.5px] text-[#D6C3A0] sm:text-[9px]">
-                  Slot 1 vs AI Lords
-                </span>
-              </div>
-
-              <div className="grid flex-1 grid-cols-4 gap-1 sm:gap-2.5">
-                {slots.map((slot) => {
-                  const fac = getFactionById(playerFaction);
-                  const lord = getAiLordById(slot.lordId ?? 'emir_tariq');
-
-                  if (!slot.enabled) {
-                    return (
-                      <button
-                        key={slot.slotIndex}
-                        type="button"
-                        onClick={() => {
-                          playClick();
-                          updateSlot(slot.slotIndex, {enabled: true});
-                        }}
-                        className="flex min-h-[112px] cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#C99A4E]/45 bg-black/25 p-1 text-center text-[10px] font-semibold text-[#C9B38C] hover:border-[#F5A623] hover:text-[#F5A623]"
-                      >
-                        <Plus className="h-4 w-4" />
-                        <span>Add AI</span>
-                      </button>
-                    );
-                  }
-
-                  return (
-                    <div
-                      key={slot.slotIndex}
-                      className="flex min-w-0 flex-col justify-between gap-1 rounded-lg border border-[#C99A4E]/50 bg-gradient-to-b from-[#33271B] to-[#1D160F] p-1 sm:p-2"
-                    >
-                      <div className="flex items-start justify-between gap-1">
-                        <span className="rounded bg-[#0F1E36] px-1 py-0.5 font-mono text-[8px] font-bold text-[#FDE68A] sm:px-1.5 sm:text-[8.5px]">
-                          T{slot.team}
-                        </span>
-                        {!slot.isHuman ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playClick();
-                              updateSlot(slot.slotIndex, {enabled: false});
-                            }}
-                            aria-label="Remove AI Lord"
-                            className="cursor-pointer rounded bg-rose-950/60 p-0.5 text-rose-300 hover:bg-rose-800"
-                          >
-                            <Trash2 className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-                          </button>
-                        ) : (
-                          <span className="rounded bg-[#F5A623] px-1 py-0.5 font-mono text-[7.5px] font-black text-[#1B140C] sm:text-[8px]">
-                            YOU
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex flex-col items-center text-center">
-                        <LordPortraitSvg
-                          lordId={slot.isHuman ? 'player' : lord.id}
-                          accentHex={slot.isHuman ? fac.bannerHex : lord.bannerHex}
-                          className="sh-lord-portrait h-8 w-8 sm:h-14 sm:w-14"
-                        />
-                        {slot.isHuman ? (
-                          <div className="mt-0.5 flex w-full flex-col items-center gap-0.5 sm:mt-1 sm:gap-1">
-                            <p className="truncate text-[9.5px] font-extrabold text-[#FDE68A] sm:text-xs">
-                              {fac.shortName}
-                            </p>
-                            <div className="flex flex-wrap justify-center gap-0.5">
-                              {FACTIONS.map((f) => (
-                                <button
-                                  key={f.id}
-                                  type="button"
-                                  onClick={() => {
-                                    playClick();
-                                    setPlayerFaction(f.id);
-                                  }}
-                                  title={f.name}
-                                  className={`h-3 w-3 cursor-pointer rounded-full border sm:h-4 sm:w-4 ${
-                                    playerFaction === f.id
-                                      ? 'scale-110 border-[#FDE047] ring-1 ring-[#F5A623]'
-                                      : 'border-white/30 opacity-70 hover:opacity-100'
-                                  }`}
-                                  style={{backgroundColor: f.bannerHex}}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="mt-0.5 w-full sm:mt-1">
-                            <select
-                              value={lord.id}
-                              onChange={(e) =>
-                                updateSlot(slot.slotIndex, {
-                                  lordId: e.target.value as AiLordId,
-                                })
-                              }
-                              className="w-full cursor-pointer rounded border border-[#C99A4E]/50 bg-[#120E0A] px-1 py-0.5 text-[9px] font-bold text-[#F9F0D6] sm:text-[10.5px]"
-                            >
-                              {AI_LORDS.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                  {l.name}
-                                </option>
-                              ))}
-                            </select>
-                            <div className="mt-0.5 truncate font-mono text-[8px] text-amber-400 sm:text-[8.5px]">
-                              {'★'.repeat(lord.difficultyStars)} · {lord.archetype}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <select
-                        aria-label="Team"
-                        value={slot.team}
-                        onChange={(e) =>
-                          updateSlot(slot.slotIndex, {
-                            team: Number(e.target.value) as 1 | 2 | 3 | 4,
-                          })
-                        }
-                        className="w-full cursor-pointer rounded border border-[#C99A4E]/45 bg-[#0F1E36] py-0.5 text-center font-mono text-[8.5px] font-bold text-[#FDE68A] sm:text-[9px]"
-                      >
-                        <option value={1}>Team 1</option>
-                        <option value={2}>Team 2</option>
-                        <option value={3}>Team 3</option>
-                        <option value={4}>Team 4</option>
-                      </select>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* BOTTOM SETUP BAR */}
-          <div className="sh-stone-bar flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg px-2 py-1 sm:gap-2 sm:rounded-xl sm:px-3 sm:py-2">
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-              <div className="flex items-center gap-1">
-                <span className="font-mono text-[9.5px] font-bold uppercase text-[#C9B38C]">
-                  Mode:
-                </span>
-                {(['standard', 'crusader', 'deathmatch'] as const).map((sc) => (
-                  <button
-                    key={sc}
-                    type="button"
-                    onClick={() => {
-                      playClick();
-                      setStartCondition(sc);
-                    }}
-                    className={`cursor-pointer rounded px-2 py-0.5 text-[10px] font-bold capitalize transition-all ${
-                      startCondition === sc
-                        ? 'bg-[#F5A623] text-[#1D150E]'
-                        : 'bg-white/10 text-[#EEDBB3] hover:bg-white/20'
-                    }`}
-                  >
-                    {sc}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center gap-1">
-                <span className="font-mono text-[9.5px] font-bold uppercase text-[#C9B38C]">
-                  Peace:
-                </span>
-                {([0, 120, 300] as const).map((pt) => (
-                  <button
-                    key={pt}
-                    type="button"
-                    onClick={() => {
-                      playClick();
-                      setPeaceTimeSec(pt);
-                    }}
-                    className={`cursor-pointer rounded px-2 py-0.5 text-[10px] font-bold transition-all ${
-                      peaceTimeSec === pt
-                        ? 'bg-sky-500 text-white'
-                        : 'bg-white/10 text-[#EEDBB3] hover:bg-white/20'
-                    }`}
-                  >
-                    {pt === 0 ? 'Off' : `${pt / 60}m`}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void handleStartSkirmish()}
-              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#F5A623] px-5 py-1.5 text-xs font-black text-[#1A130B] shadow-[0_6px_20px_rgba(245,166,35,0.42)] transition-all hover:scale-[1.02] hover:bg-[#FDE047] sm:min-h-[40px] sm:rounded-xl sm:px-6 sm:text-sm"
-            >
-              <Swords className="h-4 w-4" strokeWidth={2.3} />
-              <span>Start Game</span>
-            </button>
-          </div>
-        </div>
+          onSelectShowcaseMap={(index, engineMapId) => {
+            setShowcaseMapIndex(index);
+            setMapId(engineMapId);
+          }}
+          onChangeMapSize={setMapSizeLabel}
+          onChangeStartingRes={setStartingRes}
+          onChangeSpeed={setSpeedPreset}
+          onChangeVictory={setVictoryMode}
+          onChangeTimeLimit={setTimeLimit}
+          onChangeTeamRule={setTeamRule}
+          onChangeAllowAllies={setAllowAllies}
+          onBack={() => {
+            playSlide();
+            setWizardStep('map');
+            setStage('wizard');
+          }}
+          onStartGame={() => void handleStartSkirmish()}
+          onUiClick={playClick}
+        />
       )}
 
-      {/* 3. STEP 4 OF 4 — AUTHENTIC 50-MISSION EXTREME TRAIL */}
+      {/* 50-MISSION EXTREME TRAIL */}
       {stage === 'trail' && (
         <ExtremeTrail50View
           playerFaction={playerFaction}
@@ -1819,70 +1227,225 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         />
       )}
 
-      {/* PRE-BATTLE LOADING SCREEN (0% -> 100%, ONLY when launching battle) */}
-      {stage === 'loading' && (
-        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#0F1E36] px-6">
-          <div
-            aria-hidden="true"
-            className="launcher-grid-pattern pointer-events-none absolute inset-0 opacity-55"
-          />
-          <div className="relative z-10 flex w-full max-w-md flex-col items-center text-center">
-            <EmpireCrestLogo className="mb-2 h-20 w-20 drop-shadow-[0_12px_28px_rgba(245,166,35,0.28)] sm:mb-3 sm:h-24 sm:w-24" />
-            <p className="font-mono text-[10.5px] font-bold uppercase tracking-[0.2em] text-[#F5A623]">
-              {loadMatchupLabel}
-            </p>
-            <h2 className="mt-1 font-serif text-xl font-extrabold tracking-wide text-[#F7EED4] sm:text-3xl">
-              EMPIRE OF <span className="text-[#F5A623]">CROWNS</span>
-            </h2>
+      {/* SCREEN 5: OPTIONS (Aged Parchment + Golden Sliders + Brightness CSS Filter!) */}
+      {stage === 'options' && (
+        <OptionsParchmentView
+          options={activeOptions}
+          onApply={handleApplyOptions}
+          onBack={() => goStage('menu', true)}
+          onUiClick={playClick}
+        />
+      )}
 
-            {loadError ? (
-              <div className="mt-5 w-full rounded-2xl border border-rose-400/35 bg-rose-950/55 p-4 text-left">
-                <p className="text-sm font-semibold text-rose-200">Canvas Error</p>
-                <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/35 p-2 font-mono text-[10px] leading-relaxed text-rose-100/85">
-                  {loadError}
-                </pre>
-                <button
-                  type="button"
-                  onClick={handleReturnToMenu}
-                  className="mt-3 inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#FAF8F3] px-4 py-2 text-xs font-semibold text-[#0F1E36]"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  <span>Back to Main Menu</span>
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="mt-5 w-full">
-                  <div className="mb-1.5 flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#EEDBB3]">{loadLabel}</span>
-                    <span className="font-mono font-bold text-[#F5A623] tabular-nums">
-                      {loadPercent}%
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full overflow-hidden rounded-full border border-[#C99A4E]/45 bg-[#1B150E]">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#D97706] to-[#F5A623] transition-all duration-150"
-                      style={{width: `${loadPercent}%`}}
-                    />
-                  </div>
-                </div>
-                <div className="mt-4 w-full rounded-xl border border-[#C99A4E]/30 bg-[#1B150E]/75 px-3.5 py-2 text-[11px] leading-relaxed text-[#EEDBB3]">
-                  <span className="mr-1.5 font-mono font-bold text-[#F5A623]">TIP</span>
-                  {LOADING_TIPS[tipIndex]}
-                </div>
-              </>
-            )}
+      {/* LOAD SAVED GAME */}
+      {stage === 'load' && (
+        <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden p-2 sm:p-4">
+          <DesertCitadelBackdrop variant="citadel" dim />
+          <div className="relative z-10 flex items-center justify-between">
+            <div className="eoc-mobile-compact-logo">
+              <EmpireTitleLogo compact />
+            </div>
+            <OrnateHeaderPlaque title="Load Game" />
+            <div className="hidden w-[160px] md:block" />
           </div>
+
+          <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center py-2">
+            <div className="eoc-parchment-panel flex max-h-full w-full max-w-[580px] flex-col gap-2 overflow-y-auto rounded-lg p-3 text-[#231507] sm:p-5">
+              {savedBattles.length === 0 ? (
+                <div className="eoc-parchment-inset flex flex-col items-center justify-center rounded-md px-4 py-8 text-center">
+                  <FolderOpen className="mb-2 h-8 w-8 text-[#7C5828]" />
+                  <p className="eoc-font-display text-sm font-bold text-[#2A1A0A]">
+                    No Saved Battles Yet
+                  </p>
+                  <p className="eoc-font-body mt-1 text-xs text-[#543A1C]">
+                    Pause during any match and choose “Save Match” to store your campaign here.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  {savedBattles.map((sav) => (
+                    <div
+                      key={sav.id}
+                      className="eoc-parchment-inset flex items-center justify-between gap-2 rounded-md p-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleLoadSavedBattle(sav)}
+                        className="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
+                      >
+                        <p className="eoc-font-display truncate text-xs font-extrabold text-[#211406] sm:text-sm">
+                          {sav.title}
+                        </p>
+                        <p className="eoc-font-body text-[11px] font-semibold text-[#54391A]">
+                          {formatDuration(sav.elapsedSeconds)} · {sav.gold}G · {sav.unitCount} Troops ·{' '}
+                          {new Date(sav.savedAt).toLocaleDateString()}
+                        </p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleLoadSavedBattle(sav)}
+                        className="eoc-btn-crimson eoc-font-display shrink-0 cursor-pointer rounded px-3 py-1 text-[10.5px] font-bold"
+                      >
+                        Resume
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Delete save"
+                        onClick={() => handleDeleteSavedBattle(sav.id)}
+                        className="shrink-0 cursor-pointer rounded bg-[#6E1F1A] p-1.5 text-[#F6E2CE] hover:bg-[#9E241C]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="relative z-10 flex justify-center">
+            <button
+              type="button"
+              onClick={() => goStage('menu', true)}
+              className="eoc-btn-dark eoc-font-display eoc-mobile-btn inline-flex min-w-[150px] cursor-pointer items-center justify-center gap-2 rounded-md px-5 py-1.5 text-xs font-bold sm:py-2 sm:text-sm"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[#F2CB6B]" />
+              <span>Back</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* CREDITS (Royal Parchment Scroll) */}
+      {stage === 'credits' && (
+        <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden p-2 sm:p-4">
+          <DesertCitadelBackdrop variant="citadel" dim />
+          <div className="relative z-10 flex items-center justify-center">
+            <OrnateHeaderPlaque title="Credits" />
+          </div>
+
+          <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center py-2">
+            <div className="eoc-parchment-panel flex max-h-full w-full max-w-[490px] flex-col items-center gap-2 overflow-y-auto rounded-lg p-4 text-center text-[#241608] sm:gap-3 sm:p-6">
+              <EmpireTitleLogo compact />
+              <div>
+                <h2 className="eoc-font-display text-base font-extrabold text-[#1E1205] sm:text-xl">
+                  Empire of Crowns — Desert Siege RTS
+                </h2>
+                <p className="eoc-font-body mt-1 text-sm font-bold text-[#7C4E12] sm:text-base">
+                  Created &amp; Directed by Rahmatullah (2026)
+                </p>
+                <p className="eoc-font-body mt-2 text-xs leading-relaxed text-[#422D16] sm:text-sm">
+                  AI-Assisted Web Development · React, TypeScript, Tailwind CSS, Procedural Canvas 2D
+                  Engine &amp; Web Audio API
+                </p>
+              </div>
+              <div className="eoc-font-body flex flex-wrap items-center justify-center gap-4 border-t border-[#8B6632]/45 pt-2 text-xs font-bold text-[#4D361C]">
+                <span className="inline-flex items-center gap-1">
+                  <Trophy className="h-3.5 w-3.5 text-[#915E10]" />
+                  {activeStats.matchesWon} Wins
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Award className="h-3.5 w-3.5 text-[#915E10]" />
+                  {activeTrail.completedMissions.length}/50 Trail
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3.5 w-3.5 text-[#915E10]" />
+                  {activeStats.fastestVictorySeconds !== null
+                    ? formatDuration(activeStats.fastestVictorySeconds)
+                    : '—'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="relative z-10 flex justify-center">
+            <button
+              type="button"
+              onClick={() => goStage('menu', true)}
+              className="eoc-btn-dark eoc-font-display eoc-mobile-btn inline-flex min-w-[160px] cursor-pointer items-center justify-center gap-2 rounded-md px-5 py-1.5 text-xs font-bold sm:py-2 sm:text-sm"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[#F2CB6B]" />
+              <span>Back to Main Menu</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================
+          PRE-BATTLE LOADING SCREEN #2 (Start Game -> Isometric Battle)
+          ============================================================ */}
+      {stage === 'loading' && (
+        <div
+          className="fixed inset-0 z-40 flex flex-col justify-between overflow-hidden"
+          style={{
+            paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
+            paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))',
+            paddingTop: 'max(0.65rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+          }}
+        >
+          <DesertCitadelBackdrop variant="loading" framed />
+
+          <div className="relative z-10 flex flex-wrap items-start justify-between gap-2 pl-1 pt-1 sm:pl-4 sm:pt-3">
+            <EmpireTitleLogo />
+            <div className="eoc-ribbon-dark mr-2 rounded-md px-4 py-1 text-right">
+              <p className="eoc-font-display text-[11px] font-bold text-[#F5C84C] sm:text-xs">
+                {loadMatchupLabel}
+              </p>
+            </div>
+          </div>
+
+          {loadError ? (
+            <div className="relative z-10 mx-auto w-full max-w-md rounded-lg border-2 border-rose-400/55 bg-[#2A100E]/92 p-4 text-left">
+              <p className="eoc-font-display text-sm font-bold text-rose-200">Canvas Error</p>
+              <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/45 p-2 font-mono text-[10px] text-rose-100/90">
+                {loadError}
+              </pre>
+              <button
+                type="button"
+                onClick={handleReturnToMenu}
+                className="eoc-btn-parchment eoc-font-display mt-3 inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-md px-4 py-2 text-xs font-bold"
+              >
+                <ArrowLeft className="h-4 w-4" />
+                <span>Back to Main Menu</span>
+              </button>
+            </div>
+          ) : (
+            <div className="relative z-10 mx-auto flex w-full max-w-[660px] flex-col items-center gap-1.5 px-2 pb-1 sm:gap-2 sm:pb-3">
+              <div className="eoc-ribbon-dark w-full max-w-[540px] rounded-md px-4 py-1 text-center">
+                <p className="eoc-font-body text-[11px] font-semibold text-[#F5E7C4] sm:text-sm">
+                  <span className="font-bold text-[#F5C64E]">Tip: </span>
+                  {LOADING_TIPS[tipIndex]}
+                </p>
+              </div>
+              <div className="eoc-progress-track relative h-4 w-full overflow-hidden rounded-sm sm:h-5">
+                <div
+                  className="eoc-progress-fill h-full transition-[width] duration-150"
+                  style={{width: `${loadPercent}%`}}
+                />
+              </div>
+              <div className="flex items-center gap-3 text-center">
+                <span className="h-[1px] w-10 bg-[#D8A84D]/70" />
+                <p className="eoc-font-display text-xs font-bold tracking-wider text-[#F7E5B8] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] sm:text-sm">
+                  Loading... {loadPercent}%
+                </p>
+                <span className="h-[1px] w-10 bg-[#D8A84D]/70" />
+              </div>
+              <p className="eoc-font-body -mt-1 text-[10px] text-[#E6D09E] drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[11px]">
+                {loadLabel}
+              </p>
+            </div>
+          )}
         </div>
       )}
 
       {/* IN-GAME PAUSE / SAVE / LOAD MENU */}
       {showPauseMenu && stage === 'playing' && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1E36]/78 p-2 backdrop-blur-[2px]">
-          <div className="sh-stone-bar flex max-h-[calc(100dvh-16px)] w-full max-w-[min(360px,calc(100vw-16px))] flex-col gap-1.5 overflow-y-auto rounded-2xl p-3 text-center sm:gap-2 sm:p-4">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1826]/72 p-2 backdrop-blur-[2px]">
+          <div className="eoc-parchment-panel flex max-h-[calc(100dvh-16px)] w-full max-w-[360px] flex-col gap-1.5 overflow-y-auto rounded-lg p-3 text-center text-[#241608] sm:gap-2 sm:p-4">
             {pauseSubPanel === 'main' ? (
               <>
-                <h3 className="font-serif text-base font-extrabold text-[#F9F0D6] sm:text-lg">
+                <h3 className="eoc-font-display text-base font-extrabold sm:text-lg">
                   Battle Paused
                 </h3>
                 <button
@@ -1891,7 +1454,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                     playClick();
                     setShowPauseMenu(false);
                   }}
-                  className="min-h-[34px] cursor-pointer rounded-xl bg-[#F5A623] text-xs font-black text-[#1A130B] hover:bg-[#FDE047] sm:min-h-[38px] sm:text-sm"
+                  className="eoc-btn-gold eoc-font-display min-h-[34px] cursor-pointer rounded-md text-xs font-extrabold sm:text-sm"
                 >
                   Resume Battle
                 </button>
@@ -1899,9 +1462,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                   <button
                     type="button"
                     onClick={handleSaveActiveMatch}
-                    className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-xl border border-emerald-400/45 bg-emerald-950/50 text-xs font-bold text-emerald-200 hover:bg-emerald-900/60"
+                    className="eoc-btn-dark eoc-font-display inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-md text-[11px] font-bold"
                   >
-                    <Save className="h-3.5 w-3.5" />
+                    <Save className="h-3.5 w-3.5 text-[#F5C64E]" />
                     <span>Save Match</span>
                   </button>
                   <button
@@ -1910,16 +1473,16 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                       playSlide();
                       setPauseSubPanel('load');
                     }}
-                    className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-xl border border-sky-400/45 bg-sky-950/50 text-xs font-bold text-sky-200 hover:bg-sky-900/60"
+                    className="eoc-btn-dark eoc-font-display inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-md text-[11px] font-bold"
                   >
-                    <FolderOpen className="h-3.5 w-3.5" />
+                    <FolderOpen className="h-3.5 w-3.5 text-[#F5C64E]" />
                     <span>Load Match</span>
                   </button>
                 </div>
                 <button
                   type="button"
                   onClick={() => void handleRetryCurrent()}
-                  className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-white/10 text-xs font-semibold text-[#F9F0D6] hover:bg-white/20 sm:text-sm"
+                  className="eoc-btn-parchment eoc-font-display inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-md text-xs font-bold"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Restart</span>
@@ -1927,38 +1490,36 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                 <button
                   type="button"
                   onClick={handleReturnToMenu}
-                  className="min-h-[34px] cursor-pointer rounded-xl border border-[#C99A4E]/45 bg-white/5 text-xs font-semibold text-[#EEDBB3] hover:bg-white/15 sm:text-sm"
+                  className="eoc-btn-dark eoc-font-display min-h-[34px] cursor-pointer rounded-md text-xs font-bold"
                 >
                   Main Menu
                 </button>
                 <button
                   type="button"
                   onClick={handleExitToPortfolio}
-                  className="min-h-[34px] cursor-pointer rounded-xl border border-rose-400/35 bg-rose-950/40 text-xs font-semibold text-rose-200 hover:bg-rose-900/60 sm:text-sm"
+                  className="eoc-btn-crimson eoc-font-display min-h-[34px] cursor-pointer rounded-md text-xs font-bold"
                 >
                   Exit to Portfolio
                 </button>
               </>
             ) : (
               <>
-                <div className="flex items-center justify-between border-b border-white/15 pb-1">
+                <div className="flex items-center justify-between border-b border-[#7E5B2B]/45 pb-1">
                   <button
                     type="button"
                     onClick={() => {
                       playSlide();
                       setPauseSubPanel('main');
                     }}
-                    className="cursor-pointer rounded bg-white/10 px-2 py-0.5 text-[10px] font-bold text-[#F7EED4]"
+                    className="eoc-btn-dark eoc-font-display cursor-pointer rounded px-2 py-0.5 text-[10px] font-bold"
                   >
                     ← Back
                   </button>
-                  <span className="font-serif text-sm font-extrabold text-[#F5A623]">
-                    Load Saved Match
-                  </span>
+                  <span className="eoc-font-display text-sm font-extrabold">Load Saved Match</span>
                   <span className="w-8" />
                 </div>
                 {savedBattles.length === 0 ? (
-                  <p className="py-4 text-[11px] text-[#D6C3A0]">No saved battles yet.</p>
+                  <p className="eoc-font-body py-4 text-xs text-[#543A1C]">No saved battles yet.</p>
                 ) : (
                   <div className="flex max-h-[200px] flex-col gap-1 overflow-y-auto text-left">
                     {savedBattles.map((sav) => (
@@ -1966,15 +1527,17 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                         key={sav.id}
                         type="button"
                         onClick={() => handleLoadSavedBattle(sav)}
-                        className="flex cursor-pointer items-center justify-between rounded-lg border border-[#C99A4E]/40 bg-black/30 px-2.5 py-1.5 hover:border-[#F5A623]"
+                        className="eoc-parchment-inset flex cursor-pointer items-center justify-between rounded px-2.5 py-1.5 hover:border-[#D4962A]"
                       >
                         <div className="min-w-0 pr-2">
-                          <p className="truncate text-[11px] font-bold text-[#FDE68A]">{sav.title}</p>
-                          <p className="font-mono text-[9px] text-[#D6C3A0]">
+                          <p className="eoc-font-display truncate text-[11px] font-extrabold">
+                            {sav.title}
+                          </p>
+                          <p className="eoc-font-body text-[10px] font-semibold text-[#5B3D1B]">
                             {formatDuration(sav.elapsedSeconds)} · {sav.gold}G · {sav.unitCount} units
                           </p>
                         </div>
-                        <span className="shrink-0 font-mono text-[9.5px] font-black text-[#F5A623]">
+                        <span className="eoc-font-display shrink-0 text-[10px] font-extrabold text-[#7D1510]">
                           LOAD
                         </span>
                       </button>
@@ -1989,61 +1552,61 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* VICTORY / DEFEAT OVERLAY (Appears after 1.5s crumbling Keep FX!) */}
       {(stage === 'victory' || stage === 'defeat') && snapshot?.matchSummary && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1E36]/84 p-2 backdrop-blur-[2px]">
-          <div className="sh-end-modal flex max-h-[calc(100dvh-14px)] w-full max-w-[min(430px,calc(100vw-16px))] flex-col items-center overflow-y-auto rounded-2xl border-2 border-[#F5A623] bg-gradient-to-b from-[#2E2419] to-[#131E33] p-3 text-center shadow-2xl sm:rounded-3xl sm:p-6">
-            <div className="mb-1.5 flex h-10 w-10 items-center justify-center rounded-xl bg-[#F5A623]/20 text-[#F5A623] sm:mb-3 sm:h-14 sm:w-14 sm:rounded-2xl">
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0F1826]/78 p-2 backdrop-blur-[2px]">
+          <div className="eoc-parchment-panel sh-end-modal flex max-h-[calc(100dvh-14px)] w-full max-w-[430px] flex-col items-center overflow-y-auto rounded-xl p-4 text-center text-[#241608] sm:p-6">
+            <div className="mb-1.5 flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#7E5B2B] bg-[#24180C] text-[#F5C64E] sm:h-14 sm:w-14">
               {stage === 'victory' ? (
-                <Trophy className="h-5 w-5 sm:h-8 sm:w-8" />
+                <Trophy className="h-6 w-6 sm:h-7 sm:w-7" />
               ) : (
-                <X className="h-5 w-5 text-rose-400 sm:h-8 sm:w-8" />
+                <X className="h-6 w-6 text-rose-400 sm:h-7 sm:w-7" />
               )}
             </div>
-            <h2 className="font-serif text-xl font-extrabold leading-tight text-[#F9F0D6] sm:text-3xl">
+            <h2 className="eoc-font-display text-2xl font-extrabold leading-tight sm:text-3xl">
               {stage === 'victory' ? 'VICTORY!' : 'DEFEAT'}
             </h2>
             {snapshot.matchSummary.isNewRecord && (
-              <span className="mt-1 rounded-full bg-emerald-500/20 px-3 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+              <span className="mt-1 rounded-full bg-[#1C5631] px-3 py-0.5 text-[10.5px] font-bold text-[#D9FBE2]">
                 New Fastest Record!
               </span>
             )}
-            <div className="mt-2.5 grid w-full grid-cols-2 gap-1.5 text-[10.5px] sm:mt-4 sm:gap-2 sm:text-xs">
-              <div className="rounded-lg bg-black/30 p-1.5 sm:rounded-xl sm:p-2.5">
-                <span className="text-[#C4B18E]">Time</span>
-                <p className="font-mono text-sm font-bold text-[#F9F0D6] sm:text-base">
+            <div className="mt-3 grid w-full grid-cols-2 gap-1.5 text-xs sm:gap-2">
+              <div className="eoc-parchment-inset rounded p-1.5 sm:p-2">
+                <span className="eoc-font-body text-[#5E401C]">Time</span>
+                <p className="eoc-font-display text-sm font-extrabold">
                   {formatDuration(snapshot.matchSummary.elapsedSeconds)}
                 </p>
               </div>
-              <div className="rounded-lg bg-black/30 p-1.5 sm:rounded-xl sm:p-2.5">
-                <span className="text-[#C4B18E]">Defeated</span>
-                <p className="font-mono text-sm font-bold text-[#F9F0D6] sm:text-base">
+              <div className="eoc-parchment-inset rounded p-1.5 sm:p-2">
+                <span className="eoc-font-body text-[#5E401C]">Defeated</span>
+                <p className="eoc-font-display text-sm font-extrabold">
                   {snapshot.matchSummary.enemiesDefeated}
                 </p>
               </div>
-              <div className="rounded-lg bg-black/30 p-1.5 sm:rounded-xl sm:p-2.5">
-                <span className="text-[#C4B18E]">Built</span>
-                <p className="font-mono text-sm font-bold text-[#F9F0D6] sm:text-base">
+              <div className="eoc-parchment-inset rounded p-1.5 sm:p-2">
+                <span className="eoc-font-body text-[#5E401C]">Built</span>
+                <p className="eoc-font-display text-sm font-extrabold">
                   {snapshot.matchSummary.buildingsConstructed}
                 </p>
               </div>
-              <div className="rounded-lg bg-black/30 p-1.5 sm:rounded-xl sm:p-2.5">
-                <span className="text-[#C4B18E]">Outposts</span>
-                <p className="font-mono text-sm font-bold text-[#F9F0D6] sm:text-base">
+              <div className="eoc-parchment-inset rounded p-1.5 sm:p-2">
+                <span className="eoc-font-body text-[#5E401C]">Outposts</span>
+                <p className="eoc-font-display text-sm font-extrabold">
                   {snapshot.matchSummary.outpostsCaptured}
                 </p>
               </div>
             </div>
-            <div className="mt-3 flex w-full gap-2 sm:mt-5">
+            <div className="mt-3 flex w-full gap-2 sm:mt-4">
               <button
                 type="button"
                 onClick={() => void handleRetryCurrent()}
-                className="flex-1 cursor-pointer rounded-lg bg-[#F5A623] py-2 text-xs font-black text-[#1A130B] hover:bg-[#FDE047] sm:rounded-xl sm:py-2.5 sm:text-sm"
+                className="eoc-btn-crimson eoc-font-display flex-1 cursor-pointer rounded-md py-2 text-xs font-extrabold sm:text-sm"
               >
                 Play Again
               </button>
               <button
                 type="button"
                 onClick={handleReturnToMenu}
-                className="flex-1 cursor-pointer rounded-lg border border-[#C99A4E]/60 bg-white/10 py-2 text-xs font-bold text-[#F9F0D6] hover:bg-white/20 sm:rounded-xl sm:py-2.5 sm:text-sm"
+                className="eoc-btn-dark eoc-font-display flex-1 cursor-pointer rounded-md py-2 text-xs font-bold sm:text-sm"
               >
                 Main Menu
               </button>
@@ -2054,31 +1617,31 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* HOURGLASS (~420ms) SAVE / LOAD OVERLAY */}
       {hourglassText && (
-        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-[#0F1E36]/82 backdrop-blur-[2px]">
-          <div className="sh-stone-bar flex flex-col items-center gap-2 rounded-2xl px-7 py-5 text-center">
-            <Hourglass className="sh-hourglass-spin h-9 w-9 text-[#F5A623]" strokeWidth={2} />
-            <p className="font-serif text-sm font-extrabold text-[#FDE68A]">{hourglassText}</p>
+        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-[#0F1826]/78 backdrop-blur-[2px]">
+          <div className="eoc-parchment-panel flex flex-col items-center gap-2 rounded-xl px-7 py-5 text-center text-[#241608]">
+            <Hourglass className="sh-hourglass-spin h-9 w-9 text-[#8B5A12]" strokeWidth={2.2} />
+            <p className="eoc-font-display text-sm font-extrabold">{hourglassText}</p>
           </div>
         </div>
       )}
 
       {/* MOBILE PORTRAIT GUARD */}
       {showPortraitGuard && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0F1E36]/96 p-6 text-center">
+        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#120D08]/96 p-6 text-center">
           <RotateCw
-            className="mb-4 h-12 w-12 animate-spin text-[#F5A623]"
+            className="mb-4 h-12 w-12 animate-spin text-[#F5C64E]"
             style={{animationDuration: '4s'}}
           />
-          <h3 className="font-serif text-xl font-bold text-[#F9F0D6]">
+          <h3 className="eoc-font-display text-xl font-bold text-[#F9F0D6]">
             Putar Ponsel ke Posisi Landscape ↻
           </h3>
-          <p className="mt-2 max-w-xs text-xs leading-relaxed text-[#D6C3A0]">
+          <p className="eoc-font-body mt-2 max-w-xs text-sm leading-relaxed text-[#E6CE9E]">
             Mode landscape memberi pandangan penuh atas medan perang 64×64 dan HUD kastil klasik.
           </p>
           <button
             type="button"
             onClick={() => setAllowPortraitOverride(true)}
-            className="mt-5 cursor-pointer rounded-xl border border-[#C99A4E]/55 bg-white/10 px-4 py-2 text-xs font-bold text-[#F9F0D6]"
+            className="eoc-btn-dark eoc-font-display mt-5 cursor-pointer rounded-md px-5 py-2 text-xs font-bold"
           >
             Lanjut Portrait
           </button>

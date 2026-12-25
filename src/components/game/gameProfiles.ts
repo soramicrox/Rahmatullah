@@ -19,12 +19,18 @@ import {
   type WeaponStock,
 } from './isoData';
 import type {WorkerCarryType} from './IsoSpriteAtlas';
+import type {BannerSymbolId} from './MedievalUI';
 
 export interface GameOptions {
+  brightness: number; // 50..130 (%)
+  masterVolume: number; // 0..1
   musicVolume: number; // 0..1
   sfxVolume: number; // 0..1
   defaultSpeed: GameSpeed;
   graphicsQuality: GraphicsQuality;
+  fullscreen: boolean;
+  vsync: boolean;
+  showTutorials: boolean;
 }
 
 export interface CommanderProfile {
@@ -32,6 +38,8 @@ export interface CommanderProfile {
   name: string;
   portraitId: 'player' | AiLordId;
   shieldColorHex: string;
+  bannerId?: BannerSymbolId;
+  bannerColorHex?: string;
   createdAt: number;
   stats: LocalGameStats;
   trailProgress: ExtremeTrailProgress;
@@ -214,10 +222,15 @@ export const PORTRAIT_OPTIONS: ReadonlyArray<{id: 'player' | AiLordId; label: st
 ];
 
 export const DEFAULT_GAME_OPTIONS: GameOptions = {
-  musicVolume: 0.45,
-  sfxVolume: 0.75,
+  brightness: 100,
+  masterVolume: 0.8,
+  musicVolume: 0.7,
+  sfxVolume: 0.8,
   defaultSpeed: 1,
   graphicsQuality: 'high',
+  fullscreen: true,
+  vsync: true,
+  showTutorials: false,
 };
 
 function makeEmptyStats(): LocalGameStats {
@@ -262,6 +275,14 @@ export function loadProfilesStore(): ProfilesStoreV1 {
               skipTokens: Math.max(0, p.trailProgress?.skipTokens ?? 2),
             },
             options: {
+              brightness:
+                typeof p.options?.brightness === 'number'
+                  ? Math.max(50, Math.min(130, p.options.brightness))
+                  : DEFAULT_GAME_OPTIONS.brightness,
+              masterVolume:
+                typeof p.options?.masterVolume === 'number'
+                  ? Math.max(0, Math.min(1, p.options.masterVolume))
+                  : DEFAULT_GAME_OPTIONS.masterVolume,
               musicVolume:
                 typeof p.options?.musicVolume === 'number'
                   ? Math.max(0, Math.min(1, p.options.musicVolume))
@@ -283,6 +304,18 @@ export function loadProfilesStore(): ProfilesStoreV1 {
                 p.options?.graphicsQuality === 'high'
                   ? p.options.graphicsQuality
                   : DEFAULT_GAME_OPTIONS.graphicsQuality,
+              fullscreen:
+                typeof p.options?.fullscreen === 'boolean'
+                  ? p.options.fullscreen
+                  : DEFAULT_GAME_OPTIONS.fullscreen,
+              vsync:
+                typeof p.options?.vsync === 'boolean'
+                  ? p.options.vsync
+                  : DEFAULT_GAME_OPTIONS.vsync,
+              showTutorials:
+                typeof p.options?.showTutorials === 'boolean'
+                  ? p.options.showTutorials
+                  : DEFAULT_GAME_OPTIONS.showTutorials,
             },
           }))
       : [];
@@ -309,6 +342,8 @@ export function createCommanderProfile(
   name: string,
   portraitId: 'player' | AiLordId,
   shieldColorHex: string,
+  bannerId?: BannerSymbolId,
+  bannerColorHex?: string,
 ): {store: ProfilesStoreV1; profile: CommanderProfile} {
   const store = loadProfilesStore();
   const cleanName = name.trim().slice(0, 22) || 'Commander';
@@ -317,6 +352,8 @@ export function createCommanderProfile(
     name: cleanName,
     portraitId,
     shieldColorHex,
+    bannerId: bannerId ?? 'crown',
+    bannerColorHex: bannerColorHex ?? shieldColorHex,
     createdAt: Date.now(),
     stats: makeEmptyStats(),
     trailProgress: makeDefaultTrailProgress(),
@@ -340,7 +377,13 @@ export function setActiveProfile(profileId: string): ProfilesStoreV1 {
 
 export function updateProfileIdentity(
   profileId: string,
-  patch: {name?: string; portraitId?: 'player' | AiLordId; shieldColorHex?: string},
+  patch: {
+    name?: string;
+    portraitId?: 'player' | AiLordId;
+    shieldColorHex?: string;
+    bannerId?: BannerSymbolId;
+    bannerColorHex?: string;
+  },
 ): ProfilesStoreV1 {
   const store = loadProfilesStore();
   const next: ProfilesStoreV1 = {
@@ -352,6 +395,8 @@ export function updateProfileIdentity(
             name: patch.name !== undefined ? patch.name.trim().slice(0, 22) || p.name : p.name,
             portraitId: patch.portraitId ?? p.portraitId,
             shieldColorHex: patch.shieldColorHex ?? p.shieldColorHex,
+            bannerId: patch.bannerId ?? p.bannerId,
+            bannerColorHex: patch.bannerColorHex ?? p.bannerColorHex,
           }
         : p,
     ),

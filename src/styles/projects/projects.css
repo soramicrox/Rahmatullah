@@ -225,3 +225,269 @@
     animation: none;
   }
 }
+
+/* ================================================================
+   EMPIRE OF CROWNS — AUTHENTIC MEDIEVAL PARCHMENT & GOLD UI SYSTEM
+   ================================================================ */
+.eoc-font-display {
+  font-family: 'Cinzel', Georgia, 'Times New Roman', serif;
+}
+
+.eoc-font-body {
+  font-family: 'Crimson Pro', Georgia, 'Times New Roman', serif;
+}
+
+/* Aged parchment with subtle procedural SVG feTurbulence grain */
+.eoc-parchment-panel {
+  background-color: #dec493;
+  background-image:
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.09'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse at 50% 35%, rgba(255, 248, 224, 0.72) 0%, rgba(226, 198, 146, 0.45) 55%, rgba(154, 114, 62, 0.52) 100%),
+    linear-gradient(165deg, #f3e4be 0%, #e4c995 52%, #cfa96d 100%);
+  border: 2.5px solid #6b4b22;
+  box-shadow:
+    inset 0 0 0 1px rgba(247, 219, 148, 0.72),
+    inset 0 0 26px rgba(96, 62, 24, 0.28),
+    0 10px 32px rgba(0, 0, 0, 0.58);
+}
+
+.eoc-parchment-inset {
+  background: linear-gradient(180deg, rgba(114, 78, 34, 0.14) 0%, rgba(255, 246, 218, 0.24) 100%);
+  border: 1px solid rgba(108, 74, 32, 0.45);
+  box-shadow: inset 0 1px 4px rgba(58, 36, 12, 0.2);
+}
+
+.eoc-gold-frame {
+  border: 2.5px solid #a87b32;
+  box-shadow:
+    inset 0 0 0 1px #f4d37d,
+    inset 0 0 18px rgba(0, 0, 0, 0.45),
+    0 8px 28px rgba(0, 0, 0, 0.62);
+}
+
+.eoc-gold-plaque {
+  background:
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)' opacity='0.07'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #f3e2b5 0%, #dab979 56%, #be9552 100%);
+  border: 2px solid #6c4a1d;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 224, 0.8),
+    inset 0 -2px 5px rgba(72, 46, 16, 0.35),
+    0 6px 18px rgba(0, 0, 0, 0.55);
+}
+
+.eoc-ribbon-dark {
+  background: linear-gradient(180deg, #2d241b 0%, #17120c 100%);
+  border: 1.5px solid #b58c46;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 229, 168, 0.25),
+    0 4px 14px rgba(0, 0, 0, 0.6);
+}
+
+/* Buttons matching the 8 mockups */
+.eoc-btn-dark {
+  background: linear-gradient(180deg, #2e2418 0%, #1a130c 55%, #120d08 100%);
+  border: 2px solid #c39a4f;
+  color: #f6e7be;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 168, 0.34),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.7),
+    0 5px 14px rgba(0, 0, 0, 0.55);
+  transition: transform 120ms ease, filter 120ms ease, border-color 120ms ease;
+}
+
+.eoc-btn-dark:hover {
+  border-color: #ffe08a;
+  filter: brightness(1.12);
+}
+
+.eoc-btn-parchment {
+  background-color: #dfc48e;
+  background-image:
+    url("data:image/svg+xml,%3Csvg viewBox='0 0 120 120' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='b'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.95' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23b)' opacity='0.08'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #edd9aa 0%, #d4b274 60%, #b58d4d 100%);
+  border: 2px solid #6b481d;
+  color: #241608;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.8),
+    inset 0 -2px 6px rgba(78, 48, 16, 0.32),
+    0 5px 16px rgba(0, 0, 0, 0.48);
+  transition: transform 120ms ease, filter 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.eoc-btn-parchment:hover {
+  border-color: #f3c45d;
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 228, 0.9),
+    0 0 14px rgba(245, 185, 66, 0.4),
+    0 5px 16px rgba(0, 0, 0, 0.48);
+}
+
+.eoc-btn-gold {
+  background: linear-gradient(180deg, #fae090 0%, #eab23b 48%, #bc7d17 100%);
+  border: 2px solid #fff3c0;
+  color: #211405;
+  box-shadow:
+    0 0 18px rgba(245, 184, 58, 0.68),
+    0 0 36px rgba(245, 166, 35, 0.32),
+    inset 0 1px 0 rgba(255, 255, 235, 0.92),
+    inset 0 -2px 5px rgba(102, 56, 4, 0.45);
+  transition: transform 120ms ease, filter 120ms ease;
+}
+
+.eoc-btn-gold:hover {
+  filter: brightness(1.07);
+}
+
+.eoc-btn-crimson {
+  background: linear-gradient(180deg, #a6251c 0%, #7d1510 52%, #520c09 100%);
+  border: 2px solid #f0be66;
+  color: #fcf1d2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 198, 162, 0.38),
+    inset 0 -2px 6px rgba(24, 2, 2, 0.7),
+    0 6px 18px rgba(0, 0, 0, 0.58);
+  transition: transform 120ms ease, filter 120ms ease, box-shadow 120ms ease;
+}
+
+.eoc-btn-crimson:hover {
+  filter: brightness(1.12);
+  box-shadow:
+    0 0 18px rgba(240, 140, 72, 0.45),
+    inset 0 1px 0 rgba(255, 210, 180, 0.48),
+    0 6px 18px rgba(0, 0, 0, 0.6);
+}
+
+.eoc-glow-card {
+  border: 2.5px solid #fff0b8 !important;
+  box-shadow:
+    0 0 22px rgba(250, 196, 66, 0.78),
+    0 0 42px rgba(245, 166, 35, 0.34),
+    0 8px 20px rgba(0, 0, 0, 0.55) !important;
+}
+
+/* Loading Screen Metallic Progress Bar */
+.eoc-progress-track {
+  background: linear-gradient(180deg, #171009 0%, #2a1e11 50%, #140d07 100%);
+  border: 2px solid #c99d4c;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.85),
+    0 0 12px rgba(245, 180, 62, 0.25);
+}
+
+@keyframes eoc-sheen {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.eoc-progress-fill {
+  background: linear-gradient(90deg, #9d6312 0%, #f3ba44 40%, #fff0a8 52%, #e6a227 68%, #9a6010 100%);
+  background-size: 200% 100%;
+  animation: eoc-sheen 2.4s linear infinite;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 252, 224, 0.85),
+    0 0 12px rgba(250, 198, 72, 0.65);
+}
+
+/* Engraved input & select */
+.eoc-input {
+  background: linear-gradient(180deg, #1d150c 0%, #2b1f12 100%);
+  border: 1.5px solid #b58d48;
+  color: #f8ecd0;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.7);
+}
+
+.eoc-input:focus {
+  outline: none;
+  border-color: #ffe08a;
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.7), 0 0 0 2px rgba(245, 180, 62, 0.35);
+}
+
+.eoc-select {
+  background: linear-gradient(180deg, #edd9ae 0%, #d2ae6e 100%);
+  border: 1.5px solid #6e4c21;
+  color: #211406;
+  box-shadow: inset 0 1px 0 rgba(255, 248, 224, 0.75);
+}
+
+/* Custom Golden Coin Range Slider (Options mockup) */
+.eoc-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #1a120a 0%, #312314 100%);
+  border: 1px solid #966e32;
+  outline: none;
+}
+
+.eoc-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 32%, #fff3bf 0%, #efb63d 48%, #9a6010 100%);
+  border: 2px solid #53350d;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+.eoc-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 35% 32%, #fff3bf 0%, #efb63d 48%, #9a6010 100%);
+  border: 2px solid #53350d;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+/* Custom Medieval Checkbox */
+.eoc-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  border: 1.5px solid #5f401a;
+  background: linear-gradient(180deg, #271c10 0%, #171009 100%);
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+}
+
+.eoc-checkbox:checked {
+  background: linear-gradient(180deg, #f5c85b 0%, #c8871c 100%);
+  border-color: #5c3a0f;
+}
+
+.eoc-checkbox:checked::after {
+  content: '✓';
+  font-size: 11px;
+  font-weight: 900;
+  color: #1f1305;
+  line-height: 1;
+}
+
+/* Mobile landscape compact refinements for all 8 mockup screens */
+@media (max-height: 520px) {
+  .eoc-mobile-compact-logo {
+    transform: scale(0.76);
+    transform-origin: left center;
+  }
+  .eoc-mobile-btn {
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+    font-size: 12px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eoc-progress-fill {
+    animation: none;
+  }
+}
+
