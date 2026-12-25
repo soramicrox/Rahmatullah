@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {Check, Crown, Landmark, Swords, Trash2} from 'lucide-react';
+import {Check, Trash2} from 'lucide-react';
 import type {FactionId, MapId, PlayMode} from './isoData';
 import type {CommanderProfile} from './gameProfiles';
 import {
@@ -7,6 +7,8 @@ import {
   BANNER_COLORS,
   FIVE_KINGDOMS,
   HeraldicBannerSvg,
+  KingdomEmblemImg,
+  LordCardPortraitSvg,
   getKingdomById,
   type BannerSymbolId,
   type KingdomCardId,
@@ -17,6 +19,7 @@ import {
   getShowcaseMapByIndex,
 } from './MapSceneThumbnail';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
+import {EXTRACTED_ICONS} from './extractedAssets';
 
 export type WizardStep = 'mode' | 'profile' | 'kingdom' | 'map';
 export type MapSizeLabel = 'Small' | 'Medium' | 'Large' | 'Huge';
@@ -146,7 +149,6 @@ export function NewGameWizard({
           top="40.0%"
           width="38.8%"
           height="10.8%"
-          active={selectedMode === 'skirmish'}
           onClick={() => {
             onUiClick();
             onChooseModeAndAdvance('skirmish');
@@ -159,7 +161,6 @@ export function NewGameWizard({
           top="52.0%"
           width="38.8%"
           height="10.0%"
-          active={selectedMode === 'trail'}
           onClick={() => {
             onUiClick();
             onChooseModeAndAdvance('trail');
@@ -172,7 +173,6 @@ export function NewGameWizard({
           top="63.0%"
           width="38.8%"
           height="10.0%"
-          active={selectedMode === 'freebuild'}
           onClick={() => {
             onUiClick();
             onChooseModeAndAdvance('freebuild');
@@ -268,23 +268,30 @@ export function NewGameWizard({
           }}
         />
 
-        {/* 6×2 Heraldic Banner Hitboxes */}
+        {/* 6×2 Heraldic Banner Hitboxes (cleanly dim baked-in Crown glow when another banner is selected) */}
         {BANNER_CATALOG.map((b, idx) => {
           const row = Math.floor(idx / 6);
           const col = idx % 6;
           const isSelected = profileBannerId === b.id;
+          const isBakedDefault = idx === 0;
           return (
             <AssetHitbox
               key={b.id}
               aria-label={b.label}
               title={b.label}
+              aria-pressed={isSelected}
               left={`${27.55 + col * 6.02}%`}
               top={row === 0 ? '42.4%' : '56.0%'}
               width="5.55%"
               height="12.7%"
               roundedClass="rounded-[4px]"
-              active={isSelected}
+              active={isSelected && !isBakedDefault}
               variant="subtle"
+              className={
+                isBakedDefault && !isSelected
+                  ? 'border border-[#6D512A]/80 bg-[#1B130B]/30 shadow-[inset_0_0_0_2px_rgba(36,24,12,0.55)]'
+                  : ''
+              }
               onClick={() => {
                 onUiClick();
                 onChangeBannerId(b.id);
@@ -328,10 +335,10 @@ export function NewGameWizard({
           onClick={() => cycleBannerColor(1)}
         />
 
-        {/* Right Preview Banner (untouched original when default crown+navy; live SVG overlay when customized) */}
+        {/* Right Preview Banner (untouched original when default crown+navy; real extracted banner WebP when customized) */}
         {!isDefaultBanner && (
           <div
-            className="pointer-events-none absolute flex items-center justify-center rounded-b-lg bg-[#140E09]/85 p-1 shadow-xl"
+            className="pointer-events-none absolute flex items-center justify-center rounded-b-lg bg-[#140E09]/88 p-2 shadow-xl"
             style={{left: '70.7%', top: '33.0%', width: '14.2%', height: '35.5%'}}
           >
             <HeraldicBannerSvg
@@ -410,7 +417,7 @@ export function NewGameWizard({
           onClick={() => cycleKingdom(1)}
         />
 
-        {/* 5 Lord Portrait Cards */}
+        {/* 5 Lord Portrait Cards (suppress baked-in Royal Empire glow when another Lord is selected) */}
         {FIVE_KINGDOMS.map((k, idx) => {
           const rect = LORD_CARD_RECTS[idx];
           const isSelected = k.id === activeKingdom.id;
@@ -419,6 +426,7 @@ export function NewGameWizard({
               key={k.id}
               aria-label={k.name}
               title={k.name}
+              aria-pressed={isSelected}
               left={rect.left}
               top="28.8%"
               width={rect.width}
@@ -428,7 +436,7 @@ export function NewGameWizard({
               variant="subtle"
               className={
                 !isSelected && k.id === 'royal_empire'
-                  ? 'bg-[#120C06]/35'
+                  ? 'border-2 border-[#3C2812]/90 bg-[#120C06]/42 shadow-[inset_0_0_0_3px_rgba(18,12,6,0.75)]'
                   : ''
               }
               onClick={() => {
@@ -439,7 +447,7 @@ export function NewGameWizard({
           );
         })}
 
-        {/* Right Detail Panel Overlay (ONLY when non-default Lord selected; default pixels stay untouched!) */}
+        {/* Right Detail Panel Overlay using real extracted portrait, emblem & feature icons */}
         {activeKingdom.id !== 'royal_empire' && (
           <div
             className="eoc-parchment-panel pointer-events-none absolute flex flex-col justify-between overflow-hidden rounded-[4px] p-[1.1%] text-[#231507]"
@@ -454,27 +462,10 @@ export function NewGameWizard({
               </p>
             </div>
 
-            <div className="relative my-[2%] flex flex-1 items-center justify-center overflow-hidden rounded border border-[#704C1F] bg-[#16100A]">
-              <MapSceneThumbnail
-                style={
-                  activeKingdom.id === 'sultanate'
-                    ? 'oasis_fortress'
-                    : activeKingdom.id === 'holy_order'
-                      ? 'fortress_keep'
-                      : activeKingdom.id === 'desert_khanate'
-                        ? 'great_desert'
-                        : 'arabian_city'
-                }
-                className="h-full w-full"
-              />
-              <div className="absolute inset-0 flex items-center justify-center bg-black/15">
-                <HeraldicBannerSvg
-                  symbol={activeKingdom.bannerSymbol}
-                  colorHex={activeKingdom.bannerColor}
-                  symbolColor={activeKingdom.symbolColor}
-                  detailed
-                  className="h-[80%] w-auto drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]"
-                />
+            <div className="relative my-[2%] flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded border-2 border-[#704C1F] bg-[#16100A]">
+              <LordCardPortraitSvg kingdom={activeKingdom} className="h-full w-full" />
+              <div className="absolute right-1.5 bottom-1.5 h-[40%] drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]">
+                <KingdomEmblemImg kingdomId={activeKingdom.id} className="h-full w-auto" />
               </div>
             </div>
 
@@ -487,16 +478,31 @@ export function NewGameWizard({
                 Faction Features:
               </p>
               <ul className="eoc-font-body flex flex-col gap-[2px] text-[clamp(7.5px,0.85vw,11.5px)] font-semibold text-[#2A1A09]">
-                <li className="flex items-center gap-1">
-                  <Crown className="h-3 w-3 shrink-0 text-[#915E10]" />
+                <li className="flex items-center gap-1.5">
+                  <img
+                    src={EXTRACTED_ICONS.featCrown}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-3.5 w-4 shrink-0 rounded-[2px] object-contain"
+                  />
                   <span>{activeKingdom.features[0]}</span>
                 </li>
-                <li className="flex items-center gap-1">
-                  <Swords className="h-3 w-3 shrink-0 text-[#915E10]" />
+                <li className="flex items-center gap-1.5">
+                  <img
+                    src={EXTRACTED_ICONS.featSwords}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-3.5 w-4 shrink-0 rounded-[2px] object-contain"
+                  />
                   <span>{activeKingdom.features[1]}</span>
                 </li>
-                <li className="flex items-center gap-1">
-                  <Landmark className="h-3 w-3 shrink-0 text-[#915E10]" />
+                <li className="flex items-center gap-1.5">
+                  <img
+                    src={EXTRACTED_ICONS.featTemple}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-3.5 w-4 shrink-0 rounded-[2px] object-contain"
+                  />
                   <span>{activeKingdom.features[2]}</span>
                 </li>
               </ul>
@@ -552,6 +558,7 @@ export function NewGameWizard({
               key={m.name}
               aria-label={m.name}
               title={m.name}
+              aria-pressed={isSelected}
               left={MAP_GRID_COLS[c]}
               top={MAP_GRID_ROWS[r]}
               width="15.5%"
@@ -559,6 +566,11 @@ export function NewGameWizard({
               roundedClass="rounded-[3px]"
               active={isSelected && m.index !== 0}
               variant="subtle"
+              className={
+                m.index === 0 && !isSelected
+                  ? 'border border-[#5E411C]/90 bg-[#1B130B]/28 shadow-[inset_0_0_0_3px_rgba(32,20,8,0.68)]'
+                  : ''
+              }
               onClick={() => pickMap(m.index)}
             />
           );

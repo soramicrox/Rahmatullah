@@ -1,8 +1,8 @@
 import {useState} from 'react';
-import {Check} from 'lucide-react';
 import type {GraphicsQuality} from './isoData';
 import type {GameOptions} from './gameProfiles';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
+import {EXTRACTED_ICONS} from './extractedAssets';
 
 interface OptionsParchmentViewProps {
   options: GameOptions;
@@ -50,11 +50,15 @@ function AssetSliderRow({
           className="h-full rounded-full bg-gradient-to-r from-[#8D5A12] via-[#E5A728] to-[#F7D065]"
           style={{width: `${ratio * 100}%`}}
         />
-        <span
-          className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#3C2507] bg-[radial-gradient(circle_at_35%_30%,#FFF0A6,#D9941E_58%,#6B4208)] shadow-[0_0_8px_rgba(245,190,60,0.8)]"
+        <img
+          src={EXTRACTED_ICONS.optSliderKnob}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 select-none rounded-full object-contain drop-shadow-[0_0_6px_rgba(245,190,60,0.65)]"
           style={{
             left: `${ratio * 100}%`,
-            height: '210%',
+            height: '220%',
             aspectRatio: '1 / 1',
           }}
         />
@@ -198,15 +202,15 @@ export function OptionsParchmentView({
             setDraft((d) => ({...d, [item.key]: !d[item.key]}));
           }}
         >
-          {/* Draw clean dark empty box or gold checkmark matching exact artwork box */}
-          <span
-            className="pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center justify-center rounded-[2px] border border-[#8E6528] bg-[#1B130B]"
-            style={{left: '1.6%', width: '10.4%', aspectRatio: '1 / 1'}}
-          >
-            {item.checked && (
-              <Check className="h-[88%] w-[88%] text-[#F5C64E]" strokeWidth={3.6} />
-            )}
-          </span>
+          {/* Render actual extracted checkbox artwork matching original Options design */}
+          <img
+            src={item.checked ? EXTRACTED_ICONS.optCheckOn : EXTRACTED_ICONS.optCheckOff}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="pointer-events-none absolute top-1/2 -translate-y-1/2 select-none rounded-[2px] object-contain"
+            style={{left: '1.2%', width: '11.4%', aspectRatio: '1 / 1'}}
+          />
         </AssetHitbox>
       ))}
 

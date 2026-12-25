@@ -1,5 +1,4 @@
 import {useState} from 'react';
-import {Check} from 'lucide-react';
 import {AI_LORDS, type AiLordId, type MapId} from './isoData';
 import {
   BannerShieldSvg,
@@ -15,6 +14,7 @@ import {
 } from './MapSceneThumbnail';
 import type {MapSizeLabel} from './NewGameWizard';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
+import {EXTRACTED_DECORATIONS, EXTRACTED_ICONS} from './extractedAssets';
 
 export type SlotTypeMode = 'human' | 'ai' | 'empty';
 export type DifficultyLevel = 'Easy' | 'Normal' | 'Hard';
@@ -496,18 +496,25 @@ export function SkirmishSetupView({
               onChangeTeamRule(id);
             }}
           >
-            {/* Mask original yellow dot on 'No Teams' when another option is selected */}
+            {/* Replace unselected default dot or render actual extracted golden radio orb on active option */}
             {id === 'none' && !selected && (
-              <span
-                className="pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full bg-[#DFC390]"
-                style={{left: '4.5%', width: '8.5%', aspectRatio: '1 / 1'}}
+              <img
+                src={EXTRACTED_DECORATIONS.radioUnselected}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 select-none object-contain"
+                style={{left: '3.8%', width: '10.2%', aspectRatio: '1 / 1'}}
               />
             )}
-            {/* Draw glowing golden dot on active non-default radio */}
             {id !== 'none' && selected && (
-              <span
-                className="pointer-events-none absolute top-1/2 -translate-y-1/2 rounded-full border border-[#5A3A10] bg-gradient-to-br from-[#FFE27D] to-[#C9881B] shadow-[0_0_6px_rgba(245,190,62,0.85)]"
-                style={{left: '4.5%', width: '8.5%', aspectRatio: '1 / 1'}}
+              <img
+                src={EXTRACTED_DECORATIONS.radioSelected}
+                alt=""
+                aria-hidden="true"
+                draggable={false}
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 select-none object-contain"
+                style={{left: '3.8%', width: '10.2%', aspectRatio: '1 / 1'}}
               />
             )}
           </AssetHitbox>
@@ -529,12 +536,14 @@ export function SkirmishSetupView({
         }}
       >
         {allowAllies && (
-          <span
-            className="pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center justify-center rounded-[2px] bg-[#1D150D]"
-            style={{left: '4.2%', width: '16.5%', aspectRatio: '1 / 1'}}
-          >
-            <Check className="h-[85%] w-[85%] text-[#F5C64E]" strokeWidth={3.5} />
-          </span>
+          <img
+            src={EXTRACTED_ICONS.optCheckOn}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            className="pointer-events-none absolute top-1/2 -translate-y-1/2 select-none rounded-[2px] object-contain"
+            style={{left: '3.4%', width: '18.5%', aspectRatio: '1 / 1'}}
+          />
         )}
       </AssetHitbox>
 

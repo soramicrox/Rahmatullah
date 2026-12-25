@@ -1,7 +1,7 @@
 {
   "headers": [
     {
-      "source": "/assets/aistudio/(.*)\\.(webp|png|jpeg|jpg)",
+      "source": "/assets/(aistudio|extracted)/(.*)\\.(webp|png|jpeg|jpg)",
       "headers": [
         {
           "key": "Cache-Control",

@@ -1,4 +1,12 @@
 import type {FactionId} from './isoData';
+import {
+  EXTRACTED_BANNER_LARGE_ROYAL,
+  EXTRACTED_BANNER_URLS,
+  EXTRACTED_KINGDOM_EMBLEM_URLS,
+  EXTRACTED_KINGDOM_PORTRAIT_URLS,
+  getBannerTintFilter,
+  getExtractedShieldUrl,
+} from './extractedAssets';
 
 export type BannerSymbolId =
   | 'crown'
@@ -154,148 +162,10 @@ export function getKingdomByFactionId(factionId: FactionId): KingdomCardDef {
   return FIVE_KINGDOMS.find((k) => k.engineFactionId === factionId) ?? FIVE_KINGDOMS[0];
 }
 
-/** Crisp SVG Heraldic Symbol Paths centered around (32, 34) in a 64×80 viewBox */
-function HeraldicGlyph({symbol, color}: {symbol: BannerSymbolId | 'camel' | 'scales'; color: string}) {
-  switch (symbol) {
-    case 'crown':
-      return (
-        <g fill={color} stroke="#2C1A06" strokeWidth="1.2" strokeLinejoin="round">
-          <path d="M16 42 L13 24 L23 31 L32 19 L41 31 L51 24 L48 42 Z" />
-          <rect x="16" y="43" width="32" height="5" rx="1.2" />
-          <circle cx="13" cy="23" r="2.2" />
-          <circle cx="32" cy="17.5" r="2.5" />
-          <circle cx="51" cy="23" r="2.2" />
-          <circle cx="24" cy="45.5" r="1.2" fill="#2C1A06" />
-          <circle cx="32" cy="45.5" r="1.4" fill="#A6251C" />
-          <circle cx="40" cy="45.5" r="1.2" fill="#2C1A06" />
-        </g>
-      );
-    case 'lion':
-      return (
-        <g fill={color} stroke="rgba(0,0,0,0.28)" strokeWidth="0.8">
-          <path d="M24 20 C27 16 35 16 37 21 C40 20 43 22 41 26 C44 28 43 32 39 33 C42 36 41 42 38 47 L43 51 L38 52 L34 45 L30 52 L25 51 L29 45 C24 44 20 40 20 35 C20 32 22 29 25 28 C21 26 21 22 24 20 Z" />
-          <path d="M39 27 C46 25 49 32 45 38 C43 41 44 43 47 44 C43 46 39 42 40 37 C42 33 41 30 39 27 Z" />
-          <circle cx="31" cy="23" r="1.3" fill="#2C1A06" />
-        </g>
-      );
-    case 'fleur':
-      return (
-        <g fill={color} stroke="rgba(0,0,0,0.25)" strokeWidth="0.8">
-          <path d="M32 16 C36 22 38 28 34 36 L30 36 C26 28 28 22 32 16 Z" />
-          <path d="M30 36 C22 34 16 28 19 23 C22 20 27 25 29 33 Z" />
-          <path d="M34 36 C42 34 48 28 45 23 C42 20 37 25 35 33 Z" />
-          <rect x="20" y="36" width="24" height="4" rx="1.5" />
-          <path d="M29 40 L26 49 L32 52 L38 49 L35 40 Z" />
-        </g>
-      );
-    case 'crescent':
-      return (
-        <g fill={color}>
-          <path d="M38 19 A15 15 0 1 0 38 49 A11.5 11.5 0 1 1 38 19 Z" />
-          <path d="M40 28 L41.7 32.3 L46.2 32.6 L42.8 35.6 L43.9 40 L40 37.6 L36.1 40 L37.2 35.6 L33.8 32.6 L38.3 32.3 Z" opacity="0.92" />
-        </g>
-      );
-    case 'eagle':
-      return (
-        <g fill={color}>
-          <path d="M32 17 L36 20 L34 25 L48 20 L52 28 L45 30 L49 35 L39 36 L36 42 L43 49 L37 51 L32 45 L27 51 L21 49 L28 42 L25 36 L15 35 L19 30 L12 28 L16 20 L30 25 L28 20 Z" />
-          <circle cx="32" cy="21" r="1.3" fill="#F5EFE0" opacity="0.4" />
-        </g>
-      );
-    case 'maltese':
-      return (
-        <g fill={color}>
-          <path d="M32 32 L22 17 L32 21 L42 17 Z" />
-          <path d="M32 32 L47 22 L43 32 L47 42 Z" />
-          <path d="M32 32 L42 47 L32 43 L22 47 Z" />
-          <path d="M32 32 L17 42 L21 32 L17 22 Z" />
-        </g>
-      );
-    case 'templar':
-      return (
-        <g fill={color}>
-          <path d="M26 17 H38 L36 29 H47 V41 L36 39 V51 H28 V39 L17 41 V29 H28 Z" />
-        </g>
-      );
-    case 'stag':
-      return (
-        <g fill={color} stroke={color} strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M26 30 L21 20 M21 20 L16 17 M21 20 L23 14 M24 25 L17 23" fill="none" strokeWidth="2.1" />
-          <path d="M38 30 L43 20 M43 20 L48 17 M43 20 L41 14 M40 25 L47 23" fill="none" strokeWidth="2.1" />
-          <path d="M25 29 L39 29 L37 42 L32 51 L27 42 Z" />
-          <circle cx="29" cy="36" r="1.2" fill="#13261A" stroke="none" />
-          <circle cx="35" cy="36" r="1.2" fill="#13261A" stroke="none" />
-        </g>
-      );
-    case 'dragon':
-      return (
-        <g fill={color} stroke="#2E0808" strokeWidth="0.9">
-          <path d="M23 19 L31 15 L36 22 L30 26 L44 26 L49 34 L41 37 L42 46 L35 51 L29 45 L25 49 L22 41 L27 36 L19 32 L25 27 Z" />
-          <path d="M36 28 L46 21 L44 30 Z" opacity="0.9" />
-          <circle cx="28" cy="21" r="1.4" fill="#2E0808" />
-        </g>
-      );
-    case 'tower':
-      return (
-        <g fill={color} stroke="rgba(0,0,0,0.28)" strokeWidth="0.9">
-          <path d="M20 18 H25 V23 H29 V18 H35 V23 H39 V18 H44 V27 L41 29 V49 H23 V29 L20 27 Z" />
-          <rect x="29" y="38" width="6" height="11" rx="3" fill="#12284A" />
-          <rect x="26" y="29" width="3" height="5" fill="#12284A" />
-          <rect x="35" y="29" width="3" height="5" fill="#12284A" />
-        </g>
-      );
-    case 'skull':
-      return (
-        <g fill={color}>
-          <path d="M18 46 L46 32 M46 46 L18 32" stroke={color} strokeWidth="3.6" strokeLinecap="round" />
-          <path d="M21 28 C21 19 43 19 43 28 C43 34 39 36 39 40 H25 C25 36 21 34 21 28 Z" />
-          <circle cx="27" cy="29" r="3" fill="#151412" />
-          <circle cx="37" cy="29" r="3" fill="#151412" />
-          <path d="M31 33 L32 36 L33 33 Z" fill="#151412" />
-          <rect x="28" y="38" width="1.6" height="3" fill="#151412" />
-          <rect x="31.2" y="38" width="1.6" height="3" fill="#151412" />
-          <rect x="34.4" y="38" width="1.6" height="3" fill="#151412" />
-        </g>
-      );
-    case 'tree':
-      return (
-        <g fill={color}>
-          <rect x="29.5" y="38" width="5" height="12" rx="1" />
-          <path d="M24 51 Q32 46 40 51 Z" />
-          <circle cx="32" cy="24" r="7.5" />
-          <circle cx="24" cy="30" r="6.5" />
-          <circle cx="40" cy="30" r="6.5" />
-          <circle cx="26" cy="22" r="4.8" />
-          <circle cx="38" cy="22" r="4.8" />
-          <circle cx="32" cy="32" r="6.5" />
-        </g>
-      );
-    case 'camel':
-      return (
-        <g fill={color} stroke="rgba(0,0,0,0.25)" strokeWidth="0.7">
-          <path d="M16 47 V35 C16 31 19 29 22 30 C24 25 29 24 31 28 C33 23 39 23 41 29 L46 27 L49 23 L52 24 L50 28 C48 31 45 34 44 37 V47 H40 V38 H37 V47 H34 V38 H25 V47 H22 V38 H19 V47 Z" />
-        </g>
-      );
-    case 'scales':
-      return (
-        <g fill="none" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M32 18 V49 M24 49 H40" />
-          <path d="M16 25 H48" />
-          <path d="M19 25 L14 36 H24 Z" strokeWidth="1.8" />
-          <path d="M45 25 L40 36 H50 Z" strokeWidth="1.8" />
-          <path d="M14 36 A5 4 0 0 0 24 36 Z" fill={color} />
-          <path d="M40 36 A5 4 0 0 0 50 36 Z" fill={color} />
-          <circle cx="32" cy="18" r="2.5" fill={color} />
-        </g>
-      );
-  }
-}
-
-/** Hanging Swallowtail Heraldic Banner (used in Create Profile 6x2 grid & large live Preview) */
+/** Hanging Swallowtail Heraldic Banner using actual extracted original artwork */
 export function HeraldicBannerSvg({
   symbol,
   colorHex,
-  symbolColor,
   className = 'h-16 w-12',
   detailed = false,
 }: {
@@ -305,69 +175,30 @@ export function HeraldicBannerSvg({
   className?: string;
   detailed?: boolean;
 }) {
-  const autoSym =
-    symbolColor ??
-    (colorHex.toLowerCase() === '#d4a017' || colorHex.toLowerCase() === '#e0d6c4' || colorHex.toLowerCase() === '#d8cfc0'
-      ? '#1D160F'
-      : colorHex.toLowerCase() === '#1e3a70' && symbol === 'crown'
-        ? '#F5C84C'
-        : '#F4EDE0');
-  const gradId = `bgrad-${symbol}-${colorHex.replace('#', '')}-${detailed ? 'd' : 's'}`;
+  const defaultEntry = BANNER_CATALOG.find((b) => b.id === symbol);
+  const src =
+    detailed && symbol === 'crown'
+      ? EXTRACTED_BANNER_LARGE_ROYAL
+      : EXTRACTED_BANNER_URLS[symbol];
+  const filter = getBannerTintFilter(symbol, colorHex, defaultEntry?.defaultColor);
 
   return (
-    <svg viewBox="0 0 64 88" className={className} aria-hidden="true">
-      <defs>
-        <linearGradient id={gradId} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="rgba(0,0,0,0.28)" />
-          <stop offset="28%" stopColor="rgba(255,255,255,0.12)" />
-          <stop offset="72%" stopColor="rgba(0,0,0,0.06)" />
-          <stop offset="100%" stopColor="rgba(0,0,0,0.34)" />
-        </linearGradient>
-      </defs>
-      {/* Crossbar Pole */}
-      <rect x="3" y="4" width="58" height="4.5" rx="2" fill="#B68A3E" stroke="#3D260A" strokeWidth="1" />
-      <circle cx="4" cy="6.2" r="3" fill="#F0C764" stroke="#3D260A" strokeWidth="0.9" />
-      <circle cx="60" cy="6.2" r="3" fill="#F0C764" stroke="#3D260A" strokeWidth="0.9" />
-      {detailed && (
-        <path d="M29 0 L32 4 L35 0 Z" fill="#F0C764" stroke="#3D260A" strokeWidth="0.8" />
-      )}
-      {/* Banner Cloth */}
-      <path
-        d="M10 8.5 H54 V62 L32 79 L10 62 Z"
-        fill={colorHex}
-        stroke="#C99A44"
-        strokeWidth={detailed ? '2.6' : '2'}
-      />
-      <path d="M10 8.5 H54 V62 L32 79 L10 62 Z" fill={`url(#${gradId})`} />
-      {/* Inner Gold Stitch Border */}
-      <path
-        d="M14.5 12 H49.5 V59.5 L32 73.5 L14.5 59.5 Z"
-        fill="none"
-        stroke="#E9C36B"
-        strokeOpacity="0.65"
-        strokeWidth="1.2"
-        strokeDasharray={detailed ? '3 1.5' : undefined}
-      />
-      {/* Fringe dots on detailed preview */}
-      {detailed && (
-        <path
-          d="M12 63 L14 68 L17 67 L20 72 L24 72 L28 77 L32 82 L36 77 L40 72 L44 72 L47 67 L50 68 L52 63"
-          fill="none"
-          stroke="#DFB354"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-        />
-      )}
-      <HeraldicGlyph symbol={symbol} color={autoSym} />
-    </svg>
+    <img
+      src={src}
+      alt={`${symbol} banner`}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+      style={filter ? {filter} : undefined}
+      className={`block select-none object-contain ${className}`}
+    />
   );
 }
 
-/** Compact Heraldic Shield Badge (used in Skirmish Setup Player 1..8 rows) */
+/** Compact Heraldic Shield Badge using actual extracted original shield/emblem artwork */
 export function BannerShieldSvg({
   symbol,
   colorHex,
-  symbolColor,
   className = 'h-7 w-6',
   disabled = false,
 }: {
@@ -377,40 +208,46 @@ export function BannerShieldSvg({
   className?: string;
   disabled?: boolean;
 }) {
-  if (disabled) {
-    return (
-      <svg viewBox="0 0 64 72" className={className} aria-hidden="true">
-        <path
-          d="M8 6 H56 V36 C56 54 42 64 32 69 C22 64 8 54 8 36 Z"
-          fill="#9E8B6C"
-          fillOpacity="0.45"
-          stroke="#756146"
-          strokeWidth="2.5"
-        />
-      </svg>
-    );
-  }
-  const autoSym =
-    symbolColor ??
-    (colorHex.toLowerCase() === '#e0d6c4' || colorHex.toLowerCase() === '#d4a017'
-      ? '#1D160F'
-      : '#F5EFE0');
+  const defaultEntry = BANNER_CATALOG.find((b) => b.id === symbol);
+  const src = getExtractedShieldUrl(symbol, disabled);
+  const filter = disabled
+    ? undefined
+    : getBannerTintFilter(symbol, colorHex, defaultEntry?.defaultColor);
+
   return (
-    <svg viewBox="0 0 64 72" className={className} aria-hidden="true">
-      <path
-        d="M8 6 H56 V36 C56 54 42 64 32 69 C22 64 8 54 8 36 Z"
-        fill={colorHex}
-        stroke="#D4A64A"
-        strokeWidth="3.2"
-      />
-      <g transform="translate(0, -1) scale(0.96) translate(1.3, 0)">
-        <HeraldicGlyph symbol={symbol} color={autoSym} />
-      </g>
-    </svg>
+    <img
+      src={src}
+      alt={disabled ? 'Empty slot shield' : `${symbol} shield`}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+      style={filter ? {filter} : undefined}
+      className={`block select-none object-contain ${className}`}
+    />
   );
 }
 
-/** Tasteful Illustrated-Style Medieval Commander Card Portrait (for the 5 Factions in Lord Selection) */
+/** Actual extracted Kingdom Banner Emblem (from Lord Selection cards) */
+export function KingdomEmblemImg({
+  kingdomId,
+  className = 'h-14 w-auto',
+}: {
+  kingdomId: KingdomCardId;
+  className?: string;
+}) {
+  return (
+    <img
+      src={EXTRACTED_KINGDOM_EMBLEM_URLS[kingdomId]}
+      alt={`${kingdomId} emblem`}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+      className={`block select-none object-contain ${className}`}
+    />
+  );
+}
+
+/** Actual extracted painted Medieval Commander Portrait (from Lord Selection cards) */
 export function LordCardPortraitSvg({
   kingdom,
   className = 'h-full w-full',
@@ -418,109 +255,15 @@ export function LordCardPortraitSvg({
   kingdom: KingdomCardDef;
   className?: string;
 }) {
-  const gId = `lp-${kingdom.id}`;
   return (
-    <svg viewBox="0 0 120 148" className={className} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <defs>
-        <linearGradient id={`${gId}-bg`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={kingdom.accentTop} />
-          <stop offset="68%" stopColor={kingdom.accentBottom} />
-          <stop offset="100%" stopColor="#0E0A07" />
-        </linearGradient>
-        <radialGradient id={`${gId}-glow`} cx="50%" cy="32%" r="46%">
-          <stop offset="0%" stopColor="#FFE6A8" stopOpacity="0.28" />
-          <stop offset="100%" stopColor="transparent" />
-        </radialGradient>
-        <linearGradient id={`${gId}-steel`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#D7DEE6" />
-          <stop offset="50%" stopColor="#7C8592" />
-          <stop offset="100%" stopColor="#2F343D" />
-        </linearGradient>
-        <linearGradient id={`${gId}-gold`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#FCE49C" />
-          <stop offset="55%" stopColor="#D49A2A" />
-          <stop offset="100%" stopColor="#7A4C08" />
-        </linearGradient>
-      </defs>
-      {/* Background gradient & subtle light halo */}
-      <rect width="120" height="148" fill={`url(#${gId}-bg)`} />
-      <rect width="120" height="148" fill={`url(#${gId}-glow)`} />
-      {/* Subtle architectural arch hint behind portrait */}
-      <path d="M12 148 V48 C12 20 108 20 108 48 V148" fill="none" stroke="#F4D382" strokeOpacity="0.14" strokeWidth="2" />
-
-      {/* Shoulders & Armored Cloak */}
-      <path
-        d="M8 148 L18 108 C24 94 38 89 60 89 C82 89 96 94 102 108 L112 148 Z"
-        fill={kingdom.cloakHex}
-        stroke="#0E0A07"
-        strokeWidth="1.5"
-      />
-      {/* Mail / Pauldrons */}
-      <path
-        d="M24 106 C34 94 86 94 96 106 L102 148 H18 Z"
-        fill={`url(#${gId}-steel)`}
-        opacity="0.72"
-      />
-      {/* Cloak sash & gold trim */}
-      <path d="M36 92 L58 148 H74 L84 92 Z" fill={kingdom.cloakHex} />
-      <path d="M36 92 L58 148 M84 92 L74 148" stroke="#E5B958" strokeWidth="2" strokeOpacity="0.82" />
-      <circle cx="60" cy="108" r="6" fill={`url(#${gId}-gold)`} stroke="#3D2406" strokeWidth="1.2" />
-
-      {/* Neck & Face */}
-      <rect x="51" y="75" width="18" height="20" rx="5" fill="#C48F68" />
-      <path d="M41 52 C41 38 79 38 79 52 V67 C79 81 69 89 60 89 C51 89 41 81 41 67 Z" fill="#DDA980" stroke="#4D2E16" strokeWidth="1" />
-      {/* Noble Beard & Facial Shading */}
-      <path d="M42 64 C44 79 52 88 60 88 C68 88 76 79 78 64 C74 71 67 74 60 74 C53 74 46 71 42 64 Z" fill="#2A1C12" />
-      <path d="M51 66 C54 63 66 63 69 66" fill="none" stroke="#2A1C12" strokeWidth="3.2" strokeLinecap="round" />
-      {/* Eyes & Brow */}
-      <path d="M47 56 H55 M65 56 H73" stroke="#23170F" strokeWidth="2.2" strokeLinecap="round" />
-      <circle cx="51" cy="59.5" r="1.6" fill="#1C120B" />
-      <circle cx="69" cy="59.5" r="1.6" fill="#1C120B" />
-      <path d="M60 58 V65 L57 66.5" fill="none" stroke="#9B6743" strokeWidth="1.3" strokeLinecap="round" />
-
-      {/* Distinct Headgear per Faction */}
-      {kingdom.headgear === 'crown' && (
-        <g>
-          <path d="M36 47 C36 28 84 28 84 47 V52 H36 Z" fill="#1B3669" stroke="#C99A44" strokeWidth="1" />
-          <path
-            d="M36 44 L34 26 L46 34 L60 18 L74 34 L86 26 L84 44 Z"
-            fill={`url(#${gId}-gold)`}
-            stroke="#442907"
-            strokeWidth="1.2"
-          />
-          <circle cx="60" cy="39" r="3" fill="#B5211D" stroke="#442907" strokeWidth="0.7" />
-        </g>
-      )}
-      {kingdom.headgear === 'helmet' && (
-        <g>
-          <path d="M37 52 C37 22 83 22 83 52 L85 68 H78 L76 50 H44 L42 68 H35 Z" fill={`url(#${gId}-steel)`} stroke="#232830" strokeWidth="1.2" />
-          <path d="M60 22 V50" stroke="#E5B958" strokeWidth="3.2" />
-          <path d="M39 48 H81" stroke="#E5B958" strokeWidth="2.4" />
-          <rect x="58" y="48" width="4" height="15" rx="1" fill="#9FA8B5" stroke="#232830" strokeWidth="0.8" />
-        </g>
-      )}
-      {kingdom.headgear === 'turban' && (
-        <g>
-          <path d="M29 46 C29 19 91 19 91 46 C91 55 83 58 78 52 H42 C37 58 29 55 29 46 Z" fill="#EFE8D4" stroke="#8C7B5C" strokeWidth="1.2" />
-          <path d="M32 39 Q60 28 88 39 M31 46 Q60 36 89 46" fill="none" stroke="#C6B592" strokeWidth="1.8" />
-          <circle cx="60" cy="33" r="4.8" fill="#1C5B33" stroke="#E5B958" strokeWidth="1.5" />
-          <path d="M60 28 L63 18 L66 28 Z" fill="#F2EAD4" />
-        </g>
-      )}
-      {kingdom.headgear === 'wrap' && (
-        <g>
-          <path d="M30 47 C30 22 90 22 90 47 L88 58 H79 C76 48 44 48 41 58 H32 Z" fill="#8C231B" stroke="#3D100C" strokeWidth="1.2" />
-          <path d="M32 38 Q60 26 88 38 M34 45 Q60 35 86 45" fill="none" stroke="#E5B958" strokeWidth="2" strokeOpacity="0.8" />
-          <circle cx="60" cy="40" r="3.6" fill="#E5B958" stroke="#442907" strokeWidth="0.8" />
-        </g>
-      )}
-      {kingdom.headgear === 'hood' && (
-        <g>
-          <path d="M26 98 L35 34 C41 18 79 18 85 34 L94 98 L81 94 L77 48 C70 40 50 40 43 48 L39 94 Z" fill="#1F1B29" stroke="#C99A44" strokeWidth="1.2" />
-          <path d="M40 44 Q60 28 80 44" fill="none" stroke="#D9A944" strokeWidth="1.5" strokeOpacity="0.7" />
-        </g>
-      )}
-    </svg>
+    <img
+      src={EXTRACTED_KINGDOM_PORTRAIT_URLS[kingdom.id]}
+      alt={kingdom.name}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+      className={`block select-none object-cover object-top ${className}`}
+    />
   );
 }
 

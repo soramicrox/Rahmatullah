@@ -243,15 +243,15 @@ export function AssetHitbox({
 }: AssetHitboxProps) {
   const variantClasses =
     variant === 'crimson'
-      ? 'hover:bg-[#ffcf6e]/10 hover:shadow-[inset_0_0_0_2px_rgba(255,214,120,0.65),0_0_16px_rgba(245,178,56,0.45)] focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_#ffd873]'
+      ? '[@media(hover:hover)]:hover:bg-[#ffcf6e]/10 [@media(hover:hover)]:hover:shadow-[inset_0_0_0_2px_rgba(255,214,120,0.68),0_0_16px_rgba(245,178,56,0.42)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/90'
       : variant === 'subtle'
-        ? 'hover:bg-[#ffe599]/12 hover:shadow-[inset_0_0_0_1.5px_rgba(255,216,115,0.5)] focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_1.5px_#ffd873]'
+        ? '[@media(hover:hover)]:hover:bg-[#ffe599]/10 [@media(hover:hover)]:hover:shadow-[inset_0_0_0_1.5px_rgba(255,216,115,0.52)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/85'
         : variant === 'none'
-          ? 'focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_1.5px_#ffd873]'
-          : 'hover:bg-[#ffd66b]/12 hover:shadow-[inset_0_0_0_2px_rgba(255,214,107,0.65),0_0_14px_rgba(245,178,56,0.42)] focus-visible:outline-none focus-visible:shadow-[inset_0_0_0_2px_#ffd873]';
+          ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/85'
+          : '[@media(hover:hover)]:hover:bg-[#ffd66b]/10 [@media(hover:hover)]:hover:shadow-[inset_0_0_0_2px_rgba(255,214,107,0.65),0_0_14px_rgba(245,178,56,0.38)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/90';
 
   const activeClasses = active
-    ? 'shadow-[inset_0_0_0_2.5px_#ffe27d,0_0_18px_rgba(255,204,76,0.85)]'
+    ? 'shadow-[inset_0_0_0_2.5px_#ffe27d,0_0_18px_rgba(255,204,76,0.82)]'
     : '';
 
   return (
