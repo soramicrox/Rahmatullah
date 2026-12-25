@@ -11,6 +11,8 @@ import {
   MapSceneThumbnail,
   SHOWCASE_MAPS,
   getShowcaseMapByIndex,
+  getShowcaseMapByStyle,
+  type MapSceneStyle,
 } from './MapSceneThumbnail';
 import type {MapSizeLabel} from './NewGameWizard';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
@@ -37,7 +39,7 @@ interface SkirmishSetupViewProps {
   playerBannerColor: string;
   selectedKingdomId: KingdomCardId;
   rows: SkirmishPlayerRow[];
-  showcaseMapIndex: number;
+  selectedMapStyle: MapSceneStyle;
   mapSizeLabel: MapSizeLabel;
   startingRes: StartingResourcePreset;
   speedPreset: GameSpeedPreset;
@@ -46,7 +48,7 @@ interface SkirmishSetupViewProps {
   teamRule: TeamRulePreset;
   allowAllies: boolean;
   onUpdateRow: (slotIndex: number, patch: Partial<SkirmishPlayerRow>) => void;
-  onSelectShowcaseMap: (index: number, engineMapId: MapId) => void;
+  onSelectShowcaseMap: (style: MapSceneStyle, engineMapId: MapId) => void;
   onChangeMapSize: (v: MapSizeLabel) => void;
   onChangeStartingRes: (v: StartingResourcePreset) => void;
   onChangeSpeed: (v: GameSpeedPreset) => void;
@@ -97,7 +99,7 @@ export function SkirmishSetupView({
   playerBannerId,
   playerBannerColor,
   rows,
-  showcaseMapIndex,
+  selectedMapStyle,
   mapSizeLabel,
   startingRes,
   speedPreset,
@@ -119,18 +121,18 @@ export function SkirmishSetupView({
   onUiClick,
 }: SkirmishSetupViewProps) {
   const [flickerKey, setFlickerKey] = useState(0);
-  const activeMap = getShowcaseMapByIndex(showcaseMapIndex);
+  const activeMap = getShowcaseMapByStyle(selectedMapStyle);
 
-  const switchMap = (nextIdx: number) => {
+  const switchMapByIndex = (nextIdx: number) => {
     onUiClick();
     const m = getShowcaseMapByIndex(nextIdx);
     setFlickerKey((k) => k + 1);
-    onSelectShowcaseMap(m.index, m.engineMapId);
+    onSelectShowcaseMap(m.style, m.engineMapId);
   };
 
   const pickRandomMap = () => {
     const r = Math.floor(Math.random() * SHOWCASE_MAPS.length);
-    switchMap(r);
+    switchMapByIndex(r);
   };
 
   const cycleAiLord = (row: SkirmishPlayerRow, dir: -1 | 1) => {
@@ -324,38 +326,35 @@ export function SkirmishSetupView({
         );
       })}
 
-      {/* RIGHT TOP: Map Preview Card (untouched original when index 0!) */}
-      {showcaseMapIndex !== 0 && (
-        <>
-          <div
-            className="pointer-events-none absolute overflow-hidden rounded-[2px] border border-[#6D4B20] bg-[#140F0A]"
-            style={{left: '55.7%', top: '28.9%', width: '29.2%', height: '24.6%'}}
-          >
-            <MapSceneThumbnail
-              style={activeMap.style}
-              flickerKey={`${activeMap.index}-${flickerKey}`}
-              className="h-full w-full"
-            />
-          </div>
-          <div
-            className="eoc-font-display pointer-events-none absolute flex items-center justify-center bg-[#18110B] text-[clamp(8px,1vw,13px)] font-bold text-[#F5DEAA]"
-            style={{left: '67.4%', top: '53.6%', width: '7.4%', height: '3.3%'}}
-          >
-            {activeMap.index + 1} / {SHOWCASE_MAPS.length}
-          </div>
-          <div
-            className="eoc-parchment-panel pointer-events-none absolute flex flex-col justify-center gap-[3%] overflow-hidden rounded-[2px] p-[0.6%] text-center text-[#221406]"
-            style={{left: '86.0%', top: '28.6%', width: '10.6%', height: '25.5%'}}
-          >
-            <h4 className="eoc-font-display text-[clamp(8px,0.9vw,12px)] font-extrabold leading-tight">
-              {activeMap.name}
-            </h4>
-            <p className="eoc-font-body line-clamp-5 text-[clamp(6.5px,0.72vw,9.5px)] leading-snug text-[#3A2611]">
-              {activeMap.description}
-            </p>
-          </div>
-        </>
-      )}
+      {/* RIGHT TOP: Always crisp 960×540 HD Map Preview synced strictly to selectedMapStyle */}
+      <div
+        className="pointer-events-none absolute overflow-hidden rounded-[2px] border border-[#6D4B20] bg-[#140F0A]"
+        style={{left: '55.7%', top: '28.9%', width: '29.2%', height: '24.6%'}}
+      >
+        <MapSceneThumbnail
+          style={activeMap.style}
+          highRes
+          flickerKey={`${activeMap.style}-${flickerKey}`}
+          className="h-full w-full"
+        />
+      </div>
+      <div
+        className="eoc-font-display pointer-events-none absolute flex items-center justify-center bg-[#18110B] text-[clamp(8px,1vw,13px)] font-bold text-[#F5DEAA]"
+        style={{left: '67.4%', top: '53.6%', width: '7.4%', height: '3.3%'}}
+      >
+        {activeMap.index + 1} / {SHOWCASE_MAPS.length}
+      </div>
+      <div
+        className="eoc-parchment-panel pointer-events-none absolute flex flex-col justify-center gap-[3%] overflow-hidden rounded-[2px] p-[0.6%] text-center text-[#221406]"
+        style={{left: '86.0%', top: '28.6%', width: '10.6%', height: '25.5%'}}
+      >
+        <h4 className="eoc-font-display text-[clamp(8px,0.9vw,12px)] font-extrabold leading-tight">
+          {activeMap.name}
+        </h4>
+        <p className="eoc-font-body line-clamp-5 text-[clamp(6.5px,0.72vw,9.5px)] leading-snug text-[#3A2611]">
+          {activeMap.description}
+        </p>
+      </div>
 
       {/* Map Preview < > arrows */}
       <AssetHitbox
@@ -366,7 +365,7 @@ export function SkirmishSetupView({
         width="2.1%"
         height="3.9%"
         variant="subtle"
-        onClick={() => switchMap(showcaseMapIndex - 1)}
+        onClick={() => switchMapByIndex(activeMap.index - 1)}
       />
       <AssetHitbox
         aria-label="Next Map"
@@ -376,7 +375,7 @@ export function SkirmishSetupView({
         width="2.1%"
         height="3.9%"
         variant="subtle"
-        onClick={() => switchMap(showcaseMapIndex + 1)}
+        onClick={() => switchMapByIndex(activeMap.index + 1)}
       />
 
       {/* RIGHT BOTTOM LEFT: Game Settings Dropdowns (transparent when default!) */}
@@ -479,13 +478,14 @@ export function SkirmishSetupView({
         <option value="90 min" className="bg-[#EAD2A2] text-[#221406]">90 min</option>
       </select>
 
-      {/* RIGHT BOTTOM RIGHT: Teams Radio Buttons + Allies Checkbox */}
+      {/* RIGHT BOTTOM RIGHT: Teams Radio Buttons (all 3 background rings are now spotless empty bronze!) */}
       {(['none', 'choice', 'fixed'] as const).map((id) => {
         const selected = teamRule === id;
         return (
           <AssetHitbox
             key={id}
             aria-label={id === 'none' ? 'No Teams' : id === 'choice' ? 'Teams by Choice' : 'Fixed Teams'}
+            aria-pressed={selected}
             left="81.1%"
             top={TEAM_RADIO_TOPS[id]}
             width="14.5%"
@@ -496,18 +496,7 @@ export function SkirmishSetupView({
               onChangeTeamRule(id);
             }}
           >
-            {/* Replace unselected default dot or render actual extracted golden radio orb on active option */}
-            {id === 'none' && !selected && (
-              <img
-                src={EXTRACTED_DECORATIONS.radioUnselected}
-                alt=""
-                aria-hidden="true"
-                draggable={false}
-                className="pointer-events-none absolute top-1/2 -translate-y-1/2 select-none object-contain"
-                style={{left: '3.8%', width: '10.2%', aspectRatio: '1 / 1'}}
-              />
-            )}
-            {id !== 'none' && selected && (
+            {selected && (
               <img
                 src={EXTRACTED_DECORATIONS.radioSelected}
                 alt=""

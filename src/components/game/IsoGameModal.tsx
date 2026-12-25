@@ -72,6 +72,7 @@ import {
   type KingdomCardId,
 } from './MedievalUI';
 import {NewGameWizard, type MapSizeLabel, type WizardStep} from './NewGameWizard';
+import type {MapSceneStyle} from './MapSceneThumbnail';
 import {
   SkirmishSetupView,
   type GameSpeedPreset,
@@ -235,7 +236,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const [selectedMode, setSelectedMode] = useState<PlayMode>('skirmish');
   const [selectedKingdomId, setSelectedKingdomId] = useState<KingdomCardId>('royal_empire');
   const [playerFaction, setPlayerFaction] = useState<FactionId>('aurelian');
-  const [showcaseMapIndex, setShowcaseMapIndex] = useState(0);
+  const [selectedMapStyle, setSelectedMapStyle] = useState<MapSceneStyle>('oasis_fortress');
   const [mapId, setMapId] = useState<MapId>('twin_oasis');
   const [mapSizeLabel, setMapSizeLabel] = useState<MapSizeLabel>('Large');
 
@@ -1146,7 +1147,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           creatingNewProfile={creatingNewProfile}
           profileSavedToast={profileSavedToast}
           selectedKingdomId={selectedKingdomId}
-          showcaseMapIndex={showcaseMapIndex}
+          selectedMapStyle={selectedMapStyle}
           mapSizeLabel={mapSizeLabel}
           trailClearedCount={activeTrail.completedMissions.length}
           onChooseModeAndAdvance={handleChooseModeAndAdvance}
@@ -1175,8 +1176,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             setSelectedKingdomId(kId);
             setPlayerFaction(engineFacId);
           }}
-          onSelectShowcaseMap={(index, engineMapId) => {
-            setShowcaseMapIndex(index);
+          onSelectShowcaseMap={(style, engineMapId) => {
+            setSelectedMapStyle(style);
             setMapId(engineMapId);
           }}
           onChangeMapSizeLabel={setMapSizeLabel}
@@ -1194,7 +1195,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           playerBannerColor={activeProfile?.bannerColorHex ?? profileBannerColor}
           selectedKingdomId={selectedKingdomId}
           rows={skirmishRows}
-          showcaseMapIndex={showcaseMapIndex}
+          selectedMapStyle={selectedMapStyle}
           mapSizeLabel={mapSizeLabel}
           startingRes={startingRes}
           speedPreset={speedPreset}
@@ -1207,8 +1208,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
               prev.map((r) => (r.slotIndex === slotIndex ? {...r, ...patch} : r)),
             );
           }}
-          onSelectShowcaseMap={(index, engineMapId) => {
-            setShowcaseMapIndex(index);
+          onSelectShowcaseMap={(style, engineMapId) => {
+            setSelectedMapStyle(style);
             setMapId(engineMapId);
           }}
           onChangeMapSize={setMapSizeLabel}

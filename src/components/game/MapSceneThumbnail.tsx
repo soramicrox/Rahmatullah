@@ -1,5 +1,5 @@
 import type {MapId} from './isoData';
-import {EXTRACTED_MAP_URLS} from './extractedAssets';
+import {EXTRACTED_MAP_PREVIEW_URLS, EXTRACTED_MAP_URLS} from './extractedAssets';
 
 export type MapSceneStyle =
   | 'oasis_fortress'
@@ -112,34 +112,41 @@ export function getShowcaseMapByIndex(idx: number): ShowcaseMapEntry {
   return SHOWCASE_MAPS[safe];
 }
 
+export function getShowcaseMapByStyle(style: MapSceneStyle): ShowcaseMapEntry {
+  return SHOWCASE_MAPS.find((m) => m.style === style) ?? SHOWCASE_MAPS[0];
+}
+
 /**
- * Displays the actual extracted painted battlefield artwork from the original
- * Empire of Crowns UI designs instead of procedural canvas silhouettes.
+ * Displays authentic painted battlefield artwork. Compact thumbnails use the
+ * extracted UI cards; large preview panels pass `highRes` to render the crisp
+ * 960×540 landscape preview with zero label cropping and zero CSS upscaling blur.
  */
 export function MapSceneThumbnail({
   style,
   className = 'h-20 w-full',
   flickerKey,
+  highRes = false,
 }: {
   style: MapSceneStyle;
   className?: string;
   flickerKey?: string | number;
+  highRes?: boolean;
 }) {
-  const src = EXTRACTED_MAP_URLS[style];
-  const entry = SHOWCASE_MAPS.find((m) => m.style === style);
-  // Crop out the bottom label plaque baked into map_01..map_09 thumbnails so only pure landscape artwork shows
-  const needsLabelCrop = style !== 'salt_citadel';
+  const src = highRes ? EXTRACTED_MAP_PREVIEW_URLS[style] : EXTRACTED_MAP_URLS[style];
+  const entry = getShowcaseMapByStyle(style);
+  // Only compact map_01..map_09 thumbnails have baked-in bottom text plaques; HD previews are pure artwork
+  const needsLabelCrop = !highRes && style !== 'salt_citadel';
 
   return (
     <div
-      key={flickerKey ?? style}
+      key={flickerKey ?? `${style}-${highRes ? 'hd' : 'thumb'}`}
       className={`relative overflow-hidden bg-[#1B130B] ${flickerKey !== undefined ? 'sh-minimap-flicker' : ''} ${className}`}
     >
       <img
         src={src}
-        alt={entry?.name ?? style}
+        alt={entry.name}
         draggable={false}
-        loading="lazy"
+        loading={highRes ? 'eager' : 'lazy'}
         decoding="async"
         className={`block h-full w-full select-none object-cover ${
           needsLabelCrop ? 'origin-top scale-[1.28] object-top' : 'object-center'

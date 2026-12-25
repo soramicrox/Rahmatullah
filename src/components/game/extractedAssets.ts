@@ -112,6 +112,23 @@ export const EXTRACTED_MAP_URLS: Record<MapSceneStyle, string> = {
   salt_citadel: '/assets/extracted/maps/map_topdown_oasis_preview.webp',
 };
 
+/**
+ * Razor-sharp 960×540 (16:9) painterly landscape previews for large preview panels
+ * on Map Selection and Skirmish Setup — zero text plaques and zero upscaling blur.
+ */
+export const EXTRACTED_MAP_PREVIEW_URLS: Record<MapSceneStyle, string> = {
+  oasis_fortress: '/assets/extracted/maps/preview_oasis_fortress.webp',
+  desert_stronghold: '/assets/extracted/maps/preview_desert_stronghold.webp',
+  mountain_pass: '/assets/extracted/maps/preview_mountain_pass.webp',
+  river_valley: '/assets/extracted/maps/preview_river_valley.webp',
+  great_desert: '/assets/extracted/maps/preview_great_desert.webp',
+  coastal_haven: '/assets/extracted/maps/preview_coastal_haven.webp',
+  fortress_keep: '/assets/extracted/maps/preview_fortress_keep.webp',
+  green_plains: '/assets/extracted/maps/preview_green_plains.webp',
+  arabian_city: '/assets/extracted/maps/preview_arabian_city.webp',
+  salt_citadel: '/assets/extracted/maps/preview_salt_citadel.webp',
+};
+
 export const EXTRACTED_MAP_EXTRAS = {
   largeOasis: '/assets/extracted/maps/map_large_oasis_fortress.webp',
   topDownOasis: '/assets/extracted/maps/map_topdown_oasis_preview.webp',

@@ -15,7 +15,8 @@ import {
 import {
   MapSceneThumbnail,
   SHOWCASE_MAPS,
-  getShowcaseMapByIndex,
+  getShowcaseMapByStyle,
+  type MapSceneStyle,
 } from './MapSceneThumbnail';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
 import {
@@ -39,7 +40,7 @@ interface NewGameWizardProps {
   creatingNewProfile: boolean;
   profileSavedToast: boolean;
   selectedKingdomId: KingdomCardId;
-  showcaseMapIndex: number;
+  selectedMapStyle: MapSceneStyle;
   mapSizeLabel: MapSizeLabel;
   trailClearedCount: number;
   onChooseModeAndAdvance: (mode: PlayMode) => void;
@@ -50,7 +51,7 @@ interface NewGameWizardProps {
   onChangeBannerId: (id: BannerSymbolId) => void;
   onChangeBannerColor: (hex: string) => void;
   onSelectKingdom: (id: KingdomCardId, engineFactionId: FactionId) => void;
-  onSelectShowcaseMap: (index: number, engineMapId: MapId) => void;
+  onSelectShowcaseMap: (style: MapSceneStyle, engineMapId: MapId) => void;
   onChangeMapSizeLabel: (sz: MapSizeLabel) => void;
   onBack: () => void;
   onNext: () => void;
@@ -80,7 +81,7 @@ export function NewGameWizard({
   creatingNewProfile,
   profileSavedToast,
   selectedKingdomId,
-  showcaseMapIndex,
+  selectedMapStyle,
   mapSizeLabel,
   trailClearedCount,
   onChooseModeAndAdvance,
@@ -98,13 +99,13 @@ export function NewGameWizard({
   onStartBuild,
   onUiClick,
 }: NewGameWizardProps) {
-  const [mapPage, setMapPage] = useState<0 | 1>(showcaseMapIndex >= 9 ? 1 : 0);
+  const activeMap = getShowcaseMapByStyle(selectedMapStyle);
+  const [mapPage, setMapPage] = useState<0 | 1>(activeMap.index >= 9 ? 1 : 0);
   const [flickerNonce, setFlickerNonce] = useState(0);
   const [previewBannerUrl, setPreviewBannerUrl] = useState<string>(EXTRACTED_PREVIEW_BANNER_ROYAL);
 
   const activeKingdom = getKingdomById(selectedKingdomId);
   const activeKingdomIndex = FIVE_KINGDOMS.findIndex((k) => k.id === activeKingdom.id);
-  const activeMap = getShowcaseMapByIndex(showcaseMapIndex);
 
   const colorIdx = Math.max(
     0,
@@ -146,17 +147,17 @@ export function NewGameWizard({
     onSelectKingdom(k.id, k.engineFactionId);
   };
 
-  const pickMap = (index: number) => {
+  const pickMap = (style: MapSceneStyle) => {
     onUiClick();
-    const entry = getShowcaseMapByIndex(index);
+    const entry = getShowcaseMapByStyle(style);
+    setMapPage(entry.index >= 9 ? 1 : 0);
     setFlickerNonce((n) => n + 1);
-    onSelectShowcaseMap(entry.index, entry.engineMapId);
+    onSelectShowcaseMap(entry.style, entry.engineMapId);
   };
 
   const pickRandomMap = () => {
-    const rand = Math.floor(Math.random() * SHOWCASE_MAPS.length);
-    setMapPage(rand >= 9 ? 1 : 0);
-    pickMap(rand);
+    const entry = SHOWCASE_MAPS[Math.floor(Math.random() * SHOWCASE_MAPS.length)];
+    pickMap(entry.style);
   };
 
   // ============================================================
@@ -575,15 +576,15 @@ export function NewGameWizard({
 
   return (
     <AssetFrame src={EOC_ASSETS.mapSelection} alt="Map Selection">
-      {/* Left 3×3 Grid Hitboxes (Page 1 shows original artwork verbatim!) */}
+      {/* Left 3×3 Grid Hitboxes (Page 1 shows original unlit grid; active highlight driven strictly by selectedMapStyle) */}
       {mapPage === 0 ? (
         SHOWCASE_MAPS.slice(0, 9).map((m, idx) => {
           const r = Math.floor(idx / 3);
           const c = idx % 3;
-          const isSelected = m.index === showcaseMapIndex;
+          const isSelected = m.style === selectedMapStyle;
           return (
             <AssetHitbox
-              key={m.name}
+              key={m.style}
               aria-label={m.name}
               title={m.name}
               aria-pressed={isSelected}
@@ -594,7 +595,7 @@ export function NewGameWizard({
               roundedClass="rounded-[3px]"
               active={isSelected}
               variant="subtle"
-              onClick={() => pickMap(m.index)}
+              onClick={() => pickMap(m.style)}
             />
           );
         })
@@ -605,9 +606,9 @@ export function NewGameWizard({
         >
           <button
             type="button"
-            onClick={() => pickMap(pageTwoMap.index)}
+            onClick={() => pickMap(pageTwoMap.style)}
             className={`flex cursor-pointer flex-col overflow-hidden rounded border-2 bg-[#DFC48F] text-center ${
-              showcaseMapIndex === pageTwoMap.index ? 'eoc-glow-card' : 'border-[#7C5828]'
+              selectedMapStyle === pageTwoMap.style ? 'eoc-glow-card' : 'border-[#7C5828]'
             }`}
           >
             <div className="min-h-0 flex-1 overflow-hidden bg-[#1D150D]">
@@ -658,27 +659,26 @@ export function NewGameWizard({
         }}
       />
 
-      {/* Right Preview Panel Overlay (ONLY when map !== Oasis Fortress!) */}
-      {showcaseMapIndex !== 0 && (
-        <div
-          className="eoc-parchment-panel pointer-events-none absolute flex flex-col gap-[2%] overflow-hidden rounded-[4px] p-[1.1%] text-[#221406]"
-          style={{left: '60.4%', top: '27.6%', width: '36.2%', height: '45.8%'}}
-        >
-          <div className="min-h-0 flex-1 overflow-hidden rounded border-2 border-[#6D4B20] shadow-inner">
-            <MapSceneThumbnail
-              style={activeMap.style}
-              flickerKey={`${activeMap.index}-${flickerNonce}`}
-              className="h-full w-full"
-            />
-          </div>
-          <h3 className="eoc-font-display text-center text-[clamp(11px,1.65vw,23px)] font-extrabold leading-tight text-[#1E1205]">
-            {activeMap.name}
-          </h3>
-          <p className="eoc-font-body text-center text-[clamp(8px,1.0vw,13px)] leading-snug text-[#3D2812]">
-            {activeMap.description}
-          </p>
+      {/* Right Preview Panel: always crisp 960×540 HD artwork, strictly synced to selectedMapStyle */}
+      <div
+        className="eoc-parchment-panel pointer-events-none absolute flex flex-col gap-[2%] overflow-hidden rounded-[4px] p-[1.1%] text-[#221406]"
+        style={{left: '60.4%', top: '27.6%', width: '36.2%', height: '45.8%'}}
+      >
+        <div className="min-h-0 flex-1 overflow-hidden rounded border-2 border-[#6D4B20] shadow-inner">
+          <MapSceneThumbnail
+            style={activeMap.style}
+            highRes
+            flickerKey={`${activeMap.style}-${flickerNonce}`}
+            className="h-full w-full"
+          />
         </div>
-      )}
+        <h3 className="eoc-font-display text-center text-[clamp(11px,1.65vw,23px)] font-extrabold leading-tight text-[#1E1205]">
+          {activeMap.name}
+        </h3>
+        <p className="eoc-font-body text-center text-[clamp(8px,1.0vw,13px)] leading-snug text-[#3D2812]">
+          {activeMap.description}
+        </p>
+      </div>
 
       {/* Map Size Dropdown (transparent when default Large so original artwork pixels show!) */}
       <select

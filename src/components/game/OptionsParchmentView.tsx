@@ -36,14 +36,14 @@ function AssetSliderRow({
 
   return (
     <>
-      {/* Visual masked track + golden compass thumb matching original Options artwork */}
+      {/* Dynamic golden fill + compass thumb riding cleanly inside the empty baked bronze groove */}
       <div
-        className="pointer-events-none absolute -translate-y-1/2 rounded-full border border-[#8E6528] bg-[#160F08] shadow-inner"
+        className="pointer-events-none absolute -translate-y-1/2 rounded-full bg-[#150E07]/95 shadow-inner"
         style={{
-          left: '46.5%',
+          left: '46.7%',
           top: midY,
-          width: '22.6%',
-          height: '1.8%',
+          width: '22.1%',
+          height: '1.35%',
         }}
       >
         <div
@@ -55,10 +55,10 @@ function AssetSliderRow({
           alt=""
           aria-hidden="true"
           draggable={false}
-          className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 select-none rounded-full object-contain drop-shadow-[0_0_6px_rgba(245,190,60,0.65)]"
+          className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 select-none rounded-full object-contain drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)]"
           style={{
             left: `${ratio * 100}%`,
-            height: '220%',
+            height: '285%',
             aspectRatio: '1 / 1',
           }}
         />
