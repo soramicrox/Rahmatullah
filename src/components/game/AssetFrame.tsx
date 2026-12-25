@@ -1,59 +1,185 @@
-import type {ButtonHTMLAttributes, ReactNode} from 'react';
+import {useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode} from 'react';
+import {Loader2} from 'lucide-react';
+import {
+  EOC_ASSETS,
+  EOC_ASSET_HEIGHT,
+  EOC_ASSET_WIDTH,
+  getCachedResolvedAssetUrl,
+  getLastShownAssetUrl,
+  markAssetShown,
+  preloadAsset,
+} from './assetPreloader';
 
-/** Exact native dimensions shared by all 8 uploaded UI PNG assets. */
-export const EOC_ASSET_WIDTH = 1672;
-export const EOC_ASSET_HEIGHT = 941;
+export {EOC_ASSETS, EOC_ASSET_HEIGHT, EOC_ASSET_WIDTH};
 
-export const EOC_ASSETS = {
-  loading: '/assets/aistudio/All_loading_screen_7b51bf01.png',
-  mainMenu: '/assets/aistudio/main_menu_4e6c3b2d.png',
-  selectMode: '/assets/aistudio/select_game_mode_677feccc.png',
-  createProfile: '/assets/aistudio/pemilihan_karakter_75bc58db.png',
-  lordSelection: '/assets/aistudio/lord_selection_c6fe76e4.png',
-  mapSelection: '/assets/aistudio/maps_selection_f03bf0ce.png',
-  skirmishSetup: '/assets/aistudio/skirmish_setup_3e925b73.png',
-  options: '/assets/aistudio/options_menu_ba95808b.png',
-} as const;
+const ASPECT_RATIO = EOC_ASSET_WIDTH / EOC_ASSET_HEIGHT;
 
 interface AssetFrameProps {
   src: string;
   alt: string;
   zIndexClass?: string;
   className?: string;
+  fetchPriority?: 'high' | 'low' | 'auto';
   children: ReactNode;
 }
 
 /**
- * Aspect-ratio-locked full-viewport container rendering an uploaded 1672x941 PNG
- * verbatim with zero cropping, distortion, or CSS redrawing. All percentage-positioned
- * child hitboxes align pixel-accurately at every desktop and mobile landscape size.
+ * Aspect-ratio-locked full-viewport container rendering an uploaded 1672x941 WebP
+ * (with automatic PNG backup fallback) completely uncropped via explicit viewport-fit
+ * sizing + object-fit: contain. Keeps the previous decoded screen visible with a subtle
+ * themed loading indicator while the next screen decodes asynchronously.
  */
 export function AssetFrame({
   src,
   alt,
   zIndexClass = 'z-30',
   className = '',
+  fetchPriority = 'auto',
   children,
 }: AssetFrameProps) {
+  const outerRef = useRef<HTMLDivElement | null>(null);
+  const [boxSize, setBoxSize] = useState<{width: number; height: number} | null>(null);
+
+  // Instantaneous lookup if already decoded in memory
+  const cachedUrl = getCachedResolvedAssetUrl(src);
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => cachedUrl);
+  const [isReady, setIsReady] = useState<boolean>(() => Boolean(cachedUrl));
+  const [prevSrc, setPrevSrc] = useState<string | null>(() => getLastShownAssetUrl());
+
+  // Measure outer viewport container precisely so the inner 1672:941 stage never crops or shifts
+  useEffect(() => {
+    const el = outerRef.current;
+    if (!el) return;
+
+    const updateSize = (w: number, h: number) => {
+      if (w <= 0 || h <= 0) return;
+      let fitW = w;
+      let fitH = w / ASPECT_RATIO;
+      if (fitH > h) {
+        fitH = h;
+        fitW = h * ASPECT_RATIO;
+      }
+      setBoxSize({
+        width: Math.floor(fitW),
+        height: Math.floor(fitH),
+      });
+    };
+
+    const rect = el.getBoundingClientRect();
+    updateSize(rect.width, rect.height);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        updateSize(entry.contentRect.width, entry.contentRect.height);
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+
+    const onResize = () => {
+      const r = el.getBoundingClientRect();
+      updateSize(r.width, r.height);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  // Load & asynchronously decode target image; keep previous screen visible until ready
+  useEffect(() => {
+    const alreadyCached = getCachedResolvedAssetUrl(src);
+    if (alreadyCached) {
+      setResolvedSrc(alreadyCached);
+      setIsReady(true);
+      setPrevSrc(alreadyCached);
+      markAssetShown(alreadyCached);
+      return;
+    }
+
+    let cancelled = false;
+    setPrevSrc(getLastShownAssetUrl());
+    setIsReady(false);
+
+    void preloadAsset(src, fetchPriority).then((finalUrl) => {
+      if (cancelled) return;
+      setResolvedSrc(finalUrl);
+      setIsReady(true);
+      markAssetShown(finalUrl);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [src, fetchPriority]);
+
+  const stageStyle = boxSize
+    ? {
+        width: `${boxSize.width}px`,
+        height: `${boxSize.height}px`,
+      }
+    : {
+        width: `min(100%, calc(100dvh * ${EOC_ASSET_WIDTH} / ${EOC_ASSET_HEIGHT}))`,
+        height: `min(100%, calc(100vw * ${EOC_ASSET_HEIGHT} / ${EOC_ASSET_WIDTH}))`,
+        aspectRatio: `${EOC_ASSET_WIDTH} / ${EOC_ASSET_HEIGHT}`,
+      };
+
   return (
     <div
-      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center overflow-hidden bg-[#0D0905] ${className}`}
+      ref={outerRef}
+      className={`fixed inset-0 ${zIndexClass} flex h-full w-full items-center justify-center bg-[radial-gradient(ellipse_at_center,#2B1E11_0%,#140D07_55%,#0D0905_100%)] ${className}`}
     >
-      <div
-        className="relative w-full max-w-full overflow-hidden"
-        style={{
-          aspectRatio: `${EOC_ASSET_WIDTH} / ${EOC_ASSET_HEIGHT}`,
-          maxHeight: '100dvh',
-          maxWidth: `calc(100dvh * ${EOC_ASSET_WIDTH} / ${EOC_ASSET_HEIGHT})`,
-        }}
-      >
-        <img
-          src={src}
-          alt={alt}
-          draggable={false}
-          className="pointer-events-none block h-full w-full select-none object-fill"
-        />
-        {children}
+      <div className="relative shrink-0" style={stageStyle}>
+        {/* Keep previously decoded screen visible underneath while the next image decodes */}
+        {!isReady && prevSrc && (
+          <img
+            src={prevSrc}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            decoding="async"
+            className="pointer-events-none absolute inset-0 block h-full w-full select-none object-contain opacity-85"
+          />
+        )}
+
+        {/* Current screen artwork (object-contain inside exact 1672:941 box = zero cropping!) */}
+        {resolvedSrc && (
+          <img
+            src={resolvedSrc}
+            alt={alt}
+            draggable={false}
+            decoding="async"
+            fetchPriority={fetchPriority}
+            className={`pointer-events-none absolute inset-0 block h-full w-full select-none object-contain transition-opacity duration-200 ${
+              isReady ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        )}
+
+        {/* Interactive hitboxes & dynamic overlays only become visible/clickable once decoded */}
+        <div
+          className={`absolute inset-0 transition-opacity duration-200 ${
+            isReady ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
+          {children}
+        </div>
+
+        {/* Sleek themed loading badge while a non-cached screen downloads/decodes */}
+        {!isReady && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#120B05]/35">
+            <div className="flex items-center gap-2.5 rounded-lg border-2 border-[#D4A449]/85 bg-gradient-to-b from-[#2A1D10]/95 to-[#160F08]/95 px-5 py-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.75)]">
+              <Loader2 className="h-5 w-5 animate-spin text-[#F5C64E]" />
+              <span className="eoc-font-display text-xs font-bold tracking-wider text-[#F7E5B8] sm:text-sm">
+                Loading Screen...
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

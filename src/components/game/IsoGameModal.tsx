@@ -84,6 +84,7 @@ import {
 } from './SkirmishSetupView';
 import {OptionsParchmentView} from './OptionsParchmentView';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
+import {getNextLikelyAsset, preloadAsset} from './assetPreloader';
 
 type ModalStage =
   | 'boot'
@@ -340,10 +341,22 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     return () => window.clearInterval(id);
   }, [stage]);
 
+  // Smart predictive preloading: fetch ONLY the single next likely screen while current screen is active
+  useEffect(() => {
+    const nextUrl = getNextLikelyAsset(stage, wizardStep);
+    if (!nextUrl) return;
+    const priority = stage === 'boot' ? 'high' : 'low';
+    void preloadAsset(nextUrl, priority);
+  }, [stage, wizardStep]);
+
   // [LOCKED] Real Pre-Render Loading Screen #1 (Portfolio -> Game Main Menu)
   useEffect(() => {
     let active = true;
     const raf = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+
+    // Immediately preload both Loading Screen & Main Menu WebP with HIGH fetch priority
+    const mainMenuPreload = preloadAsset(EOC_ASSETS.mainMenu, 'high');
+    void preloadAsset(EOC_ASSETS.loading, 'high');
 
     const runRealBoot = async () => {
       try {
@@ -390,6 +403,11 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
         setBootLabel('Ready!');
         setBootProgress(100);
+        // Ensure Main Menu WebP is decoded before leaving Boot screen (no black screen flash!)
+        await Promise.race([
+          mainMenuPreload,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
         await raf();
         if (!active) return;
         setBootFading(true);
@@ -963,6 +981,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           src={EOC_ASSETS.loading}
           alt="Empire of Crowns Loading"
           zIndexClass="z-30"
+          fetchPriority="high"
           className={`transition-opacity duration-300 ${bootFading ? 'opacity-0' : 'opacity-100'}`}
         >
           {/* Dynamic rotating Tip overlay inside exact original dark strip */}
@@ -1021,6 +1040,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           src={EOC_ASSETS.mainMenu}
           alt="Empire of Crowns Main Menu"
           zIndexClass="z-30"
+          fetchPriority="high"
         >
           {/* Subtle clickable active profile badge in top-right if profile exists */}
           {activeProfile && (
@@ -1074,6 +1094,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
             top="56.1%"
             width="23.6%"
             height="7.1%"
+            onMouseEnter={() => void preloadAsset(EOC_ASSETS.options, 'auto')}
+            onFocus={() => void preloadAsset(EOC_ASSETS.options, 'auto')}
             onClick={() => goStage('options', true)}
           />
           <AssetHitbox
@@ -1363,6 +1385,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           src={EOC_ASSETS.loading}
           alt="Empire of Crowns Loading Battlefield"
           zIndexClass="z-40"
+          fetchPriority="high"
         >
           {/* Subtle top-right matchup badge */}
           <div
