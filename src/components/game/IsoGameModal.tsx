@@ -84,6 +84,8 @@ import {
 } from './SkirmishSetupView';
 import {OptionsParchmentView} from './OptionsParchmentView';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
+import {EmpireLoadingScreen} from './EmpireLoadingScreen';
+import {EmpireMainMenu} from './EmpireMainMenu';
 import {preloadStageOneMenuAssets} from './assetPreloader';
 
 type ModalStage =
@@ -220,6 +222,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const [profileBannerId, setProfileBannerId] = useState<BannerSymbolId>('crown');
   const [profileBannerColor, setProfileBannerColor] = useState<string>(BANNER_COLORS[0].hex);
   const [creatingNewProfile, setCreatingNewProfile] = useState(false);
+  const [profileReturnStage, setProfileReturnStage] = useState<'menu' | 'options'>('menu');
   const [profileSavedToast, setProfileSavedToast] = useState(false);
 
   // Saves list
@@ -248,6 +251,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const [timeLimit, setTimeLimit] = useState<TimeLimitPreset>('None');
   const [teamRule, setTeamRule] = useState<TeamRulePreset>('none');
   const [allowAllies, setAllowAllies] = useState(false);
+  const [peaceTimeSec, setPeaceTimeSec] = useState<0 | 120 | 300>(120);
+  const [aiGoldMultiplier, setAiGoldMultiplier] = useState<1 | 1.5 | 2 | 3>(1);
 
   // Boot & Pre-Battle Loading state
   const [bootProgress, setBootProgress] = useState(0);
@@ -350,55 +355,113 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     let active = true;
     const raf = () => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
 
+    const BOOT_MIN_DISPLAY_MS = 2500; // Set ke 0 nanti kalau mau instan di produksi
+
     const runStageOneUiBoot = async () => {
+      const startedAt = performance.now();
+      let realPct = 5;
+      let latestLabel = "Preparing fonts & menu interface...";
+      let realDone = false;
+      let hasError = false;
+      let hasExistingProfile = true;
+
       setBootFailedAssets([]);
-      setBootProgress(12);
-      setBootLabel('Preparing menu interface (0/7)...');
-      await raf();
+      setBootProgress(0);
+      setBootLabel(latestLabel);
 
-      const result = await preloadStageOneMenuAssets(({loaded, total, lastLabel}) => {
-        if (!active) return;
-        const pct = Math.min(92, Math.max(12, Math.round(12 + (loaded / total) * 80)));
-        setBootProgress(pct);
-        setBootLabel(`Loading ${lastLabel} (${loaded}/${total})...`);
-      });
+      // Update bar mulus tanpa pernah mendahului progress load asli
+      const pumpProgress = () => {
+        if (!active || hasError) return;
+        const elapsed = performance.now() - startedAt;
+        const timePct = BOOT_MIN_DISPLAY_MS > 0
+          ? Math.min(99, Math.round((elapsed / BOOT_MIN_DISPLAY_MS) * 100))
+          : 100;
+        const shownPct = Math.min(realPct, timePct);
+        setBootProgress(shownPct);
+        setBootLabel(latestLabel);
+      };
 
-      if (!active) return;
-
-      if (result.failed.length > 0) {
-        setBootFailedAssets(result.failed);
-        setBootLabel(`${result.failed.length} menu image(s) failed to load.`);
-        return;
-      }
-
-      setBootProgress(96);
-      setBootLabel('Initializing Audio & Commander Profiles...');
-      await raf();
+      const ticker = window.setInterval(pumpProgress, 60);
 
       try {
-        const sfx = new SoundFX();
-        menuSfxRef.current = sfx;
-        const store = loadProfilesStore();
-        setProfiles(store.profiles);
-        setActiveProfileIdState(store.activeProfileId);
-        const prof = store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0];
-        const opts = prof?.options ?? loadStandaloneOptions();
-        sfx.setVolumes(opts.musicVolume * opts.masterVolume, opts.sfxVolume * opts.masterVolume);
-      } catch (err) {
-        console.warn('[Empire of Crowns] Audio/profile init warning:', err);
+        // 1. Tunggu font web (Cinzel / Crimson Pro) siap
+        await Promise.race([
+          document.fonts?.ready ?? Promise.resolve(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+        ]);
+        if (!active) return;
+        realPct = Math.max(realPct, 14);
+        latestLabel = "Loading menu artwork...";
+        await raf();
+
+        // 2. Download & decode seluruh 7 artwork menu
+        const result = await preloadStageOneMenuAssets(({loaded, total, lastLabel}) => {
+          if (!active) return;
+          realPct = Math.min(90, Math.max(14, Math.round(14 + (loaded / total) * 76)));
+          latestLabel = `Loading ${lastLabel} (${loaded}/${total})...`;
+        });
+        if (!active) return;
+
+        if (result.failed.length > 0) {
+          hasError = true;
+          window.clearInterval(ticker);
+          setBootFailedAssets(result.failed);
+          setBootLabel(`${result.failed.length} menu image(s) failed to load.`);
+          return;
+        }
+
+        // 3. Init audio & commander profiles
+        realPct = 96;
+        latestLabel = "Initializing Audio & Commander Profiles...";
+        await raf();
+
+        try {
+          const sfx = new SoundFX();
+          menuSfxRef.current = sfx;
+          const store = loadProfilesStore();
+          setProfiles(store.profiles);
+          setActiveProfileIdState(store.activeProfileId);
+          hasExistingProfile = store.profiles.length > 0;
+          const prof = store.profiles.find((p) => p.id === store.activeProfileId) ?? store.profiles[0];
+          const opts = prof?.options ?? loadStandaloneOptions();
+          sfx.setVolumes(opts.musicVolume * opts.masterVolume, opts.sfxVolume * opts.masterVolume);
+        } catch (err) {
+          console.warn("[Empire of Crowns] Audio/profile init warning:", err);
+        }
+
+        realDone = true;
+        realPct = 100;
+
+        // Tunggu sisa durasi minimal (kalau load asli sudah lebih lama, langsung lanjut)
+        const remaining = BOOT_MIN_DISPLAY_MS - (performance.now() - startedAt);
+        if (remaining > 0) {
+          latestLabel = "Finalizing Kingdom Interface...";
+          await new Promise<void>((resolve) => window.setTimeout(resolve, remaining));
+        }
+        if (!active || !realDone) return;
+      } finally {
+        window.clearInterval(ticker);
       }
 
       if (!active) return;
       setBootProgress(100);
-      setBootLabel('Ready!');
-      await raf();
+      setBootLabel("Ready!");
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
       if (!active) return;
+
       setBootFading(true);
       window.setTimeout(() => {
         if (!active) return;
-        setStage('menu');
+        if (!hasExistingProfile) {
+          setCreatingNewProfile(true);
+          setProfileReturnStage("menu");
+          setWizardStep("profile");
+          setStage("wizard");
+        } else {
+          setStage("menu");
+        }
         setBootFading(false);
-      }, 220);
+      }, 300);
     };
 
     void runStageOneUiBoot();
@@ -551,6 +614,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       } else {
         instance.enterBattlefield({startMusic: true});
       }
+      setLoadPercent(100);
+      setLoadLabel('Ready!');
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
+      if (engineRef.current !== instance) {
+        instance.dispose();
+        return;
+      }
       setStage('playing');
       triggerBattleFadeIn();
     } catch (err) {
@@ -616,9 +686,11 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     setStage('wizard');
   };
 
-  const openProfileDirect = () => {
+  const openProfileDirect = (returnTo: 'menu' | 'options' = 'menu') => {
     playSlide();
     syncProfileFormFrom(activeProfile);
+    setProfileReturnStage(returnTo);
+    setCreatingNewProfile(profiles.length === 0);
     setWizardStep('profile');
     setStage('wizard');
   };
@@ -630,8 +702,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
   const handleChooseModeAndAdvance = (mode: PlayMode) => {
     setSelectedMode(mode);
-    syncProfileFormFrom(activeProfile);
-    setWizardStep('profile');
+    if (mode === 'skirmish') {
+      setStage('lobby');
+    } else if (mode === 'trail') {
+      setStage('trail');
+    } else {
+      setWizardStep('map');
+    }
   };
 
   const handleWizardNext = () => {
@@ -657,7 +734,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
         setCreatingNewProfile(false);
       }
       flashProfileSaved();
-      setWizardStep('kingdom');
+      setStage(profileReturnStage);
       return;
     }
     if (wizardStep === 'kingdom') {
@@ -675,11 +752,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
   const handleWizardBack = () => {
     if (wizardStep === 'mode') setStage('menu');
-    else if (wizardStep === 'profile') setWizardStep('mode');
-    else if (wizardStep === 'kingdom') {
-      syncProfileFormFrom(activeProfile);
-      setWizardStep('profile');
-    } else if (wizardStep === 'map') setWizardStep('kingdom');
+    else if (wizardStep === 'profile') setStage(profileReturnStage);
+    else if (wizardStep === 'kingdom') setWizardStep('mode');
+    else if (wizardStep === 'map') setWizardStep('mode');
   };
 
   // Options Apply Handler (persists + applies brightness/audio/fullscreen live!)
@@ -760,54 +835,73 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
   // Launch Match from 8-Player Skirmish Setup (folds active up to 4 Keep spawns cleanly)
   const handleStartSkirmish = async () => {
-    const activeAi = skirmishRows
-      .filter((r) => r.slotIndex > 0 && r.type === 'ai')
-      .slice(0, 3);
-
-    const mappedSlots: PlayerSlotConfig[] = [
-      {slotIndex: 0, enabled: true, isHuman: true, team: skirmishRows[0].team, factionId: playerFaction},
-      {slotIndex: 1, enabled: false, isHuman: false, team: 2, lordId: 'the_jackal'},
-      {slotIndex: 2, enabled: false, isHuman: false, team: 3, lordId: 'emir_tariq'},
-      {slotIndex: 3, enabled: false, isHuman: false, team: 4, lordId: 'lady_valeria'},
-    ];
-
-    activeAi.forEach((row, idx) => {
+    const humanRow = skirmishRows.find((r) => r.type === 'human') ?? skirmishRows[0];
+    const mappedSlots: PlayerSlotConfig[] = skirmishRows.map((row) => {
+      if (row.type === 'human') {
+        return {
+          slotIndex: row.slotIndex,
+          enabled: true,
+          isHuman: true,
+          team: teamRule === 'none' ? 1 : row.team,
+          factionId: playerFaction,
+        };
+      }
+      if (row.type === 'empty') {
+        return {
+          slotIndex: row.slotIndex,
+          enabled: false,
+          isHuman: false,
+          team: row.team,
+          lordId: row.lordId,
+        };
+      }
       const slotTeam =
         teamRule === 'none'
-          ? ((idx + 2) as 2 | 3 | 4)
+          ? ((row.slotIndex + 1) as 1 | 2 | 3 | 4)
           : teamRule === 'fixed'
-            ? ((idx % 2 === 0 ? 2 : 1) as 1 | 2)
+            ? ((row.slotIndex % 2 === 0 ? 1 : 2) as 1 | 2)
             : row.team;
-      mappedSlots[idx + 1] = {
-        slotIndex: idx + 1,
+      return {
+        slotIndex: row.slotIndex,
         enabled: true,
         isHuman: false,
         team: slotTeam,
         lordId: row.lordId,
+        difficulty: row.difficulty,
       };
     });
 
-    // Guarantee at least one hostile opponent
-    if (!mappedSlots.some((s) => !s.isHuman && s.enabled && s.team !== mappedSlots[0].team)) {
-      mappedSlots[1] = {
-        slotIndex: 1,
+    const humanTeam = mappedSlots[humanRow.slotIndex]?.team ?? 1;
+    if (!mappedSlots.some((s) => !s.isHuman && s.enabled && s.team !== humanTeam)) {
+      const fallbackIdx = humanRow.slotIndex === 1 ? 0 : 1;
+      mappedSlots[fallbackIdx] = {
+        slotIndex: fallbackIdx,
         enabled: true,
         isHuman: false,
-        team: mappedSlots[0].team === 1 ? 2 : 1,
-        lordId: skirmishRows[1]?.lordId ?? 'emir_tariq',
+        team: humanTeam === 1 ? 2 : 1,
+        lordId: skirmishRows[fallbackIdx]?.lordId ?? 'emir_tariq',
+        difficulty: skirmishRows[fallbackIdx]?.difficulty ?? 'Normal',
       };
     }
 
     const resCfg = resPresetToCondition(startingRes);
-    const chosenMapId: MapId = mapSizeLabel === 'Huge' ? 'salt_basin' : mapId;
+    const chosenMapId: MapId = mapId;
+
+    const baseHumanGold =
+      resCfg.startingGold ??
+      (resCfg.condition === 'deathmatch' ? 3500 : resCfg.condition === 'crusader' ? 1000 : 280);
+    const timeLimitSec =
+      timeLimit === '30 min' ? 1800 : timeLimit === '60 min' ? 3600 : timeLimit === '90 min' ? 5400 : undefined;
 
     const desired: SkirmishConfig = {
       playMode: 'skirmish',
       mapId: chosenMapId,
       playerFaction,
       startCondition: resCfg.condition,
-      startingGold: resCfg.startingGold,
-      peaceTimeSec: 120,
+      startingGold: baseHumanGold,
+      aiStartingGold: Math.round(baseHumanGold * aiGoldMultiplier),
+      peaceTimeSec,
+      timeLimitSec,
       slots: mappedSlots,
     };
     await bootBattleEngine(
@@ -858,7 +952,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   };
 
   const handleStartFreeBuild = async () => {
-    const chosenMapId: MapId = mapSizeLabel === 'Huge' ? 'salt_basin' : mapId;
+    const chosenMapId: MapId = mapId;
     const desired: SkirmishConfig = {
       playMode: 'freebuild',
       mapId: chosenMapId,
@@ -965,62 +1059,16 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           Uses exact uploaded All_loading_screen_7b51bf01.png verbatim
           ============================================================ */}
       {stage === 'boot' && (
-        <AssetFrame
-          src={EOC_ASSETS.loading}
-          alt="Empire of Crowns Loading"
+        <EmpireLoadingScreen
+          progress={bootProgress}
+          statusLabel={bootLabel}
+          tip={LOADING_TIPS[tipIndex]}
           zIndexClass="z-30"
-          fetchPriority="high"
-          onAssetReady={() => setBootScreenReady(true)}
+          onReady={() => setBootScreenReady(true)}
           className={`transition-opacity duration-300 ${bootFading ? 'opacity-0' : 'opacity-100'}`}
         >
-          {/* Dynamic rotating Tip overlay inside exact original dark strip */}
-          <div
-            className="pointer-events-none absolute flex items-center justify-center bg-[#181008]/95 px-2 text-center"
-            style={{left: '24.6%', top: '84.0%', width: '53.0%', height: '4.1%'}}
-          >
-            <p className="eoc-font-body truncate text-[clamp(8px,1.25vw,15px)] font-semibold text-[#F5E7C4]">
-              <span className="font-bold text-[#F5C64E]">Tip: </span>
-              {LOADING_TIPS[tipIndex]}
-            </p>
-          </div>
-
-          {/* Dynamic golden metallic fill over exact original progress bar track */}
-          <div
-            className="pointer-events-none absolute overflow-hidden bg-[#120b05]"
-            style={{
-              left: '23.7%',
-              top: '89.7%',
-              width: '52.6%',
-              height: '2.2%',
-              borderRadius: '2px',
-            }}
-          >
-            <div
-              className="eoc-progress-fill h-full transition-[width] duration-150"
-              style={{width: `${Math.max(0, Math.min(100, bootProgress))}%`}}
-            />
-          </div>
-
-          {/* Live percentage + real boot stage readout inside bottom dark center */}
-          <div
-            className="pointer-events-none absolute flex items-center justify-center bg-[#160f08]"
-            style={{left: '43.4%', top: '93.7%', width: '13.2%', height: '3.2%'}}
-          >
-            <span className="eoc-font-display whitespace-nowrap text-[clamp(8px,1.25vw,15px)] font-bold tracking-wider text-[#F7DC8C]">
-              Loading... {bootProgress}%
-            </span>
-          </div>
-          <div
-            className="pointer-events-none absolute flex items-center justify-center"
-            style={{left: '25%', top: '97.0%', width: '50%', height: '2.6%'}}
-          >
-            <span className="eoc-font-body truncate text-[clamp(7px,0.9vw,11px)] text-[#E8D2A1] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-              {bootLabel}
-            </span>
-          </div>
-
           {bootFailedAssets.length > 0 && (
-            <div className="absolute top-1/2 left-1/2 z-20 w-[min(420px,88%)] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-[#D4A449]/90 bg-[#1B1209]/95 p-4 text-center shadow-[0_10px_36px_rgba(0,0,0,0.85)]">
+            <div className="absolute top-1/2 left-1/2 z-40 w-[min(420px,88%)] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-[#D4A449]/90 bg-[#1B1209]/95 p-4 text-center shadow-[0_10px_36px_rgba(0,0,0,0.85)]">
               <p className="eoc-font-display text-sm font-bold text-[#F7DC8C]">
                 Menu Artwork Load Failed
               </p>
@@ -1046,92 +1094,40 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
               </div>
             </div>
           )}
-        </AssetFrame>
+        </EmpireLoadingScreen>
       )}
 
       {/* ============================================================
           SCREEN 8: MAIN MENU (Exact uploaded main_menu_4e6c3b2d.png!)
           ============================================================ */}
       {stage === 'menu' && (
-        <AssetFrame
-          src={EOC_ASSETS.mainMenu}
-          alt="Empire of Crowns Main Menu"
-          zIndexClass="z-30"
-          fetchPriority="high"
-        >
-          {/* Subtle clickable active profile badge in top-right if profile exists */}
-          {activeProfile && (
-            <button
-              type="button"
-              onClick={openProfileDirect}
-              title="Switch / Edit Commander Profile"
-              className="eoc-ribbon-dark absolute z-10 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-0.5 text-left transition-colors hover:border-[#FFE08A]"
-              style={{top: '2.2%', right: '2.0%'}}
-            >
-              <BannerShieldSvg
-                symbol={activeProfile.bannerId ?? 'crown'}
-                colorHex={activeProfile.bannerColorHex ?? activeProfile.shieldColorHex}
-                className="h-4 w-3.5 shrink-0 sm:h-5 sm:w-4"
-              />
-              <span className="eoc-font-body max-w-[100px] truncate text-[clamp(9px,1vw,12px)] font-bold text-[#F5E4BA]">
-                {activeProfile.name}
-              </span>
-            </button>
-          )}
-
-          {/* 5 Purely Transparent Hitboxes over the exact artwork buttons */}
-          <AssetHitbox
-            aria-label="New Game"
-            title="New Game"
-            left="9.9%"
-            top="38.9%"
-            width="23.6%"
-            height="7.1%"
-            onClick={openNewGameWizard}
-          />
-          <AssetHitbox
-            aria-label="Load Game"
-            title="Load Game"
-            left="9.9%"
-            top="47.5%"
-            width="23.6%"
-            height="7.1%"
-            onClick={() => goStage('load', true)}
-          >
-            {savedBattles.length > 0 && (
-              <span className="pointer-events-none absolute top-1/2 right-[5%] -translate-y-1/2 rounded bg-[#2A1C0E]/90 px-1.5 py-0.5 font-mono text-[clamp(8px,0.85vw,10px)] font-bold text-[#F5D88A]">
-                {savedBattles.length}
-              </span>
-            )}
-          </AssetHitbox>
-          <AssetHitbox
-            aria-label="Options"
-            title="Options"
-            left="9.9%"
-            top="56.1%"
-            width="23.6%"
-            height="7.1%"
-            onClick={() => goStage('options', true)}
-          />
-          <AssetHitbox
-            aria-label="Credits"
-            title="Credits"
-            left="9.9%"
-            top="64.6%"
-            width="23.6%"
-            height="7.1%"
-            onClick={() => goStage('credits', true)}
-          />
-          <AssetHitbox
-            aria-label="Exit"
-            title="Exit to Portfolio"
-            left="9.9%"
-            top="73.2%"
-            width="23.6%"
-            height="7.1%"
-            onClick={handleExitToPortfolio}
-          />
-        </AssetFrame>
+        <EmpireMainMenu
+          onNewGame={openNewGameWizard}
+          onLoadGame={() => goStage('load', true)}
+          onOptions={() => goStage('options', true)}
+          onCredits={() => goStage('credits', true)}
+          onExit={handleExitToPortfolio}
+          savedCount={savedBattles.length}
+          profileBadge={
+            activeProfile ? (
+              <button
+                type="button"
+                onClick={() => openProfileDirect('menu')}
+                title="Switch / Edit Commander Profile"
+                className="eoc-ribbon-dark flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-left transition-colors hover:border-[#FFE08A]"
+              >
+                <BannerShieldSvg
+                  symbol={activeProfile.bannerId ?? 'crown'}
+                  colorHex={activeProfile.bannerColorHex ?? activeProfile.shieldColorHex}
+                  className="h-4 w-3.5 shrink-0 sm:h-5 sm:w-4"
+                />
+                <span className="eoc-font-body max-w-[110px] truncate text-[clamp(10px,2vh,13px)] font-bold text-[#F5E4BA]">
+                  {activeProfile.name}
+                </span>
+              </button>
+            ) : undefined
+          }
+        />
       )}
 
       {/* SCREENS 2, 3, 4, 6: SELECT MODE -> CREATE PROFILE -> LORD SELECTION -> MAP SELECTION */}
@@ -1219,9 +1215,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           onChangeTimeLimit={setTimeLimit}
           onChangeTeamRule={setTeamRule}
           onChangeAllowAllies={setAllowAllies}
+          peaceTimeSec={peaceTimeSec}
+          onChangePeaceTime={setPeaceTimeSec}
+          aiGoldMultiplier={aiGoldMultiplier}
+          onChangeAiGoldMultiplier={setAiGoldMultiplier}
           onBack={() => {
             playSlide();
-            setWizardStep('map');
+            setWizardStep('mode');
             setStage('wizard');
           }}
           onStartGame={() => void handleStartSkirmish()}
@@ -1237,7 +1237,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           stepBadge="New Game · Step 4 of 4"
           onBack={() => {
             playSlide();
-            setWizardStep('kingdom');
+            setWizardStep('mode');
             setStage('wizard');
           }}
           onExit={handleExitToPortfolio}
@@ -1254,141 +1254,121 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           onApply={handleApplyOptions}
           onBack={() => goStage('menu', true)}
           onUiClick={playClick}
+          onEditProfile={() => openProfileDirect('options')}
         />
       )}
 
-      {/* LOAD SAVED GAME */}
+      {/* LOAD SAVED GAME (Clean custom artwork + live saved list when populated) */}
       {stage === 'load' && (
-        <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden p-2 sm:p-4">
-          <DesertCitadelBackdrop variant="citadel" dim />
-          <div className="relative z-10 flex items-center justify-between">
-            <div className="eoc-mobile-compact-logo">
-              <EmpireTitleLogo compact />
-            </div>
-            <OrnateHeaderPlaque title="Load Game" />
-            <div className="hidden w-[160px] md:block" />
-          </div>
-
-          <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center py-2">
-            <div className="eoc-parchment-panel flex max-h-full w-full max-w-[580px] flex-col gap-2 overflow-y-auto rounded-lg p-3 text-[#231507] sm:p-5">
-              {savedBattles.length === 0 ? (
-                <div className="eoc-parchment-inset flex flex-col items-center justify-center rounded-md px-4 py-8 text-center">
-                  <FolderOpen className="mb-2 h-8 w-8 text-[#7C5828]" />
-                  <p className="eoc-font-display text-sm font-bold text-[#2A1A0A]">
-                    No Saved Battles Yet
-                  </p>
-                  <p className="eoc-font-body mt-1 text-xs text-[#543A1C]">
-                    Pause during any match and choose “Save Match” to store your campaign here.
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  {savedBattles.map((sav) => (
-                    <div
-                      key={sav.id}
-                      className="eoc-parchment-inset flex items-center justify-between gap-2 rounded-md p-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleLoadSavedBattle(sav)}
-                        className="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
-                      >
-                        <p className="eoc-font-display truncate text-xs font-extrabold text-[#211406] sm:text-sm">
-                          {sav.title}
-                        </p>
-                        <p className="eoc-font-body text-[11px] font-semibold text-[#54391A]">
-                          {formatDuration(sav.elapsedSeconds)} · {sav.gold}G · {sav.unitCount} Troops ·{' '}
-                          {new Date(sav.savedAt).toLocaleDateString()}
-                        </p>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleLoadSavedBattle(sav)}
-                        className="eoc-btn-crimson eoc-font-display shrink-0 cursor-pointer rounded px-3 py-1 text-[10.5px] font-bold"
-                      >
-                        Resume
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Delete save"
-                        onClick={() => handleDeleteSavedBattle(sav.id)}
-                        className="shrink-0 cursor-pointer rounded bg-[#6E1F1A] p-1.5 text-[#F6E2CE] hover:bg-[#9E241C]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="relative z-10 flex justify-center">
-            <button
-              type="button"
-              onClick={() => goStage('menu', true)}
-              className="eoc-btn-dark eoc-font-display eoc-mobile-btn inline-flex min-w-[150px] cursor-pointer items-center justify-center gap-2 rounded-md px-5 py-1.5 text-xs font-bold sm:py-2 sm:text-sm"
+        <AssetFrame src="/assets/aistudio/load_game_clean.jpg" alt="Load Game" zIndexClass="z-30">
+          {savedBattles.length > 0 && (
+            <div
+              className="absolute flex flex-col gap-[2%] overflow-y-auto rounded-[4px] p-[1.8%] text-[#231507]"
+              style={{
+                left: '15.6%',
+                top: '32.6%',
+                width: '68.8%',
+                height: '47.2%',
+                backgroundImage:
+                  'linear-gradient(180deg, rgba(242,223,182,0.22) 0%, rgba(206,172,114,0.26) 100%), url(/assets/extracted/ui/lord_parchment_bg.png)',
+                backgroundSize: 'cover',
+                backgroundPosition: 'center',
+                boxShadow: 'inset 0 0 22px rgba(72,44,12,0.42)',
+              }}
             >
-              <ArrowLeft className="h-3.5 w-3.5 text-[#F2CB6B]" />
-              <span>Back</span>
-            </button>
-          </div>
-        </div>
+              {savedBattles.map((sav) => (
+                <div
+                  key={sav.id}
+                  className="eoc-parchment-inset flex shrink-0 items-center justify-between gap-2 rounded-md p-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleLoadSavedBattle(sav)}
+                    className="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
+                  >
+                    <p className="eoc-font-display truncate text-[clamp(10px,1.25vw,15px)] font-extrabold text-[#211406]">
+                      {sav.title}
+                    </p>
+                    <p className="eoc-font-body text-[clamp(8px,0.95vw,12px)] font-semibold text-[#54391A]">
+                      {formatDuration(sav.elapsedSeconds)} · {sav.gold}G · {sav.unitCount} Troops ·{' '}
+                      {new Date(sav.savedAt).toLocaleDateString()}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadSavedBattle(sav)}
+                    className="eoc-btn-crimson eoc-font-display shrink-0 cursor-pointer rounded px-3 py-1 text-[clamp(8px,0.95vw,11px)] font-bold"
+                  >
+                    Resume
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Delete save"
+                    onClick={() => handleDeleteSavedBattle(sav.id)}
+                    className="shrink-0 cursor-pointer rounded bg-[#6E1F1A] p-1.5 text-[#F6E2CE] hover:bg-[#9E241C]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <AssetHitbox
+            aria-label="Back to Main Menu"
+            title="Back"
+            left="34.4%"
+            top="85.6%"
+            width="31.2%"
+            height="10.6%"
+            clipPath="polygon(4% 0%, 96% 0%, 100% 50%, 96% 100%, 4% 100%, 0% 50%)"
+            onClick={() => goStage('menu', true)}
+          />
+        </AssetFrame>
       )}
 
-      {/* CREDITS (Royal Parchment Scroll) */}
+      {/* CREDITS (Clean custom artwork + live player stats) */}
       {stage === 'credits' && (
-        <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden p-2 sm:p-4">
-          <DesertCitadelBackdrop variant="citadel" dim />
-          <div className="relative z-10 flex items-center justify-center">
-            <OrnateHeaderPlaque title="Credits" />
+        <AssetFrame src="/assets/aistudio/credits_clean.jpg" alt="Credits" zIndexClass="z-30">
+          {/* Live stats patched cleanly over the bottom stat strip */}
+          <div
+            className="eoc-font-body pointer-events-none absolute flex items-center justify-center gap-[3.5%] text-[clamp(8px,1.2vw,16px)] font-extrabold text-[#2A1806]"
+            style={{
+              left: '27.5%',
+              top: '68.8%',
+              width: '45.0%',
+              height: '7.6%',
+              backgroundImage:
+                'radial-gradient(ellipse at center, rgba(235,213,171,0.98) 0%, rgba(226,198,149,0.96) 72%, rgba(220,189,136,0.9) 100%)',
+            }}
+          >
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <Trophy className="h-[1.05em] w-[1.05em] text-[#915E10]" />
+              {activeStats.matchesWon} Wins
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <Award className="h-[1.05em] w-[1.05em] text-[#915E10]" />
+              {activeTrail.completedMissions.length}/50 Trail
+            </span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap">
+              <Clock className="h-[1.05em] w-[1.05em] text-[#915E10]" />
+              {activeStats.fastestVictorySeconds !== null
+                ? formatDuration(activeStats.fastestVictorySeconds)
+                : '—'}
+            </span>
           </div>
 
-          <div className="relative z-10 flex min-h-0 flex-1 items-center justify-center py-2">
-            <div className="eoc-parchment-panel flex max-h-full w-full max-w-[490px] flex-col items-center gap-2 overflow-y-auto rounded-lg p-4 text-center text-[#241608] sm:gap-3 sm:p-6">
-              <EmpireTitleLogo compact />
-              <div>
-                <h2 className="eoc-font-display text-base font-extrabold text-[#1E1205] sm:text-xl">
-                  Empire of Crowns — Desert Siege RTS
-                </h2>
-                <p className="eoc-font-body mt-1 text-sm font-bold text-[#7C4E12] sm:text-base">
-                  Created &amp; Directed by Rahmatullah (2026)
-                </p>
-                <p className="eoc-font-body mt-2 text-xs leading-relaxed text-[#422D16] sm:text-sm">
-                  AI-Assisted Web Development · React, TypeScript, Tailwind CSS, Procedural Canvas 2D
-                  Engine &amp; Web Audio API
-                </p>
-              </div>
-              <div className="eoc-font-body flex flex-wrap items-center justify-center gap-4 border-t border-[#8B6632]/45 pt-2 text-xs font-bold text-[#4D361C]">
-                <span className="inline-flex items-center gap-1">
-                  <Trophy className="h-3.5 w-3.5 text-[#915E10]" />
-                  {activeStats.matchesWon} Wins
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Award className="h-3.5 w-3.5 text-[#915E10]" />
-                  {activeTrail.completedMissions.length}/50 Trail
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5 text-[#915E10]" />
-                  {activeStats.fastestVictorySeconds !== null
-                    ? formatDuration(activeStats.fastestVictorySeconds)
-                    : '—'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="relative z-10 flex justify-center">
-            <button
-              type="button"
-              onClick={() => goStage('menu', true)}
-              className="eoc-btn-dark eoc-font-display eoc-mobile-btn inline-flex min-w-[160px] cursor-pointer items-center justify-center gap-2 rounded-md px-5 py-1.5 text-xs font-bold sm:py-2 sm:text-sm"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-[#F2CB6B]" />
-              <span>Back to Main Menu</span>
-            </button>
-          </div>
-        </div>
+          <AssetHitbox
+            aria-label="Back to Main Menu"
+            title="Back to Main Menu"
+            left="30.8%"
+            top="84.5%"
+            width="38.4%"
+            height="11.6%"
+            clipPath="polygon(4% 0%, 96% 0%, 100% 50%, 96% 100%, 4% 100%, 0% 50%)"
+            onClick={() => goStage('menu', true)}
+          />
+        </AssetFrame>
       )}
 
       {/* ============================================================
@@ -1396,24 +1376,16 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           Uses exact uploaded All_loading_screen_7b51bf01.png verbatim
           ============================================================ */}
       {stage === 'loading' && (
-        <AssetFrame
-          src={EOC_ASSETS.loading}
-          alt="Empire of Crowns Loading Battlefield"
+        <EmpireLoadingScreen
+          progress={loadPercent}
+          statusLabel={loadLabel}
+          tip={LOADING_TIPS[tipIndex]}
+          matchupBadge={loadMatchupLabel}
           zIndexClass="z-40"
-          fetchPriority="high"
+          hideProgress={Boolean(loadError)}
         >
-          {/* Subtle top-right matchup badge */}
-          <div
-            className="eoc-ribbon-dark pointer-events-none absolute rounded-md px-3 py-1 text-right"
-            style={{top: '3.2%', right: '3.2%'}}
-          >
-            <p className="eoc-font-display text-[clamp(8px,1.05vw,13px)] font-bold text-[#F5C84C]">
-              {loadMatchupLabel}
-            </p>
-          </div>
-
-          {loadError ? (
-            <div className="absolute top-1/2 left-1/2 z-10 w-[min(460px,90%)] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-rose-400/65 bg-[#2A100E]/95 p-4 text-left shadow-2xl">
+          {loadError && (
+            <div className="absolute top-1/2 left-1/2 z-40 w-[min(460px,90%)] -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-rose-400/65 bg-[#2A100E]/95 p-4 text-left shadow-2xl">
               <p className="eoc-font-display text-sm font-bold text-rose-200">Battlefield Load Error</p>
               <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-black/45 p-2 font-mono text-[10px] text-rose-100/90">
                 {loadError}
@@ -1437,56 +1409,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
                 </button>
               </div>
             </div>
-          ) : (
-            <>
-              {/* Dynamic rotating Tip overlay inside exact original dark strip */}
-              <div
-                className="pointer-events-none absolute flex items-center justify-center bg-[#181008]/95 px-2 text-center"
-                style={{left: '24.6%', top: '84.0%', width: '53.0%', height: '4.1%'}}
-              >
-                <p className="eoc-font-body truncate text-[clamp(8px,1.25vw,15px)] font-semibold text-[#F5E7C4]">
-                  <span className="font-bold text-[#F5C64E]">Tip: </span>
-                  {LOADING_TIPS[tipIndex]}
-                </p>
-              </div>
-
-              {/* Dynamic golden metallic fill over exact original progress bar track */}
-              <div
-                className="pointer-events-none absolute overflow-hidden bg-[#120b05]"
-                style={{
-                  left: '23.7%',
-                  top: '89.7%',
-                  width: '52.6%',
-                  height: '2.2%',
-                  borderRadius: '2px',
-                }}
-              >
-                <div
-                  className="eoc-progress-fill h-full transition-[width] duration-150"
-                  style={{width: `${Math.max(0, Math.min(100, loadPercent))}%`}}
-                />
-              </div>
-
-              {/* Live percentage + real init stage readout */}
-              <div
-                className="pointer-events-none absolute flex items-center justify-center bg-[#160f08]"
-                style={{left: '43.4%', top: '93.7%', width: '13.2%', height: '3.2%'}}
-              >
-                <span className="eoc-font-display whitespace-nowrap text-[clamp(8px,1.25vw,15px)] font-bold tracking-wider text-[#F7DC8C]">
-                  Loading... {loadPercent}%
-                </span>
-              </div>
-              <div
-                className="pointer-events-none absolute flex items-center justify-center"
-                style={{left: '25%', top: '97.0%', width: '50%', height: '2.6%'}}
-              >
-                <span className="eoc-font-body truncate text-[clamp(7px,0.9vw,11px)] text-[#E8D2A1] drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
-                  {loadLabel}
-                </span>
-              </div>
-            </>
           )}
-        </AssetFrame>
+        </EmpireLoadingScreen>
       )}
 
       {/* IN-GAME PAUSE / SAVE / LOAD MENU */}

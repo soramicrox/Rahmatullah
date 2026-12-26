@@ -9,14 +9,20 @@ export const EOC_ASSET_HEIGHT = 941;
  * Original PNG backups remain untouched in /public/assets/aistudio/.
  */
 export const EOC_ASSETS = {
-  loading: '/assets/aistudio/All_loading_screen_7b51bf01.webp',
-  mainMenu: '/assets/aistudio/main_menu_4e6c3b2d.webp',
-  selectMode: '/assets/aistudio/select_game_mode_677feccc.webp',
+  loading: '/assets/aistudio/loading_bg_custom.webp',
+  mainMenu: '/assets/aistudio/main_menu_custom.webp',
+  selectMode: '/assets/aistudio/select_game_mode_clean.webp',
   createProfile: '/assets/aistudio/pemilihan_karakter_75bc58db.webp',
-  lordSelection: '/assets/aistudio/lord_selection_c6fe76e4.webp',
-  mapSelection: '/assets/aistudio/maps_selection_f03bf0ce.webp',
-  skirmishSetup: '/assets/aistudio/skirmish_setup_3e925b73.webp',
+  lordSelection: '/assets/aistudio/lord_selection_bg_clean.webp',
+  mapSelection: '/assets/aistudio/maps_selection_bg_clean.webp',
+  skirmishSetup: '/assets/aistudio/skirmish_setup_bg_clean.webp',
   options: '/assets/aistudio/options_menu_ba95808b.webp',
+  logoMenu: '/assets/aistudio/logo_semua_menu.png',
+  menuBtnNewGame: '/assets/aistudio/menu_btns/newgame.png',
+  menuBtnLoad: '/assets/aistudio/menu_btns/load.png',
+  menuBtnOption: '/assets/aistudio/menu_btns/options.png',
+  menuBtnCredit: '/assets/aistudio/menu_btns/credits.png',
+  menuBtnExit: '/assets/aistudio/menu_btns/exit.png',
 } as const;
 
 export type EocAssetKey = keyof typeof EOC_ASSETS;
@@ -34,13 +40,19 @@ export const EOC_MENU_UI_ASSETS: ReadonlyArray<{key: Exclude<EocAssetKey, 'loadi
   {key: 'mapSelection', url: EOC_ASSETS.mapSelection, label: 'Map Selection'},
   {key: 'skirmishSetup', url: EOC_ASSETS.skirmishSetup, label: 'Skirmish Setup'},
   {key: 'options', url: EOC_ASSETS.options, label: 'Options'},
+  {key: 'logoMenu', url: EOC_ASSETS.logoMenu, label: 'Empire Logo'},
+  {key: 'menuBtnNewGame', url: EOC_ASSETS.menuBtnNewGame, label: 'New Game Button'},
+  {key: 'menuBtnLoad', url: EOC_ASSETS.menuBtnLoad, label: 'Load Game Button'},
+  {key: 'menuBtnOption', url: EOC_ASSETS.menuBtnOption, label: 'Options Button'},
+  {key: 'menuBtnCredit', url: EOC_ASSETS.menuBtnCredit, label: 'Credits Button'},
+  {key: 'menuBtnExit', url: EOC_ASSETS.menuBtnExit, label: 'Exit Button'},
 ];
 
 /** Original PNG backup URLs used strictly as an automatic fallback if WebP fails. */
 export const EOC_ASSET_PNG_FALLBACKS: Record<string, string> = {
   [EOC_ASSETS.loading]: '/assets/aistudio/All_loading_screen_7b51bf01.png',
   [EOC_ASSETS.mainMenu]: '/assets/aistudio/main_menu_4e6c3b2d.png',
-  [EOC_ASSETS.selectMode]: '/assets/aistudio/select_game_mode_677feccc.png',
+  [EOC_ASSETS.selectMode]: '/assets/aistudio/select_game_mode_clean.webp',
   [EOC_ASSETS.createProfile]: '/assets/aistudio/pemilihan_karakter_75bc58db.png',
   [EOC_ASSETS.lordSelection]: '/assets/aistudio/lord_selection_c6fe76e4.png',
   [EOC_ASSETS.mapSelection]: '/assets/aistudio/maps_selection_f03bf0ce.png',
