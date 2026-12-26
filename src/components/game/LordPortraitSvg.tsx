@@ -5,10 +5,20 @@ const LORD_LABELS: Record<AiLordId | 'player', string> = {
   player: 'Royal Commander',
   emir_tariq: 'Emir Tariq',
   the_jackal: 'The Jackal',
-  kaelen_mason: 'Kaelen Mason',
+  kaelen_mason: 'Kaelen',
   lord_vane: 'Lord Vane',
-  lady_valeria: 'Lady Valeria',
+  lady_valeria: 'Sir Valen',
   malakor: 'Malakor',
+  baron_vess: 'Baron Vess',
+  brother_cain: 'Brother Cain',
+  duke_merek: 'Duke Merek',
+  matron_sera: 'Lady Sera',
+  warden_holt: 'Sir Holt',
+  sheik_darin: 'The Shade',
+  general_korr: 'Iron Korr',
+  abbot_orren: 'Abbot Orren',
+  grand_vizier: 'Grand Vizier',
+  dread_caldrin: 'King Caldrin',
 };
 
 /**

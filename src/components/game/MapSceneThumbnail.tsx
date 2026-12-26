@@ -37,7 +37,7 @@ export const SHOWCASE_MAPS: readonly ShowcaseMapEntry[] = [
     style: 'desert_stronghold',
     name: 'Desert Stronghold',
     description: 'Sun-baked dunes surrounding a fortified central citadel rich in stone and trade routes.',
-    engineMapId: 'valley_of_kings',
+    engineMapId: 'desert_stronghold',
     defaultSize: 'Large',
   },
   {
@@ -45,7 +45,7 @@ export const SHOWCASE_MAPS: readonly ShowcaseMapEntry[] = [
     style: 'mountain_pass',
     name: 'Mountain Pass',
     description: 'Rugged highland cliffs funneling armies through narrow iron-rich desert ravines.',
-    engineMapId: 'iron_ridge',
+    engineMapId: 'mountain_pass',
     defaultSize: 'Medium',
   },
   {
@@ -53,7 +53,7 @@ export const SHOWCASE_MAPS: readonly ShowcaseMapEntry[] = [
     style: 'river_valley',
     name: 'River Valley',
     description: 'A winding river valley nourishing orchards and wheat fields between opposing keeps.',
-    engineMapId: 'canyon_fortress',
+    engineMapId: 'river_valley',
     defaultSize: 'Large',
   },
   {
@@ -61,7 +61,7 @@ export const SHOWCASE_MAPS: readonly ShowcaseMapEntry[] = [
     style: 'great_desert',
     name: 'The Great Desert',
     description: 'Endless golden sands dotted with sparse palms and fiercely contested outpost wells.',
-    engineMapId: 'salt_basin',
+    engineMapId: 'great_desert',
     defaultSize: 'Huge',
   },
   {
@@ -85,7 +85,7 @@ export const SHOWCASE_MAPS: readonly ShowcaseMapEntry[] = [
     style: 'green_plains',
     name: 'Green Plains',
     description: 'Rare verdant meadows fed by underground springs, ideal for rapid boom economies.',
-    engineMapId: 'valley_of_kings',
+    engineMapId: 'green_plains',
     defaultSize: 'Medium',
   },
   {

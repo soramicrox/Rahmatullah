@@ -1079,13 +1079,20 @@ export class IsoCrusaderEngine {
                 ? 9999
                 : overrideGold ?? startRes.gold,
           }
-        : {
-            wood: startRes.wood * (lord?.economyFocus ?? 1),
-            stone: startRes.stone * (lord?.castleStrength ?? 1),
-            iron: startRes.iron + 40,
-            food: startRes.food,
-            gold: (overrideGold ? Math.max(startRes.gold, overrideGold * 0.85) : startRes.gold) * (lord?.goldBoost ?? 1),
-          };
+        : (() => {
+            const diffMult =
+              slotCfg.difficulty === 'Easy' ? 0.78 : slotCfg.difficulty === 'Hard' ? 1.32 : 1;
+            const aiBaseGold =
+              this.config.aiStartingGold ??
+              (overrideGold ? Math.max(startRes.gold, overrideGold * 0.85) : startRes.gold);
+            return {
+              wood: startRes.wood * (lord?.economyFocus ?? 1) * diffMult,
+              stone: startRes.stone * (lord?.castleStrength ?? 1) * diffMult,
+              iron: (startRes.iron + 40) * diffMult,
+              food: startRes.food * diffMult,
+              gold: aiBaseGold * (lord?.goldBoost ?? 1),
+            };
+          })();
 
       const st: SlotState = {
         config: slotCfg,
@@ -1557,6 +1564,23 @@ export class IsoCrusaderEngine {
         const simDt = dt * this.gameSpeed;
         this.elapsedTime += simDt;
         this.updateSimulation(simDt);
+        if (
+          this.config.timeLimitSec &&
+          this.config.timeLimitSec > 0 &&
+          this.elapsedTime >= this.config.timeLimitSec &&
+          !this.pendingOutcome
+        ) {
+          const human = this.slots[this.humanSlotIndex];
+          const slotScore = (st: SlotState) =>
+            (st.alive ? st.keepHp * 0.5 : 0) +
+            st.resources.gold +
+            (st.resources.wood + st.resources.stone + st.resources.iron * 2 + st.resources.food) * 0.4;
+          const humanScore = human ? slotScore(human) : 0;
+          const bestEnemy = this.slots
+            .filter((s) => s.alive && human && s.team !== human.team)
+            .reduce((mx, s) => Math.max(mx, slotScore(s)), 0);
+          this.finishMatch(humanScore >= bestEnemy);
+        }
       }
     }
 

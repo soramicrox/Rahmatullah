@@ -148,9 +148,20 @@ export function AssetFrame({
   return (
     <div
       ref={outerRef}
-      className={`fixed inset-0 ${zIndexClass} flex h-full w-full items-center justify-center bg-[radial-gradient(ellipse_at_center,#2B1E11_0%,#140D07_55%,#0D0905_100%)] ${className}`}
+      className={`fixed inset-0 ${zIndexClass} flex h-full w-full items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_center,#2B1E11_0%,#140D07_55%,#0D0905_100%)] ${className}`}
     >
-      <div className="relative shrink-0" style={stageStyle}>
+      {/* Subtle blurred echo fills 20:9 sidebars on phones while keeping the 16:9 UI 100% uncropped */}
+      {resolvedSrc && (
+        <img
+          src={resolvedSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          decoding="async"
+          className="pointer-events-none absolute inset-0 h-full w-full scale-110 select-none object-cover opacity-75 blur-xl brightness-90"
+        />
+      )}
+      <div className="relative shrink-0 shadow-[0_0_48px_rgba(0,0,0,0.85)]" style={stageStyle}>
         {/* Keep previously decoded screen visible underneath while the next image decodes */}
         {!isReady && prevSrc && (
           <img
@@ -225,6 +236,8 @@ interface AssetHitboxProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   height: string;
   active?: boolean;
   roundedClass?: string;
+  /** Optional CSS clip-path so hover/active sheen matches pointed ribbon buttons seamlessly. */
+  clipPath?: string;
   /** Subtle golden sheen on hover/focus; completely transparent at rest. */
   variant?: 'gold' | 'crimson' | 'subtle' | 'none';
 }
@@ -236,29 +249,35 @@ export function AssetHitbox({
   height,
   active = false,
   roundedClass = 'rounded-[6px]',
+  clipPath,
   variant = 'gold',
   className = '',
   type = 'button',
+  style,
   ...rest
 }: AssetHitboxProps) {
+  const ringFocus = clipPath
+    ? 'focus-visible:outline-none focus-visible:bg-[#ffe394]/18'
+    : 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/85';
+
   const variantClasses =
     variant === 'crimson'
-      ? '[@media(hover:hover)]:hover:bg-[#ffcf6e]/10 [@media(hover:hover)]:hover:shadow-[inset_0_0_0_2px_rgba(255,214,120,0.68),0_0_16px_rgba(245,178,56,0.42)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/90'
+      ? `[@media(hover:hover)]:hover:bg-[#ffcf6e]/14 active:bg-[#ffcf6e]/20 ${clipPath ? '' : '[@media(hover:hover)]:hover:shadow-[inset_0_0_0_2px_rgba(255,214,120,0.68),0_0_14px_rgba(245,178,56,0.38)]'} ${ringFocus}`
       : variant === 'subtle'
-        ? '[@media(hover:hover)]:hover:bg-[#ffe599]/10 [@media(hover:hover)]:hover:shadow-[inset_0_0_0_1.5px_rgba(255,216,115,0.52)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/85'
+        ? `[@media(hover:hover)]:hover:bg-[#ffe599]/12 active:bg-[#ffe599]/18 ${clipPath ? '' : '[@media(hover:hover)]:hover:shadow-[inset_0_0_0_1.5px_rgba(255,216,115,0.5)]'} ${ringFocus}`
         : variant === 'none'
-          ? 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/85'
-          : '[@media(hover:hover)]:hover:bg-[#ffd66b]/10 [@media(hover:hover)]:hover:shadow-[inset_0_0_0_2px_rgba(255,214,107,0.65),0_0_14px_rgba(245,178,56,0.38)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ffd873]/90';
+          ? ringFocus
+          : `[@media(hover:hover)]:hover:bg-[#ffd66b]/12 active:bg-[#ffd66b]/20 ${clipPath ? '' : '[@media(hover:hover)]:hover:shadow-[inset_0_0_0_2px_rgba(255,214,107,0.62),0_0_12px_rgba(245,178,56,0.34)]'} ${ringFocus}`;
 
   const activeClasses = active
-    ? 'shadow-[inset_0_0_0_2.5px_#ffe27d,0_0_18px_rgba(255,204,76,0.82)]'
+    ? 'shadow-[inset_0_0_0_2px_#ffe27d,0_0_14px_rgba(255,204,76,0.72)]'
     : '';
 
   return (
     <button
       type={type}
-      style={{left, top, width, height}}
-      className={`absolute cursor-pointer bg-transparent transition-[box-shadow,background-color] duration-150 ${roundedClass} ${variantClasses} ${activeClasses} ${className}`}
+      style={{left, top, width, height, ...(clipPath ? {clipPath} : {}), ...style}}
+      className={`absolute cursor-pointer bg-transparent transition-[box-shadow,background-color,transform] duration-150 active:scale-[0.985] ${clipPath ? '' : roundedClass} ${variantClasses} ${activeClasses} ${className}`}
       {...rest}
     />
   );

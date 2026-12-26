@@ -9,6 +9,7 @@ interface OptionsParchmentViewProps {
   onApply: (next: GameOptions) => void;
   onBack: () => void;
   onUiClick: () => void;
+  onEditProfile?: () => void;
 }
 
 const QUALITY_ORDER: readonly GraphicsQuality[] = ['low', 'medium', 'high'];
@@ -102,6 +103,7 @@ export function OptionsParchmentView({
   onApply,
   onBack,
   onUiClick,
+  onEditProfile,
 }: OptionsParchmentViewProps) {
   const [draft, setDraft] = useState<GameOptions>({...options});
 
@@ -227,6 +229,19 @@ export function OptionsParchmentView({
           onBack();
         }}
       />
+      {onEditProfile && (
+        <button
+          type="button"
+          onClick={() => {
+            onUiClick();
+            onEditProfile();
+          }}
+          className="eoc-btn-dark eoc-font-display absolute z-10 cursor-pointer rounded-md border border-[#C99B44]/80 px-2.5 py-1 text-[clamp(8px,0.95vw,12px)] font-bold uppercase tracking-wider text-[#F7DC8C] shadow-md transition hover:border-[#FFE08A] active:scale-95"
+          style={{left: '72.2%', top: '88.8%', height: '5.8%'}}
+        >
+          Edit Profile
+        </button>
+      )}
       <AssetHitbox
         aria-label="Apply Options"
         title="Save & Apply Options"

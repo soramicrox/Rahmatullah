@@ -3,7 +3,22 @@ export type MapId =
   | 'twin_oasis'
   | 'canyon_fortress'
   | 'iron_ridge'
-  | 'salt_basin';
+  | 'salt_basin'
+  | 'desert_stronghold'
+  | 'mountain_pass'
+  | 'river_valley'
+  | 'great_desert'
+  | 'coastal_haven'
+  | 'green_plains'
+  | 'arabian_city'
+  | 'island_hopping'
+  | 'twin_peninsulas'
+  | 'bullseye_crater'
+  | 'iron_labyrinth'
+  | 'marsh_delta'
+  | 'sun_mesa'
+  | 'scarlet_divide'
+  | 'imperial_ring';
 
 export type FactionId = 'aurelian' | 'ironcrest' | 'verdant' | 'ashen';
 
@@ -13,7 +28,17 @@ export type AiLordId =
   | 'the_jackal'
   | 'lady_valeria'
   | 'kaelen_mason'
-  | 'malakor';
+  | 'malakor'
+  | 'baron_vess'
+  | 'brother_cain'
+  | 'duke_merek'
+  | 'matron_sera'
+  | 'warden_holt'
+  | 'sheik_darin'
+  | 'general_korr'
+  | 'abbot_orren'
+  | 'grand_vizier'
+  | 'dread_caldrin';
 
 export type StartCondition = 'standard' | 'crusader' | 'deathmatch';
 export type PeaceTimeOption = 0 | 120 | 300;
@@ -145,6 +170,7 @@ export interface PlayerSlotConfig {
   team: 1 | 2 | 3 | 4;
   factionId?: FactionId;
   lordId?: AiLordId;
+  difficulty?: 'Easy' | 'Normal' | 'Hard';
 }
 
 export interface SkirmishConfig {
@@ -156,6 +182,8 @@ export interface SkirmishConfig {
   slots: PlayerSlotConfig[];
   trailMissionId?: number;
   startingGold?: number;
+  aiStartingGold?: number;
+  timeLimitSec?: number;
 }
 
 export interface TrailMissionDefinition {
@@ -488,6 +516,171 @@ export const MAPS: readonly MapDefinition[] = [
     cliffColor: '#9F8A6B',
     traits: ['80×80', 'Epic Scale', '6 Outposts'],
   },
+  {
+    id: 'desert_stronghold',
+    name: 'Desert Stronghold',
+    size: 80,
+    tagline: '80×80 · Diagonal dunes & central quarry citadel',
+    accentHex: '#D97706',
+    sandBase: '#E0BD82',
+    sandAlt: '#D2AA6E',
+    cliffColor: '#9C6B3B',
+    traits: ['80×80', '8 Spawns', 'Quarry Ring'],
+  },
+  {
+    id: 'mountain_pass',
+    name: 'Mountain Pass',
+    size: 64,
+    tagline: '64×64 · Narrow cliff gorge & twin iron passes',
+    accentHex: '#78716C',
+    sandBase: '#CBB18B',
+    sandAlt: '#BEA076',
+    cliffColor: '#69513E',
+    traits: ['64×64', '8 Spawns', 'Narrow Gorge'],
+  },
+  {
+    id: 'river_valley',
+    name: 'River Valley',
+    size: 80,
+    tagline: '80×80 · Diagonal winding river & fertile banks',
+    accentHex: '#0284C7',
+    sandBase: '#DBC38C',
+    sandAlt: '#CFB47B',
+    cliffColor: '#8B6D4B',
+    traits: ['80×80', '8 Spawns', 'Lush Banks'],
+  },
+  {
+    id: 'great_desert',
+    name: 'The Great Desert',
+    size: 80,
+    tagline: '80×80 · Open sand expanse with outer oases',
+    accentHex: '#CA8A04',
+    sandBase: '#E5CA90',
+    sandAlt: '#D8BA7E',
+    cliffColor: '#A67C4B',
+    traits: ['80×80', '8 Spawns', 'Open Field'],
+  },
+  {
+    id: 'coastal_haven',
+    name: 'Coastal Haven',
+    size: 80,
+    tagline: '80×80 · Western bay coast & eastern farmlands',
+    accentHex: '#0E7490',
+    sandBase: '#E3CAA0',
+    sandAlt: '#D6B889',
+    cliffColor: '#8C6B4A',
+    traits: ['80×80', '8 Spawns', 'Sea Coast'],
+  },
+  {
+    id: 'green_plains',
+    name: 'Green Plains',
+    size: 80,
+    tagline: '80×80 · Lush meadow arena for 8-lord wars',
+    accentHex: '#15803D',
+    sandBase: '#A9B675',
+    sandAlt: '#9AA867',
+    cliffColor: '#6E6648',
+    traits: ['80×80', '8 Spawns', 'Rich Farms'],
+  },
+  {
+    id: 'arabian_city',
+    name: 'The Arabian City',
+    size: 80,
+    tagline: '80×80 · Cross-canal oasis dividing 4 districts',
+    accentHex: '#B45309',
+    sandBase: '#DEC18A',
+    sandAlt: '#D2B278',
+    cliffColor: '#8E623C',
+    traits: ['80×80', '8 Spawns', '4 Canals'],
+  },
+  {
+    id: 'island_hopping',
+    name: 'Island Archipelago',
+    size: 80,
+    tagline: '80×80 · 8 desert islands linked by shallow sandbars',
+    accentHex: '#0284C7',
+    sandBase: '#E2C992',
+    sandAlt: '#D6B97D',
+    cliffColor: '#8B6D4B',
+    traits: ['80×80', '8 Islands', 'Sea Crossings'],
+  },
+  {
+    id: 'twin_peninsulas',
+    name: 'Twin Peninsulas',
+    size: 80,
+    tagline: '80×80 · Two curving bays built for 4 vs 4 sieges',
+    accentHex: '#0E7490',
+    sandBase: '#DFC48D',
+    sandAlt: '#D2B47A',
+    cliffColor: '#7F6040',
+    traits: ['80×80', '4 vs 4', 'Bay Bridges'],
+  },
+  {
+    id: 'bullseye_crater',
+    name: 'The Bulls Crater',
+    size: 80,
+    tagline: '80×80 · River cutting past a fortified central island',
+    accentHex: '#B45309',
+    sandBase: '#DEC08A',
+    sandAlt: '#D1B177',
+    cliffColor: '#8E5F3A',
+    traits: ['80×80', 'Unbalanced', 'Center Island'],
+  },
+  {
+    id: 'iron_labyrinth',
+    name: 'Iron Labyrinth',
+    size: 80,
+    tagline: '80×80 · Concentric cliff rings & contested iron halls',
+    accentHex: '#475569',
+    sandBase: '#CCA379',
+    sandAlt: '#BF9368',
+    cliffColor: '#6B503E',
+    traits: ['80×80', 'Chokepoints', 'Rich Iron'],
+  },
+  {
+    id: 'marsh_delta',
+    name: 'Marsh Delta',
+    size: 80,
+    tagline: '80×80 · Three branching rivers & lush palm groves',
+    accentHex: '#15803D',
+    sandBase: '#C8B97F',
+    sandAlt: '#B9AA6E',
+    cliffColor: '#6C6447',
+    traits: ['80×80', '3 Rivers', 'Boom Economy'],
+  },
+  {
+    id: 'sun_mesa',
+    name: 'Sun Mesa',
+    size: 80,
+    tagline: '80×80 · High central plateau ringed by 8 oasis pools',
+    accentHex: '#D97706',
+    sandBase: '#E0BD80',
+    sandAlt: '#D2AD6E',
+    cliffColor: '#9C5F34',
+    traits: ['80×80', 'High Ground', '8 Oases'],
+  },
+  {
+    id: 'scarlet_divide',
+    name: 'Scarlet Divide',
+    size: 80,
+    tagline: '80×80 · Diagonal cliff wall with only two deadly passes',
+    accentHex: '#B91C1C',
+    sandBase: '#D9A77A',
+    sandAlt: '#CA9567',
+    cliffColor: '#844632',
+    traits: ['80×80', '2 Passes', 'Extreme Siege'],
+  },
+  {
+    id: 'imperial_ring',
+    name: 'Imperial Ring',
+    size: 80,
+    tagline: '80×80 · Grand circular lagoon around a crown island',
+    accentHex: '#CA8A04',
+    sandBase: '#E0C690',
+    sandAlt: '#D4B67B',
+    cliffColor: '#8E6A42',
+    traits: ['80×80', 'Lagoon', 'Rich Center'],
+  },
 ] as const;
 
 export const FACTIONS: readonly FactionDefinition[] = [
@@ -533,7 +726,7 @@ export const AI_LORDS: readonly AiLordDefinition[] = [
   {
     id: 'the_jackal',
     name: 'The Jackal',
-    title: 'Scavenger Chieftain',
+    title: 'Scavenger Chief',
     archetype: 'Cheap Rush',
     primaryHex: '#8C6239',
     secondaryHex: '#D6B88A',
@@ -552,7 +745,7 @@ export const AI_LORDS: readonly AiLordDefinition[] = [
   {
     id: 'emir_tariq',
     name: 'Emir Tariq',
-    title: 'Prince of the Dunes',
+    title: 'Dune Prince',
     archetype: 'Fast Raiders',
     primaryHex: '#0F766E',
     secondaryHex: '#FDE68A',
@@ -570,8 +763,8 @@ export const AI_LORDS: readonly AiLordDefinition[] = [
   },
   {
     id: 'kaelen_mason',
-    name: 'Kaelen the Mason',
-    title: 'Guild Architect',
+    name: 'Kaelen',
+    title: 'Guild Mason',
     archetype: 'Mega Economy',
     primaryHex: '#334155',
     secondaryHex: '#F59E0B',
@@ -608,7 +801,7 @@ export const AI_LORDS: readonly AiLordDefinition[] = [
   },
   {
     id: 'lady_valeria',
-    name: 'Lady Valeria',
+    name: 'Sir Valen',
     title: 'Solar Paladin',
     archetype: 'Heavy Knights',
     primaryHex: '#7E22CE',
@@ -643,6 +836,196 @@ export const AI_LORDS: readonly AiLordDefinition[] = [
     siegeBias: 0.85,
     attackWaveBase: 11,
     goldBoost: 1.6,
+  },
+  {
+    id: 'baron_vess',
+    name: 'Baron Vess',
+    title: 'Blood Hound',
+    archetype: 'Raider Skirmish',
+    primaryHex: '#78522E',
+    secondaryHex: '#C9AE7E',
+    bannerHex: '#C2782A',
+    description: 'Harasses early with fast raiders and light spearmen before fortifying.',
+    difficultyStars: 1,
+    aggression: 0.68,
+    economyFocus: 0.38,
+    castleStrength: 0.28,
+    preferredUnits: ['raider', 'spearman', 'desert_bowman'],
+    mercenaryBias: 0.78,
+    siegeBias: 0.08,
+    attackWaveBase: 5,
+    goldBoost: 0.95,
+  },
+  {
+    id: 'brother_cain',
+    name: 'Brother Cain',
+    title: 'Blind Seer',
+    archetype: 'Cheap Swarm',
+    primaryHex: '#5E5346',
+    secondaryHex: '#B9AA96',
+    bannerHex: '#8A755E',
+    description: 'Spams inexpensive infantry waves and torches outer woodcutters.',
+    difficultyStars: 2,
+    aggression: 0.74,
+    economyFocus: 0.48,
+    castleStrength: 0.36,
+    preferredUnits: ['spearman', 'archer', 'fire_thrower'],
+    mercenaryBias: 0.45,
+    siegeBias: 0.15,
+    attackWaveBase: 6,
+    goldBoost: 1.0,
+  },
+  {
+    id: 'duke_merek',
+    name: 'Duke Merek',
+    title: 'Stonewright',
+    archetype: 'Turtle Builder',
+    primaryHex: '#4B5563',
+    secondaryHex: '#CBD5E1',
+    bannerHex: '#64748B',
+    description: 'Raises thick stone curtain walls and patiently builds a steady treasury.',
+    difficultyStars: 2,
+    aggression: 0.42,
+    economyFocus: 0.78,
+    castleStrength: 0.86,
+    preferredUnits: ['archer', 'spearman', 'swordsman'],
+    mercenaryBias: 0.18,
+    siegeBias: 0.25,
+    attackWaveBase: 6,
+    goldBoost: 1.1,
+  },
+  {
+    id: 'matron_sera',
+    name: 'Lady Sera',
+    title: 'Silk Broker',
+    archetype: 'Trade & Mercs',
+    primaryHex: '#6D2856',
+    secondaryHex: '#E4C2D9',
+    bannerHex: '#A83E84',
+    description: 'Turns rich desert trade routes into sudden mercenary ambushes.',
+    difficultyStars: 3,
+    aggression: 0.62,
+    economyFocus: 0.88,
+    castleStrength: 0.52,
+    preferredUnits: ['desert_bowman', 'raider', 'assassin'],
+    mercenaryBias: 0.9,
+    siegeBias: 0.3,
+    attackWaveBase: 7,
+    goldBoost: 1.25,
+  },
+  {
+    id: 'warden_holt',
+    name: 'Sir Holt',
+    title: 'Blue Knight',
+    archetype: 'Tower Defense',
+    primaryHex: '#2E4F4F',
+    secondaryHex: '#9EC5C5',
+    bannerHex: '#1D6E6E',
+    description: 'Locks down chokepoints with dense archery towers and long-range catapults.',
+    difficultyStars: 3,
+    aggression: 0.5,
+    economyFocus: 0.72,
+    castleStrength: 0.9,
+    preferredUnits: ['archer', 'spearman', 'catapult'],
+    mercenaryBias: 0.22,
+    siegeBias: 0.58,
+    attackWaveBase: 7,
+    goldBoost: 1.18,
+  },
+  {
+    id: 'sheik_darin',
+    name: 'The Shade',
+    title: 'Silent Blade',
+    archetype: 'Fire & Ambush',
+    primaryHex: '#9A3412',
+    secondaryHex: '#FDBA74',
+    bannerHex: '#EA580C',
+    description: 'Strikes unseen with assassins, fire throwers, and deadly desert bowmen.',
+    difficultyStars: 3,
+    aggression: 0.84,
+    economyFocus: 0.6,
+    castleStrength: 0.55,
+    preferredUnits: ['fire_thrower', 'desert_bowman', 'assassin'],
+    mercenaryBias: 0.86,
+    siegeBias: 0.35,
+    attackWaveBase: 8,
+    goldBoost: 1.22,
+  },
+  {
+    id: 'general_korr',
+    name: 'Iron Korr',
+    title: 'Masked Tyrant',
+    archetype: 'Heavy Assault',
+    primaryHex: '#3F3F46',
+    secondaryHex: '#A1A1AA',
+    bannerHex: '#B91C1C',
+    description: 'Marches disciplined swordsmen behind battering rams and siege stones.',
+    difficultyStars: 4,
+    aggression: 0.86,
+    economyFocus: 0.74,
+    castleStrength: 0.76,
+    preferredUnits: ['swordsman', 'spearman', 'ram', 'catapult'],
+    mercenaryBias: 0.25,
+    siegeBias: 0.82,
+    attackWaveBase: 9,
+    goldBoost: 1.38,
+  },
+  {
+    id: 'abbot_orren',
+    name: 'Abbot Orren',
+    title: 'Bell of Wrath',
+    archetype: 'Fanatic Rush',
+    primaryHex: '#4C1D95',
+    secondaryHex: '#DDD6FE',
+    bannerHex: '#7C3AED',
+    description: 'Overwhelms enemy gates with relentless waves of zealous warriors and flame.',
+    difficultyStars: 4,
+    aggression: 0.92,
+    economyFocus: 0.68,
+    castleStrength: 0.66,
+    preferredUnits: ['swordsman', 'archer', 'fire_thrower', 'ram'],
+    mercenaryBias: 0.52,
+    siegeBias: 0.62,
+    attackWaveBase: 10,
+    goldBoost: 1.4,
+  },
+  {
+    id: 'grand_vizier',
+    name: 'Grand Vizier',
+    title: 'Golden Viper',
+    archetype: 'Balanced Empire',
+    primaryHex: '#14532D',
+    secondaryHex: '#FDE047',
+    bannerHex: '#CA8A04',
+    description: 'Combines booming oasis industry, royal knights, assassins, and siege craft.',
+    difficultyStars: 5,
+    aggression: 0.82,
+    economyFocus: 0.94,
+    castleStrength: 0.88,
+    preferredUnits: ['desert_bowman', 'swordsman', 'knight', 'assassin', 'catapult'],
+    mercenaryBias: 0.66,
+    siegeBias: 0.78,
+    attackWaveBase: 11,
+    goldBoost: 1.55,
+  },
+  {
+    id: 'dread_caldrin',
+    name: 'King Caldrin',
+    title: 'High Monarch',
+    archetype: 'Citadel Juggernaut',
+    primaryHex: '#18181B',
+    secondaryHex: '#D4AF37',
+    bannerHex: '#374151',
+    description: 'Commands an iron fortress backed by knights, catapult batteries, and heavy rams.',
+    difficultyStars: 5,
+    aggression: 0.9,
+    economyFocus: 0.86,
+    castleStrength: 0.96,
+    preferredUnits: ['knight', 'swordsman', 'archer', 'catapult', 'ram'],
+    mercenaryBias: 0.35,
+    siegeBias: 0.92,
+    attackWaveBase: 12,
+    goldBoost: 1.65,
   },
 ] as const;
 
@@ -1602,22 +1985,137 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
   const size = mapDef.size;
   const mid = Math.floor(size / 2);
 
-  // 4 well-spaced keep spawns (South, North, West, East) — strictly integer grid coordinates
-  const keepSpawns = (
-    size >= 80
-      ? [
-          {col: mid, row: size - 13}, // Slot 0: Human South
-          {col: mid, row: 12}, // Slot 1: North
-          {col: 13, row: mid}, // Slot 2: West
-          {col: size - 14, row: mid}, // Slot 3: East
-        ]
-      : [
-          {col: mid, row: size - 10}, // Slot 0: Human South
-          {col: mid, row: 9}, // Slot 1: North
-          {col: 10, row: mid}, // Slot 2: West
-          {col: size - 11, row: mid}, // Slot 3: East
-        ]
-  ).map((p) => ({col: Math.floor(p.col), row: Math.floor(p.row)}));
+  // Unique asymmetric / geographic spawn coordinates per map (just like Stronghold Crusader!)
+  const lo = size >= 80 ? 11 : 9;
+  const hi = size - lo - 1;
+  const pickSpawns = (): Array<{col: number; row: number}> => {
+    switch (mapId) {
+      case 'river_valley': // 4 SW bank vs 4 NE bank across the winding river
+        return [
+          {col: lo + 2, row: hi - 2}, {col: mid - 12, row: hi - 1},
+          {col: mid - 4, row: hi - 10}, {col: lo + 1, row: mid + 5},
+          {col: hi - 2, row: lo + 2}, {col: mid + 14, row: lo + 1},
+          {col: mid + 5, row: lo + 11}, {col: hi - 1, row: mid - 4},
+        ];
+      case 'canyon_fortress': // 4 South vs 4 North flanking the cliff gorge
+        return [
+          {col: lo + 3, row: hi - 2}, {col: mid - 6, row: hi - 6},
+          {col: mid + 11, row: hi - 1}, {col: hi - 2, row: hi - 8},
+          {col: lo + 5, row: lo + 6}, {col: mid - 11, row: lo + 1},
+          {col: mid + 5, row: lo + 5}, {col: hi - 3, row: lo + 2},
+        ];
+      case 'mountain_pass': // 4 West vs 4 East, unequal distances to the iron pass
+        return [
+          {col: lo + 1, row: hi - 3}, {col: lo + 8, row: mid + 6},
+          {col: lo + 2, row: lo + 5}, {col: lo + 11, row: mid - 8},
+          {col: hi - 1, row: lo + 3}, {col: hi - 8, row: mid - 6},
+          {col: hi - 2, row: hi - 5}, {col: hi - 11, row: mid + 8},
+        ];
+      case 'coastal_haven': // Asymmetric: 3 coastal beachlords vs 5 eastern farmland lords
+        return [
+          {col: 20, row: hi - 3}, {col: 19, row: mid - 2}, {col: 21, row: lo + 4},
+          {col: mid + 8, row: lo + 2}, {col: hi - 3, row: lo + 6},
+          {col: hi - 2, row: mid + 1}, {col: hi - 4, row: hi - 6}, {col: mid + 4, row: hi - 1},
+        ];
+      case 'great_desert': // Unbalanced open-dune scatter (tight pairs + isolated loners)
+        return [
+          {col: mid + 4, row: hi - 2}, {col: lo + 3, row: hi - 10},
+          {col: lo + 2, row: lo + 3}, {col: lo + 18, row: lo + 10},
+          {col: hi - 11, row: lo + 2}, {col: hi - 2, row: mid - 9},
+          {col: hi - 5, row: hi - 4}, {col: mid - 14, row: mid + 9},
+        ];
+      case 'desert_stronghold': // Asymmetric clusters around the central quarry ring
+        return [
+          {col: mid - 4, row: hi - 2}, {col: lo + 2, row: hi - 5},
+          {col: lo + 6, row: mid - 14}, {col: mid - 14, row: lo + 4},
+          {col: hi - 4, row: lo + 2}, {col: hi - 2, row: lo + 16},
+          {col: hi - 8, row: hi - 3}, {col: mid + 15, row: mid + 11},
+        ];
+      case 'arabian_city': // 4 quadrants with staggered inner/outer offsets
+        return [
+          {col: lo + 3, row: hi - 2}, {col: lo + 12, row: hi - 13},
+          {col: hi - 3, row: hi - 5}, {col: hi - 14, row: mid + 11},
+          {col: lo + 2, row: lo + 6}, {col: mid - 13, row: lo + 3},
+          {col: hi - 4, row: lo + 2}, {col: hi - 12, row: lo + 15},
+        ];
+      case 'green_plains': // 4 staggered West vs 4 staggered East across meadow
+        return [
+          {col: lo + 2, row: hi - 1}, {col: lo + 11, row: mid + 9},
+          {col: lo + 3, row: mid - 7}, {col: lo + 13, row: lo + 3},
+          {col: hi - 2, row: lo + 1}, {col: hi - 11, row: mid - 9},
+          {col: hi - 3, row: mid + 7}, {col: hi - 13, row: hi - 3},
+        ];
+      case 'iron_ridge': // Asymmetric pockets tucked between cliff mesas
+        return [
+          {col: lo + 2, row: hi - 2}, {col: mid + 5, row: hi - 3},
+          {col: hi - 2, row: mid + 8}, {col: hi - 4, row: lo + 3},
+          {col: mid - 6, row: lo + 2}, {col: lo + 3, row: mid - 8},
+          {col: lo + 11, row: mid + 2}, {col: hi - 11, row: mid - 3},
+        ];
+      case 'twin_oasis': // Clustered west vs east hugging the twin lakes
+        return [
+          {col: mid - 14, row: hi - 3}, {col: mid - 20, row: mid + 4},
+          {col: lo + 3, row: mid - 9}, {col: mid - 12, row: lo + 3},
+          {col: mid + 14, row: lo + 3}, {col: mid + 20, row: mid - 4},
+          {col: hi - 3, row: mid + 9}, {col: mid + 12, row: hi - 3},
+        ];
+      case 'island_hopping': // Centered on 8 separate ocean islands
+        return [
+          {col: 16, row: 16}, {col: 40, row: 15}, {col: 64, row: 17},
+          {col: 15, row: 42}, {col: 65, row: 40},
+          {col: 18, row: 64}, {col: 41, row: 65}, {col: 63, row: 63},
+        ];
+      case 'twin_peninsulas': // 4 West peninsula vs 4 East peninsula
+        return [
+          {col: 17, row: 18}, {col: 23, row: 34}, {col: 16, row: 50}, {col: 24, row: 64},
+          {col: 62, row: 17}, {col: 56, row: 34}, {col: 64, row: 49}, {col: 55, row: 64},
+        ];
+      case 'bullseye_crater': // Unbalanced scatter around central river island
+        return [
+          {col: 66, row: 62}, {col: 62, row: 16}, {col: 66, row: 36},
+          {col: 18, row: 44}, {col: 50, row: 15}, {col: 31, row: 65},
+          {col: 16, row: 63}, {col: 51, row: 66},
+        ];
+      case 'iron_labyrinth': // Alternating inner/outer canyon pockets
+        return [
+          {col: lo + 2, row: hi - 2}, {col: mid, row: lo + 1},
+          {col: lo + 2, row: mid - 4}, {col: hi - 2, row: mid + 4},
+          {col: mid + 14, row: hi - 2}, {col: mid - 14, row: lo + 2},
+          {col: hi - 4, row: lo + 4}, {col: lo + 4, row: hi - 14},
+        ];
+      case 'marsh_delta': // Spread along 3 branching river deltas
+        return [
+          {col: 14, row: 64}, {col: 30, row: 66}, {col: 52, row: 66}, {col: 66, row: 60},
+          {col: 15, row: 24}, {col: 34, row: 14}, {col: 52, row: 16}, {col: 66, row: 28},
+        ];
+      case 'sun_mesa': // 8 irregular perches ringing the plateau
+        return [
+          {col: 40, row: 66}, {col: 16, row: 56}, {col: 14, row: 30}, {col: 28, row: 13},
+          {col: 53, row: 14}, {col: 66, row: 28}, {col: 65, row: 53}, {col: 52, row: 66},
+        ];
+      case 'scarlet_divide': // 4 NW side vs 4 SE side of diagonal cliff wall
+        return [
+          {col: 14, row: 16}, {col: 32, row: 14}, {col: 14, row: 36}, {col: 24, row: 28},
+          {col: 65, row: 64}, {col: 48, row: 66}, {col: 66, row: 44}, {col: 55, row: 52},
+        ];
+      case 'imperial_ring': // Outer ring surrounding the grand lagoon
+        return [
+          {col: 40, row: 67}, {col: 19, row: 61}, {col: 13, row: 40}, {col: 20, row: 19},
+          {col: 40, row: 13}, {col: 61, row: 19}, {col: 67, row: 40}, {col: 60, row: 61},
+        ];
+      default: // valley_of_kings & salt_basin — irregular tactical distances
+        return [
+          {col: mid - 2, row: hi - 1}, {col: lo + 5, row: hi - 9},
+          {col: lo + 2, row: mid - 4}, {col: lo + 10, row: lo + 3},
+          {col: mid + 8, row: lo + 1}, {col: hi - 3, row: lo + 11},
+          {col: hi - 1, row: mid + 6}, {col: hi - 9, row: hi - 4},
+        ];
+    }
+  };
+  const keepSpawns = pickSpawns().map((p) => ({
+    col: Math.max(6, Math.min(size - 7, Math.floor(p.col))),
+    row: Math.max(6, Math.min(size - 7, Math.floor(p.row))),
+  }));
 
   const tiles: GridTile[][] = [];
   for (let row = 0; row < size; row++) {
@@ -1808,6 +2306,310 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
       {col: mid + 6, row: mid - 6, initialSlot: null},
       {col: mid - 6, row: mid + 6, initialSlot: null},
     ];
+  } else if (mapId === 'desert_stronghold') {
+    // Diagonal cliff ridges + central quarry ring + corner oases
+    paintPool(mid, mid, 0.0, 5.2);
+    scatterCluster(mid, mid, 3.6, 'stone', 71, 0.78);
+    for (let i = -9; i <= 9; i++) {
+      if (Math.abs(i) > 2 && Math.abs(i) < 7) {
+        setTerrain(mid + i, mid - 12, 'cliff');
+        setTerrain(mid + i, mid + 12, 'cliff');
+      }
+    }
+    for (const [ox, oy] of [[-18, 0], [18, 0], [0, -18], [0, 18]]) {
+      paintPool(mid + ox, mid + oy, 2.2, 4.8);
+      scatterCluster(mid + ox + 4, mid + oy, 2.4, 'tree', 72 + ox + oy, 0.72);
+    }
+    for (let i = 0; i < keepSpawns.length; i++) {
+      const k = keepSpawns[i];
+      scatterCluster(k.col + (k.col > mid ? -7 : 7), k.row, 2.3, 'tree', 80 + i, 0.72);
+      scatterCluster(k.col, k.row + (k.row > mid ? -7 : 7), 2.1, 'iron', 90 + i, 0.7);
+    }
+    outpostSpawns = [
+      {col: mid - 9, row: mid, initialSlot: null},
+      {col: mid + 9, row: mid, initialSlot: null},
+      {col: mid, row: mid - 9, initialSlot: null},
+      {col: mid, row: mid + 9, initialSlot: null},
+    ];
+  } else if (mapId === 'mountain_pass') {
+    // Two vertical cliff walls forming a tight central mountain pass with rich iron
+    for (let r = 8; r < size - 8; r++) {
+      const isGate = (r >= mid - 3 && r <= mid + 3) || r <= 12 || r >= size - 13;
+      if (!isGate) {
+        setTerrain(mid - 6, r, 'cliff');
+        setTerrain(mid - 5, r, 'rock_ground');
+        setTerrain(mid + 6, r, 'cliff');
+        setTerrain(mid + 5, r, 'rock_ground');
+      }
+    }
+    scatterCluster(mid, mid, 3.2, 'iron', 101, 0.8);
+    scatterCluster(mid, mid - 9, 2.5, 'stone', 102, 0.78);
+    scatterCluster(mid, mid + 9, 2.5, 'stone', 103, 0.78);
+    paintPool(mid - 14, mid, 1.9, 4.4);
+    paintPool(mid + 14, mid, 1.9, 4.4);
+    for (let i = 0; i < keepSpawns.length; i++) {
+      const k = keepSpawns[i];
+      scatterCluster(k.col + (k.col > mid ? -6 : 6), k.row, 2.2, 'tree', 110 + i, 0.7);
+    }
+    outpostSpawns = [
+      {col: mid, row: mid - 5, initialSlot: null},
+      {col: mid, row: mid + 5, initialSlot: null},
+    ];
+  } else if (mapId === 'river_valley') {
+    // Sweeping diagonal winding river from NW-ish to SE-ish with 3 wide crossings
+    for (let c = 0; c < size; c++) {
+      const wave = Math.round(Math.sin(c * 0.09) * 4);
+      const ry = Math.round(c * 0.85) + 6 + wave;
+      const isFord = (c >= 18 && c <= 23) || (c >= mid - 3 && c <= mid + 3) || (c >= size - 24 && c <= size - 19);
+      for (let d = -2; d <= 2; d++) {
+        if (isFord) setTerrain(c, ry + d, 'oasis');
+        else if (Math.abs(d) <= 1) setTerrain(c, ry + d, 'water');
+        else setTerrain(c, ry + d, 'oasis');
+      }
+      if (c % 5 === 0 && !isFord) scatterCluster(c, ry - 4, 1.8, 'tree', c, 0.65);
+    }
+    paintPool(size - 20, 18, 2.8, 7.0);
+    paintPool(19, size - 19, 2.8, 7.0);
+    for (let i = 0; i < keepSpawns.length; i++) {
+      const k = keepSpawns[i];
+      scatterCluster(k.col + (k.col > mid ? -7 : 7), k.row, 2.4, 'stone', 120 + i, 0.74);
+      scatterCluster(k.col, k.row + (k.row > mid ? -7 : 7), 2.1, 'iron', 130 + i, 0.66);
+    }
+    outpostSpawns = [
+      {col: 21, row: 24, initialSlot: null},
+      {col: mid, row: mid + 6, initialSlot: null},
+      {col: size - 21, row: size - 24, initialSlot: null},
+    ];
+  } else if (mapId === 'great_desert') {
+    // Endless golden sand dunes with minimal oasis wells & rocky central ruin
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (Math.abs(Math.hypot(c - mid, r - mid) - 18) < 1.2) setTerrain(c, r, 'rock_ground');
+      }
+    }
+    paintPool(mid, mid, 2.6, 5.2);
+    for (const [ox, oy] of [[-22, -22], [22, -22], [-22, 22], [22, 22]]) {
+      paintPool(mid + ox, mid + oy, 1.6, 3.8);
+      scatterCluster(mid + ox, mid + oy + 4, 1.8, 'tree', 140 + ox, 0.62);
+    }
+    scatterCluster(mid - 14, mid, 2.4, 'iron', 145, 0.72);
+    scatterCluster(mid + 14, mid, 2.4, 'stone', 146, 0.72);
+    for (let i = 0; i < keepSpawns.length; i++) {
+      const k = keepSpawns[i];
+      scatterCluster(k.col + (k.col > mid ? -6 : 6), k.row, 2.0, 'tree', 150 + i, 0.58);
+      scatterCluster(k.col, k.row + (k.row > mid ? -6 : 6), 1.9, 'stone', 160 + i, 0.65);
+    }
+    outpostSpawns = [
+      {col: mid, row: mid - 11, initialSlot: null},
+      {col: mid, row: mid + 11, initialSlot: null},
+      {col: mid - 11, row: mid, initialSlot: null},
+      {col: mid + 11, row: mid, initialSlot: null},
+    ];
+  } else if (mapId === 'coastal_haven') {
+    // Western ocean bay coastline + lush eastern farmlands & hills
+    for (let r = 0; r < size; r++) {
+      const shore = 7 + Math.round(Math.sin(r * 0.14) * 3.5);
+      for (let c = 0; c < shore; c++) setTerrain(c, r, 'water');
+      for (let c = shore; c < shore + 4; c++) setTerrain(c, r, 'salt');
+      for (let c = size - 18; c < size - 4; c++) {
+        if ((c + r) % 3 !== 0) setTerrain(c, r, 'oasis');
+      }
+    }
+    paintPool(mid + 8, mid, 3.0, 8.2);
+    scatterCluster(mid + 10, mid - 8, 3.0, 'tree', 171, 0.78);
+    scatterCluster(mid + 10, mid + 8, 3.0, 'tree', 172, 0.78);
+    scatterCluster(mid - 6, mid - 10, 2.8, 'iron', 173, 0.76);
+    scatterCluster(mid - 6, mid + 10, 2.8, 'stone', 174, 0.76);
+    outpostSpawns = [
+      {col: mid, row: mid - 12, initialSlot: null},
+      {col: mid, row: mid + 12, initialSlot: null},
+      {col: mid + 14, row: mid, initialSlot: null},
+    ];
+  } else if (mapId === 'green_plains') {
+    // Lush 8-player meadow checkerboard with fertile center crossroads
+    for (let r = 4; r < size - 4; r++) {
+      for (let c = 4; c < size - 4; c++) {
+        const block = (Math.floor(c / 10) + Math.floor(r / 10)) % 2 === 0;
+        if (block || Math.hypot(c - mid, r - mid) < 12) setTerrain(c, r, 'oasis');
+      }
+    }
+    paintPool(mid, mid, 2.8, 6.8);
+    for (const [ox, oy] of [[-16, -16], [16, -16], [-16, 16], [16, 16]]) {
+      scatterCluster(mid + ox, mid + oy, 3.2, 'tree', 180 + ox + oy, 0.75);
+    }
+    scatterCluster(mid - 9, mid, 2.2, 'stone', 185, 0.74);
+    scatterCluster(mid + 9, mid, 2.2, 'iron', 186, 0.74);
+    outpostSpawns = [
+      {col: mid - 8, row: mid - 8, initialSlot: null},
+      {col: mid + 8, row: mid - 8, initialSlot: null},
+      {col: mid - 8, row: mid + 8, initialSlot: null},
+      {col: mid + 8, row: mid + 8, initialSlot: null},
+    ];
+  } else if (mapId === 'arabian_city') {
+    // Cross-shaped grand oasis canals splitting map into 4 distinct districts
+    for (let i = 0; i < size; i++) {
+      const ford = (i >= mid - 3 && i <= mid + 3) || (i >= 18 && i <= 22) || (i >= size - 23 && i <= size - 19);
+      if (!ford) {
+        setTerrain(mid, i, 'water'); setTerrain(mid + 1, i, 'water');
+        setTerrain(i, mid, 'water'); setTerrain(i, mid + 1, 'water');
+      }
+      setTerrain(mid - 2, i, 'oasis'); setTerrain(mid + 3, i, 'oasis');
+      setTerrain(i, mid - 2, 'oasis'); setTerrain(i, mid + 3, 'oasis');
+    }
+    paintPool(mid, mid, 4.2, 8.8);
+    scatterCluster(mid - 14, mid - 14, 3.0, 'tree', 191, 0.74);
+    scatterCluster(mid + 14, mid - 14, 3.0, 'tree', 192, 0.74);
+    scatterCluster(mid - 14, mid + 14, 3.0, 'stone', 193, 0.74);
+    scatterCluster(mid + 14, mid + 14, 3.0, 'iron', 194, 0.74);
+    outpostSpawns = [
+      {col: mid - 10, row: mid - 10, initialSlot: null},
+      {col: mid + 10, row: mid - 10, initialSlot: null},
+      {col: mid - 10, row: mid + 10, initialSlot: null},
+      {col: mid + 10, row: mid + 10, initialSlot: null},
+    ];
+  } else if (mapId === 'island_hopping') {
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) setTerrain(c, r, 'water');
+    }
+    const islands = [
+      [16,16,10],[40,15,10],[64,17,10],[15,42,10],[65,40,10],[18,64,10],[41,65,10],[63,63,10],[40,40,8],
+    ];
+    for (const [ix, iy, rad] of islands) {
+      paintPool(ix, iy, 0, rad + 1.2);
+      for (let r = iy - rad; r <= iy + rad; r++) {
+        for (let c = ix - rad; c <= ix + rad; c++) {
+          const d = Math.hypot(c - ix, r - iy);
+          if (d < rad - 1.5) setTerrain(c, r, 'sand');
+          else if (d < rad) setTerrain(c, r, 'oasis');
+        }
+      }
+      scatterCluster(ix + (ix < mid ? 4 : -4), iy, 2.0, 'tree', ix + iy, 0.7);
+      scatterCluster(ix, iy + (iy < mid ? 4 : -4), 1.6, 'stone', ix * 2, 0.72);
+    }
+    // Shallow sandbar causeways linking islands
+    for (let i = 0; i < size; i++) {
+      if (i > 12 && i < 68) { setTerrain(i, 40, 'sand'); setTerrain(i, 41, 'sand'); setTerrain(40, i, 'sand'); setTerrain(41, i, 'sand'); }
+    }
+    for (let r = 14; r < 66; r++) { setTerrain(16, r, 'sand'); setTerrain(64, r, 'sand'); }
+    for (let c = 14; c < 66; c++) { setTerrain(c, 16, 'sand'); setTerrain(c, 64, 'sand'); }
+    scatterCluster(mid, mid, 2.6, 'iron', 201, 0.8);
+    outpostSpawns = [{col: 40, row: 40, initialSlot: null}];
+  } else if (mapId === 'twin_peninsulas') {
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        if (Math.abs(c - mid) < 8 && r > 14 && r < size - 6) setTerrain(c, r, 'water');
+        if ((c < 6 || c >= size - 6 || r < 6) && Math.hypot(c - mid, r - mid) > 22) setTerrain(c, r, 'water');
+      }
+    }
+    // Northern & southern land bridges connecting both peninsulas
+    for (let r = 7; r <= 14; r++) for (let c = 26; c <= 54; c++) setTerrain(c, r, 'oasis');
+    for (let r = 39; r <= 43; r++) for (let c = 29; c <= 51; c++) setTerrain(c, r, 'sand');
+    scatterCluster(mid, 10, 3.0, 'iron', 211, 0.78);
+    scatterCluster(mid - 16, mid, 2.8, 'tree', 212, 0.75);
+    scatterCluster(mid + 16, mid, 2.8, 'tree', 213, 0.75);
+    scatterCluster(24, 58, 2.5, 'stone', 214, 0.75);
+    scatterCluster(56, 58, 2.5, 'stone', 215, 0.75);
+    outpostSpawns = [{col: mid, row: 11, initialSlot: null}, {col: mid, row: 41, initialSlot: null}];
+  } else if (mapId === 'bullseye_crater') {
+    for (let r = 0; r < size; r++) {
+      const rx = mid + Math.round(Math.sin(r * 0.1) * 4);
+      const isCross = (r > 12 && r < 18) || (r > 62 && r < 68);
+      for (let d = -3; d <= 3; d++) {
+        if (isCross) setTerrain(rx + d, r, 'sand');
+        else if (Math.abs(d) <= 1) setTerrain(rx + d, r, 'water');
+        else setTerrain(rx + d, r, 'oasis');
+      }
+    }
+    paintPool(mid, mid, 9.5, 13.0);
+    for (let r = mid - 6; r <= mid + 6; r++) for (let c = mid - 6; c <= mid + 6; c++) {
+      if (Math.hypot(c - mid, r - mid) < 5.8) setTerrain(c, r, 'rock_ground');
+    }
+    scatterCluster(mid, mid, 3.4, 'iron', 221, 0.8);
+    scatterCluster(mid, mid, 2.4, 'stone', 222, 0.72);
+    for (let c = mid - 12; c <= mid + 12; c++) { setTerrain(c, mid, 'sand'); }
+    for (const k of keepSpawns) {
+      scatterCluster(k.col + (k.col > mid ? -6 : 6), k.row, 2.0, 'tree', k.col + k.row, 0.7);
+    }
+    outpostSpawns = [{col: mid, row: mid - 4, initialSlot: null}, {col: mid, row: mid + 4, initialSlot: null}];
+  } else if (mapId === 'iron_labyrinth') {
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const d = Math.hypot(c - mid, r - mid);
+        const gate = Math.abs(c - mid) < 4 || Math.abs(r - mid) < 4;
+        if (!gate && ((d > 14 && d < 16.5) || (d > 26 && d < 28.2))) setTerrain(c, r, 'cliff');
+        else if (d < 14) setTerrain(c, r, 'rock_ground');
+      }
+    }
+    paintPool(mid, mid, 3.0, 6.2);
+    scatterCluster(mid - 8, mid, 2.8, 'iron', 231, 0.82);
+    scatterCluster(mid + 8, mid, 2.8, 'iron', 232, 0.82);
+    scatterCluster(mid, mid - 8, 2.6, 'stone', 233, 0.8);
+    scatterCluster(mid, mid + 8, 2.6, 'stone', 234, 0.8);
+    for (const k of keepSpawns) scatterCluster(k.col + (k.col > mid ? -6 : 6), k.row, 2.2, 'tree', k.col, 0.68);
+    outpostSpawns = [{col: mid - 10, row: mid - 10, initialSlot: null}, {col: mid + 10, row: mid + 10, initialSlot: null}];
+  } else if (mapId === 'marsh_delta') {
+    for (let r = 0; r < size; r++) {
+      const branches = r < mid ? [mid + Math.round(Math.sin(r * 0.12) * 3)] : [mid - Math.round((r - mid) * 0.62), mid, mid + Math.round((r - mid) * 0.62)];
+      for (const bx of branches) {
+        const isFord = (r > 26 && r < 31) || (r > 52 && r < 57);
+        for (let d = -2; d <= 2; d++) {
+          if (isFord) setTerrain(bx + d, r, 'oasis');
+          else if (Math.abs(d) <= 1) setTerrain(bx + d, r, 'water');
+          else setTerrain(bx + d, r, 'oasis');
+        }
+      }
+    }
+    for (const [tx, ty] of [[22,30],[58,30],[28,50],[52,50],[40,22]]) {
+      paintPool(tx, ty, 1.5, 6.2); scatterCluster(tx, ty, 3.0, 'tree', tx + ty, 0.78);
+    }
+    scatterCluster(mid - 16, mid + 4, 2.4, 'stone', 241, 0.75);
+    scatterCluster(mid + 16, mid + 4, 2.4, 'iron', 242, 0.75);
+    outpostSpawns = [{col: mid, row: 28, initialSlot: null}, {col: mid, row: 55, initialSlot: null}];
+  } else if (mapId === 'sun_mesa') {
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const d = Math.hypot(c - mid, r - mid);
+        const ramp = Math.abs(c - mid) < 4 || Math.abs(r - mid) < 4;
+        if (d < 15) setTerrain(c, r, 'rock_ground');
+        else if (d < 18 && !ramp) setTerrain(c, r, 'cliff');
+      }
+    }
+    for (const k of keepSpawns) {
+      paintPool(k.col + (mid - k.col) * 0.35, k.row + (mid - k.row) * 0.35, 1.9, 4.4);
+      scatterCluster(k.col + (k.col > mid ? -5 : 5), k.row, 2.0, 'tree', k.col + k.row, 0.72);
+    }
+    scatterCluster(mid - 6, mid - 5, 3.0, 'iron', 251, 0.8);
+    scatterCluster(mid + 6, mid + 5, 3.0, 'stone', 252, 0.8);
+    outpostSpawns = [{col: mid, row: mid, initialSlot: null}];
+  } else if (mapId === 'scarlet_divide') {
+    for (let i = 0; i < size; i++) {
+      const cy = size - 1 - i;
+      const isPass = (i > 17 && i < 24) || (i > size - 25 && i < size - 18);
+      for (let d = -2; d <= 2; d++) {
+        if (isPass) setTerrain(i + d, cy, 'rock_ground');
+        else if (Math.abs(d) <= 1) setTerrain(i + d, cy, 'cliff');
+        else setTerrain(i + d, cy, 'rock_ground');
+      }
+    }
+    paintPool(22, 22, 2.6, 6.2); paintPool(58, 58, 2.6, 6.2);
+    scatterCluster(24, 28, 2.6, 'tree', 261, 0.74); scatterCluster(56, 52, 2.6, 'tree', 262, 0.74);
+    scatterCluster(20, 58, 2.6, 'iron', 263, 0.8); scatterCluster(60, 22, 2.6, 'stone', 264, 0.8);
+    outpostSpawns = [{col: 20, row: 59, initialSlot: null}, {col: 59, row: 20, initialSlot: null}];
+  } else if (mapId === 'imperial_ring') {
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        const d = Math.hypot(c - mid, r - mid);
+        const bridge = Math.abs(c - mid) < 3 || Math.abs(r - mid) < 3;
+        if (d > 11 && d < 18 && !bridge) setTerrain(c, r, 'water');
+        else if (d >= 18 && d < 22) setTerrain(c, r, 'oasis');
+        else if (d <= 11) setTerrain(c, r, 'oasis');
+      }
+    }
+    scatterCluster(mid, mid, 3.2, 'iron', 271, 0.8);
+    scatterCluster(mid, mid - 6, 2.2, 'stone', 272, 0.76);
+    scatterCluster(mid, mid + 6, 2.2, 'tree', 273, 0.76);
+    for (const k of keepSpawns) scatterCluster(k.col + (k.col > mid ? -6 : 6), k.row, 2.2, 'tree', k.col, 0.72);
+    outpostSpawns = [{col: mid - 6, row: mid, initialSlot: null}, {col: mid + 6, row: mid, initialSlot: null}];
   } else {
     // Great Salt Basin (80x80)
     for (let r = 14; r < size - 14; r++) {
