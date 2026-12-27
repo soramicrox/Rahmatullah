@@ -244,12 +244,24 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
           {/* Right: Borderless Compact Concept Visual (Transparent PNG) */}
           <figure className="mx-auto w-full max-w-[480px] lg:col-span-5 lg:ml-auto lg:mr-0 lg:max-w-none">
             <div className="flex w-full items-center justify-center">
-              <img
-                src="/assets/aistudio/1000330314_b12cef3a.png"
-                alt="Empire of Crowns desert fortress concept visual"
-                referrerPolicy="no-referrer"
-                className="h-auto w-full max-w-[480px] object-contain lg:max-w-none lg:origin-center lg:scale-[1.12]"
-              />
+              <picture className="flex w-full justify-center">
+                <source
+                  type="image/webp"
+                  srcSet="/assets/aistudio/empire-fortress-preview-400w.webp 400w, /assets/aistudio/empire-fortress-preview-600w.webp 600w"
+                  sizes="(max-width: 639px) calc(100vw - 48px), (max-width: 1023px) 480px, 465px"
+                />
+                <img
+                  src="/assets/aistudio/1000330314_b12cef3a.png"
+                  alt="Empire of Crowns desert fortress concept visual"
+                  width={600}
+                  height={338}
+                  loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
+                  referrerPolicy="no-referrer"
+                  className="aspect-[600/338] h-auto w-full max-w-[480px] object-contain lg:max-w-none lg:origin-center lg:scale-[1.12]"
+                />
+              </picture>
             </div>
 
             <figcaption className="mt-6 flex items-center justify-between gap-4 px-1 lg:mt-9">
