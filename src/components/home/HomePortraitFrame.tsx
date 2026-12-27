@@ -91,7 +91,7 @@ export function HomePortraitFrame({parallaxScale = 1}: HomePortraitFrameProps) {
           <span className="tracking-[0.01em] text-[var(--color-navy)]">Rahmatullah</span>
           <span className="flex items-center gap-2 text-[var(--color-text-muted)]">
             <span aria-hidden="true" className="h-[1.5px] w-6 bg-[var(--color-amber)]/75 transition-[width] duration-200 group-hover:w-9 group-hover:bg-[var(--color-amber)]" />
-            <span>Portrait</span>
+            <span>Taken in 2026</span>
           </span>
         </figcaption>
       </motion.div>

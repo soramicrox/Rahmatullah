@@ -8,10 +8,10 @@ import '../styles/home/home.css';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
-const GUIDING_THEMES = [
-  {index: '01', label: 'Curiosity'},
-  {index: '02', label: 'Purpose'},
-  {index: '03', label: 'Continuous Growth'},
+const PROFILE_HIGHLIGHTS = [
+  {index: '01', label: 'IT Support & Troubleshooting'},
+  {index: '02', label: 'AI-Assisted Web Dev'},
+  {index: '03', label: 'Based in Indonesia'},
 ] as const;
 
 export function HomeView() {
@@ -32,8 +32,8 @@ export function HomeView() {
     (p) => Math.round(p * 10 * parallaxScale * 100) / 100,
   );
 
-  const scrollToReflection = () => {
-    const target = document.getElementById('home-reflection');
+  const scrollToBuilding = () => {
+    const target = document.getElementById('currently-building');
     if (target) {
       target.scrollIntoView({behavior: 'smooth', block: 'center'});
     }
@@ -70,10 +70,10 @@ export function HomeView() {
 
           <button
             type="button"
-            onClick={scrollToReflection}
+            onClick={scrollToBuilding}
             className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-xs font-medium whitespace-nowrap text-[var(--color-navy)] transition-colors duration-200 hover:bg-[var(--color-hover)] hover:underline hover:decoration-[var(--color-amber)] hover:underline-offset-4"
           >
-            <span>Reflection</span>
+            <span>Currently Building</span>
             <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.75} />
           </button>
         </motion.div>
@@ -116,9 +116,9 @@ export function HomeView() {
                 initial={{opacity: 0, y: 14}}
                 animate={{opacity: 1, y: 0}}
                 transition={{duration: 0.55, delay: 0.14, ease: EASE_OUT_CUBIC}}
-                className="mt-6 max-w-[38ch] text-lg leading-[1.68] text-[var(--color-text-secondary)] sm:text-xl lg:text-[1.32rem]"
+                className="mt-6 max-w-[44ch] text-lg leading-[1.68] text-[var(--color-text-secondary)] sm:text-xl lg:text-[1.32rem]"
               >
-                Driven by curiosity, guided by purpose, and committed to continuous growth.
+                IT Support by day, building web apps and small interactive tools with AI on the side.
               </motion.p>
 
               {/* Action links */}
@@ -129,46 +129,46 @@ export function HomeView() {
                 className="mt-8 flex flex-wrap items-center gap-3.5"
               >
                 <a
-                  href="#about"
+                  href="#projects"
                   onClick={() => window.scrollTo({top: 0, behavior: 'smooth'})}
                   className="group inline-flex min-h-[44px] items-center gap-2 rounded-[11px] bg-[var(--color-amber)] px-5 py-2.5 text-sm font-semibold whitespace-nowrap text-[var(--color-navy)] shadow-[0_6px_18px_rgba(20,33,61,0.14)] transition-[background-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:bg-[var(--color-amber-hover)] hover:shadow-[0_10px_24px_rgba(20,33,61,0.18)]"
                 >
-                  <span>About Me</span>
+                  <span>Explore Projects</span>
                   <ArrowRight
                     className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5"
                     strokeWidth={1.85}
                   />
                 </a>
                 <a
-                  href="#projects"
+                  href="#about"
                   onClick={() => window.scrollTo({top: 0, behavior: 'smooth'})}
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-[11px] bg-[var(--color-navy)] px-5 py-2.5 text-sm font-medium whitespace-nowrap text-[var(--color-linen)] shadow-[0_4px_14px_rgba(20,33,61,0.12)] transition-[background-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:bg-[var(--color-navy-hover)]"
                 >
-                  <span>Explore Projects</span>
+                  <span>About Me</span>
                 </a>
               </motion.div>
 
-              {/* Editorial themes baseline derived directly from personal statement */}
+              {/* Profile highlights baseline */}
               <motion.div
                 initial={{opacity: 0, y: 12}}
                 animate={{opacity: 1, y: 0}}
                 transition={{duration: 0.55, delay: 0.28, ease: EASE_OUT_CUBIC}}
                 className="mt-10 border-t border-[var(--color-border)] pt-6 sm:mt-12"
               >
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-6">
-                  {GUIDING_THEMES.map((item) => (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-5">
+                  {PROFILE_HIGHLIGHTS.map((item) => (
                     <div
                       key={item.index}
                       className="group flex items-baseline gap-2.5"
                     >
-                      <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--color-navy)] tabular-nums">
+                      <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs font-semibold text-[var(--color-navy)] tabular-nums">
                         <span
                           aria-hidden="true"
                           className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]"
                         />
                         {item.index}
                       </span>
-                      <span className="text-sm font-medium text-[var(--color-navy)] transition-colors duration-200 group-hover:underline group-hover:decoration-[var(--color-amber)] group-hover:underline-offset-4">
+                      <span className="text-sm font-medium leading-snug text-[var(--color-navy)] transition-colors duration-200 group-hover:underline group-hover:decoration-[var(--color-amber)] group-hover:underline-offset-4">
                         {item.label}
                       </span>
                     </div>
@@ -192,8 +192,8 @@ export function HomeView() {
           </span>
         </div>
 
-        {/* Scroll-triggered quote section */}
-        <HomeQuoteSection parallaxScale={parallaxScale} />
+        {/* Compact Currently Building showcase */}
+        <HomeQuoteSection />
       </div>
     </div>
   );

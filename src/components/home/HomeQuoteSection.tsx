@@ -1,71 +1,113 @@
-import {useRef} from 'react';
-import {motion, useScroll, useTransform} from 'motion/react';
+import {motion} from 'motion/react';
+import {ArrowRight, Castle, SlidersHorizontal} from 'lucide-react';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
-interface HomeQuoteSectionProps {
-  parallaxScale?: number;
-}
+const CURRENT_WORKS = [
+  {
+    index: '01',
+    title: 'Empire of Crowns',
+    description: '2D Isometric Desert Siege RTS game in the browser.',
+    href: '#projects',
+    ctaLabel: 'View Project',
+    icon: Castle,
+  },
+  {
+    index: '02',
+    title: 'Interactive Playground',
+    description: '8 mini web utilities including QR & Barcode Generators.',
+    href: '#playground',
+    ctaLabel: 'Open Playground',
+    icon: SlidersHorizontal,
+  },
+] as const;
 
-export function HomeQuoteSection({parallaxScale = 1}: HomeQuoteSectionProps) {
-  const sectionRef = useRef<HTMLElement | null>(null);
-  const {scrollYProgress} = useScroll({
-    target: sectionRef,
-    offset: ['start end', 'end start'],
-  });
-
-  const quoteMarkY = useTransform(
-    scrollYProgress,
-    (p) => Math.round((0.5 - p) * 12 * parallaxScale * 100) / 100,
-  );
-
+export function HomeQuoteSection() {
   return (
     <section
-      ref={sectionRef}
-      id="home-reflection"
-      aria-label="Personal quote"
-      className="scroll-mt-24 pt-14 pb-20 sm:pt-20 sm:pb-28 lg:pt-24 lg:pb-32"
+      id="currently-building"
+      aria-label="Currently Building"
+      className="scroll-mt-24 pt-12 pb-16 sm:pt-16 sm:pb-24 lg:pt-20 lg:pb-28"
     >
       <motion.div
-        initial={{opacity: 0, y: 22}}
+        initial={{opacity: 0, y: 18}}
         whileInView={{opacity: 1, y: 0}}
-        viewport={{once: true, amount: 0.25}}
-        transition={{duration: 0.65, ease: EASE_OUT_CUBIC}}
-        className="group relative mx-auto max-w-4xl rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/90 px-6 py-12 text-center shadow-[0_8px_30px_rgba(20,33,61,0.04)] transition-[border-color,box-shadow,background-color] duration-200 ease-out hover:border-[var(--color-navy)]/30 hover:bg-[var(--color-surface)] hover:shadow-[0_14px_38px_rgba(20,33,61,0.07)] sm:px-12 sm:py-16 lg:px-16"
+        viewport={{once: true, amount: 0.2}}
+        transition={{duration: 0.55, ease: EASE_OUT_CUBIC}}
+        className="relative mx-auto max-w-5xl rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-6 shadow-[0_8px_30px_rgba(20,33,61,0.04)] transition-[border-color,box-shadow] duration-200 ease-out hover:border-[var(--color-navy)]/30 hover:shadow-[0_14px_38px_rgba(20,33,61,0.07)] sm:p-8 lg:p-10"
       >
         {/* Subtle corner hairlines */}
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-3 left-3 h-3 w-3 border-t border-l border-[var(--color-amber)]/75 transition-colors duration-200 group-hover:border-[var(--color-amber)]"
+          className="pointer-events-none absolute top-3 left-3 h-3 w-3 border-t border-l border-[var(--color-amber)]/75"
         />
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute right-3 bottom-3 h-3 w-3 border-r border-b border-[var(--color-amber)]/75 transition-colors duration-200 group-hover:border-[var(--color-amber)]"
+          className="pointer-events-none absolute right-3 bottom-3 h-3 w-3 border-r border-b border-[var(--color-amber)]/75"
         />
 
-        <motion.div
-          style={{y: quoteMarkY}}
-          aria-hidden="true"
-          className="mx-auto mb-5 font-[var(--font-display)] text-5xl leading-none font-bold text-[var(--color-amber)]/55 select-none will-change-transform transition-colors duration-200 group-hover:text-[var(--color-amber)]/85"
-        >
-          &ldquo;
-        </motion.div>
+        {/* Compact card header */}
+        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--color-border)] pb-4 sm:pb-5">
+          <div className="flex items-center gap-2.5">
+            <span aria-hidden="true" className="h-1.5 w-1.5 rotate-45 bg-[var(--color-amber)]" />
+            <h2 className="font-[var(--font-display)] text-lg font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-xl">
+              Currently Building
+            </h2>
+          </div>
+          <span className="font-mono text-xs text-[var(--color-text-muted)] tabular-nums">
+            02 Active Works
+          </span>
+        </div>
 
-        <blockquote className="font-[var(--font-display)] text-[clamp(1.32rem,2.5vw,2.05rem)] font-medium leading-[1.52] tracking-[-0.015em] text-[var(--color-navy)] text-balance">
-          &ldquo;I believe that who we become matters just as much as what we achieve. Every experience is a lesson, every challenge is an opportunity, and every step forward is part of a journey that never truly ends.&rdquo;
-        </blockquote>
+        {/* Two featured works side by side on desktop */}
+        <div className="mt-6 grid grid-cols-1 gap-6 md:grid-cols-2 md:gap-0 md:divide-x md:divide-[var(--color-border)]">
+          {CURRENT_WORKS.map((work, idx) => {
+            const Icon = work.icon;
+            return (
+              <div
+                key={work.index}
+                className={`flex flex-col justify-between gap-5 ${
+                  idx === 0
+                    ? 'border-b border-[var(--color-border)] pb-6 md:border-b-0 md:pr-8 md:pb-0'
+                    : 'md:pl-8'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-mono text-xs font-semibold text-[var(--color-navy)]/75 tabular-nums">
+                      {work.index}
+                    </span>
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] border border-[var(--color-border)] bg-[var(--color-linen)] text-[var(--color-navy)]">
+                      <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                    </span>
+                  </div>
 
-        <motion.div
-          initial={{opacity: 0, y: 10}}
-          whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.3}}
-          transition={{duration: 0.5, delay: 0.16, ease: EASE_OUT_CUBIC}}
-          className="mt-9 flex items-center justify-center gap-3 text-sm font-medium text-[var(--color-navy)]"
-        >
-          <span aria-hidden="true" className="h-[1.5px] w-7 bg-[var(--color-amber)]" />
-          <span className="tracking-[0.01em] text-[var(--color-navy)]">Rahmatullah</span>
-          <span aria-hidden="true" className="h-[1.5px] w-7 bg-[var(--color-amber)]" />
-        </motion.div>
+                  <h3 className="mt-3.5 font-[var(--font-display)] text-xl font-bold tracking-[-0.018em] text-[var(--color-navy)]">
+                    {work.title}
+                  </h3>
+                  <p className="mt-1.5 max-w-[40ch] text-sm leading-[1.68] text-[var(--color-text-secondary)] sm:text-[15px]">
+                    {work.description}
+                  </p>
+                </div>
+
+                <div>
+                  <a
+                    href={work.href}
+                    onClick={() => window.scrollTo({top: 0, behavior: 'smooth'})}
+                    className="group inline-flex min-h-[42px] items-center gap-2 rounded-[10px] bg-[var(--color-navy)] px-4 py-2 text-xs font-semibold whitespace-nowrap text-[var(--color-linen)] transition-[background-color,transform] duration-200 ease-out hover:-translate-y-0.5 hover:bg-[var(--color-navy-hover)] sm:text-sm"
+                  >
+                    <span>{work.ctaLabel}</span>
+                    <ArrowRight
+                      className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                      strokeWidth={1.85}
+                      aria-hidden="true"
+                    />
+                  </a>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </motion.div>
     </section>
   );
