@@ -3,12 +3,16 @@ import {
   Clock,
   Dices,
   Palette,
+  QrCode,
+  ScanBarcode,
   Shapes,
   Type,
   type LucideIcon,
 } from 'lucide-react';
 
 export type ExperimentId =
+  | 'qrcode'
+  | 'barcode'
   | 'color'
   | 'typography'
   | 'clock'
@@ -28,8 +32,26 @@ export interface ExperimentMeta {
 
 export const EXPERIMENTS: readonly ExperimentMeta[] = [
   {
-    id: 'color',
+    id: 'qrcode',
     number: '01',
+    title: 'QR Code Generator',
+    shortTitle: 'QR Code',
+    category: 'Utility Generator',
+    description: 'Create scannable QR codes with custom colors, size, and PNG/SVG export.',
+    icon: QrCode,
+  },
+  {
+    id: 'barcode',
+    number: '02',
+    title: 'Barcode Generator',
+    shortTitle: 'Barcode',
+    category: 'Utility Generator',
+    description: 'Generate CODE128, EAN-13, and UPC-A barcodes with live validation.',
+    icon: ScanBarcode,
+  },
+  {
+    id: 'color',
+    number: '03',
     title: 'Color Playground',
     shortTitle: 'Color',
     category: 'Surface & Contrast',
@@ -38,7 +60,7 @@ export const EXPERIMENTS: readonly ExperimentMeta[] = [
   },
   {
     id: 'typography',
-    number: '02',
+    number: '04',
     title: 'Typography Lab',
     shortTitle: 'Typography',
     category: 'Type Specimen',
@@ -47,7 +69,7 @@ export const EXPERIMENTS: readonly ExperimentMeta[] = [
   },
   {
     id: 'clock',
-    number: '03',
+    number: '05',
     title: 'Time & Clock Experiment',
     shortTitle: 'Time & Clock',
     category: 'Chronometry',
@@ -56,7 +78,7 @@ export const EXPERIMENTS: readonly ExperimentMeta[] = [
   },
   {
     id: 'cube3d',
-    number: '04',
+    number: '06',
     title: '3D Interactive Lab',
     shortTitle: '3D Cube',
     category: 'CSS Spatial',
@@ -65,7 +87,7 @@ export const EXPERIMENTS: readonly ExperimentMeta[] = [
   },
   {
     id: 'visuals',
-    number: '05',
+    number: '07',
     title: 'Interactive Visuals',
     shortTitle: 'Visuals',
     category: 'Pointer Kinetics',
@@ -74,7 +96,7 @@ export const EXPERIMENTS: readonly ExperimentMeta[] = [
   },
   {
     id: 'toytools',
-    number: '06',
+    number: '08',
     title: 'Toy Tools',
     shortTitle: 'Toy Tools',
     category: 'Micro Utility',

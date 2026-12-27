@@ -46,7 +46,7 @@ export function InteractiveVisualsLab({
               <div>
                 <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--color-navy)] tabular-nums">
                   <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
-                  05 · Pointer Kinetics
+                  07 · Pointer Kinetics
                 </span>
                 <h3 className="mt-0.5 font-[var(--font-display)] text-lg font-semibold text-[var(--color-navy)]">
                   Interactive Visuals
@@ -135,7 +135,7 @@ export function InteractiveVisualsLab({
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--color-navy)] tabular-nums">
                     <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
-                    Experiment 05 · Pointer Kinetics
+                    Experiment 07 · Pointer Kinetics
                   </span>
                   <Shapes className="h-4 w-4 text-[var(--color-navy)]" strokeWidth={1.75} />
                 </div>

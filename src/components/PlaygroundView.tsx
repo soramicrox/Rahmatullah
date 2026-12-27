@@ -2,6 +2,14 @@ import {useRef, useState} from 'react';
 import {AnimatePresence, motion, useScroll, useTransform} from 'motion/react';
 import {ArrowDown, ChevronLeft, ChevronRight, LayoutGrid, Maximize2} from 'lucide-react';
 import {EXPERIMENTS, type ExperimentId} from './playground/types';
+import {
+  QrCodeGeneratorLab,
+  type QrCodeLabState,
+} from './playground/QrCodeGeneratorLab';
+import {
+  BarcodeGeneratorLab,
+  type BarcodeLabState,
+} from './playground/BarcodeGeneratorLab';
 import {ColorPlaygroundLab} from './playground/ColorPlaygroundLab';
 import {TypographyLab, type TypographyLabState} from './playground/TypographyLab';
 import {TimeClockLab} from './playground/TimeClockLab';
@@ -58,10 +66,26 @@ export function PlaygroundView() {
     (p) => Math.round((0.5 - p) * 12 * parallaxScale * 100) / 100,
   );
 
-  const [activeId, setActiveId] = useState<ExperimentId>('color');
+  const [activeId, setActiveId] = useState<ExperimentId>('qrcode');
   const [viewMode, setViewMode] = useState<'focused' | 'all'>('focused');
 
-  // Preserved states for all six experiments across mode/tab switches
+  // Preserved states for all eight experiments across mode/tab switches
+  const [qrState, setQrState] = useState<QrCodeLabState>({
+    text: 'https://github.com/soramicrox',
+    fgColor: '#14213D',
+    bgColor: '#FFFFFF',
+    size: 256,
+    errorCorrectionLevel: 'M',
+  });
+  const [barcodeState, setBarcodeState] = useState<BarcodeLabState>({
+    value: 'EOC-2026-01',
+    format: 'CODE128',
+    barWidth: 2,
+    barHeight: 88,
+    fgColor: '#14213D',
+    bgColor: '#FFFFFF',
+    displayValue: true,
+  });
   const [color, setColor] = useState<string>('#28018a');
   const [typography, setTypography] = useState<TypographyLabState>({
     fontIndex: 0,
@@ -104,6 +128,22 @@ export function PlaygroundView() {
 
   const renderExperiment = (id: ExperimentId, layout: 'focused' | 'grid') => {
     switch (id) {
+      case 'qrcode':
+        return (
+          <QrCodeGeneratorLab
+            state={qrState}
+            onChange={setQrState}
+            layout={layout}
+          />
+        );
+      case 'barcode':
+        return (
+          <BarcodeGeneratorLab
+            state={barcodeState}
+            onChange={setBarcodeState}
+            layout={layout}
+          />
+        );
       case 'color':
         return (
           <ColorPlaygroundLab
@@ -185,7 +225,7 @@ export function PlaygroundView() {
           </div>
 
           <span className="font-mono text-xs text-[var(--color-text-muted)] tabular-nums">
-            06 Interactive Experiments
+            08 Interactive Experiments
           </span>
         </motion.div>
 
@@ -269,7 +309,7 @@ export function PlaygroundView() {
                     </span>
                   </>
                 ) : (
-                  'Viewing all six interactive modules simultaneously.'
+                  'Viewing all eight interactive modules simultaneously.'
                 )}
               </p>
             </div>
@@ -286,7 +326,7 @@ export function PlaygroundView() {
                     <ChevronLeft className="h-4 w-4" strokeWidth={1.75} />
                   </button>
                   <span className="px-2 font-mono text-xs font-medium text-[var(--color-text-muted)] tabular-nums">
-                    {activeMeta.number} / 06
+                    {activeMeta.number} / 08
                   </span>
                   <button
                     type="button"
@@ -328,18 +368,18 @@ export function PlaygroundView() {
                   }`}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>All (6)</span>
+                  <span>All (8)</span>
                 </button>
               </div>
             </div>
           </div>
 
-          {/* Compact 6-Experiment Index Selector */}
+          {/* Compact 8-Experiment Index Selector */}
           {viewMode === 'focused' && (
             <div
               role="tablist"
               aria-label="Select an experiment"
-              className="mt-6 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3"
+              className="mt-6 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4"
             >
               {EXPERIMENTS.map((exp) => {
                 const Icon = exp.icon;
@@ -388,7 +428,7 @@ export function PlaygroundView() {
             </div>
           )}
 
-          {/* Active Workbench Stage OR Full 6-Module Grid */}
+          {/* Active Workbench Stage OR Full 8-Module Grid */}
           {viewMode === 'focused' ? (
             <div className="mt-6" role="tabpanel" aria-label={activeMeta.title}>
               <AnimatePresence mode="wait">

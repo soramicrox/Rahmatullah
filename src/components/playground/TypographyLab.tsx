@@ -47,7 +47,7 @@ export function TypographyLab({
             <div className="mb-3 flex items-center justify-between gap-3">
               <div>
                 <span className="font-mono text-[11px] font-semibold text-[var(--color-navy)]/75 tabular-nums">
-                  02 · Type Specimen
+                  04 · Type Specimen
                 </span>
                 <h3 className="mt-0.5 font-[var(--font-display)] text-lg font-semibold text-[var(--color-navy)]">
                   Typography Lab
@@ -99,7 +99,7 @@ export function TypographyLab({
               <div className="mb-4 border-b border-[var(--color-border)] pb-4">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-xs font-semibold text-[var(--color-navy)]/75 tabular-nums">
-                    Experiment 02 · Type Specimen
+                    Experiment 04 · Type Specimen
                   </span>
                   <Type className="h-4 w-4 text-[var(--color-navy)]" strokeWidth={1.75} />
                 </div>

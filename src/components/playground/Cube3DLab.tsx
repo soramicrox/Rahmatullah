@@ -87,7 +87,7 @@ export function Cube3DLab({state, onChange, layout = 'focused'}: Cube3DLabProps)
               <div>
                 <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-[var(--color-navy)] tabular-nums">
                   <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
-                  04 · CSS Spatial
+                  06 · CSS Spatial
                 </span>
                 <h3 className="mt-0.5 font-[var(--font-display)] text-lg font-semibold text-[var(--color-navy)]">
                   3D Interactive Lab
@@ -178,7 +178,7 @@ export function Cube3DLab({state, onChange, layout = 'focused'}: Cube3DLabProps)
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--color-navy)] tabular-nums">
                     <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
-                    Experiment 04 · CSS Spatial
+                    Experiment 06 · CSS Spatial
                   </span>
                   <Box className="h-4 w-4 text-[var(--color-navy)]" strokeWidth={1.75} />
                 </div>
