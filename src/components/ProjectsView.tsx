@@ -1,7 +1,14 @@
 import {useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {motion} from 'motion/react';
-import {ArrowRight, Play} from 'lucide-react';
+import {
+  ArrowRight,
+  AudioLines,
+  Code2,
+  Cpu,
+  LayoutGrid,
+  Play,
+} from 'lucide-react';
 import type {NavSection} from '../types/navigation';
 import {CastlePreviewSvg} from './game/CastlePreviewSvg';
 import {EmpireCrestLogo} from './game/EmpireCrestLogo';
@@ -86,10 +93,26 @@ const OPTIMIZATION_ITEMS = [
 ] as const;
 
 const TECH_STACK = [
-  {name: '2D Isometric Canvas Engine', role: 'HTML5 Canvas 2D, painter’s algorithm & animasi pertempuran'},
-  {name: 'Procedural Atlas & Web Audio', role: 'Tekstur batu/senjata offscreen & SFX ter-sintesis tanpa file eksternal'},
-  {name: 'React & TypeScript', role: 'State permainan, Armory/Market HUD, lobby & Royal Ledger'},
-  {name: 'Tailwind CSS', role: 'Sistem desain portofolio & tata letak responsif mobile'},
+  {
+    name: '2D Isometric Canvas Engine',
+    role: 'HTML5 Canvas 2D, painter’s algorithm & animasi pertempuran',
+    icon: Cpu,
+  },
+  {
+    name: 'Procedural Atlas & Web Audio',
+    role: 'Tekstur batu/senjata offscreen & SFX ter-sintesis tanpa file eksternal',
+    icon: AudioLines,
+  },
+  {
+    name: 'React & TypeScript',
+    role: 'State permainan, Armory/Market HUD, lobby & Royal Ledger',
+    icon: Code2,
+  },
+  {
+    name: 'Tailwind CSS',
+    role: 'Sistem desain portofolio & tata letak responsif mobile',
+    icon: LayoutGrid,
+  },
 ] as const;
 
 export function ProjectsView({onSelectSection}: ProjectsViewProps) {
@@ -132,167 +155,142 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
 
   return (
     <div className="projects-page-root bg-[var(--color-linen)]">
-      <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-10 lg:px-12">
-        {/* Quiet Editorial Index Header */}
+      {/* Subtle architectural atmosphere */}
+      <div
+        aria-hidden="true"
+        className="projects-page-grid pointer-events-none absolute inset-x-0 top-0 h-[620px]"
+      />
+      <div
+        aria-hidden="true"
+        className="projects-page-glow pointer-events-none absolute inset-0"
+      />
+
+      <div className="relative z-10 mx-auto max-w-6xl px-6 sm:px-10 lg:px-12">
+        {/* Quiet Editorial Index Bar */}
         <motion.div
-          initial={{opacity: 0, y: 8}}
+          initial={{opacity: 0, y: 6}}
           animate={{opacity: 1, y: 0}}
           transition={{duration: 0.35, ease: EASE_OUT_CUBIC}}
-          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-[var(--color-border)] pt-6 pb-4 text-xs text-[var(--color-text-muted)] sm:pt-24 lg:pt-28"
+          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-[var(--color-border)] pt-6 pb-4 text-xs text-[var(--color-text-secondary)] sm:pt-24 lg:pt-28"
         >
-          <span className="font-mono font-medium tracking-[0.08em] text-[var(--color-navy)] tabular-nums">
-            Featured Projects / 003
+          <div className="flex items-center gap-3">
+            <span aria-hidden="true" className="h-[2px] w-4 bg-[var(--color-amber)]" />
+            <span className="font-mono font-medium tracking-[0.06em] text-[var(--color-navy)] tabular-nums">
+              Featured Project / 003
+            </span>
+          </div>
+          <span className="font-medium text-[var(--color-text-secondary)]">
+            Interactive 2D Isometric RTS &amp; Case Study
           </span>
-          <span>Interactive 2D Isometric RTS &amp; Case Study</span>
         </motion.div>
 
-        {/* Page Intro & Quiet Chapter Index */}
-        <motion.section
-          aria-label="Projects introduction"
+        {/* OPEN EDITORIAL PROJECT INTRODUCTION (Replaces boxed dark showcase card) */}
+        <motion.header
+          aria-label="Featured project introduction"
           initial={{opacity: 0, y: 12}}
           animate={{opacity: 1, y: 0}}
-          transition={{duration: 0.4, ease: EASE_OUT_CUBIC}}
-          className="pt-10 pb-10 sm:pt-14 sm:pb-12 lg:pt-16"
+          transition={{duration: 0.42, ease: EASE_OUT_CUBIC}}
+          className="grid grid-cols-1 gap-10 py-10 sm:py-14 lg:grid-cols-12 lg:items-center lg:gap-12 lg:py-16"
         >
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-end lg:gap-12">
-            <div className="lg:col-span-7">
-              <div aria-hidden="true" className="mb-5 h-[2px] w-12 bg-[#C89426]" />
-              <h1 className="font-[var(--font-display)] text-[clamp(2.35rem,4.9vw,4.15rem)] font-bold leading-[1.06] tracking-[-0.03em] text-[var(--color-navy)] text-balance">
-                Empire of Crowns<span className="text-[#C89426]">.</span>
-              </h1>
-              <p className="mt-5 max-w-[54ch] text-[15px] leading-[1.75] text-[var(--color-text-secondary)] sm:text-[17px]">
-                Studi kasus game Desert Siege RTS isometrik 2D berbasis web yang memadukan rantai
-                produksi senjata Armory, mesin kepung, efek suara Web Audio prosedural, dan
-                optimasi performa ringan untuk mobile.
-              </p>
+          {/* Left: Primary Title, Honest Status, Description & Prototype Action */}
+          <div className="lg:col-span-7">
+            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+              <span className="inline-flex items-center gap-2 border border-[#B9851C]/45 bg-[var(--color-amber-soft)] px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-[#7D5508] uppercase">
+                <span aria-hidden="true" className="h-1.5 w-1.5 bg-[#B9851C]" />
+                In Development
+              </span>
+              <span aria-hidden="true" className="text-[var(--color-border-strong)]">
+                /
+              </span>
+              <span className="text-[var(--color-text-secondary)]">
+                Case Study
+              </span>
             </div>
 
-            <nav
-              aria-label="Case study sections"
-              className="border-t border-[var(--color-border)] pt-5 lg:col-span-5 lg:border-t-0 lg:border-l lg:border-[var(--color-border)] lg:pt-0 lg:pl-10"
-            >
-              <p className="mb-3 text-xs font-medium tracking-[0.06em] text-[var(--color-text-muted)]">
-                Daftar Isi Studi Kasus
-              </p>
-              <ul className="divide-y divide-[var(--color-border)]">
-                {CASE_STUDY_ANCHORS.map((anchor) => (
-                  <li key={anchor.targetId}>
-                    <button
-                      type="button"
-                      onClick={() => scrollToTarget(anchor.targetId)}
-                      className="group flex w-full cursor-pointer items-center justify-between gap-4 py-2.5 text-left text-sm font-medium text-[var(--color-navy)] transition-colors duration-150 hover:text-[#9F7114] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C89426]"
-                    >
-                      <span className="flex items-baseline gap-3">
-                        <span className="font-mono text-xs font-semibold text-[#A57516] tabular-nums">
-                          {anchor.index}
-                        </span>
-                        <span className="transition-[text-decoration-color] group-hover:underline group-hover:decoration-[#C89426] group-hover:underline-offset-4">
-                          {anchor.label}
-                        </span>
-                      </span>
-                      <ArrowRight
-                        className="h-3.5 w-3.5 shrink-0 text-[var(--color-navy)]/40 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-[#C89426]"
-                        strokeWidth={1.85}
-                      />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </nav>
+            <h1 className="mt-5 font-[var(--font-display)] text-[clamp(2.35rem,4.7vw,3.9rem)] font-bold leading-[1.04] tracking-[-0.032em] text-[var(--color-navy)] text-balance">
+              Empire of Crowns<span className="text-[var(--color-amber)]">.</span>
+            </h1>
+            <p className="mt-2 font-[var(--font-display)] text-lg font-medium tracking-[-0.012em] text-[var(--color-text-secondary)] sm:text-xl">
+              Desert Siege RTS
+            </p>
+
+            <p className="mt-5 max-w-[56ch] text-[15.5px] leading-[1.76] text-[var(--color-text-secondary)] sm:text-[16.5px]">
+              Game strategi real-time isometrik 2D bertema pengepungan gurun dengan tekstur batu
+              pasir, rak senjata Armory, dan efek suara Web Audio prosedural—tanpa aset gambar
+              maupun audio eksternal. Pemain mengelola rantai produksi senjata, membangun
+              gatehouse beranimasi, dan menghadapi gelombang kepung Catapult &amp; Battering Ram
+              dari AI Lords di desktop maupun mobile landscape.
+            </p>
+
+            <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
+              <button
+                type="button"
+                onClick={() => void handleLaunchGame()}
+                className="group inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2.5 whitespace-nowrap rounded-[11px] bg-[var(--color-navy)] px-6 py-3 text-sm font-semibold text-[var(--color-linen)] shadow-[0_8px_22px_rgba(20,33,61,0.16)] transition-[background-color,transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:bg-[var(--color-navy-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-amber)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-linen)] sm:text-[15px]"
+              >
+                <Play
+                  className="h-4 w-4 fill-[var(--color-amber)] text-[var(--color-amber)] transition-transform duration-150 group-hover:scale-105"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span>Explore Prototype</span>
+              </button>
+
+              <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                Interactive web prototype · Active build
+              </span>
+            </div>
           </div>
-        </motion.section>
 
-        {/* 1. HERO SHOWCASE: Balanced Editorial Split (Deep Navy + Ivory Gold Accent) */}
-        <motion.section
-          aria-label="Project showcase launcher"
-          initial={{opacity: 0, y: 14}}
-          animate={{opacity: 1, y: 0}}
-          transition={{duration: 0.45, delay: 0.06, ease: EASE_OUT_CUBIC}}
-          className="pb-6 sm:pb-8"
-        >
-          <div className="overflow-hidden rounded-2xl border border-[#1E3150] bg-[#0F1E36] text-[#F7F4EE] shadow-[0_18px_48px_rgba(15,30,54,0.16)]">
-            <div className="grid grid-cols-1 items-center gap-8 p-7 sm:p-10 lg:grid-cols-12 lg:gap-12 lg:p-12">
-              {/* Left Column: Dominant Heading, Description & Refined Primary Action */}
-              <div className="flex flex-col justify-center lg:col-span-7">
-                <p className="font-mono text-xs font-medium tracking-[0.1em] text-[#E0AA3E]">
-                  Featured Showcase
-                </p>
+          {/* Right: Clearly Labeled Concept Visual */}
+          <figure className="lg:col-span-5">
+            <div className="overflow-hidden rounded-2xl border border-[var(--color-border-strong)]/70 bg-[#0F1E36] p-2.5 shadow-[0_14px_34px_rgba(20,33,61,0.12)]">
+              <CastlePreviewSvg />
+            </div>
 
-                <h2 className="mt-3.5 font-[var(--font-display)] text-[clamp(1.75rem,3vw,2.55rem)] font-bold leading-[1.14] tracking-[-0.025em] text-[#FAF8F3] text-balance">
-                  Empire of Crowns: Desert Siege RTS
-                </h2>
-
-                <div aria-hidden="true" className="mt-5 h-[1px] w-16 bg-[#D49C2A]/75" />
-
-                <p className="mt-5 max-w-[54ch] text-[15px] leading-[1.78] text-[#D8DFEA]">
-                  Game strategi real-time isometrik 2D bertema pengepungan gurun dengan tekstur batu
-                  pasir, rak senjata Armory, dan efek suara Web Audio prosedural—tanpa aset gambar
-                  maupun audio eksternal. Pemain mengelola rantai produksi senjata, membangun
-                  gatehouse beranimasi, dan menghadapi gelombang kepung Catapult &amp; Battering Ram
-                  dari AI Lords di desktop maupun mobile landscape.
-                </p>
-
-                <div className="mt-8 flex flex-wrap items-center gap-4">
-                  <button
-                    type="button"
-                    onClick={() => void handleLaunchGame()}
-                    className="group inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2.5 whitespace-nowrap rounded-lg border border-[#E5B853] bg-[#DFAA38] px-7 py-3 text-sm font-semibold tracking-[0.01em] text-[#0F1E36] transition-[background-color,border-color,transform] duration-150 hover:-translate-y-0.5 hover:border-[#F2CC74] hover:bg-[#EBB949] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2CC74] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F1E36] sm:text-[15px]"
-                  >
-                    <Play
-                      className="h-4 w-4 fill-[#0F1E36] transition-transform duration-150 group-hover:scale-105"
-                      strokeWidth={2}
-                    />
-                    <span>Masuk &amp; Mainkan Game</span>
-                  </button>
+            <figcaption className="mt-3.5 flex items-center justify-between gap-4 px-1">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <EmpireCrestLogo className="h-7 w-7 shrink-0" />
+                <div className="min-w-0 leading-tight">
+                  <p className="truncate font-[var(--font-display)] text-xs font-bold tracking-[0.02em] text-[var(--color-navy)]">
+                    Empire of Crowns
+                  </p>
+                  <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                    Desert fortress illustration
+                  </p>
                 </div>
               </div>
 
-              {/* Right Column: Original Unobstructed Isometric Castle Preview + Solid Editorial Caption Bar */}
-              <div className="lg:col-span-5">
-                <figure className="overflow-hidden rounded-xl border border-[#2C4164] bg-[#0B172B] shadow-[0_12px_30px_rgba(4,10,22,0.32)]">
-                  <div className="p-2.5 pb-0">
-                    <CastlePreviewSvg />
-                  </div>
-                  <figcaption className="flex items-center gap-3 border-t border-[#1F3252] bg-[#0B172B] px-4 py-3">
-                    <EmpireCrestLogo className="h-9 w-9 shrink-0" />
-                    <div className="min-w-0 leading-tight">
-                      <p className="truncate font-serif text-xs font-bold tracking-[0.08em] text-[#FAF8F3]">
-                        EMPIRE OF CROWNS
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] font-medium tracking-[0.06em] text-[#E0AA3E]">
-                        Extreme Edition
-                      </p>
-                    </div>
-                  </figcaption>
-                </figure>
-              </div>
-            </div>
-          </div>
-        </motion.section>
+              <span className="shrink-0 font-mono text-[11px] font-semibold tracking-[0.04em] text-[#8F630E]">
+                Concept Visual
+              </span>
+            </figcaption>
+          </figure>
+        </motion.header>
 
-        {/* 2. PROJECT INFORMATION: Clean Unboxed Editorial Metadata Ledger */}
+        {/* METADATA LEDGER — Unboxed Horizontal Hairline Grid */}
         <motion.section
           aria-label="Project information"
-          initial={{opacity: 0, y: 10}}
+          initial={{opacity: 0, y: 8}}
           animate={{opacity: 1, y: 0}}
-          transition={{duration: 0.4, delay: 0.1, ease: EASE_OUT_CUBIC}}
-          className="border-y border-[var(--color-border-strong)]/60 bg-[var(--color-surface)]/70"
+          transition={{duration: 0.4, delay: 0.05, ease: EASE_OUT_CUBIC}}
+          className="border-y border-[var(--color-border)]"
         >
-          <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12">
+          <dl className="grid grid-cols-1 divide-y divide-[var(--color-border)] sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-12">
             {PROJECT_INFO_ITEMS.map((item, idx) => (
               <div
                 key={item.label}
-                className={`px-6 py-5 sm:px-7 sm:py-6 ${
+                className={`py-5 sm:py-6 ${
                   idx === 0
-                    ? 'lg:col-span-3'
+                    ? 'lg:col-span-3 lg:pr-6'
                     : idx === 1
-                      ? 'border-t border-[var(--color-border)] sm:border-t-0 sm:border-l lg:col-span-3'
+                      ? 'sm:border-l sm:border-[var(--color-border)] sm:pl-6 lg:col-span-3 lg:pr-6'
                       : idx === 2
-                        ? 'border-t border-[var(--color-border)] lg:col-span-2 lg:border-t-0 lg:border-l'
-                        : 'border-t border-[var(--color-border)] sm:border-l lg:col-span-4 lg:border-t-0'
+                        ? 'sm:border-t sm:border-[var(--color-border)] lg:col-span-2 lg:border-t-0 lg:border-l lg:px-6'
+                        : 'sm:border-t sm:border-l sm:border-[var(--color-border)] sm:pl-6 lg:col-span-4 lg:border-t-0'
                 }`}
               >
-                <dt className="font-mono text-[11px] font-medium tracking-[0.08em] text-[#9A6E14]">
+                <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
                   {item.label}
                 </dt>
                 <dd className="mt-1.5 font-[var(--font-display)] text-sm font-semibold leading-snug text-[var(--color-navy)] sm:text-[15px]">
@@ -303,29 +301,60 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
           </dl>
         </motion.section>
 
-        {/* CASE STUDY SECTIONS */}
-        <section
-          aria-label="Portfolio case study"
-          className="space-y-8 pt-12 pb-20 sm:space-y-12 sm:pt-16 sm:pb-28"
+        {/* COMPACT HORIZONTAL CASE STUDY ANCHOR NAVIGATION */}
+        <nav
+          aria-label="Case study sections"
+          className="border-b border-[var(--color-border)]"
         >
-          {/* 3. Ringkasan & Tujuan Proyek */}
-          <article
+          <ul className="flex items-center gap-6 overflow-x-auto sm:gap-9 lg:gap-12 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {CASE_STUDY_ANCHORS.map((anchor) => (
+              <li key={anchor.targetId} className="shrink-0">
+                <button
+                  type="button"
+                  onClick={() => scrollToTarget(anchor.targetId)}
+                  className="group flex min-h-[48px] cursor-pointer items-center gap-2.5 py-3 text-sm font-medium whitespace-nowrap text-[var(--color-text-secondary)] transition-colors duration-150 hover:text-[var(--color-navy)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-amber)]"
+                >
+                  <span className="font-mono text-xs font-semibold text-[#9A6B12] tabular-nums">
+                    {anchor.index}
+                  </span>
+                  <span className="transition-[text-decoration-color] group-hover:underline group-hover:decoration-[var(--color-amber)] group-hover:decoration-2 group-hover:underline-offset-4">
+                    {anchor.label}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        {/* EDITORIAL CASE STUDY BODY */}
+        <div className="pt-14 sm:pt-16 lg:pt-20">
+          {/* 01. Ringkasan & Tujuan Proyek — Open Two-Column Composition */}
+          <section
             id="case-summary"
-            className="scroll-mt-24 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-7 shadow-[0_6px_22px_rgba(20,33,61,0.035)] sm:p-10 lg:p-12"
+            aria-label="Ringkasan dan Tujuan Proyek"
+            className="scroll-mt-24 pb-14 sm:pb-16 lg:pb-20"
           >
-            <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
+            <motion.div
+              initial={{opacity: 0, y: 12}}
+              whileInView={{opacity: 1, y: 0}}
+              viewport={{once: true, amount: 0.2}}
+              transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
+              className="grid grid-cols-1 gap-7 lg:grid-cols-12 lg:gap-12"
+            >
               <div className="lg:col-span-4">
-                <p className="font-mono text-xs font-semibold tracking-[0.1em] text-[#A57516] tabular-nums">
-                  01 / Project Goal
+                <p className="inline-flex items-center gap-2.5 text-xs font-semibold tracking-[0.02em] text-[var(--color-text-secondary)]">
+                  <span aria-hidden="true" className="h-[1.5px] w-6 bg-[var(--color-amber)]" />
+                  <span className="font-mono text-[var(--color-navy)] tabular-nums">01</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Project Goal</span>
                 </p>
-                <h2 className="mt-2.5 font-[var(--font-display)] text-2xl font-bold leading-[1.2] tracking-[-0.02em] text-[var(--color-navy)] text-balance sm:text-[1.75rem]">
+                <h2 className="mt-2.5 font-[var(--font-display)] text-[1.6875rem] font-bold leading-[1.18] tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[2rem]">
                   Ringkasan &amp; Tujuan Proyek
                 </h2>
-                <div aria-hidden="true" className="mt-4 h-[2px] w-10 bg-[#C89426]" />
               </div>
 
-              <div className="space-y-5 text-[15px] leading-[1.82] text-[var(--color-text-secondary)] sm:text-base lg:col-span-8 lg:max-w-[66ch]">
-                <p>
+              <div className="space-y-5 text-[15.5px] leading-[1.82] text-[var(--color-text-secondary)] sm:text-[16.5px] lg:col-span-8 lg:max-w-[64ch]">
+                <p className="font-[var(--font-display)] text-[1.125rem] font-medium leading-[1.7] tracking-[-0.01em] text-[var(--color-navy)] sm:text-[1.225rem]">
                   Proyek ini dibuat untuk membuktikan bahwa game strategi real-time yang kaya
                   detail—mulai dari ekonomi Popularity, pembangunan dinding dan menara pertahanan,
                   pertempuran pasukan besar, hingga minimap interaktif—dapat berjalan mulus langsung
@@ -339,165 +368,222 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   kemenangan secara lokal di perangkat pengguna.
                 </p>
               </div>
-            </div>
-          </article>
+            </motion.div>
+          </section>
 
-          {/* 4. Workflow & Development Process */}
-          <article
+          {/* 02. Development Process — Numbered Editorial Timeline (No 4 oversized cards) */}
+          <section
             id="case-role"
-            className="scroll-mt-24 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-7 shadow-[0_6px_22px_rgba(20,33,61,0.035)] sm:p-10 lg:p-12"
+            aria-label="Apa yang Saya Kerjakan"
+            className="scroll-mt-24 border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
           >
-            <div className="flex flex-col gap-3 border-b border-[var(--color-border)] pb-6 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <p className="font-mono text-xs font-semibold tracking-[0.1em] text-[#A57516] tabular-nums">
-                  02 / End-to-End Ownership
+            <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-12 lg:items-end lg:gap-12">
+              <div className="lg:col-span-8">
+                <p className="inline-flex items-center gap-2.5 text-xs font-semibold tracking-[0.02em] text-[var(--color-text-secondary)]">
+                  <span aria-hidden="true" className="h-[1.5px] w-6 bg-[var(--color-amber)]" />
+                  <span className="font-mono text-[var(--color-navy)] tabular-nums">02</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Development Process</span>
                 </p>
-                <h2 className="mt-2 font-[var(--font-display)] text-2xl font-bold leading-[1.2] tracking-[-0.02em] text-[var(--color-navy)] sm:text-[1.75rem]">
-                  Apa yang Saya Kerjakan (Role &amp; Workflow)
+                <h2 className="mt-2.5 font-[var(--font-display)] text-[1.6875rem] font-bold leading-[1.18] tracking-[-0.025em] text-[var(--color-navy)] sm:text-[2rem]">
+                  Apa yang Saya Kerjakan
                 </h2>
               </div>
-              <p className="text-xs text-[var(--color-text-muted)]">
+              <p className="text-sm font-medium text-[var(--color-text-muted)] lg:col-span-4 lg:justify-self-end lg:text-right">
                 4 tahapan pengembangan terstruktur
               </p>
             </div>
 
-            <div className="mt-8 grid grid-cols-1 gap-5 md:grid-cols-2 lg:gap-6">
+            <motion.ol
+              initial={{opacity: 0, y: 12}}
+              whileInView={{opacity: 1, y: 0}}
+              viewport={{once: true, amount: 0.1}}
+              transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
+              className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]"
+            >
               {WORKFLOW_STEPS.map((item) => (
-                <div
+                <li
                   key={item.step}
-                  className="group flex h-full flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-linen)]/45 p-6 transition-[border-color,background-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:border-[#C89426]/65 hover:bg-[#FAF7F1] hover:shadow-[0_12px_26px_rgba(20,33,61,0.06)] sm:p-7"
+                  className="group grid grid-cols-1 gap-4 py-7 sm:py-8 lg:grid-cols-12 lg:items-baseline lg:gap-8"
                 >
-                  <div className="flex items-baseline justify-between gap-4 border-b border-[var(--color-border)] pb-4">
-                    <span className="font-[var(--font-display)] text-3xl font-bold leading-none tracking-[-0.03em] text-[var(--color-navy)] tabular-nums transition-colors duration-200 group-hover:text-[#9F7114]">
+                  <div className="flex items-baseline gap-3 lg:col-span-2">
+                    <span className="font-[var(--font-display)] text-[1.75rem] font-bold leading-none tracking-[-0.03em] text-[var(--color-navy)] tabular-nums transition-colors duration-200 group-hover:text-[#9A6B12] sm:text-[2rem]">
                       {item.step}
                     </span>
-                    <span className="font-mono text-[11px] font-medium tracking-[0.08em] text-[var(--color-text-muted)]">
+                    <span className="font-mono text-xs font-medium text-[var(--color-text-muted)] lg:hidden">
                       Tahap {item.step}
                     </span>
                   </div>
-                  <h3 className="mt-5 font-[var(--font-display)] text-[17px] font-bold leading-[1.35] text-[var(--color-navy)]">
+
+                  <h3 className="font-[var(--font-display)] text-[1.125rem] font-bold leading-[1.35] tracking-[-0.015em] text-[var(--color-navy)] sm:text-[1.1875rem] lg:col-span-4">
                     {item.title}
                   </h3>
-                  <p className="mt-2.5 text-sm leading-[1.75] text-[var(--color-text-secondary)] sm:text-[15px]">
+
+                  <p className="max-w-[58ch] text-[15px] leading-[1.76] text-[var(--color-text-secondary)] sm:text-[15.5px] lg:col-span-6">
                     {item.desc}
                   </p>
-                </div>
+                </li>
               ))}
-            </div>
-          </article>
+            </motion.ol>
+          </section>
 
-          {/* 5. Technology & Performance */}
-          <article
+          {/* 03. Technology & Performance — Open Grid + Single Contrasting Tech Stack Band */}
+          <section
             id="case-tech"
-            className="scroll-mt-24 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-7 shadow-[0_6px_22px_rgba(20,33,61,0.035)] sm:p-10 lg:p-12"
+            aria-label="Teknologi dan Optimasi Performa Mobile"
+            className="scroll-mt-24 border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
           >
-            <div className="flex flex-col gap-3 border-b border-[var(--color-border)] pb-6 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <p className="font-mono text-xs font-semibold tracking-[0.1em] text-[#A57516] tabular-nums">
-                  03 / Stack &amp; Engineering
+            <div className="grid grid-cols-1 gap-5 pb-10 lg:grid-cols-12 lg:items-end lg:gap-12">
+              <div className="lg:col-span-6">
+                <p className="inline-flex items-center gap-2.5 text-xs font-semibold tracking-[0.02em] text-[var(--color-text-secondary)]">
+                  <span aria-hidden="true" className="h-[1.5px] w-6 bg-[var(--color-amber)]" />
+                  <span className="font-mono text-[var(--color-navy)] tabular-nums">03</span>
+                  <span aria-hidden="true">·</span>
+                  <span>Stack &amp; Engineering</span>
                 </p>
-                <h2 className="mt-2 font-[var(--font-display)] text-2xl font-bold leading-[1.2] tracking-[-0.02em] text-[var(--color-navy)] sm:text-[1.75rem]">
+                <h2 className="mt-2.5 font-[var(--font-display)] text-[1.6875rem] font-bold leading-[1.18] tracking-[-0.025em] text-[var(--color-navy)] sm:text-[2rem]">
                   Teknologi &amp; Optimasi Performa Mobile
                 </h2>
               </div>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Arsitektur ringan untuk mobile &amp; desktop
+
+              <p className="max-w-[54ch] text-[15px] leading-[1.72] text-[var(--color-text-secondary)] lg:col-span-6 lg:justify-self-end">
+                Tantangan utama game strategi isometrik di browser adalah menjaga ketajaman visual
+                arsitektur sekaligus kelancaran frame rate di ponsel. Berikut pendekatan teknis yang
+                diterapkan agar aplikasi tetap ringan dan responsif:
               </p>
             </div>
 
-            <p className="mt-6 max-w-[68ch] text-[15px] leading-[1.78] text-[var(--color-text-secondary)] sm:text-base">
-              Tantangan utama game strategi isometrik di browser adalah menjaga ketajaman visual
-              arsitektur sekaligus kelancaran frame rate di ponsel. Berikut pendekatan teknis yang
-              diterapkan agar aplikasi tetap ringan dan responsif:
-            </p>
+            {/* 4 Optimization Topics — Unboxed Hairline Editorial Grid */}
+            <motion.div
+              initial={{opacity: 0, y: 12}}
+              whileInView={{opacity: 1, y: 0}}
+              viewport={{once: true, amount: 0.1}}
+              transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
+              className="grid grid-cols-1 border-b border-[var(--color-border)] sm:grid-cols-2 sm:gap-x-10 lg:gap-x-14"
+            >
+              {OPTIMIZATION_ITEMS.map((item) => (
+                <article
+                  key={item.title}
+                  className="border-t border-[var(--color-border)] py-7 sm:py-8"
+                >
+                  <p className="font-mono text-xs font-semibold tracking-[0.04em] text-[#9A6B12] tabular-nums">
+                    Optimasi {item.index}
+                  </p>
+                  <h3 className="mt-2.5 font-[var(--font-display)] text-[1.0625rem] font-bold leading-[1.35] tracking-[-0.012em] text-[var(--color-navy)] sm:text-[1.125rem]">
+                    {item.title}
+                  </h3>
+                  <p className="mt-2.5 max-w-[52ch] text-[15px] leading-[1.74] text-[var(--color-text-secondary)]">
+                    {item.desc}
+                  </p>
+                </article>
+              ))}
+            </motion.div>
 
-            <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch lg:gap-7">
-              {/* Optimization Cards */}
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:col-span-8">
-                {OPTIMIZATION_ITEMS.map((item) => (
-                  <div
-                    key={item.title}
-                    className="flex h-full flex-col rounded-xl border border-[var(--color-border)] bg-[var(--color-linen)]/45 p-5 transition-[border-color,background-color,box-shadow] duration-200 hover:border-[#C89426]/60 hover:bg-[#FAF7F1] hover:shadow-[0_10px_22px_rgba(20,33,61,0.05)] sm:p-6"
-                  >
-                    <p className="font-mono text-[11px] font-semibold tracking-[0.08em] text-[#A57516] tabular-nums">
-                      Optimasi {item.index}
-                    </p>
-                    <h3 className="mt-2 font-[var(--font-display)] text-base font-bold leading-[1.35] text-[var(--color-navy)]">
-                      {item.title}
-                    </h3>
-                    <p className="mt-2 text-sm leading-[1.74] text-[var(--color-text-secondary)]">
-                      {item.desc}
-                    </p>
-                  </div>
-                ))}
+            {/* Tech Stack — Single Deep Navy Horizontal Ledger with Genuine Icons */}
+            <aside
+              aria-label="Tech Stack"
+              className="mt-10 rounded-2xl bg-[#0F1E36] p-7 text-[#F7F4EE] sm:p-9"
+            >
+              <div className="flex flex-col gap-1 border-b border-white/12 pb-5 sm:flex-row sm:items-baseline sm:justify-between">
+                <h3 className="font-[var(--font-display)] text-lg font-bold tracking-[-0.015em] text-[#FAF8F3]">
+                  Tech Stack
+                </h3>
+                <p className="font-mono text-xs text-[#E0AA3E]">
+                  Core Architecture &amp; Tooling
+                </p>
               </div>
 
-              {/* Contrasting Deep Navy Tech Stack Ledger */}
-              <aside
-                aria-label="Tech Stack"
-                className="flex flex-col rounded-xl border border-[#1E3150] bg-[#0F1E36] p-6 text-[#F7F4EE] sm:p-7 lg:col-span-4"
-              >
-                <div className="border-b border-white/12 pb-4">
-                  <p className="font-mono text-[11px] font-medium tracking-[0.1em] text-[#E0AA3E]">
-                    Kategori Teknologi
-                  </p>
-                  <h3 className="mt-1 font-[var(--font-display)] text-lg font-bold text-[#FAF8F3]">
-                    Tech Stack
-                  </h3>
-                </div>
-                <ul className="flex flex-1 flex-col justify-between divide-y divide-white/10">
-                  {TECH_STACK.map((stack) => (
-                    <li key={stack.name} className="py-4 first:pt-5 last:pb-1">
-                      <p className="font-[var(--font-display)] text-sm font-semibold leading-snug text-[#FAF8F3]">
-                        {stack.name}
-                      </p>
-                      <p className="mt-1 text-xs leading-[1.65] text-[#BFC9DA]">
-                        {stack.role}
-                      </p>
+              <ul className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4 lg:gap-7">
+                {TECH_STACK.map((stack) => {
+                  const Icon = stack.icon;
+                  return (
+                    <li key={stack.name} className="flex flex-col gap-3">
+                      <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/12 bg-white/[0.06] text-[#E0AA3E]">
+                        <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                      <div>
+                        <p className="font-[var(--font-display)] text-sm font-semibold leading-snug text-[#FAF8F3]">
+                          {stack.name}
+                        </p>
+                        <p className="mt-1.5 text-[13px] leading-[1.62] text-[#C8D2E1]">
+                          {stack.role}
+                        </p>
+                      </div>
                     </li>
-                  ))}
-                </ul>
-              </aside>
-            </div>
-          </article>
+                  );
+                })}
+              </ul>
+            </aside>
+          </section>
 
-          {/* Editorial Next-Steps Strip */}
+          {/* 04. Honest Development Documentation Notice (Ready for future real screenshots) */}
+          <section
+            aria-label="Development documentation status"
+            className="border-t border-[var(--color-border)] py-12 sm:py-14"
+          >
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-baseline lg:gap-12">
+              <div className="lg:col-span-4">
+                <p className="inline-flex items-center gap-2.5 text-xs font-semibold tracking-[0.02em] text-[var(--color-text-secondary)]">
+                  <span aria-hidden="true" className="h-[1.5px] w-6 bg-[var(--color-amber)]" />
+                  <span>Visual Documentation</span>
+                </p>
+                <h2 className="mt-2 font-[var(--font-display)] text-lg font-bold tracking-[-0.015em] text-[var(--color-navy)]">
+                  Screenshots &amp; Media
+                </h2>
+              </div>
+
+              <p className="max-w-[60ch] text-[15px] leading-[1.74] text-[var(--color-text-secondary)] lg:col-span-8">
+                Proyek ini masih berada dalam tahap pengembangan aktif sehingga tangkapan layar
+                gameplay final belum dipublikasikan. Ilustrasi benteng gurun di bagian atas
+                merupakan <span className="font-semibold text-[var(--color-navy)]">Concept Visual</span>,
+                dan prototipe web interaktif yang sedang dikembangkan dapat dicoba langsung melalui
+                tombol <span className="font-semibold text-[var(--color-navy)]">Explore Prototype</span>.
+              </p>
+            </div>
+          </section>
+
+          {/* Closing Lightweight Editorial CTA */}
           {onSelectSection && (
-            <div className="flex flex-col items-start justify-between gap-6 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-7 shadow-[0_6px_22px_rgba(20,33,61,0.035)] sm:flex-row sm:items-center sm:p-10">
+            <section
+              aria-label="Next steps"
+              className="flex flex-col items-start justify-between gap-6 border-t border-[var(--color-border)] pt-12 pb-16 sm:flex-row sm:items-center sm:pt-14 sm:pb-24"
+            >
               <div>
-                <p className="font-mono text-[11px] font-medium tracking-[0.08em] text-[#A57516]">
+                <p className="text-xs font-semibold tracking-[0.04em] text-[#9A6B12]">
                   Langkah Selanjutnya
                 </p>
-                <h3 className="mt-1.5 font-[var(--font-display)] text-xl font-bold leading-snug text-[var(--color-navy)] sm:text-2xl">
+                <h2 className="mt-1.5 font-[var(--font-display)] text-[1.375rem] font-bold leading-snug tracking-[-0.02em] text-[var(--color-navy)] sm:text-[1.625rem]">
                   Tertarik mengenal kemampuan dan latar belakang saya?
-                </h3>
+                </h2>
               </div>
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
+
+              <div className="flex shrink-0 flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={() => onSelectSection('Skills')}
-                  className="group inline-flex min-h-[44px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#C89426] bg-[#DFAA38] px-5 py-2.5 text-sm font-semibold text-[#0F1E36] transition-[background-color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[#EBB949]"
+                  className="group inline-flex min-h-[46px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[11px] bg-[var(--color-amber)] px-5 py-2.5 text-sm font-semibold text-[var(--color-navy)] shadow-[0_6px_18px_rgba(20,33,61,0.12)] transition-[background-color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[var(--color-amber-hover)]"
                 >
                   <span>Lihat Skills</span>
                   <ArrowRight
                     className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
                     strokeWidth={1.85}
+                    aria-hidden="true"
                   />
                 </button>
                 <button
                   type="button"
                   onClick={() => onSelectSection('About')}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#1E3150] bg-[#0F1E36] px-5 py-2.5 text-sm font-medium text-[#FAF8F3] transition-colors duration-150 hover:bg-[#1A2F50]"
+                  className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[11px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-5 py-2.5 text-sm font-semibold text-[var(--color-navy)] transition-colors duration-150 hover:border-[var(--color-navy)] hover:bg-[var(--color-navy)] hover:text-[var(--color-linen)]"
                 >
                   <span>Tentang Saya</span>
                 </button>
               </div>
-            </div>
+            </section>
           )}
-        </section>
+        </div>
       </div>
 
-      {/* Fullscreen Game Modal Portal (Atlas Loading -> In-Game Lobby -> Live 2D Isometric Battle) */}
+      {/* Fullscreen Game Modal Portal — completely untouched */}
       {isGameOpen && (
         <IsoGameModal
           ref={modalRef}
