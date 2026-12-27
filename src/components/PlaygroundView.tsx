@@ -71,14 +71,14 @@ export function PlaygroundView() {
 
   // Preserved states for all eight experiments across mode/tab switches
   const [qrState, setQrState] = useState<QrCodeLabState>({
-    text: 'https://github.com/soramicrox',
+    text: '',
     fgColor: '#14213D',
     bgColor: '#FFFFFF',
     size: 256,
     errorCorrectionLevel: 'M',
   });
   const [barcodeState, setBarcodeState] = useState<BarcodeLabState>({
-    value: 'EOC-2026-01',
+    value: '',
     format: 'CODE128',
     barWidth: 2,
     barHeight: 88,

@@ -29,19 +29,19 @@ const FORMAT_META: ReadonlyArray<{
   {
     format: 'CODE128',
     label: 'CODE128',
-    sample: 'EOC-2026-01',
+    sample: '5901234123457',
     hint: 'Letters, numbers, and ASCII symbols.',
   },
   {
     format: 'EAN13',
     label: 'EAN-13',
-    sample: '899123456789',
+    sample: '5901234123457',
     hint: '12 digits (auto check digit) or valid 13 digits.',
   },
   {
     format: 'UPC',
     label: 'UPC-A',
-    sample: '03600029145',
+    sample: '036000291452',
     hint: '11 digits (auto check digit) or valid 12 digits.',
   },
 ];
@@ -143,8 +143,9 @@ export function BarcodeGeneratorLab({
 
   const isFocused = layout === 'focused';
   const trimmed = state.value.trim();
+  const isEmpty = trimmed.length === 0;
   const activeMeta = FORMAT_META.find((m) => m.format === state.format) ?? FORMAT_META[0];
-  const validationError = validateBarcodeInput(state.format, state.value);
+  const validationError = isEmpty ? null : validateBarcodeInput(state.format, state.value);
   const errorMessage = validationError ?? renderError;
   const contrastRatio = getContrastRatio(state.fgColor, state.bgColor);
   const lowContrast = contrastRatio < 3.0;
@@ -153,7 +154,7 @@ export function BarcodeGeneratorLab({
     const svg = svgRef.current;
     if (!svg) return;
 
-    if (validationError) {
+    if (isEmpty || validationError) {
       svg.innerHTML = '';
       setRenderError(null);
       return;
@@ -186,16 +187,14 @@ export function BarcodeGeneratorLab({
     state.bgColor,
     state.displayValue,
     validationError,
+    isEmpty,
     activeMeta.label,
   ]);
 
   const handleFormatChange = (nextFormat: BarcodeFormat) => {
-    const nextMeta = FORMAT_META.find((m) => m.format === nextFormat) ?? FORMAT_META[0];
-    const isNextValid = validateBarcodeInput(nextFormat, state.value) === null;
     onChange({
       ...state,
       format: nextFormat,
-      value: isNextValid ? state.value : nextMeta.sample,
     });
   };
 
@@ -266,7 +265,26 @@ export function BarcodeGeneratorLab({
               isFocused ? 'min-h-[280px] sm:min-h-[360px] sm:p-8' : 'min-h-[220px]'
             }`}
           >
-            {errorMessage && (
+            {isEmpty ? (
+              <div className="flex max-w-[30ch] flex-col items-center gap-3.5 text-center">
+                <div
+                  aria-hidden="true"
+                  className={`flex items-center justify-center rounded-2xl border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)]/80 ${
+                    isFocused ? 'h-24 w-36' : 'h-20 w-32'
+                  }`}
+                >
+                  <ScanBarcode
+                    className={`text-[var(--color-navy)]/30 ${
+                      isFocused ? 'h-11 w-11' : 'h-9 w-9'
+                    }`}
+                    strokeWidth={1.35}
+                  />
+                </div>
+                <p className="text-sm font-medium leading-relaxed text-[var(--color-text-secondary)]">
+                  Enter a value to generate your barcode.
+                </p>
+              </div>
+            ) : errorMessage ? (
               <div
                 role="alert"
                 className="flex max-w-[34ch] flex-col items-center gap-2.5 rounded-xl border border-[#B9851C]/45 bg-[var(--color-surface)] px-5 py-4 text-center text-sm text-[var(--color-navy)]"
@@ -281,11 +299,11 @@ export function BarcodeGeneratorLab({
                   Use valid {activeMeta.label} sample
                 </button>
               </div>
-            )}
+            ) : null}
 
             <div
               className={`max-w-full overflow-x-auto rounded-xl border border-[var(--color-border)] shadow-[0_8px_24px_rgba(20,33,61,0.08)] ${
-                errorMessage ? 'hidden' : 'block'
+                isEmpty || errorMessage ? 'hidden' : 'block'
               }`}
               style={{backgroundColor: state.bgColor}}
             >
@@ -307,7 +325,7 @@ export function BarcodeGeneratorLab({
               <span>Contrast {contrastRatio.toFixed(1)}:1</span>
             </div>
 
-            {!errorMessage && lowContrast && (
+            {!isEmpty && !errorMessage && lowContrast && (
               <p className="mt-2.5 flex items-center gap-1.5 text-center text-xs font-medium text-[#8F5F0A]">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
                 <span>Low contrast may prevent scanners from reading the bars.</span>
@@ -381,7 +399,7 @@ export function BarcodeGeneratorLab({
                   onClick={() => onChange({...state, value: activeMeta.sample})}
                   className="cursor-pointer rounded-md border border-[var(--color-border)] bg-[var(--color-linen)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-navy)] hover:text-[var(--color-navy)]"
                 >
-                  Sample
+                  Try Example
                 </button>
               </div>
               <input
@@ -391,7 +409,7 @@ export function BarcodeGeneratorLab({
                 onChange={(e) => onChange({...state, value: e.target.value})}
                 placeholder={activeMeta.sample}
                 className={`w-full rounded-[11px] border bg-[var(--color-linen)]/60 px-3.5 py-2.5 font-mono text-sm text-[var(--color-navy)] placeholder:text-[var(--color-text-muted)] focus:outline-none ${
-                  errorMessage
+                  !isEmpty && errorMessage
                     ? 'border-[#B9851C] focus:border-[#9A6B12]'
                     : 'border-[var(--color-border)] focus:border-[var(--color-navy)]'
                 }`}

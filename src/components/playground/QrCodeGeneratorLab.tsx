@@ -26,12 +26,14 @@ const EC_LEVELS: ReadonlyArray<{level: QrErrorCorrection; label: string; hint: s
   {level: 'H', label: 'H', hint: '30%'},
 ];
 
+const DEFAULT_EXAMPLE_URL = 'https://example.com';
+
 const QUICK_TEMPLATES: ReadonlyArray<{label: string; value: string}> = [
-  {label: 'URL', value: 'https://github.com/soramicrox'},
-  {label: 'Plain Text', value: 'Rahmatullah — IT Support & Web Developer'},
+  {label: 'Try Example', value: DEFAULT_EXAMPLE_URL},
+  {label: 'Plain Text', value: 'Hello, world! Sample QR code text.'},
   {
     label: 'Contact',
-    value: 'BEGIN:VCARD\nVERSION:3.0\nFN:Rahmatullah\nEMAIL:rahmatullah.surel@gmail.com\nEND:VCARD',
+    value: 'BEGIN:VCARD\nVERSION:3.0\nFN:Alex Rivera\nEMAIL:hello@example.com\nEND:VCARD',
   },
 ];
 
@@ -76,6 +78,7 @@ export function QrCodeGeneratorLab({
   const [copiedText, setCopiedText] = useState(false);
 
   const trimmed = state.text.trim();
+  const isEmpty = trimmed.length === 0;
   const isFocused = layout === 'focused';
   const contrastRatio = getContrastRatio(state.fgColor, state.bgColor);
   const lowContrast = contrastRatio < 3.0;
@@ -89,7 +92,7 @@ export function QrCodeGeneratorLab({
       if (ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       }
-      setError('Enter a URL, text, or contact details to generate a QR code.');
+      setError(null);
       return;
     }
 
@@ -210,7 +213,26 @@ export function QrCodeGeneratorLab({
               isFocused ? 'min-h-[300px] sm:min-h-[380px] sm:p-8' : 'min-h-[240px]'
             }`}
           >
-            {error ? (
+            {isEmpty ? (
+              <div className="flex max-w-[30ch] flex-col items-center gap-3.5 text-center">
+                <div
+                  aria-hidden="true"
+                  className={`flex items-center justify-center rounded-2xl border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)]/80 ${
+                    isFocused ? 'h-24 w-24' : 'h-20 w-20'
+                  }`}
+                >
+                  <QrCode
+                    className={`text-[var(--color-navy)]/30 ${
+                      isFocused ? 'h-11 w-11' : 'h-9 w-9'
+                    }`}
+                    strokeWidth={1.35}
+                  />
+                </div>
+                <p className="text-sm font-medium leading-relaxed text-[var(--color-text-secondary)]">
+                  Enter text or a URL to generate your QR Code.
+                </p>
+              </div>
+            ) : error ? (
               <div
                 role="alert"
                 className="flex max-w-[30ch] flex-col items-center gap-2 rounded-xl border border-[#B9851C]/40 bg-[var(--color-surface)] px-5 py-4 text-center text-sm text-[var(--color-navy)]"
@@ -226,13 +248,13 @@ export function QrCodeGeneratorLab({
                 <canvas
                   ref={canvasRef}
                   aria-label="Generated QR code preview"
-                  className="block max-w-full h-auto rounded-xl"
+                  className="block h-auto max-w-full rounded-xl"
                 />
               </div>
             )}
 
-            {/* Keep canvas mounted cleanly when switching back from error */}
-            {error && <canvas ref={canvasRef} className="hidden" aria-hidden="true" />}
+            {/* Keep canvas mounted cleanly when switching back from empty or error */}
+            {(isEmpty || error) && <canvas ref={canvasRef} className="hidden" aria-hidden="true" />}
 
             <div className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 font-mono text-[11px] font-medium text-[var(--color-text-muted)] tabular-nums">
               <span>{state.size}×{state.size} px</span>
@@ -242,7 +264,7 @@ export function QrCodeGeneratorLab({
               <span>Contrast {contrastRatio.toFixed(1)}:1</span>
             </div>
 
-            {!error && lowContrast && (
+            {!isEmpty && !error && lowContrast && (
               <p className="mt-2.5 flex items-center gap-1.5 text-center text-xs font-medium text-[#8F5F0A]">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
                 <span>Low contrast may affect scanning on some cameras.</span>
@@ -299,7 +321,7 @@ export function QrCodeGeneratorLab({
                 rows={isFocused ? 3 : 2}
                 value={state.text}
                 onChange={(e) => onChange({...state, text: e.target.value})}
-                placeholder="https://example.com or any text"
+                placeholder="https://example.com or enter your text here"
                 className="w-full resize-y rounded-[11px] border border-[var(--color-border)] bg-[var(--color-linen)]/60 px-3.5 py-2.5 text-sm leading-relaxed text-[var(--color-navy)] placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-navy)] focus:outline-none"
               />
             </div>
