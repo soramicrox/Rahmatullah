@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useState} from 'react';
 import {motion} from 'motion/react';
 import type {NavSection} from '../types/navigation';
 import {BackgroundAndTimelineSection} from './about/BackgroundAndTimelineSection';
@@ -6,10 +6,6 @@ import {PracticeAndApproachSection} from './about/PracticeAndApproachSection';
 import {PersonalNotesAndNarrativeSection} from './about/PersonalNotesAndNarrativeSection';
 import {AboutCtaSection} from './about/AboutCtaSection';
 import {EDUCATION_RECORD, WHAT_I_DO, WORK_EXPERIENCE} from './about/aboutData';
-import {
-  useAdaptiveStickyPanel,
-  useEditorialViewport,
-} from '../hooks/useEditorialLayout';
 import '../styles/about/about.css';
 
 interface AboutViewProps {
@@ -19,25 +15,15 @@ interface AboutViewProps {
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
 const STORY_CHAPTERS = [
-  {index: '01', label: 'My Background', shortLabel: 'Background', targetId: 'about-background'},
-  {index: '02', label: 'Education & Experience', shortLabel: 'Experience', targetId: 'about-experience'},
-  {index: '03', label: 'Personal Notes', shortLabel: 'Notes', targetId: 'about-notes'},
+  {index: '01', label: 'My Background', targetId: 'about-background'},
+  {index: '02', label: 'Education & Experience', targetId: 'about-experience'},
+  {index: '03', label: 'Personal Notes', targetId: 'about-notes'},
 ] as const;
 
 type ChapterTargetId = (typeof STORY_CHAPTERS)[number]['targetId'];
 
 export function AboutView({onSelectSection}: AboutViewProps) {
-  const profileCardRef = useRef<HTMLElement | null>(null);
   const [activeChapter, setActiveChapter] = useState<ChapterTargetId>('about-background');
-
-  const metrics = useEditorialViewport();
-  const isDesktop = metrics.tier === 'desktop';
-  const desktopSticky = useAdaptiveStickyPanel(profileCardRef, metrics, {
-    mode: 'desktop',
-    maxHeightRatio: 0.88,
-    minRemainingHeight: 40,
-    minViewportHeight: 540,
-  });
 
   useEffect(() => {
     const sections = STORY_CHAPTERS.map((ch) => document.getElementById(ch.targetId)).filter(
@@ -81,14 +67,14 @@ export function AboutView({onSelectSection}: AboutViewProps) {
       {/* Subtle architectural atmosphere scoped to About */}
       <div
         aria-hidden="true"
-        className="about-story-grid pointer-events-none absolute inset-x-0 top-0 h-[680px]"
+        className="about-story-grid pointer-events-none absolute inset-x-0 top-0 h-[620px]"
       />
       <div
         aria-hidden="true"
         className="about-story-glow pointer-events-none absolute inset-0"
       />
 
-      <div className="relative z-10 mx-auto max-w-7xl px-6 sm:px-10 lg:px-12 xl:px-16">
+      <div className="relative z-10 mx-auto max-w-6xl px-6 sm:px-10 lg:px-12">
         {/* Quiet editorial index bar */}
         <motion.div
           initial={{opacity: 0, y: 6}}
@@ -108,155 +94,130 @@ export function AboutView({onSelectSection}: AboutViewProps) {
           </span>
         </motion.div>
 
-        {/* EDITORIAL TWO-COLUMN LAYOUT — Self-contained compact profile card + fluid main content */}
-        <div className="grid grid-cols-1 gap-10 pt-8 pb-6 sm:pt-10 lg:grid-cols-[276px_minmax(0,1fr)] lg:items-start lg:gap-10 lg:pt-12 lg:pb-12 xl:grid-cols-[300px_minmax(0,1fr)] xl:gap-14">
-          {/* COMPACT SELF-CONTAINED PROFILE CARD (Natural flow on mobile/tablet, sticky on desktop) */}
-          <aside
-            ref={profileCardRef}
-            aria-label="About profile panel"
-            style={
-              isDesktop && desktopSticky.isPinned
-                ? {top: `${desktopSticky.stickyTopOffset}px`}
-                : undefined
-            }
-            className={`h-auto self-start ${
-              isDesktop && desktopSticky.isPinned ? 'lg:sticky' : ''
-            }`}
-          >
-            <motion.div
-              initial={{opacity: 0, y: 10}}
-              animate={{opacity: 1, y: 0}}
-              transition={{duration: 0.4, ease: EASE_OUT_CUBIC}}
-              className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_4px_20px_rgba(20,33,61,0.04)] sm:p-7 lg:p-6 xl:p-7"
-            >
-              {/* Zone 1: Identity Introduction */}
-              <div>
-                <div aria-hidden="true" className="mb-5 flex items-center gap-2">
-                  <span className="h-[2px] w-10 bg-[var(--color-navy)]" />
-                  <span className="h-[2px] w-3 bg-[var(--color-amber)]" />
-                </div>
+        {/* FULL-WIDTH PROFILE INTRODUCTION HEADER */}
+        <motion.header
+          initial={{opacity: 0, y: 12}}
+          animate={{opacity: 1, y: 0}}
+          transition={{duration: 0.42, ease: EASE_OUT_CUBIC}}
+          className="grid grid-cols-1 gap-8 py-10 sm:py-12 lg:grid-cols-12 lg:items-end lg:gap-12 lg:py-14"
+        >
+          {/* Primary Focus: Heading & Lead Introduction */}
+          <div className="lg:col-span-7 xl:col-span-8">
+            <div aria-hidden="true" className="mb-5 flex items-center gap-2">
+              <span className="h-[2px] w-11 bg-[var(--color-navy)]" />
+              <span className="h-[2px] w-3.5 bg-[var(--color-amber)]" />
+            </div>
 
-                <h1 className="font-[var(--font-display)] text-[clamp(1.9rem,3.4vw,2.5rem)] font-bold leading-[1.08] tracking-[-0.03em] text-[var(--color-navy)] text-balance lg:text-[clamp(1.85rem,2.4vw,2.35rem)]">
-                  A Little About Me<span className="text-[var(--color-amber)]">.</span>
-                </h1>
+            <h1 className="font-[var(--font-display)] text-[clamp(2.35rem,4.8vw,3.75rem)] font-bold leading-[1.04] tracking-[-0.032em] text-[var(--color-navy)] text-balance">
+              A Little About Me<span className="text-[var(--color-amber)]">.</span>
+            </h1>
 
-                <p className="mt-3.5 max-w-[60ch] text-[14.5px] leading-[1.68] text-[var(--color-text-secondary)]">
-                  I&apos;m someone who enjoys learning, exploring new possibilities, and
-                  discovering how things work. I believe that personal growth comes from
-                  curiosity, experience, and the willingness to step beyond what is familiar.
-                </p>
-              </div>
-
-              {/* Zone 2: Compact profile metadata */}
-              <dl className="mt-6 grid grid-cols-1 gap-4 border-t border-[var(--color-border)] pt-5 sm:grid-cols-3 sm:gap-5 lg:grid-cols-1 lg:gap-4">
-                <div>
-                  <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
-                    Role
-                  </dt>
-                  <dd className="mt-1 text-[14px] font-semibold leading-[1.4] text-[var(--color-navy)]">
-                    {currentWork.role}
-                    <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)]">
-                      {currentWork.company}
-                    </span>
-                  </dd>
-                </div>
-
-                <div>
-                  <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
-                    Education
-                  </dt>
-                  <dd className="mt-1 text-[14px] font-semibold leading-[1.4] text-[var(--color-navy)]">
-                    {EDUCATION_RECORD.degree}
-                    <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)] tabular-nums">
-                      {EDUCATION_RECORD.graduation}
-                    </span>
-                  </dd>
-                </div>
-
-                <div>
-                  <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
-                    Focus
-                  </dt>
-                  <dd className="mt-1 text-[14px] font-semibold leading-[1.4] text-[var(--color-navy)]">
-                    {WHAT_I_DO[0].title}
-                    <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)]">
-                      {WHAT_I_DO[1].title}
-                    </span>
-                  </dd>
-                </div>
-              </dl>
-
-              {/* Zone 3: Chapter Navigation */}
-              <nav
-                aria-label="About story chapters navigation"
-                className="mt-6 border-t border-[var(--color-border)] pt-5"
-              >
-                <p className="mb-2 text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
-                  Sections
-                </p>
-                <ul className="grid grid-cols-1 gap-0.5 sm:flex sm:flex-wrap sm:gap-x-6 sm:gap-y-1 lg:grid lg:grid-cols-1 lg:gap-0.5">
-                  {STORY_CHAPTERS.map((chapter) => {
-                    const isActive = activeChapter === chapter.targetId;
-                    return (
-                      <li key={chapter.targetId}>
-                        <button
-                          type="button"
-                          onClick={() => scrollToChapter(chapter.targetId)}
-                          aria-current={isActive ? 'location' : undefined}
-                          className="group flex min-h-[38px] w-full cursor-pointer items-center justify-between gap-2.5 rounded-lg py-1.5 text-left text-sm whitespace-nowrap transition-colors duration-200 sm:w-auto sm:justify-start lg:w-full lg:justify-between"
-                        >
-                          <span className="flex min-w-0 items-center gap-2.5">
-                            <span
-                              className={`shrink-0 font-mono text-xs font-semibold tabular-nums transition-colors duration-200 ${
-                                isActive
-                                  ? 'text-[var(--color-navy)]'
-                                  : 'text-[var(--color-text-muted)] group-hover:text-[var(--color-navy)]'
-                              }`}
-                            >
-                              {chapter.index}
-                            </span>
-                            <span
-                              className={`transition-colors duration-200 ${
-                                isActive
-                                  ? 'font-semibold text-[var(--color-navy)]'
-                                  : 'font-medium text-[var(--color-text-secondary)] group-hover:text-[var(--color-navy)]'
-                              }`}
-                            >
-                              {chapter.label}
-                            </span>
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            className={`h-[1.5px] shrink-0 transition-all duration-200 sm:hidden lg:block ${
-                              isActive
-                                ? 'w-5 bg-[var(--color-amber)]'
-                                : 'w-3 bg-[var(--color-border-strong)] group-hover:w-5 group-hover:bg-[var(--color-amber)]'
-                            }`}
-                          />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </nav>
-            </motion.div>
-          </aside>
-
-          {/* RIGHT NARRATIVE & TIMELINE COLUMN — no stretched side divider */}
-          <div className="min-w-0">
-            {/* Sections 02 & 03: My Background + Education & Work Experience */}
-            <BackgroundAndTimelineSection />
-
-            {/* Sections 04 & 05: What I Do + My Approach */}
-            <PracticeAndApproachSection />
-
-            {/* Sections 06, 07, 08 & 09: Personal Notes, Exploring, Beyond Work & Looking For */}
-            <PersonalNotesAndNarrativeSection />
+            <p className="mt-5 max-w-[58ch] text-[16px] leading-[1.7] text-[var(--color-text-secondary)] sm:text-[17.5px] sm:leading-[1.68]">
+              I&apos;m someone who enjoys learning, exploring new possibilities, and
+              discovering how things work. I believe that personal growth comes from
+              curiosity, experience, and the willingness to step beyond what is familiar.
+            </p>
           </div>
-        </div>
 
-        {/* Section 10: Collaboration CTA (Outside sticky boundary) */}
-        <AboutCtaSection onSelectSection={onSelectSection} />
+          {/* Secondary Supporting Metadata: Compact & Balanced */}
+          <dl className="grid grid-cols-1 gap-5 border-t border-[var(--color-border)] pt-6 sm:grid-cols-3 sm:gap-6 lg:col-span-5 lg:grid-cols-1 lg:gap-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10 xl:col-span-4">
+            <div>
+              <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
+                Role
+              </dt>
+              <dd className="mt-1 text-[14.5px] font-semibold leading-[1.4] text-[var(--color-navy)]">
+                {currentWork.role}
+                <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)]">
+                  {currentWork.company}
+                </span>
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
+                Education
+              </dt>
+              <dd className="mt-1 text-[14.5px] font-semibold leading-[1.4] text-[var(--color-navy)]">
+                {EDUCATION_RECORD.degree}
+                <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)] tabular-nums">
+                  {EDUCATION_RECORD.graduation}
+                </span>
+              </dd>
+            </div>
+
+            <div>
+              <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
+                Focus
+              </dt>
+              <dd className="mt-1 text-[14.5px] font-semibold leading-[1.4] text-[var(--color-navy)]">
+                {WHAT_I_DO[0].title}
+                <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)]">
+                  {WHAT_I_DO[1].title}
+                </span>
+              </dd>
+            </div>
+          </dl>
+        </motion.header>
+
+        {/* COMPACT HORIZONTAL SECTION NAVIGATION */}
+        <nav
+          aria-label="About section navigation"
+          className="border-y border-[var(--color-border)]"
+        >
+          <ul className="about-anchor-scroll flex items-center gap-6 overflow-x-auto sm:gap-9 lg:gap-12">
+            {STORY_CHAPTERS.map((chapter) => {
+              const isActive = activeChapter === chapter.targetId;
+              return (
+                <li key={chapter.targetId} className="shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => scrollToChapter(chapter.targetId)}
+                    aria-current={isActive ? 'location' : undefined}
+                    className={`group relative flex min-h-[48px] cursor-pointer items-center gap-2.5 py-3.5 text-sm whitespace-nowrap transition-colors duration-200 ${
+                      isActive
+                        ? 'font-semibold text-[var(--color-navy)]'
+                        : 'font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-navy)]'
+                    }`}
+                  >
+                    <span
+                      className={`font-mono text-xs font-semibold tabular-nums transition-colors duration-200 ${
+                        isActive
+                          ? 'text-[var(--color-navy)]'
+                          : 'text-[var(--color-text-muted)] group-hover:text-[var(--color-navy)]'
+                      }`}
+                    >
+                      {chapter.index}
+                    </span>
+                    <span>{chapter.label}</span>
+                    <span
+                      aria-hidden="true"
+                      className={`absolute inset-x-0 bottom-0 h-[2px] transition-opacity duration-200 ${
+                        isActive
+                          ? 'bg-[var(--color-amber)] opacity-100'
+                          : 'bg-[var(--color-navy)]/25 opacity-0 group-hover:opacity-100'
+                      }`}
+                    />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
+
+        {/* FULL-WIDTH SINGLE-COLUMN EDITORIAL CONTENT */}
+        <div className="pt-12 sm:pt-14 lg:pt-16">
+          {/* Sections 01 & 02: My Background + Education & Work Experience */}
+          <BackgroundAndTimelineSection />
+
+          {/* Sections 03 & 04: What I Do + My Approach */}
+          <PracticeAndApproachSection />
+
+          {/* Sections 05, 06, 07 & 08: Personal Notes, Exploring, Beyond Work & Looking For */}
+          <PersonalNotesAndNarrativeSection />
+
+          {/* Closing Collaboration CTA */}
+          <AboutCtaSection onSelectSection={onSelectSection} />
+        </div>
       </div>
     </div>
   );

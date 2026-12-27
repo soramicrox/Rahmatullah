@@ -11,39 +11,40 @@ const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 export function BackgroundAndTimelineSection() {
   return (
     <>
-      {/* Section 02: My Background — Open Editorial Feature */}
+      {/* Section 01: My Background — Full-Width Editorial Split */}
       <section
         id="about-background"
         aria-label="My Background"
-        className="scroll-mt-32 pb-12 sm:scroll-mt-40 sm:pb-14 lg:scroll-mt-24 lg:pb-16"
+        className="scroll-mt-24 pb-14 sm:pb-16 lg:pb-20"
       >
         <motion.div
           initial={{opacity: 0, y: 12}}
           whileInView={{opacity: 1, y: 0}}
           viewport={{once: true, amount: 0.2}}
           transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
+          className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start lg:gap-12"
         >
-          <div>
+          <div className="lg:col-span-4">
             <p className="about-chapter-kicker">
               <span className="about-chapter-kicker-rule" aria-hidden="true" />
               <span className="about-chapter-kicker-num">01</span>
               <span aria-hidden="true">·</span>
               <span>Story</span>
             </p>
-            <h2 className="mt-2.5 font-[var(--font-display)] text-[1.625rem] font-bold tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[1.9375rem]">
+            <h2 className="mt-2.5 font-[var(--font-display)] text-[1.6875rem] font-bold tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[2rem]">
               My Background
             </h2>
-            <p className="mt-2 max-w-[65ch] text-[15.5px] leading-[1.65] text-[var(--color-text-secondary)]">
+            <p className="mt-2 text-[15.5px] leading-[1.65] text-[var(--color-text-secondary)]">
               How everyday curiosity grew into hands-on technical work.
             </p>
           </div>
 
-          <div className="mt-7 border-y border-[var(--color-border)] py-8 sm:py-9">
-            <p className="max-w-[62ch] font-[var(--font-display)] text-[1.1875rem] leading-[1.68] font-medium tracking-[-0.012em] text-[var(--color-navy)] sm:text-[1.35rem] sm:leading-[1.64]">
+          <div className="border-t border-[var(--color-border)] pt-6 lg:col-span-8 lg:border-t-0 lg:pt-1">
+            <p className="max-w-[56ch] font-[var(--font-display)] text-[1.2rem] leading-[1.66] font-medium tracking-[-0.014em] text-[var(--color-navy)] sm:text-[1.425rem] sm:leading-[1.62]">
               {BACKGROUND_STORY}
             </p>
 
-            <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-[var(--color-text-secondary)]">
+            <div className="mt-7 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--color-border)] pt-5 text-sm text-[var(--color-text-secondary)]">
               <span className="font-semibold text-[var(--color-navy)]">
                 {EDUCATION_RECORD.degree}
               </span>
@@ -56,34 +57,37 @@ export function BackgroundAndTimelineSection() {
         </motion.div>
       </section>
 
-      {/* Section 03: Education & Work Experience Timeline */}
+      {/* Section 02: Education & Work Experience Timeline */}
       <section
         id="about-experience"
         aria-label="Education and Work Experience"
-        className="scroll-mt-32 pb-12 sm:scroll-mt-40 sm:pb-14 lg:scroll-mt-24 lg:pb-16"
+        className="scroll-mt-24 border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
       >
-        <div className="space-y-8">
-          <div className="max-w-[65ch]">
-            <p className="about-chapter-kicker">
-              <span className="about-chapter-kicker-rule" aria-hidden="true" />
-              <span className="about-chapter-kicker-num">02</span>
-              <span aria-hidden="true">·</span>
-              <span>Timeline</span>
-            </p>
-            <h2 className="mt-2.5 font-[var(--font-display)] text-[1.625rem] font-bold tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[1.9375rem]">
-              Education &amp; Work Experience
-            </h2>
-            <p className="mt-2 text-[15.5px] leading-[1.65] text-[var(--color-text-secondary)]">
+        <div className="space-y-9">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-end lg:gap-12">
+            <div className="lg:col-span-7">
+              <p className="about-chapter-kicker">
+                <span className="about-chapter-kicker-rule" aria-hidden="true" />
+                <span className="about-chapter-kicker-num">02</span>
+                <span aria-hidden="true">·</span>
+                <span>Timeline</span>
+              </p>
+              <h2 className="mt-2.5 font-[var(--font-display)] text-[1.6875rem] font-bold tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[2rem]">
+                Education &amp; Work Experience
+              </h2>
+            </div>
+
+            <p className="max-w-[46ch] text-[15.5px] leading-[1.65] text-[var(--color-text-secondary)] lg:col-span-5 lg:justify-self-end lg:text-right">
               Perjalanan pengalaman kerja profesional dan kontribusi langsung di lapangan.
             </p>
           </div>
 
-          {/* Education — flat, recessed foundation strip visually distinct from timeline cards */}
+          {/* Education — flat recessed academic foundation strip */}
           <article
             aria-label="Education"
-            className="flex flex-col gap-3 rounded-xl bg-[var(--color-surface-muted)]/60 px-5 py-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-6"
+            className="flex flex-col gap-3 rounded-xl bg-[var(--color-surface-muted)]/60 px-6 py-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-7"
           >
-            <div className="flex items-start gap-3.5 sm:items-center">
+            <div className="flex items-start gap-4 sm:items-center">
               <span className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-[var(--color-surface)] text-[var(--color-navy)] sm:mt-0">
                 <GraduationCap className="h-[19px] w-[19px]" strokeWidth={1.75} aria-hidden="true" />
               </span>
@@ -97,12 +101,12 @@ export function BackgroundAndTimelineSection() {
               </div>
             </div>
 
-            <p className="pl-[54px] text-sm font-semibold text-[var(--color-navy)] tabular-nums sm:shrink-0 sm:pl-0 sm:text-right">
+            <p className="pl-[56px] text-sm font-semibold text-[var(--color-navy)] tabular-nums sm:shrink-0 sm:pl-0 sm:text-right">
               {EDUCATION_RECORD.graduation}
             </p>
           </article>
 
-          {/* Work Experience Timeline — dedicated label rule + grid-aligned markers */}
+          {/* Work Experience Timeline — wide desktop internal split per role */}
           <div>
             <div className="mb-6 flex items-center gap-3">
               <Briefcase className="h-4 w-4 shrink-0 text-[var(--color-navy)]/75" strokeWidth={1.75} aria-hidden="true" />
@@ -126,11 +130,10 @@ export function BackgroundAndTimelineSection() {
                     key={job.company}
                     className="grid grid-cols-[22px_minmax(0,1fr)] gap-x-4 sm:gap-x-6"
                   >
-                    {/* Centered rail & marker track — exact alignment at every breakpoint */}
                     <div className="relative flex flex-col items-center">
                       <span
                         aria-hidden="true"
-                        className={`relative z-10 mt-[1.95rem] flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border-[1.5px] ${
+                        className={`relative z-10 mt-[2.05rem] flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full border-[1.5px] ${
                           job.isCurrent
                             ? 'border-[var(--color-navy)] bg-[var(--color-amber)]'
                             : 'border-[var(--color-navy)]/75 bg-[var(--color-linen)]'
@@ -148,26 +151,25 @@ export function BackgroundAndTimelineSection() {
                       {!isLast && (
                         <span
                           aria-hidden="true"
-                          className="absolute top-[3.2rem] -bottom-[3.6rem] w-px bg-[var(--color-border-strong)] sm:-bottom-[3.85rem]"
+                          className="absolute top-[3.3rem] -bottom-[4.15rem] w-px bg-[var(--color-border-strong)] sm:-bottom-[4.4rem]"
                         />
                       )}
                     </div>
 
-                    <article className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_2px_12px_rgba(20,33,61,0.03)] transition-colors duration-200 hover:border-[var(--color-border-strong)] sm:p-7">
-                      <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+                    <article className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_2px_12px_rgba(20,33,61,0.03)] transition-colors duration-200 hover:border-[var(--color-border-strong)] sm:p-8 lg:grid lg:grid-cols-12 lg:items-start lg:gap-8">
+                      <div className="lg:col-span-4">
                         <h4 className="font-[var(--font-display)] text-[1.1875rem] font-bold tracking-[-0.018em] text-[var(--color-navy)] sm:text-[1.25rem]">
                           {job.company}
                         </h4>
-                        <span className="text-[13px] font-semibold text-[var(--color-navy)]/75 tabular-nums sm:shrink-0 sm:text-right">
+                        <p className="mt-1.5 text-[15px] font-semibold text-[var(--color-text-secondary)]">
+                          {job.role}
+                        </p>
+                        <p className="mt-2 text-[13px] font-semibold text-[var(--color-navy)]/75 tabular-nums">
                           {job.period}
-                        </span>
+                        </p>
                       </div>
 
-                      <p className="mt-1.5 text-[15px] font-semibold text-[var(--color-text-secondary)]">
-                        {job.role}
-                      </p>
-
-                      <p className="mt-4 max-w-[68ch] border-t border-[var(--color-border)] pt-4 text-[15px] leading-[1.72] text-[var(--color-text-secondary)]">
+                      <p className="mt-4 max-w-[60ch] border-t border-[var(--color-border)] pt-4 text-[15.5px] leading-[1.72] text-[var(--color-text-secondary)] lg:col-span-8 lg:mt-0 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-8">
                         {job.description}
                       </p>
                     </article>

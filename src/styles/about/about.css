@@ -9,14 +9,14 @@
     linear-gradient(to right, rgba(20, 33, 61, 0.04) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(20, 33, 61, 0.04) 1px, transparent 1px);
   background-size: 72px 72px;
-  mask-image: radial-gradient(ellipse 72% 52% at 52% 14%, rgba(0, 0, 0, 0.78) 0%, transparent 78%);
-  -webkit-mask-image: radial-gradient(ellipse 72% 52% at 52% 14%, rgba(0, 0, 0, 0.78) 0%, transparent 78%);
+  mask-image: radial-gradient(ellipse 76% 52% at 50% 10%, rgba(0, 0, 0, 0.78) 0%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 76% 52% at 50% 10%, rgba(0, 0, 0, 0.78) 0%, transparent 78%);
 }
 
 .about-story-glow {
   background:
-    radial-gradient(circle at 86% 12%, rgba(255, 176, 32, 0.055) 0%, rgba(255, 176, 32, 0) 44%),
-    radial-gradient(circle at 12% 56%, rgba(20, 33, 61, 0.032) 0%, rgba(20, 33, 61, 0) 40%);
+    radial-gradient(circle at 84% 10%, rgba(255, 176, 32, 0.055) 0%, rgba(255, 176, 32, 0) 44%),
+    radial-gradient(circle at 14% 52%, rgba(20, 33, 61, 0.03) 0%, rgba(20, 33, 61, 0) 40%);
 }
 
 .about-chapter-kicker {
@@ -54,6 +54,15 @@
 
 .group:hover .about-approach-rule {
   width: 2rem;
+}
+
+.about-anchor-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.about-anchor-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
