@@ -10,9 +10,9 @@ type SkillLevel = SkillItem['level'];
 const FILTER_OPTIONS: ReadonlyArray<{id: DomainFilter; label: string}> = [
   {id: 'all', label: 'All Capabilities'},
   {id: 'it-support', label: 'IT Support'},
-  {id: 'tech', label: 'Teknologi & Digital'},
-  {id: 'creative', label: 'Kreatif'},
-  {id: 'professional', label: 'Komunikasi & Profesional'},
+  {id: 'tech', label: 'Technology & Digital'},
+  {id: 'creative', label: 'Creative'},
+  {id: 'professional', label: 'Communication & Professional'},
 ];
 
 const LEVEL_RANK: Record<SkillLevel, 1 | 2 | 3> = {

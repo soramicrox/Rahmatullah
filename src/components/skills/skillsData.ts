@@ -51,7 +51,7 @@ export const CORE_SPECIALTY = {
   level: 'Proficient' as const,
   dots: 5,
   description:
-    'Instalasi, troubleshooting hardware & software, dan perawatan perangkat.',
+    'Installation, hardware and software troubleshooting, and device maintenance.',
   icon: ServerCog,
 };
 
@@ -59,7 +59,7 @@ export const SKILL_GROUPS: SkillGroup[] = [
   {
     id: 'tech',
     index: '01',
-    title: 'Teknologi & Digital',
+    title: 'Technology & Digital',
     icon: Cpu,
     skills: [
       {
@@ -67,88 +67,88 @@ export const SKILL_GROUPS: SkillGroup[] = [
         level: 'Intermediate',
         dots: 3,
         description:
-          'Membuat website portfolio dan landing page menggunakan AI tools.',
+          'Building portfolio websites and landing pages with AI tools.',
       },
       {
         name: 'GitHub',
         level: 'Intermediate',
         dots: 3,
-        description: 'Menyimpan dan mengelola proyek website.',
+        description: 'Storing and managing website projects.',
       },
       {
         name: 'Supabase',
         level: 'Familiar',
         dots: 2,
         description:
-          'Memahami dasar database dan autentikasi untuk website.',
+          'Basic understanding of databases and authentication for websites.',
       },
       {
         name: 'AI Tools',
         level: 'Proficient',
         dots: 5,
         description:
-          'Menggunakan Gemini, ChatGPT untuk membantu membuat website, desain, dan konten.',
+          'Using Gemini and ChatGPT to help build websites, designs, and content.',
       },
       {
         name: 'Microsoft Office / Google Workspace',
         level: 'Proficient',
         dots: 5,
         description:
-          'Membuat dokumen, spreadsheet, dan presentasi untuk kebutuhan administrasi.',
+          'Creating documents, spreadsheets, and presentations for administrative work.',
       },
     ],
   },
   {
     id: 'creative',
     index: '02',
-    title: 'Kreatif',
+    title: 'Creative',
     icon: Palette,
     skills: [
       {
-        name: 'Desain Grafis',
+        name: 'Graphic Design',
         level: 'Intermediate',
         dots: 3,
         description:
-          'Membuat desain sederhana untuk konten dan kebutuhan visual.',
+          'Creating simple visuals and layouts for content.',
       },
       {
-        name: 'Editing Foto',
+        name: 'Photo Editing',
         level: 'Intermediate',
         dots: 3,
-        description: 'Mengedit foto untuk konten dan keperluan visual.',
+        description: 'Editing photos for content and visual needs.',
       },
       {
-        name: 'Editing Video',
+        name: 'Video Editing',
         level: 'Intermediate',
         dots: 3,
-        description: 'Mengedit video pendek untuk konten.',
+        description: 'Editing short videos for content.',
       },
     ],
   },
   {
     id: 'professional',
     index: '03',
-    title: 'Komunikasi & Profesional',
+    title: 'Communication & Professional',
     icon: Briefcase,
     skills: [
       {
-        name: 'Kerja Tim',
+        name: 'Teamwork',
         level: 'Proficient',
         dots: 5,
         description:
-          'Bekerja sama dalam kelompok untuk menyelesaikan tugas.',
+          'Collaborating with others to get tasks done.',
       },
       {
         name: 'Problem Solving',
         level: 'Intermediate',
         dots: 3,
-        description: 'Mencari solusi saat menghadapi kendala teknis.',
+        description: 'Finding practical solutions to technical issues.',
       },
       {
-        name: 'Administrasi',
+        name: 'Administration',
         level: 'Intermediate',
         dots: 3,
-        description: 'Mengelola dokumen dan data secara rapi.',
+        description: 'Keeping documents and records organized.',
       },
     ],
   },
@@ -216,12 +216,12 @@ export const CURRENTLY_LEARNING = [
   {
     index: '01',
     name: 'Supabase',
-    focus: 'Memperdalam database & backend',
+    focus: 'Going deeper into databases & backend basics',
   },
   {
     index: '02',
     name: 'Website Development',
-    focus: 'Memperdalam membuat website yang lebih rapi',
+    focus: 'Building cleaner, better-structured websites',
   },
 ] as const;
 
