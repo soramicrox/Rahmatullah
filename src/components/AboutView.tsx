@@ -94,13 +94,13 @@ export function AboutView({onSelectSection}: AboutViewProps) {
         className="about-story-glow pointer-events-none absolute inset-0"
       />
 
-      <div className="relative z-10 mx-auto max-w-7xl px-6 sm:px-10 lg:px-14 xl:px-16">
+      <div className="relative z-10 mx-auto max-w-7xl px-6 sm:px-10 lg:px-12 xl:px-16">
         {/* Quiet editorial index bar */}
         <motion.div
           initial={{opacity: 0, y: 6}}
           animate={{opacity: 1, y: 0}}
           transition={{duration: 0.35, ease: EASE_OUT_CUBIC}}
-          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--color-border)] pt-6 pb-4 text-xs text-[var(--color-text-muted)] sm:pt-24 lg:pt-28"
+          className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--color-border)] pt-6 pb-4 text-xs text-[var(--color-text-secondary)] sm:pt-24 lg:pt-28"
         >
           <div className="flex items-center gap-3">
             <span aria-hidden="true" className="h-[2px] w-4 bg-[var(--color-amber)]" />
@@ -109,7 +109,7 @@ export function AboutView({onSelectSection}: AboutViewProps) {
             </span>
           </div>
 
-          <span className="text-xs font-medium text-[var(--color-text-muted)]">
+          <span className="text-xs font-medium text-[var(--color-text-secondary)]">
             Identity &amp; Journey
           </span>
         </motion.div>
@@ -130,7 +130,7 @@ export function AboutView({onSelectSection}: AboutViewProps) {
           <h1 className="font-[var(--font-display)] text-[clamp(2.25rem,5.2vw,3.35rem)] font-bold leading-[1.06] tracking-[-0.03em] text-[var(--color-navy)] text-balance">
             A Little About Me<span className="text-[var(--color-amber)]">.</span>
           </h1>
-          <p className="mt-4 max-w-[60ch] text-[15.5px] leading-[1.72] text-[var(--color-text-secondary)] sm:text-lg sm:leading-[1.68]">
+          <p className="mt-4 max-w-[62ch] text-[15.5px] leading-[1.72] text-[var(--color-text-secondary)] sm:text-lg sm:leading-[1.68]">
             I&apos;m someone who enjoys learning, exploring new possibilities, and
             discovering how things work. I believe that personal growth comes from
             curiosity, experience, and the willingness to step beyond what is familiar.
@@ -139,7 +139,7 @@ export function AboutView({onSelectSection}: AboutViewProps) {
           {/* Readable stacked profile metadata on mobile/tablet */}
           <dl className="mt-7 grid grid-cols-1 gap-4 border-t border-[var(--color-border)] pt-6 sm:grid-cols-3 sm:gap-6">
             <div>
-              <dt className="text-xs font-medium text-[var(--color-text-muted)]">
+              <dt className="text-xs font-semibold text-[var(--color-text-muted)]">
                 Role
               </dt>
               <dd className="mt-1 text-sm font-semibold leading-[1.45] text-[var(--color-navy)]">
@@ -150,7 +150,7 @@ export function AboutView({onSelectSection}: AboutViewProps) {
               </dd>
             </div>
             <div>
-              <dt className="text-xs font-medium text-[var(--color-text-muted)]">
+              <dt className="text-xs font-semibold text-[var(--color-text-muted)]">
                 Education
               </dt>
               <dd className="mt-1 text-sm font-semibold leading-[1.45] text-[var(--color-navy)]">
@@ -161,7 +161,7 @@ export function AboutView({onSelectSection}: AboutViewProps) {
               </dd>
             </div>
             <div>
-              <dt className="text-xs font-medium text-[var(--color-text-muted)]">
+              <dt className="text-xs font-semibold text-[var(--color-text-muted)]">
                 Focus
               </dt>
               <dd className="mt-1 text-sm font-semibold leading-[1.45] text-[var(--color-navy)]">
@@ -236,9 +236,9 @@ export function AboutView({onSelectSection}: AboutViewProps) {
           </span>
         </div>
 
-        {/* EDITORIAL TWO-COLUMN LAYOUT (Desktop sticky profile rail + narrative column) */}
-        <div className="grid grid-cols-1 gap-8 pb-6 lg:grid-cols-12 lg:items-start lg:gap-10 lg:pt-14 lg:pb-12 xl:gap-14">
-          {/* DESKTOP — OPEN EDITORIAL PROFILE SIDEBAR */}
+        {/* EDITORIAL TWO-COLUMN LAYOUT — Compact sticky profile rail + generous main content */}
+        <div className="grid grid-cols-1 gap-8 pb-6 lg:grid-cols-[256px_minmax(0,1fr)] lg:items-start lg:gap-10 lg:pt-12 lg:pb-12 xl:grid-cols-[288px_minmax(0,1fr)] xl:gap-12">
+          {/* DESKTOP — NATURALLY PROPORTIONED STICKY PROFILE SIDEBAR */}
           <aside
             ref={desktopContextRef}
             aria-label="About context panel"
@@ -247,62 +247,62 @@ export function AboutView({onSelectSection}: AboutViewProps) {
                 ? {top: `${desktopSticky.stickyTopOffset}px`}
                 : undefined
             }
-            className={`hidden lg:col-span-4 lg:block ${
+            className={`hidden lg:block lg:self-start ${
               desktopSticky.isPinned ? 'lg:sticky' : ''
             }`}
           >
-            <div className="lg:pr-4 xl:pr-6">
+            <div className="border-b border-[var(--color-border)] pb-6 lg:border-b-0 lg:pb-0">
               {/* Zone 1: Identity Introduction */}
               <div>
-                <div aria-hidden="true" className="mb-6 flex items-center gap-2">
-                  <span className="h-[2px] w-11 bg-[var(--color-navy)]" />
-                  <span className="h-[2px] w-3.5 bg-[var(--color-amber)]" />
+                <div aria-hidden="true" className="mb-5 flex items-center gap-2">
+                  <span className="h-[2px] w-10 bg-[var(--color-navy)]" />
+                  <span className="h-[2px] w-3 bg-[var(--color-amber)]" />
                 </div>
 
-                <h1 className="font-[var(--font-display)] text-[clamp(2.2rem,3.3vw,3.1rem)] font-bold leading-[1.06] tracking-[-0.03em] text-[var(--color-navy)] text-balance">
+                <h1 className="font-[var(--font-display)] text-[clamp(2rem,2.6vw,2.65rem)] font-bold leading-[1.06] tracking-[-0.03em] text-[var(--color-navy)] text-balance">
                   A Little About Me<span className="text-[var(--color-amber)]">.</span>
                 </h1>
 
-                <p className="mt-5 max-w-[38ch] text-[15px] leading-[1.72] text-[var(--color-text-secondary)]">
+                <p className="mt-4 text-[14.5px] leading-[1.68] text-[var(--color-text-secondary)]">
                   I&apos;m someone who enjoys learning, exploring new possibilities, and
                   discovering how things work. I believe that personal growth comes from
                   curiosity, experience, and the willingness to step beyond what is familiar.
                 </p>
               </div>
 
-              {/* Zone 2: Stacked, scannable profile index */}
-              <dl className="mt-9 space-y-5 border-t border-[var(--color-border)] pt-7">
+              {/* Zone 2: Stacked, compact profile metadata */}
+              <dl className="mt-7 space-y-4 border-t border-[var(--color-border)] pt-5">
                 <div>
-                  <dt className="text-xs font-medium tracking-[0.02em] text-[var(--color-text-muted)]">
+                  <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
                     Role
                   </dt>
-                  <dd className="mt-1.5 text-[15px] font-semibold leading-[1.4] text-[var(--color-navy)]">
+                  <dd className="mt-1 text-[14.5px] font-semibold leading-[1.38] text-[var(--color-navy)]">
                     {currentWork.role}
-                    <span className="mt-0.5 block text-sm font-normal text-[var(--color-text-secondary)]">
+                    <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)]">
                       {currentWork.company}
                     </span>
                   </dd>
                 </div>
 
                 <div>
-                  <dt className="text-xs font-medium tracking-[0.02em] text-[var(--color-text-muted)]">
+                  <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
                     Education
                   </dt>
-                  <dd className="mt-1.5 text-[15px] font-semibold leading-[1.4] text-[var(--color-navy)]">
+                  <dd className="mt-1 text-[14.5px] font-semibold leading-[1.38] text-[var(--color-navy)]">
                     {EDUCATION_RECORD.degree}
-                    <span className="mt-0.5 block text-sm font-normal text-[var(--color-text-secondary)] tabular-nums">
+                    <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)] tabular-nums">
                       {EDUCATION_RECORD.graduation}
                     </span>
                   </dd>
                 </div>
 
                 <div>
-                  <dt className="text-xs font-medium tracking-[0.02em] text-[var(--color-text-muted)]">
+                  <dt className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
                     Focus
                   </dt>
-                  <dd className="mt-1.5 text-[15px] font-semibold leading-[1.4] text-[var(--color-navy)]">
+                  <dd className="mt-1 text-[14.5px] font-semibold leading-[1.38] text-[var(--color-navy)]">
                     {WHAT_I_DO[0].title}
-                    <span className="mt-0.5 block text-sm font-normal text-[var(--color-text-secondary)]">
+                    <span className="mt-0.5 block text-[13.5px] font-normal text-[var(--color-text-secondary)]">
                       {WHAT_I_DO[1].title}
                     </span>
                   </dd>
@@ -312,12 +312,12 @@ export function AboutView({onSelectSection}: AboutViewProps) {
               {/* Zone 3: Chapter Navigation */}
               <nav
                 aria-label="About story chapters navigation"
-                className="mt-9 border-t border-[var(--color-border)] pt-6"
+                className="mt-7 border-t border-[var(--color-border)] pt-5"
               >
-                <p className="mb-3 text-xs font-medium tracking-[0.02em] text-[var(--color-text-muted)]">
+                <p className="mb-2.5 text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
                   Sections
                 </p>
-                <ul className="space-y-1">
+                <ul className="space-y-0.5">
                   {STORY_CHAPTERS.map((chapter) => {
                     const isActive = activeChapter === chapter.targetId;
                     return (
@@ -326,9 +326,9 @@ export function AboutView({onSelectSection}: AboutViewProps) {
                           type="button"
                           onClick={() => scrollToChapter(chapter.targetId)}
                           aria-current={isActive ? 'location' : undefined}
-                          className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg py-2 text-left text-sm transition-colors duration-200"
+                          className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg py-1.5 text-left text-sm transition-colors duration-200"
                         >
-                          <span className="flex items-center gap-3">
+                          <span className="flex items-center gap-2.5">
                             <span
                               className={`font-mono text-xs font-semibold tabular-nums transition-colors duration-200 ${
                                 isActive
@@ -352,8 +352,8 @@ export function AboutView({onSelectSection}: AboutViewProps) {
                             aria-hidden="true"
                             className={`h-[1.5px] shrink-0 transition-all duration-200 ${
                               isActive
-                                ? 'w-7 bg-[var(--color-amber)]'
-                                : 'w-4 bg-[var(--color-border-strong)] group-hover:w-7 group-hover:bg-[var(--color-amber)]'
+                                ? 'w-6 bg-[var(--color-amber)]'
+                                : 'w-3.5 bg-[var(--color-border-strong)] group-hover:w-6 group-hover:bg-[var(--color-amber)]'
                             }`}
                           />
                         </button>
@@ -366,7 +366,7 @@ export function AboutView({onSelectSection}: AboutViewProps) {
           </aside>
 
           {/* RIGHT NARRATIVE & TIMELINE COLUMN */}
-          <div className="min-w-0 lg:col-span-8 lg:border-l lg:border-[var(--color-border)] lg:pl-12 xl:pl-16">
+          <div className="min-w-0 lg:border-l lg:border-[var(--color-border)] lg:pl-10 xl:pl-12">
             {/* MOBILE & TABLET PORTRAIT — COMPACT TOP-PINNED CONTEXT BAR */}
             <div
               ref={mobileContextRef}

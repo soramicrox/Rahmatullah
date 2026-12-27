@@ -26,7 +26,7 @@
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .about-chapter-kicker-num {
@@ -36,13 +36,24 @@
 
 .about-chapter-kicker-rule {
   width: 1.5rem;
-  height: 1px;
+  height: 1.5px;
   background-color: var(--color-amber);
   flex-shrink: 0;
 }
 
 .about-dark-prose {
   letter-spacing: 0.008em;
+}
+
+.about-approach-rule {
+  width: 1.25rem;
+  height: 2px;
+  background-color: var(--color-amber);
+  transition: width 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.group:hover .about-approach-rule {
+  width: 2rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

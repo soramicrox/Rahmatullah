@@ -18,16 +18,16 @@ export function PersonalNotesAndNarrativeSection() {
       <section
         id="about-notes"
         aria-label="A Few Things About Me"
-        className="scroll-mt-32 border-t border-[var(--color-border)] py-14 sm:scroll-mt-40 sm:py-16 lg:scroll-mt-24 lg:py-20"
+        className="scroll-mt-32 border-t border-[var(--color-border)] py-12 sm:scroll-mt-40 sm:py-14 lg:scroll-mt-24 lg:py-16"
       >
-        <div className="max-w-xl">
+        <div className="max-w-[65ch]">
           <p className="about-chapter-kicker">
             <span className="about-chapter-kicker-rule" aria-hidden="true" />
             <span className="about-chapter-kicker-num">05</span>
             <span aria-hidden="true">·</span>
             <span>Personal Notes</span>
           </p>
-          <h2 className="mt-2.5 font-[var(--font-display)] text-[1.625rem] font-bold tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[1.875rem]">
+          <h2 className="mt-2.5 font-[var(--font-display)] text-[1.625rem] font-bold tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[1.9375rem]">
             A Few Things About Me
           </h2>
         </div>
@@ -37,19 +37,19 @@ export function PersonalNotesAndNarrativeSection() {
           whileInView={{opacity: 1, y: 0}}
           viewport={{once: true, amount: 0.12}}
           transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-          className="mt-9"
+          className="mt-8"
         >
           {/* Lead Note — open editorial statement without card enclosure */}
-          <article className="border-y border-[var(--color-border)] py-8 sm:py-10">
+          <article className="border-y border-[var(--color-border)] py-8 sm:py-9">
             <p className="font-mono text-xs font-semibold text-[var(--color-text-muted)] tabular-nums">
               Note 01
             </p>
-            <p className="mt-4 max-w-[46ch] font-[var(--font-display)] text-[1.25rem] leading-[1.58] font-semibold tracking-[-0.018em] text-[var(--color-navy)] sm:text-[1.45rem] sm:leading-[1.55]">
+            <p className="mt-3.5 max-w-[60ch] font-[var(--font-display)] text-[1.25rem] leading-[1.58] font-semibold tracking-[-0.018em] text-[var(--color-navy)] sm:text-[1.425rem] sm:leading-[1.54]">
               {leadNote}
             </p>
           </article>
 
-          {/* Secondary Notes — calm asymmetric editorial columns separated by hairline */}
+          {/* Secondary Notes — calm two-column editorial split separated by hairline */}
           <div className="grid grid-cols-1 divide-y divide-[var(--color-border)] md:grid-cols-2 md:divide-x md:divide-y-0">
             {secondaryNotes.map((note, idx) => (
               <article
@@ -61,7 +61,7 @@ export function PersonalNotesAndNarrativeSection() {
                 <p className="font-mono text-xs font-semibold text-[var(--color-text-muted)] tabular-nums">
                   Note 0{idx + 2}
                 </p>
-                <p className="mt-3.5 max-w-[44ch] text-[15.5px] leading-[1.75] text-[var(--color-text-secondary)]">
+                <p className="mt-3 text-[15.5px] leading-[1.74] text-[var(--color-text-secondary)]">
                   {note}
                 </p>
               </article>
@@ -73,7 +73,7 @@ export function PersonalNotesAndNarrativeSection() {
       {/* Section 07: Currently Exploring — Structured Two-Column Tonal Band */}
       <section
         aria-label="Currently Exploring"
-        className="border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
+        className="border-t border-[var(--color-border)] py-12 sm:py-14 lg:py-16"
       >
         <div className="space-y-8">
           <div>
@@ -83,7 +83,7 @@ export function PersonalNotesAndNarrativeSection() {
               <span aria-hidden="true">·</span>
               <span>Exploration</span>
             </p>
-            <h2 className="mt-2.5 font-[var(--font-display)] text-[1.625rem] font-bold tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[1.875rem]">
+            <h2 className="mt-2.5 font-[var(--font-display)] text-[1.625rem] font-bold tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[1.9375rem]">
               Currently Exploring
             </h2>
           </div>
@@ -95,7 +95,7 @@ export function PersonalNotesAndNarrativeSection() {
             transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
             className="grid grid-cols-1 gap-8 rounded-2xl bg-[var(--color-surface)]/80 p-6 sm:p-8 lg:grid-cols-12 lg:items-start lg:gap-10 lg:p-9"
           >
-            <p className="max-w-[54ch] text-[15.5px] leading-[1.78] text-[var(--color-text-secondary)] sm:text-[16px] lg:col-span-7">
+            <p className="text-[15.5px] leading-[1.76] text-[var(--color-text-secondary)] sm:text-[16px] lg:col-span-7">
               {EXPLORING_SUMMARY}
             </p>
 
@@ -109,10 +109,10 @@ export function PersonalNotesAndNarrativeSection() {
                     key={thread}
                     className="flex items-baseline gap-3 py-2.5 first:pt-0 last:pb-0"
                   >
-                    <span className="font-mono text-xs font-medium text-[var(--color-text-muted)] tabular-nums">
+                    <span className="font-mono text-xs font-semibold text-[var(--color-navy)]/70 tabular-nums">
                       0{index + 1}
                     </span>
-                    <span className="text-sm font-medium leading-[1.5] text-[var(--color-navy)]">
+                    <span className="text-[14.5px] font-medium leading-[1.5] text-[var(--color-navy)]">
                       {thread}
                     </span>
                   </li>
@@ -126,7 +126,7 @@ export function PersonalNotesAndNarrativeSection() {
       {/* Sections 08 & 09: Balanced Contrasting Perspective Cards */}
       <section
         aria-label="Beyond Work and Looking For"
-        className="border-t border-[var(--color-border)] pt-14 pb-8 sm:pt-16 sm:pb-10 lg:pt-20 lg:pb-12"
+        className="border-t border-[var(--color-border)] pt-12 pb-8 sm:pt-14 sm:pb-10 lg:pt-16 lg:pb-12"
       >
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:items-stretch lg:gap-7">
           {/* Beyond Work — Light Structural Card */}
@@ -140,7 +140,7 @@ export function PersonalNotesAndNarrativeSection() {
               </h2>
             </div>
 
-            <p className="mt-6 max-w-[44ch] text-[15px] leading-[1.76] text-[var(--color-text-secondary)]">
+            <p className="mt-6 text-[15px] leading-[1.76] text-[var(--color-text-secondary)]">
               {BEYOND_WORK_TEXT}
             </p>
           </article>
@@ -156,7 +156,7 @@ export function PersonalNotesAndNarrativeSection() {
               </h2>
             </div>
 
-            <p className="about-dark-prose mt-6 max-w-[44ch] text-[15px] leading-[1.76] text-[#F1ECE3]/90">
+            <p className="about-dark-prose mt-6 text-[15px] leading-[1.76] text-[#F1ECE3]/92">
               {LOOKING_FOR_TEXT}
             </p>
           </article>

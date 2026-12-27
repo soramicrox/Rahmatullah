@@ -26,9 +26,9 @@ export function AboutCtaSection({onSelectSection}: AboutCtaSectionProps) {
   return (
     <section
       aria-label="Contact call to action"
-      className="border-t border-[var(--color-border)] py-14 sm:py-20"
+      className="border-t border-[var(--color-border)] py-12 sm:py-16 lg:py-[4.5rem]"
     >
-      <div className="flex flex-col items-start justify-between gap-7 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-7 shadow-[0_6px_24px_rgba(20,33,61,0.035)] sm:p-9 lg:flex-row lg:items-center lg:gap-10 lg:p-11">
+      <div className="flex flex-col items-start justify-between gap-7 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-7 shadow-[0_6px_24px_rgba(20,33,61,0.035)] sm:p-9 lg:flex-row lg:items-center lg:gap-10 lg:p-10">
         <div className="max-w-xl">
           <p className="about-chapter-kicker">
             <span className="about-chapter-kicker-rule" aria-hidden="true" />
@@ -37,7 +37,7 @@ export function AboutCtaSection({onSelectSection}: AboutCtaSectionProps) {
           <h2 className="mt-2.5 font-[var(--font-display)] text-[1.5rem] font-bold tracking-[-0.022em] text-[var(--color-navy)] text-balance sm:text-[1.75rem]">
             Let&apos;s connect and collaborate
           </h2>
-          <p className="mt-2 text-[15px] leading-[1.68] text-[var(--color-text-secondary)]">
+          <p className="mt-2 text-[15.5px] leading-[1.68] text-[var(--color-text-secondary)]">
             See what I&apos;ve been building or reach out directly via email.
           </p>
         </div>
