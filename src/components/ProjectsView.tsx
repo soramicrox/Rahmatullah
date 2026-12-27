@@ -10,7 +10,6 @@ import {
   Play,
 } from 'lucide-react';
 import type {NavSection} from '../types/navigation';
-import {CastlePreviewSvg} from './game/CastlePreviewSvg';
 import {EmpireCrestLogo} from './game/EmpireCrestLogo';
 import {IsoGameModal} from './game/IsoGameModal';
 import '../styles/projects/projects.css';
@@ -242,13 +241,18 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
             </div>
           </div>
 
-          {/* Right: Seamless Borderless Concept Visual */}
-          <figure className="lg:col-span-5">
-            <div className="projects-concept-visual-mask relative mx-auto max-w-[460px] lg:max-w-none">
-              <CastlePreviewSvg />
+          {/* Right: Compact Concept Visual Preview (Transparent PNG) */}
+          <figure className="mx-auto w-full max-w-[440px] lg:col-span-5 lg:ml-auto lg:mr-0">
+            <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[var(--color-border)] bg-transparent p-3">
+              <img
+                src="/assets/aistudio/1000330314_b12cef3a.png"
+                alt="Empire of Crowns desert fortress concept visual"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-contain"
+              />
             </div>
 
-            <figcaption className="mx-auto mt-2 flex max-w-[460px] items-center justify-between gap-4 border-t border-[var(--color-border)] pt-3 lg:max-w-none">
+            <figcaption className="mt-3 flex items-center justify-between gap-4 px-1">
               <div className="flex min-w-0 items-center gap-2.5">
                 <EmpireCrestLogo className="h-7 w-7 shrink-0" />
                 <div className="min-w-0 leading-tight">
