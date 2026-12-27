@@ -30,6 +30,7 @@ import {
 } from './extractedAssets';
 import {composePreviewBanner} from './bannerComposer';
 import {EmpireCreateProfile} from './EmpireCreateProfile';
+import {EmpireSelectMode} from './EmpireSelectMode';
 
 export type WizardStep = 'mode' | 'profile' | 'kingdom' | 'map';
 export type MapSizeLabel = 'Small' | 'Medium' | 'Large' | 'Huge';
@@ -169,62 +170,19 @@ export function NewGameWizard({
   // SCREEN 2: SELECT GAME MODE (select_game_mode_677feccc.png)
   // ============================================================
   if (step === 'mode') {
-    const ribbonClip = 'polygon(3.2% 0%, 96.8% 0%, 100% 50%, 96.8% 100%, 3.2% 100%, 0% 50%)';
     return (
-      <AssetFrame src={EOC_ASSETS.selectMode} alt="Select Game Mode">
-        <AssetHitbox
-          aria-label="Crusader Skirmish"
-          title="Crusader Skirmish"
-          left="30.2%"
-          top="39.8%"
-          width="38.8%"
-          height="10.8%"
-          clipPath={ribbonClip}
-          onClick={() => {
-            onUiClick();
-            onChooseModeAndAdvance('skirmish');
-          }}
-        />
-        <AssetHitbox
-          aria-label={`Extreme Trail (${trailClearedCount}/50 cleared)`}
-          title={`Extreme Trail · ${trailClearedCount}/50 cleared`}
-          left="30.2%"
-          top="51.6%"
-          width="38.8%"
-          height="10.6%"
-          clipPath={ribbonClip}
-          onClick={() => {
-            onUiClick();
-            onChooseModeAndAdvance('trail');
-          }}
-        />
-        <AssetHitbox
-          aria-label="Castle Builder"
-          title="Castle Builder"
-          left="30.2%"
-          top="62.8%"
-          width="38.8%"
-          height="10.6%"
-          clipPath={ribbonClip}
-          onClick={() => {
-            onUiClick();
-            onChooseModeAndAdvance('freebuild');
-          }}
-        />
-        <AssetHitbox
-          aria-label="Back"
-          title="Back to Main Menu"
-          left="37.6%"
-          top="87.9%"
-          width="24.8%"
-          height="7.4%"
-          clipPath={ribbonClip}
-          onClick={() => {
-            onUiClick();
-            onBack();
-          }}
-        />
-      </AssetFrame>
+      <EmpireSelectMode
+        selectedMode={selectedMode}
+        trailClearedCount={trailClearedCount}
+        onSelectMode={(mode) => {
+          onUiClick();
+          onChooseModeAndAdvance(mode);
+        }}
+        onBack={() => {
+          onUiClick();
+          onBack();
+        }}
+      />
     );
   }
 

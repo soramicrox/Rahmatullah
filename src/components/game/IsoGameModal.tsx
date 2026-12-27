@@ -86,6 +86,8 @@ import {OptionsParchmentView} from './OptionsParchmentView';
 import {AssetFrame, AssetHitbox, EOC_ASSETS} from './AssetFrame';
 import {EmpireLoadingScreen} from './EmpireLoadingScreen';
 import {EmpireMainMenu} from './EmpireMainMenu';
+import {EmpireLoadGame} from './EmpireLoadGame';
+import {EmpireOptions} from './EmpireOptions';
 import {preloadStageOneMenuAssets} from './assetPreloader';
 
 type ModalStage =
@@ -1108,25 +1110,6 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           onCredits={() => goStage('credits', true)}
           onExit={handleExitToPortfolio}
           savedCount={savedBattles.length}
-          profileBadge={
-            activeProfile ? (
-              <button
-                type="button"
-                onClick={() => openProfileDirect('menu')}
-                title="Switch / Edit Commander Profile"
-                className="eoc-ribbon-dark flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-left transition-colors hover:border-[#FFE08A]"
-              >
-                <BannerShieldSvg
-                  symbol={activeProfile.bannerId ?? 'crown'}
-                  colorHex={activeProfile.bannerColorHex ?? activeProfile.shieldColorHex}
-                  className="h-4 w-3.5 shrink-0 sm:h-5 sm:w-4"
-                />
-                <span className="eoc-font-body max-w-[110px] truncate text-[clamp(10px,2vh,13px)] font-bold text-[#F5E4BA]">
-                  {activeProfile.name}
-                </span>
-              </button>
-            ) : undefined
-          }
         />
       )}
 
@@ -1249,7 +1232,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* SCREEN 5: OPTIONS (Aged Parchment + Golden Sliders + Brightness CSS Filter!) */}
       {stage === 'options' && (
-        <OptionsParchmentView
+        <EmpireOptions
           options={activeOptions}
           onApply={handleApplyOptions}
           onBack={() => goStage('menu', true)}
@@ -1260,71 +1243,13 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* LOAD SAVED GAME (Clean custom artwork + live saved list when populated) */}
       {stage === 'load' && (
-        <AssetFrame src="/assets/aistudio/load_game_clean.jpg" alt="Load Game" zIndexClass="z-30">
-          {savedBattles.length > 0 && (
-            <div
-              className="absolute flex flex-col gap-[2%] overflow-y-auto rounded-[4px] p-[1.8%] text-[#231507]"
-              style={{
-                left: '15.6%',
-                top: '32.6%',
-                width: '68.8%',
-                height: '47.2%',
-                backgroundImage:
-                  'linear-gradient(180deg, rgba(242,223,182,0.22) 0%, rgba(206,172,114,0.26) 100%), url(/assets/extracted/ui/lord_parchment_bg.png)',
-                backgroundSize: 'cover',
-                backgroundPosition: 'center',
-                boxShadow: 'inset 0 0 22px rgba(72,44,12,0.42)',
-              }}
-            >
-              {savedBattles.map((sav) => (
-                <div
-                  key={sav.id}
-                  className="eoc-parchment-inset flex shrink-0 items-center justify-between gap-2 rounded-md p-2"
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleLoadSavedBattle(sav)}
-                    className="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
-                  >
-                    <p className="eoc-font-display truncate text-[clamp(10px,1.25vw,15px)] font-extrabold text-[#211406]">
-                      {sav.title}
-                    </p>
-                    <p className="eoc-font-body text-[clamp(8px,0.95vw,12px)] font-semibold text-[#54391A]">
-                      {formatDuration(sav.elapsedSeconds)} · {sav.gold}G · {sav.unitCount} Troops ·{' '}
-                      {new Date(sav.savedAt).toLocaleDateString()}
-                    </p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleLoadSavedBattle(sav)}
-                    className="eoc-btn-crimson eoc-font-display shrink-0 cursor-pointer rounded px-3 py-1 text-[clamp(8px,0.95vw,11px)] font-bold"
-                  >
-                    Resume
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Delete save"
-                    onClick={() => handleDeleteSavedBattle(sav.id)}
-                    className="shrink-0 cursor-pointer rounded bg-[#6E1F1A] p-1.5 text-[#F6E2CE] hover:bg-[#9E241C]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <AssetHitbox
-            aria-label="Back to Main Menu"
-            title="Back"
-            left="34.4%"
-            top="85.6%"
-            width="31.2%"
-            height="10.6%"
-            clipPath="polygon(4% 0%, 96% 0%, 100% 50%, 96% 100%, 4% 100%, 0% 50%)"
-            onClick={() => goStage('menu', true)}
-          />
-        </AssetFrame>
+        <EmpireLoadGame
+          savedBattles={savedBattles}
+          formatDuration={formatDuration}
+          onLoadBattle={handleLoadSavedBattle}
+          onDeleteBattle={handleDeleteSavedBattle}
+          onBack={() => goStage('menu', true)}
+        />
       )}
 
       {/* CREDITS (Clean custom artwork + live player stats) */}
