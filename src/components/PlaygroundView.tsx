@@ -25,9 +25,9 @@ import '../styles/playground/playground.css';
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
 const CURRENTLY_EXPLORING = [
-  'Exploring modern interface design',
-  'Experimenting with interactive web',
-  'Learning new digital tools',
+  'Cleaner interface layouts and typography',
+  'Lightweight browser utilities that run locally',
+  'Small interactive ideas built with AI tools',
 ] as const;
 
 export function PlaygroundView() {
@@ -252,8 +252,8 @@ export function PlaygroundView() {
                 A Space to Experiment<span className="text-[var(--color-amber)]">.</span>
               </h1>
               <p className="mt-5 max-w-[56ch] text-base leading-[1.7] text-[var(--color-text-secondary)] sm:text-lg lg:text-[1.15rem]">
-                A collection of interactive experiments, creative tools, and digital
-                explorations. Built out of curiosity, driven by experimentation.
+                Small browser tools, UI tests, and quick experiments I built while learning and
+                exploring new ideas.
               </p>
             </div>
 
@@ -309,7 +309,7 @@ export function PlaygroundView() {
                     </span>
                   </>
                 ) : (
-                  'Viewing all eight interactive modules simultaneously.'
+                  'Showing all 8 tools at once.'
                 )}
               </p>
             </div>
@@ -467,7 +467,7 @@ export function PlaygroundView() {
                 Currently Exploring
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-muted)]">
-                Ideas don&apos;t always need to be finished to be worth exploring.
+                A few things I keep tinkering with.
               </p>
             </div>
 
