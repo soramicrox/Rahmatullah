@@ -49,24 +49,35 @@ export function PersonalNotesAndNarrativeSection() {
             </p>
           </article>
 
-          {/* Secondary Notes — balanced two-column hairline split */}
-          <div className="grid grid-cols-1 divide-y divide-[var(--color-border)] md:grid-cols-2 md:divide-x md:divide-y-0">
-            {secondaryNotes.map((note, idx) => (
-              <article
-                key={note}
-                className={`py-7 md:py-9 ${
-                  idx === 0 ? 'md:pr-10 lg:pr-12' : 'md:pl-10 lg:pl-12'
-                }`}
-              >
-                <p className="font-mono text-xs font-semibold text-[var(--color-text-muted)] tabular-nums">
-                  Note 0{idx + 2}
-                </p>
-                <p className="mt-3.5 max-w-[50ch] text-[15.5px] leading-[1.75] text-[var(--color-text-secondary)] sm:text-[16px]">
-                  {note}
-                </p>
-              </article>
-            ))}
-          </div>
+          {/* Secondary Notes — balanced full-width row for 1 note, 2-col split for 2+ */}
+          {secondaryNotes.length === 1 ? (
+            <article className="border-b border-[var(--color-border)] py-8 sm:py-9 lg:grid lg:grid-cols-12 lg:items-baseline lg:gap-12">
+              <p className="font-mono text-xs font-semibold text-[var(--color-text-muted)] tabular-nums lg:col-span-2">
+                Note 02
+              </p>
+              <p className="mt-3.5 max-w-[54ch] text-[15.5px] leading-[1.75] text-[var(--color-text-secondary)] sm:text-[16.5px] lg:col-span-10 lg:mt-0">
+                {secondaryNotes[0]}
+              </p>
+            </article>
+          ) : (
+            <div className="grid grid-cols-1 divide-y divide-[var(--color-border)] md:grid-cols-2 md:divide-x md:divide-y-0">
+              {secondaryNotes.map((note, idx) => (
+                <article
+                  key={note}
+                  className={`py-7 md:py-9 ${
+                    idx === 0 ? 'md:pr-10 lg:pr-12' : 'md:pl-10 lg:pl-12'
+                  }`}
+                >
+                  <p className="font-mono text-xs font-semibold text-[var(--color-text-muted)] tabular-nums">
+                    Note 0{idx + 2}
+                  </p>
+                  <p className="mt-3.5 max-w-[50ch] text-[15.5px] leading-[1.75] text-[var(--color-text-secondary)] sm:text-[16px]">
+                    {note}
+                  </p>
+                </article>
+              ))}
+            </div>
+          )}
         </motion.div>
       </section>
 

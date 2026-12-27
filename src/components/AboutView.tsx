@@ -113,9 +113,9 @@ export function AboutView({onSelectSection}: AboutViewProps) {
             </h1>
 
             <p className="mt-5 max-w-[58ch] text-[16px] leading-[1.7] text-[var(--color-text-secondary)] sm:text-[17.5px] sm:leading-[1.68]">
-              I&apos;m someone who enjoys learning, exploring new possibilities, and
-              discovering how things work. I believe that personal growth comes from
-              curiosity, experience, and the willingness to step beyond what is familiar.
+              I&apos;m an Information Systems graduate and IT Support specialist who enjoys
+              building small web tools, designing clean interfaces, and exploring AI-assisted
+              workflows.
             </p>
           </div>
 

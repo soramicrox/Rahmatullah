@@ -8,12 +8,12 @@ import {
 } from 'lucide-react';
 
 export const EDUCATION_RECORD = {
-  degree: 'B.S. in Information Systems',
+  degree: "Bachelor's Degree in Information Systems",
   graduation: 'Graduated 2023',
 } as const;
 
 export const BACKGROUND_STORY =
-  'I studied Information Systems (graduated 2023) and started out fixing laptops and phones for people around me. Since then I’ve worked in equipment administration on a Trans Sulawesi road project and in hands-on IT Support—and I spend my free time building small web prototypes with AI tools.';
+  'My interest in IT Support started from fixing laptops and phones for friends and family, which eventually grew into my professional career. Today, I combine hands-on technical troubleshooting with building digital products and experimenting with AI.';
 
 export const WORK_EXPERIENCE = [
   {
@@ -39,14 +39,14 @@ export const WHAT_I_DO = [
     index: '01',
     title: 'IT Support',
     description:
-      'Setting up devices, troubleshooting hardware and software issues, and keeping day-to-day equipment working reliably.',
+      'Hardware and software troubleshooting, installation, and daily device maintenance.',
     icon: ServerCog,
   },
   {
     index: '02',
-    title: 'AI-Assisted Prototyping',
+    title: 'AI-Assisted Web & Workflow Design',
     description:
-      'Turning ideas into responsive web apps, mini utilities, and UI prototypes using React, TypeScript, and AI workflows.',
+      'Designing interfaces, structured prompts, and building web apps/prototypes using AI tools, GitHub, and Supabase basics.',
     icon: Globe,
   },
 ] as const;
@@ -55,50 +55,49 @@ export const APPROACH_PRINCIPLES = [
   {
     number: '01',
     title: 'Curiosity',
-    description: 'Always willing to explore and learn something new.',
+    description: 'Always testing how tools, apps, and systems actually work.',
     icon: Compass,
   },
   {
     number: '02',
     title: 'Attention to Detail',
-    description: 'Valuing quality and thoughtful execution.',
+    description: 'Caring about layout, proportion, and consistency—not just getting things to run.',
     icon: Eye,
   },
   {
     number: '03',
     title: 'Adaptability',
-    description: 'Open to new tools, ideas, and challenges.',
+    description: 'Comfortable learning new tools and workflows as projects evolve.',
     icon: RefreshCw,
   },
   {
     number: '04',
-    title: 'Continuous Learning',
-    description: 'Committed to developing knowledge and abilities.',
+    title: 'Systems Thinking',
+    description: 'Looking at how parts connect together instead of fixing things in isolation.',
     icon: BookOpen,
   },
 ] as const;
 
 export const A_FEW_THINGS = [
-  'I enjoy tracking down small technical issues that save people real time during their workday.',
-  'From equipment logs to web repos, I like keeping systems, files, and records tidy and predictable.',
-  'I learn best by building or fixing something directly—then refining it step by step.',
+  'I learn best by getting hands-on with tools and devices, not just reading theory.',
+  'Good technical skills should always go hand in hand with clear, patient communication.',
 ] as const;
 
 export const EXPLORING_SUMMARY =
-  'Right now I’m focusing on AI-assisted prototyping, relational database basics with Supabase/PostgreSQL, cleaner Git workflows, and everyday command-line work in Termux—alongside practical IT Support troubleshooting.';
+  "I'm currently digging deeper into AI-assisted web development, relational database basics with Supabase, and project management with GitHub—while tinkering with CLI basics in Termux and sharpening my IT Support troubleshooting.";
 
 export const EXPLORING_THREADS = [
-  'AI-assisted web prototyping',
-  'Supabase & PostgreSQL basics',
-  'Git & GitHub workflows',
-  'Termux (CLI basics) & IT Support',
+  'AI-assisted web development & workflows',
+  'Database basics with Supabase',
+  'Git & GitHub project workflows',
+  'Termux (CLI basics) & IT troubleshooting',
 ] as const;
 
 export const BEYOND_WORK_TEXT =
-  'Outside of work, I like trying out new AI tools and picking up small practical skills on my own each day.';
+  'Outside of technical work, I enjoy exploring new AI tools, tinkering with mobile/CLI environments like Termux, and writing long-form fiction—focusing on worldbuilding, timelines, and keeping complex lore consistent across chapters.';
 
 export const LOOKING_FOR_TEXT =
-  'I’m open to IT Support roles and straightforward web projects. I work well with a team and learn best from real, hands-on problems.';
+  "I'm open to opportunities in IT Support, technical operations, and AI-assisted digital product or web projects. I enjoy working in a team and learning from real-world challenges.";
 
 export async function copyEmailText(value: string): Promise<boolean> {
   try {
