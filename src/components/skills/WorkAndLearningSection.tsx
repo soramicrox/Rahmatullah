@@ -68,7 +68,7 @@ export function WorkAndLearningSection() {
         <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
           <div className="lg:col-span-4">
             <span className="font-mono text-xs font-semibold tracking-[0.06em] text-[var(--color-text-muted)] uppercase">
-              03 · Active Focus
+              03 — Active Focus
             </span>
             <h2 className="mt-2 font-[var(--font-display)] text-xl font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-2xl">
               Currently Learning
