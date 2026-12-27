@@ -163,7 +163,7 @@ export const EmpireSelectMode: React.FC<EmpireSelectModeProps> = ({
                     style={{
                       left: MODE_TEXT_LEFT,
                       right: isTrail && trailClearedCount > 0 ? '18%' : MODE_TEXT_RIGHT,
-                      justifyContent: MODE_TEXT_ALIGN === 'center' ? 'center' : 'flex-start',
+                      justifyContent: ({left: 'flex-start', center: 'center'} as const)[MODE_TEXT_ALIGN],
                     }}
                   >
                     <span className="truncate">{item.label}</span>

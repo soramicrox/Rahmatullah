@@ -170,7 +170,7 @@ export const EmpireMainMenu: React.FC<EmpireMainMenuProps> = ({
               style={{
                 left: TEXT_LEFT,
                 right: TEXT_RIGHT,
-                justifyContent: TEXT_ALIGN === 'center' ? 'center' : 'flex-start',
+                justifyContent: ({left: 'flex-start', center: 'center'} as const)[TEXT_ALIGN],
               }}
             >
               <span className="truncate">{item.label}</span>
