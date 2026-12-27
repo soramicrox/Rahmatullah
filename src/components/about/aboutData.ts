@@ -13,7 +13,7 @@ export const EDUCATION_RECORD = {
 } as const;
 
 export const BACKGROUND_STORY =
-  'I graduated in Information Systems in 2023. My path into IT Support started simply—fixing laptops and phones for friends and family—until troubleshooting became what I do every day at work.';
+  'I studied Information Systems (graduated 2023) and started out fixing laptops and phones for people around me. Since then I’ve worked in equipment administration on a Trans Sulawesi road project and in hands-on IT Support—and I spend my free time building small web prototypes with AI tools.';
 
 export const WORK_EXPERIENCE = [
   {
@@ -39,14 +39,14 @@ export const WHAT_I_DO = [
     index: '01',
     title: 'IT Support',
     description:
-      'Setting up devices, tracking down hardware and software issues, and keeping everyday equipment reliable.',
+      'Setting up devices, troubleshooting hardware and software issues, and keeping day-to-day equipment working reliably.',
     icon: ServerCog,
   },
   {
     index: '02',
-    title: 'AI-Assisted Web Development',
+    title: 'AI-Assisted Prototyping',
     description:
-      'Building portfolio sites and simple landing pages with AI tools, Supabase, and GitHub.',
+      'Turning ideas into responsive web apps, mini utilities, and UI prototypes using React, TypeScript, and AI workflows.',
     icon: Globe,
   },
 ] as const;
@@ -79,19 +79,19 @@ export const APPROACH_PRINCIPLES = [
 ] as const;
 
 export const A_FEW_THINGS = [
-  'I enjoy fixing technical issues that take real friction out of someone’s workday.',
-  'I learn fastest by getting my hands on a device or tool and figuring out how it works—not just reading about it.',
-  'Good technical work goes hand in hand with clear, patient communication.',
+  'I enjoy tracking down small technical issues that save people real time during their workday.',
+  'From equipment logs to web repos, I like keeping systems, files, and records tidy and predictable.',
+  'I learn best by building or fixing something directly—then refining it step by step.',
 ] as const;
 
 export const EXPLORING_SUMMARY =
-  'Right now I’m spending time building websites with AI tools, learning how to use Supabase for databases, and managing projects on GitHub—while continuing to sharpen my day-to-day IT Support troubleshooting.';
+  'Right now I’m focusing on AI-assisted prototyping, relational database basics with Supabase/PostgreSQL, cleaner Git workflows, and everyday command-line work in Termux—alongside practical IT Support troubleshooting.';
 
 export const EXPLORING_THREADS = [
-  'Building websites with AI tools',
-  'Using Supabase for databases',
-  'Managing projects with GitHub',
-  'Day-to-day IT Support troubleshooting',
+  'AI-assisted web prototyping',
+  'Supabase & PostgreSQL basics',
+  'Git & GitHub workflows',
+  'Termux (CLI basics) & IT Support',
 ] as const;
 
 export const BEYOND_WORK_TEXT =

@@ -15,6 +15,7 @@ import {
   RefreshCw,
   ServerCog,
   Table,
+  Terminal,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -63,38 +64,38 @@ export const SKILL_GROUPS: SkillGroup[] = [
     icon: Cpu,
     skills: [
       {
-        name: 'Website Development',
+        name: 'AI Workflow & Prompt Engineering',
+        level: 'Proficient',
+        dots: 5,
+        description:
+          'Designing structured prompts, context management, multi-agent workflows, and evaluating AI outputs.',
+      },
+      {
+        name: 'AI-Assisted Web Development',
         level: 'Intermediate',
         dots: 3,
         description:
-          'Building portfolio websites and landing pages with AI tools.',
+          'Building responsive web apps and prototypes using React, TypeScript, HTML/CSS/JS with AI tools.',
       },
       {
-        name: 'GitHub',
+        name: 'Git & GitHub',
         level: 'Intermediate',
         dots: 3,
-        description: 'Storing and managing website projects.',
+        description: 'Managing repositories, commits, and project versions.',
       },
       {
-        name: 'Supabase',
+        name: 'Database & API Basics',
         level: 'Familiar',
         dots: 2,
         description:
-          'Basic understanding of databases and authentication for websites.',
+          'Understanding relational database concepts (Supabase/PostgreSQL) and basic API integration.',
       },
       {
-        name: 'AI Tools',
+        name: 'Office & Workspace',
         level: 'Proficient',
         dots: 5,
         description:
-          'Using Gemini and ChatGPT to help build websites, designs, and content.',
-      },
-      {
-        name: 'Microsoft Office / Google Workspace',
-        level: 'Proficient',
-        dots: 5,
-        description:
-          'Creating documents, spreadsheets, and presentations for administrative work.',
+          'Microsoft Office and Google Workspace for documentation and administration.',
       },
     ],
   },
@@ -108,20 +109,19 @@ export const SKILL_GROUPS: SkillGroup[] = [
         name: 'Graphic Design',
         level: 'Intermediate',
         dots: 3,
-        description:
-          'Creating simple visuals and layouts for content.',
+        description: 'Simple visuals and layouts for social media and web.',
       },
       {
         name: 'Photo Editing',
         level: 'Intermediate',
         dots: 3,
-        description: 'Editing photos for content and visual needs.',
+        description: 'Retouching, cropping, and color adjustments.',
       },
       {
         name: 'Video Editing',
         level: 'Intermediate',
         dots: 3,
-        description: 'Editing short videos for content.',
+        description: 'Cutting and pacing short-form videos.',
       },
     ],
   },
@@ -135,26 +135,24 @@ export const SKILL_GROUPS: SkillGroup[] = [
         name: 'Teamwork',
         level: 'Proficient',
         dots: 5,
-        description:
-          'Collaborating with others to get tasks done.',
+        description: 'Working alongside others to keep tasks moving.',
       },
       {
         name: 'Problem Solving',
         level: 'Intermediate',
         dots: 3,
-        description: 'Finding practical solutions to technical issues.',
+        description: 'Narrowing down issues and fixing them practically.',
       },
       {
         name: 'Administration',
         level: 'Intermediate',
         dots: 3,
-        description: 'Keeping documents and records organized.',
+        description: 'Keeping records, spreadsheets, and docs in order.',
       },
     ],
   },
 ];
 
-// Grouped strictly from the 9 existing tools without adding new tools or proficiency claims
 export const TOOL_CLUSTERS: ToolCluster[] = [
   {
     id: 'web-ai',
@@ -164,6 +162,7 @@ export const TOOL_CLUSTERS: ToolCluster[] = [
       {name: 'Supabase', icon: Database},
       {name: 'Gemini', icon: Bot},
       {name: 'ChatGPT', icon: MessageSquare},
+      {name: 'Termux (CLI basics)', icon: Terminal},
     ],
   },
   {
