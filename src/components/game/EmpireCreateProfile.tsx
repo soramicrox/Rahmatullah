@@ -1,11 +1,7 @@
 import React from 'react';
-import {Check, ChevronLeft, ChevronRight, Trash2} from 'lucide-react';
+import {Check, Trash2} from 'lucide-react';
 import type {CommanderProfile} from './gameProfiles';
-import {
-  BANNER_CATALOG,
-  BANNER_COLORS,
-  type BannerSymbolId,
-} from './MedievalUI';
+import {BANNER_CATALOG, type BannerSymbolId} from './MedievalUI';
 import {EOC_ASSETS} from './assetPreloader';
 
 interface EmpireCreateProfileProps {
@@ -54,7 +50,6 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
   creatingNewProfile,
   profileNameInput,
   profileBannerId,
-  profileBannerColor,
   profileSavedToast,
   onSelectExistingProfile,
   onDeleteProfile,
@@ -62,7 +57,6 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
   onChangeProfileName,
   onChangeBannerId,
   onChangeBannerColor,
-  onCycleBannerColor,
   onUiClick,
   onBack,
   onNext,
@@ -70,19 +64,29 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
   const selectedBannerDef =
     BANNER_CATALOG.find((b) => b.id === profileBannerId) ?? BANNER_CATALOG[0];
   const selectedBannerSrc = PROFILE_BANNER_SRCS[selectedBannerDef.id];
-  const isCustomColor =
-    profileBannerColor.toLowerCase() !==
-    selectedBannerDef.defaultColor.toLowerCase();
-  const activeColorName =
-    BANNER_COLORS.find(
-      (c) => c.hex.toLowerCase() === profileBannerColor.toLowerCase(),
-    )?.name ?? profileBannerColor;
-
   const isCreateMode = creatingNewProfile || profiles.length === 0;
 
   return (
     <div className="fixed inset-0 z-30 overflow-hidden bg-[#0b0805] select-none">
       <style>{`
+        /* Mobile landscape: geser konten utama agak ke kanan biar jauh dari logo */
+        .eoc-cp-main {
+          padding-left: clamp(16px, 3vw, 40px);
+          padding-right: clamp(12px, 3vw, 40px);
+        }
+        @media (max-height: 540px) {
+          .eoc-cp-main {
+            padding-left: clamp(72px, 13vw, 130px);
+            padding-right: clamp(8px, 1.8vw, 20px);
+          }
+          .eoc-cp-panel {
+            width: clamp(320px, 56vw, 560px) !important;
+          }
+          .eoc-cp-preview {
+            width: clamp(124px, 21vw, 195px) !important;
+          }
+        }
+
         .eoc-cp-banner-btn {
           position: relative;
           display: flex;
@@ -158,27 +162,6 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
             drop-shadow(0 0 1.6px #fff8cc)
             drop-shadow(0 0 5px rgba(255, 212, 65, 1));
         }
-
-        .eoc-cp-arrow-btn {
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          width: clamp(24px, 5.8vh, 36px);
-          height: clamp(24px, 5.8vh, 36px);
-          border: 1.5px solid #c99a3b;
-          border-radius: 3px;
-          background: linear-gradient(180deg, #3b2a17 0%, #1d140b 100%);
-          color: #f3d27a;
-          cursor: pointer;
-          box-shadow: inset 0 1px 0 rgba(255, 232, 160, 0.25), 0 2px 5px rgba(0, 0, 0, 0.55);
-          transition: filter 0.15s ease, border-color 0.15s ease;
-        }
-        @media (hover: hover) and (pointer: fine) {
-          .eoc-cp-arrow-btn:hover {
-            border-color: #ffe48f;
-            filter: brightness(1.15);
-          }
-        }
       `}</style>
 
       {/* 1. BACKGROUND POLOS FULL-SCREEN */}
@@ -191,17 +174,17 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
           decoding="async"
           className="h-full w-full object-cover object-center"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-black/28 via-black/15 to-black/48" />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/26 via-black/14 to-black/48" />
       </div>
 
       {/* 2. LOGO KIRI ATAS */}
-      <div className="pointer-events-none absolute top-[clamp(8px,2.2vh,22px)] left-[clamp(14px,3vw,36px)] z-10 w-[clamp(145px,21vw,255px)]">
+      <div className="pointer-events-none absolute top-[clamp(8px,2.2vh,22px)] left-[clamp(14px,3vw,36px)] z-10 w-[clamp(138px,20vw,255px)]">
         <img
           src={EOC_ASSETS.logoMenu}
           alt="Empire of Crowns"
           fetchPriority="high"
           decoding="async"
-          className="h-auto max-h-[clamp(48px,16vh,118px)] w-full object-contain object-left drop-shadow-[0_5px_12px_rgba(0,0,0,0.85)]"
+          className="h-auto max-h-[clamp(46px,15vh,118px)] w-full object-contain object-left drop-shadow-[0_5px_12px_rgba(0,0,0,0.85)]"
         />
       </div>
 
@@ -254,10 +237,10 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
       )}
 
       {/* 4. KONTEN UTAMA */}
-      <main className="relative z-10 flex h-full w-full flex-col items-center justify-end px-[clamp(12px,3vw,36px)] pt-[clamp(38px,13vh,88px)] pb-[clamp(8px,2vh,20px)]">
-        <div className="flex min-h-0 w-full max-w-[min(94vw,1000px)] flex-1 items-center justify-center gap-[clamp(16px,3.2vw,42px)]">
+      <main className="eoc-cp-main relative z-10 flex h-full w-full flex-col items-center justify-center pt-[clamp(52px,14.5vh,104px)] pb-[clamp(14px,4vh,38px)]">
+        <div className="flex min-h-0 w-full max-w-[min(96vw,1040px)] flex-1 items-center justify-center gap-[clamp(14px,3vw,44px)]">
           {/* PANEL PERKAMEN BESAR */}
-          <div className="relative flex h-full max-h-[clamp(228px,67vh,450px)] w-[clamp(350px,57vw,700px)] flex-col justify-center">
+          <div className="eoc-cp-panel relative flex h-full max-h-[clamp(224px,64vh,460px)] w-[clamp(340px,56vw,700px)] flex-col justify-center">
             <img
               src={PANEL_URL}
               alt=""
@@ -266,8 +249,8 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
               className="pointer-events-none absolute inset-0 h-full w-full object-fill drop-shadow-[0_12px_28px_rgba(0,0,0,0.85)]"
             />
 
-            {/* PITA JUDUL: "Create Profile" / "Edit Profile" (sekarang penuh setelah auto-trim!) */}
-            <div className="pointer-events-none absolute top-[-9%] left-1/2 z-20 flex h-[clamp(34px,10vh,58px)] w-[clamp(200px,46%,320px)] -translate-x-1/2 items-center justify-center">
+            {/* PITA JUDUL: dinaikkan supaya tidak mepet bingkai atas panel */}
+            <div className="pointer-events-none absolute top-0 left-1/2 z-20 flex h-[clamp(34px,10.2vh,60px)] w-[clamp(200px,46%,320px)] -translate-x-1/2 -translate-y-[82%] items-center justify-center">
               <img
                 src={RIBBON_URL}
                 alt=""
@@ -283,10 +266,10 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
               </h1>
             </div>
 
-            {/* Isi Form */}
-            <div className="relative z-10 flex h-full w-full flex-col justify-between px-[6.5%] pt-[clamp(26px,7.8vh,52px)] pb-[clamp(12px,3.6vh,28px)]">
+            {/* Isi Form (lebih lega karena baris Color sudah dihapus!) */}
+            <div className="relative z-10 flex h-full w-full flex-col justify-between gap-[clamp(8px,2vh,16px)] px-[6%] pt-[clamp(20px,5.6vh,42px)] pb-[clamp(16px,4.6vh,34px)]">
               {/* Row 1: Profile Name */}
-              <div className="flex items-center gap-[clamp(8px,1.4vw,14px)]">
+              <div className="flex shrink-0 items-center gap-[clamp(8px,1.4vw,14px)]">
                 <label
                   htmlFor="eoc-profile-name"
                   className="w-[clamp(74px,17%,118px)] shrink-0 text-[clamp(11px,2.6vh,18px)] font-bold text-[#241608]"
@@ -301,20 +284,20 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
                   value={profileNameInput}
                   onChange={(e) => onChangeProfileName(e.target.value)}
                   placeholder="Player"
-                  className="h-[clamp(26px,6.8vh,40px)] flex-1 rounded-[3px] border-2 border-[#a87c2c] bg-[#16100a]/95 px-2.5 text-[clamp(12px,2.8vh,18px)] font-semibold text-[#f6ebd0] shadow-[inset_0_2px_8px_rgba(0,0,0,0.85)] caret-[#f5c84c] outline-none placeholder:text-[#8e7c5d] focus:border-[#f5c84c]"
+                  className="h-[clamp(28px,7vh,42px)] flex-1 rounded-[3px] border-2 border-[#a87c2c] bg-[#16100a]/95 px-2.5 text-[clamp(12px,2.9vh,19px)] font-semibold text-[#f6ebd0] shadow-[inset_0_2px_8px_rgba(0,0,0,0.85)] caret-[#f5c84c] outline-none placeholder:text-[#8e7c5d] focus:border-[#f5c84c]"
                   style={{fontFamily: "'Crimson Pro', serif"}}
                 />
               </div>
 
-              {/* Row 2: Grid 6×2 Banner (semua sudah di-trim -> 100% SAMA BESAR & LEGA!) */}
-              <div className="flex min-h-0 flex-1 items-center gap-[clamp(8px,1.4vw,14px)] py-[clamp(4px,1.2vh,10px)]">
+              {/* Row 2: Grid 6×2 Banner (lebih besar & rapat rapi!) */}
+              <div className="flex min-h-0 flex-1 items-center gap-[clamp(8px,1.4vw,14px)]">
                 <span
                   className="w-[clamp(74px,17%,118px)] shrink-0 self-start pt-[1%] text-[clamp(11px,2.6vh,18px)] font-bold text-[#241608]"
                   style={{fontFamily: "'Crimson Pro', serif"}}
                 >
                   Banner:
                 </span>
-                <div className="grid h-full min-h-0 flex-1 grid-cols-6 grid-rows-2 items-center justify-items-center gap-x-[clamp(4px,0.9vw,10px)] gap-y-[clamp(4px,1.1vh,9px)]">
+                <div className="grid h-full min-h-0 flex-1 grid-cols-6 grid-rows-2 items-center justify-items-center gap-x-[clamp(1px,0.35vw,5px)] gap-y-[clamp(2px,0.65vh,7px)]">
                   {BANNER_CATALOG.map((b) => {
                     const isSelected = profileBannerId === b.id;
                     return (
@@ -336,93 +319,30 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
                           alt={b.label}
                           draggable={false}
                           decoding="async"
-                          className="pointer-events-none block h-full max-h-[clamp(56px,18.5vh,128px)] w-full object-contain object-center"
+                          className="pointer-events-none block h-full max-h-[clamp(66px,22vh,152px)] w-full object-contain object-center"
                         />
                       </button>
                     );
                   })}
                 </div>
               </div>
-
-              {/* Row 3: Color Picker */}
-              <div className="flex items-center gap-[clamp(8px,1.4vw,14px)]">
-                <span
-                  className="w-[clamp(74px,17%,118px)] shrink-0 text-[clamp(11px,2.6vh,18px)] font-bold text-[#241608]"
-                  style={{fontFamily: "'Crimson Pro', serif"}}
-                >
-                  Color:
-                </span>
-                <div className="flex items-center gap-[clamp(6px,1.2vw,12px)]">
-                  <button
-                    type="button"
-                    aria-label="Previous Banner Color"
-                    onClick={() => {
-                      onUiClick();
-                      onCycleBannerColor(-1);
-                    }}
-                    className="eoc-cp-arrow-btn"
-                  >
-                    <ChevronLeft className="h-[65%] w-[65%]" />
-                  </button>
-                  <div
-                    className="h-[clamp(22px,5.4vh,34px)] w-[clamp(48px,9vw,84px)] rounded-[3px] border-2 border-[#a87c2c] shadow-[inset_0_2px_6px_rgba(0,0,0,0.65),0_2px_5px_rgba(0,0,0,0.45)]"
-                    style={{backgroundColor: profileBannerColor}}
-                    title={activeColorName}
-                  />
-                  <button
-                    type="button"
-                    aria-label="Next Banner Color"
-                    onClick={() => {
-                      onUiClick();
-                      onCycleBannerColor(1);
-                    }}
-                    className="eoc-cp-arrow-btn"
-                  >
-                    <ChevronRight className="h-[65%] w-[65%]" />
-                  </button>
-                  <span
-                    className="hidden text-[clamp(10px,2vh,14px)] font-semibold text-[#4a3114] sm:inline"
-                    style={{fontFamily: "'Crimson Pro', serif"}}
-                  >
-                    {activeColorName}
-                  </span>
-                </div>
-              </div>
             </div>
           </div>
 
-          {/* PREVIEW BANNER KANAN (tanpa tiang CSS ganda — pakai tiang asli banner!) */}
-          <div className="relative flex h-full max-h-[clamp(228px,67vh,450px)] w-[clamp(135px,21vw,250px)] shrink-0 flex-col items-center justify-center gap-[clamp(6px,1.5vh,12px)]">
+          {/* PREVIEW BANNER KANAN */}
+          <div className="eoc-cp-preview relative flex h-full max-h-[clamp(224px,64vh,460px)] w-[clamp(140px,21vw,255px)] shrink-0 flex-col items-center justify-center gap-[clamp(6px,1.5vh,12px)]">
             <div className="relative flex min-h-0 flex-1 items-center justify-center drop-shadow-[0_12px_20px_rgba(0,0,0,0.78)]">
               <img
                 src={selectedBannerSrc}
                 alt={`Selected ${selectedBannerDef.label} banner preview`}
                 draggable={false}
                 decoding="async"
-                className="pointer-events-none block h-full max-h-[clamp(160px,51vh,340px)] w-auto max-w-full object-contain object-center"
+                className="pointer-events-none block h-full max-h-[clamp(165px,52vh,350px)] w-auto max-w-full object-contain object-center"
               />
-              {isCustomColor && (
-                <div
-                  className="pointer-events-none absolute inset-0"
-                  style={{
-                    backgroundColor: profileBannerColor,
-                    opacity: 0.52,
-                    mixBlendMode: 'color',
-                    WebkitMaskImage: `url(${selectedBannerSrc})`,
-                    WebkitMaskSize: 'contain',
-                    WebkitMaskRepeat: 'no-repeat',
-                    WebkitMaskPosition: 'center',
-                    maskImage: `url(${selectedBannerSrc})`,
-                    maskSize: 'contain',
-                    maskRepeat: 'no-repeat',
-                    maskPosition: 'center',
-                  }}
-                />
-              )}
             </div>
 
             {/* PITA LABEL: "Preview" */}
-            <div className="pointer-events-none relative flex h-[clamp(30px,8.6vh,48px)] w-[clamp(124px,16vw,210px)] shrink-0 items-center justify-center">
+            <div className="pointer-events-none relative flex h-[clamp(30px,8.8vh,50px)] w-[clamp(124px,16vw,210px)] shrink-0 items-center justify-center">
               <img
                 src={RIBBON_URL}
                 alt=""
@@ -447,15 +367,15 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
           </div>
         </div>
 
-        {/* BARIS BAWAH: BACK & CREATE PROFILE / SAVE & CONTINUE */}
-        <div className="mt-[clamp(6px,1.6vh,14px)] flex items-center justify-center gap-[clamp(14px,3vw,36px)]">
+        {/* BARIS BAWAH: dinaikkan lebih lega dari tepi bawah layar */}
+        <div className="mt-[clamp(10px,2.4vh,22px)] mb-[clamp(2px,1vh,10px)] flex items-center justify-center gap-[clamp(16px,3.2vw,40px)]">
           <button
             type="button"
             onClick={() => {
               onUiClick();
               onBack();
             }}
-            className="eoc-cp-action-btn h-[clamp(36px,10.2vh,58px)] w-[clamp(175px,24vw,290px)]"
+            className="eoc-cp-action-btn h-[clamp(38px,10.6vh,60px)] w-[clamp(178px,24vw,290px)]"
           >
             <img
               src={ACTION_BTN_URL}
@@ -479,7 +399,7 @@ export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
               onUiClick();
               onNext();
             }}
-            className="eoc-cp-action-btn h-[clamp(36px,10.2vh,58px)] w-[clamp(210px,29vw,340px)]"
+            className="eoc-cp-action-btn h-[clamp(38px,10.6vh,60px)] w-[clamp(215px,29vw,340px)]"
           >
             <img
               src={ACTION_BTN_URL}
