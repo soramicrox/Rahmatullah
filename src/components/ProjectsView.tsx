@@ -242,13 +242,13 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
             </div>
           </div>
 
-          {/* Right: Clearly Labeled Concept Visual */}
+          {/* Right: Seamless Borderless Concept Visual */}
           <figure className="lg:col-span-5">
-            <div className="overflow-hidden rounded-2xl border border-[var(--color-border-strong)]/70 bg-[#0F1E36] p-2.5 shadow-[0_14px_34px_rgba(20,33,61,0.12)]">
+            <div className="projects-concept-visual-mask relative mx-auto max-w-[460px] lg:max-w-none">
               <CastlePreviewSvg />
             </div>
 
-            <figcaption className="mt-3.5 flex items-center justify-between gap-4 px-1">
+            <figcaption className="mx-auto mt-2 flex max-w-[460px] items-center justify-between gap-4 border-t border-[var(--color-border)] pt-3 lg:max-w-none">
               <div className="flex min-w-0 items-center gap-2.5">
                 <EmpireCrestLogo className="h-7 w-7 shrink-0" />
                 <div className="min-w-0 leading-tight">
