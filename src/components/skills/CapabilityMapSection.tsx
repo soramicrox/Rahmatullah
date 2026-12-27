@@ -1,10 +1,11 @@
 import {useState} from 'react';
 import {motion} from 'motion/react';
-import {CORE_SPECIALTY, SKILL_GROUPS} from './skillsData';
+import {CORE_SPECIALTY, SKILL_GROUPS, type SkillItem} from './skillsData';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
 type DomainFilter = 'all' | 'it-support' | 'tech' | 'creative' | 'professional';
+type SkillLevel = SkillItem['level'];
 
 const FILTER_OPTIONS: ReadonlyArray<{id: DomainFilter; label: string}> = [
   {id: 'all', label: 'All Capabilities'},
@@ -14,35 +15,120 @@ const FILTER_OPTIONS: ReadonlyArray<{id: DomainFilter; label: string}> = [
   {id: 'professional', label: 'Komunikasi & Profesional'},
 ];
 
-function LevelDots({
-  filled,
-  total = 5,
+const LEVEL_RANK: Record<SkillLevel, 1 | 2 | 3> = {
+  Familiar: 1,
+  Intermediate: 2,
+  Proficient: 3,
+};
+
+const LEVEL_LEGEND: ReadonlyArray<{level: SkillLevel; rank: 1 | 2 | 3}> = [
+  {level: 'Familiar', rank: 1},
+  {level: 'Intermediate', rank: 2},
+  {level: 'Proficient', rank: 3},
+];
+
+function ProficiencyScale({
+  level,
   inverted = false,
 }: {
-  filled: number;
-  total?: number;
+  level: SkillLevel;
   inverted?: boolean;
 }) {
+  const filled = LEVEL_RANK[level];
+
   return (
-    <span className="inline-flex items-center gap-1" aria-hidden="true">
-      {Array.from({length: total}).map((_, idx) => {
-        const isFilled = idx < filled;
-        return (
-          <span
-            key={idx}
-            className={`h-1.5 w-1.5 rounded-full transition-colors ${
-              inverted
-                ? isFilled
-                  ? 'bg-[var(--color-amber)]'
-                  : 'bg-[#F1ECE3]/25'
-                : isFilled
-                  ? 'bg-[var(--color-amber)] ring-1 ring-[var(--color-navy)]/30'
-                  : 'bg-[var(--color-border)]'
+    <div
+      className="flex shrink-0 items-center gap-3"
+      aria-label={`Proficiency level: ${level}`}
+    >
+      <span
+        className={`text-xs tracking-[0.01em] whitespace-nowrap ${
+          inverted
+            ? 'font-semibold text-[var(--color-linen)]'
+            : level === 'Proficient'
+              ? 'font-semibold text-[var(--color-navy)]'
+              : level === 'Intermediate'
+                ? 'font-medium text-[var(--color-text-secondary)]'
+                : 'font-normal text-[var(--color-text-muted)]'
+        }`}
+      >
+        {level}
+      </span>
+
+      <span className="inline-flex items-center gap-1" aria-hidden="true">
+        {([1, 2, 3] as const).map((step) => {
+          const active = step <= filled;
+          return (
+            <span
+              key={step}
+              className={`h-[3px] w-4 rounded-full transition-colors ${
+                inverted
+                  ? active
+                    ? 'bg-[var(--color-amber)]'
+                    : 'bg-[#F1ECE3]/25'
+                  : active
+                    ? level === 'Proficient'
+                      ? 'bg-[var(--color-navy)]'
+                      : level === 'Intermediate'
+                        ? 'bg-[var(--color-navy)]/75'
+                        : 'bg-[var(--color-navy)]/45'
+                    : 'bg-[var(--color-border-strong)]/60'
+              }`}
+            />
+          );
+        })}
+      </span>
+    </div>
+  );
+}
+
+function EditorialSkillRow({
+  skill,
+  prominent = false,
+}: {
+  skill: SkillItem;
+  prominent?: boolean;
+}) {
+  const isProficient = skill.level === 'Proficient';
+  const isFamiliar = skill.level === 'Familiar';
+
+  return (
+    <li
+      className={`group grid grid-cols-1 gap-2 border-b border-[var(--color-border)] py-5 first:pt-0 last:border-b-0 last:pb-0 sm:grid-cols-12 sm:items-baseline sm:gap-6 ${
+        prominent ? 'sm:py-6' : 'sm:py-4.5'
+      }`}
+    >
+      <div className="sm:col-span-8">
+        <div className="flex items-baseline gap-2.5">
+          <h4
+            className={`font-[var(--font-display)] tracking-[-0.012em] ${
+              prominent
+                ? isProficient
+                  ? 'text-lg font-bold text-[var(--color-navy)]'
+                  : isFamiliar
+                    ? 'text-[15px] font-medium text-[var(--color-navy)]/85'
+                    : 'text-base font-semibold text-[var(--color-navy)]'
+                : isProficient
+                  ? 'text-[15px] font-semibold text-[var(--color-navy)]'
+                  : 'text-[15px] font-medium text-[var(--color-navy)]/90'
             }`}
-          />
-        );
-      })}
-    </span>
+          >
+            {skill.name}
+          </h4>
+        </div>
+        <p
+          className={`mt-1.5 max-w-[56ch] text-sm leading-[1.68] ${
+            isFamiliar ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text-secondary)]'
+          }`}
+        >
+          {skill.description}
+        </p>
+      </div>
+
+      <div className="pt-1 sm:col-span-4 sm:flex sm:justify-end sm:pt-0">
+        <ProficiencyScale level={skill.level} />
+      </div>
+    </li>
   );
 }
 
@@ -56,202 +142,221 @@ export function CapabilityMapSection() {
   );
 
   const techGroup = visibleGroups.find((g) => g.id === 'tech');
-  const secondaryGroups = visibleGroups.filter((g) => g.id !== 'tech');
+  const supportingGroups = visibleGroups.filter((g) => g.id !== 'tech');
 
   return (
     <section
       id="skills-competencies"
       aria-label="Core Competencies"
-      className="scroll-mt-24 pt-12 pb-16 sm:pt-14 sm:pb-20"
+      className="scroll-mt-24 pt-12 pb-16 sm:pt-16 sm:pb-22"
     >
-      {/* Header & Interactive Domain Filter */}
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
+      {/* Section Header + Scale Legend */}
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-[var(--color-navy)]">
-            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
-            Capability Overview
+          <span className="font-mono text-xs font-semibold tracking-[0.06em] text-[var(--color-navy)]/75 uppercase">
+            01 · Capability Overview
           </span>
-          <h2 className="mt-1.5 font-[var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-[1.75rem]">
+          <h2 className="mt-2 font-[var(--font-display)] text-2xl font-bold tracking-[-0.025em] text-[var(--color-navy)] sm:text-[2rem]">
             Core Competencies
           </h2>
         </div>
 
+        {/* Quiet 3-tier proficiency legend */}
         <div
-          role="group"
-          aria-label="Filter capability domains"
-          className="flex flex-wrap gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1"
+          aria-label="Proficiency scale legend"
+          className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[var(--color-border)] pt-3 text-xs text-[var(--color-text-muted)] lg:border-t-0 lg:pt-0"
         >
-          {FILTER_OPTIONS.map((option) => {
-            const isSelected = filter === option.id;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                onClick={() => setFilter(option.id)}
-                aria-pressed={isSelected}
-                className={`min-h-[36px] cursor-pointer rounded-[8px] px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-200 ${
-                  isSelected
-                    ? 'bg-[var(--color-amber)] font-semibold text-[var(--color-navy)]'
-                    : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-navy)]'
-                }`}
+          <span className="font-mono text-[11px] uppercase tracking-[0.05em] text-[var(--color-text-muted)]">
+            Scale:
+          </span>
+          {LEVEL_LEGEND.map((item) => (
+            <span key={item.level} className="inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-0.5" aria-hidden="true">
+                {([1, 2, 3] as const).map((step) => (
+                  <span
+                    key={step}
+                    className={`h-[3px] w-2.5 rounded-full ${
+                      step <= item.rank
+                        ? item.rank === 3
+                          ? 'bg-[var(--color-navy)]'
+                          : item.rank === 2
+                            ? 'bg-[var(--color-navy)]/75'
+                            : 'bg-[var(--color-navy)]/45'
+                        : 'bg-[var(--color-border-strong)]/60'
+                    }`}
+                  />
+                ))}
+              </span>
+              <span
+                className={
+                  item.rank === 3
+                    ? 'font-semibold text-[var(--color-navy)]'
+                    : item.rank === 2
+                      ? 'font-medium text-[var(--color-text-secondary)]'
+                      : 'text-[var(--color-text-muted)]'
+                }
               >
-                {option.label}
-              </button>
-            );
-          })}
+                {item.level}
+              </span>
+            </span>
+          ))}
         </div>
       </div>
 
-      {/* Section 02: Core Specialty Spotlight (IT Support) */}
+      {/* Editorial Underline Filter Navigation */}
+      <div
+        role="group"
+        aria-label="Filter capability domains"
+        className="mt-7 flex flex-wrap gap-x-6 gap-y-2 border-b border-[var(--color-border)]"
+      >
+        {FILTER_OPTIONS.map((option) => {
+          const isSelected = filter === option.id;
+          return (
+            <button
+              key={option.id}
+              type="button"
+              onClick={() => setFilter(option.id)}
+              aria-pressed={isSelected}
+              className={`relative -mb-[1px] cursor-pointer border-b-2 pb-3 text-sm whitespace-nowrap transition-colors duration-200 ${
+                isSelected
+                  ? 'border-[var(--color-amber)] font-semibold text-[var(--color-navy)]'
+                  : 'border-transparent font-medium text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-navy)]'
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Core Specialty Feature Band — Single Dominant Anchor */}
       {showSpecialty && (
         <motion.article
           initial={{opacity: 0, y: 12}}
           whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.05}}
+          viewport={{once: true, amount: 0.08}}
           transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-          className="relative mt-7 overflow-hidden rounded-2xl bg-[var(--color-navy)] p-6 text-[var(--color-linen)] shadow-[0_14px_34px_rgba(20,33,61,0.16)] sm:p-8 lg:p-10"
+          className="mt-10 rounded-2xl bg-[var(--color-navy)] px-6 py-8 text-[var(--color-linen)] shadow-[0_14px_34px_rgba(20,33,61,0.14)] sm:px-10 sm:py-10 lg:px-12 lg:py-12"
         >
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center">
+          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center lg:gap-10">
             <div className="lg:col-span-8">
               <div className="flex items-center gap-3">
-                <span className="inline-flex h-10 w-10 items-center justify-center rounded-[10px] border border-[var(--color-amber)]/35 bg-[#F1ECE3]/10 text-[var(--color-amber)]">
-                  <SpecialtyIcon className="h-5 w-5" strokeWidth={1.75} />
-                </span>
-                <span className="font-mono text-xs font-semibold tracking-[0.06em] text-[var(--color-amber)] uppercase">
+                <SpecialtyIcon
+                  className="h-5 w-5 text-[var(--color-amber)]"
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span className="font-mono text-xs font-semibold tracking-[0.08em] text-[var(--color-amber)] uppercase">
                   {CORE_SPECIALTY.label}
                 </span>
               </div>
 
-              <h3 className="mt-5 font-[var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[var(--color-linen)] sm:text-[1.9rem]">
+              <h3 className="mt-4 font-[var(--font-display)] text-3xl font-bold tracking-[-0.025em] text-[var(--color-linen)] sm:text-[2.25rem]">
                 {CORE_SPECIALTY.title}
               </h3>
-              <p className="mt-2.5 max-w-[54ch] text-sm leading-[1.7] text-[#F1ECE3]/85 sm:text-base">
+              <p className="mt-3 max-w-[54ch] text-base leading-[1.72] text-[#F1ECE3]/85">
                 {CORE_SPECIALTY.description}
               </p>
             </div>
 
-            <div className="flex flex-col items-start gap-2 rounded-xl border border-[#F1ECE3]/15 bg-[#F1ECE3]/8 px-5 py-4 lg:col-span-4 lg:items-end">
-              <span className="text-xs font-medium text-[#F1ECE3]/75">Capability Level</span>
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-semibold text-[var(--color-linen)]">
-                  {CORE_SPECIALTY.level}
-                </span>
-                <LevelDots filled={CORE_SPECIALTY.dots} total={5} inverted />
-              </div>
+            <div className="flex flex-col items-start gap-2.5 border-t border-[#F1ECE3]/15 pt-5 lg:col-span-4 lg:items-end lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
+              <span className="font-mono text-[11px] tracking-[0.06em] text-[#F1ECE3]/65 uppercase">
+                Capability Level
+              </span>
+              <ProficiencyScale level={CORE_SPECIALTY.level} inverted />
             </div>
           </div>
         </motion.article>
       )}
 
-      {/* Section 03: Technical Capabilities (Asymmetric Editorial Layout) */}
-      <div className="mt-6 space-y-6">
-        {techGroup && (
-          <motion.article
-            initial={{opacity: 0, y: 12}}
-            whileInView={{opacity: 1, y: 0}}
-            viewport={{once: true, amount: 0.05}}
-            transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-            className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_2px_14px_rgba(20,33,61,0.035)] transition-colors duration-200 hover:border-[var(--color-navy)]/30 sm:p-8"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] pb-5">
-              <div className="flex items-center gap-3">
-                <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--color-navy)] tabular-nums">
-                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
-                  {techGroup.index}
-                </span>
-                <h3 className="font-[var(--font-display)] text-lg font-bold text-[var(--color-navy)] sm:text-xl">
-                  {techGroup.title}
-                </h3>
-              </div>
-              <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--color-linen)] text-[var(--color-navy)]">
-                <techGroup.icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+      {/* Primary Technical Group — Open Editorial Ledger */}
+      {techGroup && (
+        <motion.div
+          initial={{opacity: 0, y: 12}}
+          whileInView={{opacity: 1, y: 0}}
+          viewport={{once: true, amount: 0.08}}
+          transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
+          className={`grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12 ${
+            showSpecialty
+              ? 'mt-12 border-t border-[var(--color-border)] pt-10'
+              : 'mt-10'
+          }`}
+        >
+          <div className="lg:col-span-4">
+            <div className="flex items-center gap-2.5 text-[var(--color-navy)]">
+              <span className="font-mono text-xs font-semibold tabular-nums text-[var(--color-navy)]/75">
+                {techGroup.index}
               </span>
+              <span aria-hidden="true" className="h-[1px] w-4 bg-[var(--color-amber)]" />
+              <techGroup.icon className="h-4 w-4 text-[var(--color-navy)]" strokeWidth={1.75} aria-hidden="true" />
             </div>
-
-            <ul className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2 md:gap-x-8 md:gap-y-5">
-              {techGroup.skills.map((skill) => (
-                <li
-                  key={skill.name}
-                  className="flex flex-col justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-linen)]/75 p-4 transition-colors duration-200 hover:border-[var(--color-navy)]/30 hover:bg-[var(--color-surface)]"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[var(--color-navy)]">
-                      {skill.name}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-[var(--color-text-muted)]">
-                        {skill.level}
-                      </span>
-                      <LevelDots filled={skill.dots} total={5} />
-                    </div>
-                  </div>
-                  <p className="mt-2 text-xs leading-[1.65] text-[var(--color-text-muted)] sm:text-[13px]">
-                    {skill.description}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          </motion.article>
-        )}
-
-        {secondaryGroups.length > 0 && (
-          <div
-            className={`grid grid-cols-1 gap-6 ${
-              secondaryGroups.length > 1 ? 'lg:grid-cols-2' : ''
-            }`}
-          >
-            {secondaryGroups.map((group) => {
-              const GroupIcon = group.icon;
-              return (
-                <motion.article
-                  key={group.title}
-                  initial={{opacity: 0, y: 12}}
-                  whileInView={{opacity: 1, y: 0}}
-                  viewport={{once: true, amount: 0.05}}
-                  transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-                  className="flex min-w-0 flex-col rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_2px_14px_rgba(20,33,61,0.035)] transition-colors duration-200 hover:border-[var(--color-navy)]/30 sm:p-7"
-                >
-                  <div className="flex items-center justify-between gap-3 border-b border-[var(--color-border)] pb-4">
-                    <div className="flex items-center gap-3">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[var(--color-navy)] tabular-nums">
-                        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
-                        {group.index}
-                      </span>
-                      <h3 className="font-[var(--font-display)] text-lg font-bold text-[var(--color-navy)]">
-                        {group.title}
-                      </h3>
-                    </div>
-                    <span className="inline-flex h-9 w-9 items-center justify-center rounded-[10px] bg-[var(--color-linen)] text-[var(--color-navy)]">
-                      <GroupIcon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                    </span>
-                  </div>
-
-                  <ul className="mt-4 divide-y divide-[var(--color-border)]">
-                    {group.skills.map((skill) => (
-                      <li key={skill.name} className="py-4 first:pt-1 last:pb-0">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-[var(--color-navy)]">
-                            {skill.name}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-medium text-[var(--color-text-muted)]">
-                              {skill.level}
-                            </span>
-                            <LevelDots filled={skill.dots} total={5} />
-                          </div>
-                        </div>
-                        <p className="mt-1.5 text-xs leading-[1.65] text-[var(--color-text-muted)] sm:text-[13px]">
-                          {skill.description}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                </motion.article>
-              );
-            })}
+            <h3 className="mt-3 font-[var(--font-display)] text-xl font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-2xl">
+              {techGroup.title}
+            </h3>
+            <p className="mt-2 font-mono text-xs text-[var(--color-text-muted)] tabular-nums">
+              {String(techGroup.skills.length).padStart(2, '0')} capabilities
+            </p>
           </div>
-        )}
-      </div>
+
+          <ul className="lg:col-span-8">
+            {techGroup.skills.map((skill) => (
+              <EditorialSkillRow key={skill.name} skill={skill} prominent />
+            ))}
+          </ul>
+        </motion.div>
+      )}
+
+      {/* Supporting Competency Groups — Lighter Open Split */}
+      {supportingGroups.length > 0 && (
+        <div
+          className={`${
+            showSpecialty || techGroup
+              ? 'mt-12 border-t border-[var(--color-border)] pt-10'
+              : 'mt-10'
+          } ${
+            supportingGroups.length > 1
+              ? 'grid grid-cols-1 gap-12 lg:grid-cols-2 lg:gap-16'
+              : 'max-w-3xl'
+          }`}
+        >
+          {supportingGroups.map((group) => {
+            const GroupIcon = group.icon;
+            return (
+              <motion.div
+                key={group.title}
+                initial={{opacity: 0, y: 12}}
+                whileInView={{opacity: 1, y: 0}}
+                viewport={{once: true, amount: 0.08}}
+                transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
+                className="min-w-0"
+              >
+                <div className="mb-6 flex items-baseline justify-between gap-4 border-b border-[var(--color-navy)]/20 pb-3.5">
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-mono text-xs font-semibold tabular-nums text-[var(--color-navy)]/75">
+                      {group.index}
+                    </span>
+                    <span aria-hidden="true" className="h-[1px] w-3.5 bg-[var(--color-amber)]" />
+                    <h3 className="font-[var(--font-display)] text-lg font-bold tracking-[-0.015em] text-[var(--color-navy)]">
+                      {group.title}
+                    </h3>
+                  </div>
+                  <GroupIcon
+                    className="h-4 w-4 shrink-0 text-[var(--color-navy)]/75"
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </div>
+
+                <ul>
+                  {group.skills.map((skill) => (
+                    <EditorialSkillRow key={skill.name} skill={skill} />
+                  ))}
+                </ul>
+              </motion.div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

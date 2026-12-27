@@ -28,18 +28,17 @@ export function CollaborationCtaSection({
   return (
     <section
       aria-label="Next steps"
-      className="border-t border-[var(--color-border)] py-14 sm:py-20"
+      className="border-t border-[var(--color-border)] py-16 sm:py-22"
     >
-      <div className="flex flex-col items-start justify-between gap-6 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_6px_24px_rgba(20,33,61,0.04)] sm:flex-row sm:items-center sm:p-8 lg:p-10">
+      <div className="flex flex-col items-start justify-between gap-8 sm:flex-row sm:items-end">
         <div className="max-w-xl">
-          <span className="inline-flex items-center gap-2 font-mono text-xs font-semibold text-[var(--color-navy)]">
-            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--color-amber)]" />
+          <span className="font-mono text-xs font-semibold tracking-[0.06em] text-[var(--color-navy)]/75 uppercase">
             Collaboration
           </span>
-          <h2 className="mt-1.5 font-[var(--font-display)] text-xl font-bold tracking-[-0.015em] text-[var(--color-navy)] sm:text-2xl">
+          <h2 className="mt-2 font-[var(--font-display)] text-2xl font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-[1.75rem]">
             Interested in working together?
           </h2>
-          <p className="mt-2 text-sm leading-relaxed text-[var(--color-text-muted)] sm:text-base">
+          <p className="mt-2.5 text-sm leading-[1.7] text-[var(--color-text-secondary)] sm:text-base">
             Explore selected builds or reach out directly for collaborations and IT
             support.
           </p>
@@ -49,7 +48,7 @@ export function CollaborationCtaSection({
           <button
             type="button"
             onClick={() => onSelectSection('Projects')}
-            className="group inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-[11px] bg-[var(--color-amber)] px-5 py-2.5 text-sm font-semibold whitespace-nowrap text-[var(--color-navy)] shadow-[0_6px_18px_rgba(20,33,61,0.14)] transition-[background-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:bg-[var(--color-amber-hover)] sm:flex-initial"
+            className="group inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-[11px] bg-[var(--color-amber)] px-5 py-2.5 text-sm font-semibold whitespace-nowrap text-[var(--color-navy)] shadow-[0_6px_18px_rgba(20,33,61,0.12)] transition-[background-color,transform,box-shadow] duration-200 ease-out hover:-translate-y-0.5 hover:bg-[var(--color-amber-hover)] sm:flex-initial"
           >
             <span>View My Projects</span>
             <ArrowRight
@@ -70,17 +69,19 @@ export function CollaborationCtaSection({
       </div>
 
       {showContactCard && (
-        <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-5 shadow-[0_4px_18px_rgba(20,33,61,0.05)] sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-8 flex flex-col gap-4 border-t border-[var(--color-border)] pt-6 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[var(--color-text-muted)]">Direct Email</p>
+            <p className="font-mono text-[11px] tracking-[0.05em] text-[var(--color-text-muted)] uppercase">
+              Direct Email
+            </p>
             <a
               href={`mailto:${contactEmail}?subject=Kerja%20Sama%20-%20Portfolio`}
-              className="mt-0.5 inline-block break-all text-base font-semibold text-[var(--color-navy)] underline decoration-[var(--color-amber)] decoration-2 underline-offset-4 transition-colors hover:text-[var(--color-navy-hover)]"
+              className="mt-1 inline-block break-all text-base font-semibold text-[var(--color-navy)] underline decoration-[var(--color-amber)] decoration-2 underline-offset-4 transition-colors hover:text-[var(--color-navy-hover)]"
             >
               {contactEmail}
             </a>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <a
               href={gmailComposeUrl}
               target="_blank"
