@@ -241,14 +241,14 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
             </div>
           </div>
 
-          {/* Right: Compact Concept Visual Preview (Transparent PNG) */}
-          <figure className="mx-auto w-full max-w-[440px] lg:col-span-5 lg:ml-auto lg:mr-0">
-            <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl border border-[var(--color-border)] bg-transparent p-3">
+          {/* Right: Borderless Compact Concept Visual (Transparent PNG) */}
+          <figure className="mx-auto w-full max-w-[480px] lg:col-span-5 lg:ml-auto lg:mr-0 lg:max-w-none">
+            <div className="flex w-full items-center justify-center">
               <img
                 src="/assets/aistudio/1000330314_b12cef3a.png"
                 alt="Empire of Crowns desert fortress concept visual"
                 referrerPolicy="no-referrer"
-                className="h-full w-full object-contain"
+                className="h-auto w-full max-w-[480px] object-contain lg:max-w-none lg:origin-center lg:scale-[1.12]"
               />
             </div>
 
