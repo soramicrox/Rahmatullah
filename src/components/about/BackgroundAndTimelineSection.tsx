@@ -78,7 +78,7 @@ export function BackgroundAndTimelineSection() {
             </div>
 
             <p className="max-w-[46ch] text-[15.5px] leading-[1.65] text-[var(--color-text-secondary)] lg:col-span-5 lg:justify-self-end lg:text-right">
-              Perjalanan pengalaman kerja profesional dan kontribusi langsung di lapangan.
+              Hands-on roles in IT support and project administration.
             </p>
           </div>
 

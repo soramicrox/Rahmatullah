@@ -8,28 +8,28 @@ import {
 } from 'lucide-react';
 
 export const EDUCATION_RECORD = {
-  degree: 'S1 Sistem Informasi',
-  graduation: 'Lulus 2023',
+  degree: 'B.S. in Information Systems',
+  graduation: 'Graduated 2023',
 } as const;
 
 export const BACKGROUND_STORY =
-  'Saya lulusan S1 Sistem Informasi (lulus 2023). Ketertarikan saya pada IT Support berawal dari kebiasaan membantu teman dan keluarga memperbaiki Laptop dan Ponsel, hingga akhirnya menjadi pekerjaan profesional saya.';
+  'I graduated in Information Systems in 2023. My path into IT Support started simply—fixing laptops and phones for friends and family—until troubleshooting became what I do every day at work.';
 
 export const WORK_EXPERIENCE = [
   {
     company: 'PT. Aplikanusa Lintasarta',
     role: 'IT Support',
-    period: 'Agustus 2025 - Agustus 2026',
+    period: 'Aug 2025 – Aug 2026',
     description:
-      'Bertugas sebagai IT Support, menangani troubleshooting perangkat, mendukung operasional pengguna, dan menjaga perangkat tetap berjalan dengan baik.',
+      'Handled device troubleshooting, supported daily user operations, and kept hardware and software running smoothly.',
     isCurrent: true,
   },
   {
     company: 'PT. Bumi Karsa',
-    role: 'Administrasi Peralatan',
-    period: 'November 2023 - Juli 2025',
+    role: 'Equipment Administration',
+    period: 'Nov 2023 – Jul 2025',
     description:
-      'Mengelola administrasi peralatan pada Proyek Perbaikan Jalan Trans Sulawesi, Kalukku - Topoyo. Mengelola dokumen, data peralatan, dan koordinasi administrasi proyek.',
+      'Managed equipment administration for the Trans Sulawesi Road Repair Project (Kalukku – Topoyo), including documentation, equipment records, and project coordination.',
     isCurrent: false,
   },
 ] as const;
@@ -39,14 +39,14 @@ export const WHAT_I_DO = [
     index: '01',
     title: 'IT Support',
     description:
-      'Instalasi, troubleshooting hardware & software, dan perawatan perangkat.',
+      'Setting up devices, tracking down hardware and software issues, and keeping everyday equipment reliable.',
     icon: ServerCog,
   },
   {
     index: '02',
     title: 'AI-Assisted Web Development',
     description:
-      'Membuat website portfolio dan landing page menggunakan AI tools, Supabase, dan GitHub.',
+      'Building portfolio sites and simple landing pages with AI tools, Supabase, and GitHub.',
     icon: Globe,
   },
 ] as const;
@@ -79,26 +79,26 @@ export const APPROACH_PRINCIPLES = [
 ] as const;
 
 export const A_FEW_THINGS = [
-  'Saya suka memecahkan masalah teknis yang membuat pekerjaan orang lain menjadi lebih mudah.',
-  'Saya senang mempelajari cara kerja perangkat dan tools baru secara langsung, bukan hanya dari teori.',
-  'Saya percaya skill teknis yang baik harus disertai dengan komunikasi yang jelas dan sabar.',
+  'I enjoy fixing technical issues that take real friction out of someone’s workday.',
+  'I learn fastest by getting my hands on a device or tool and figuring out how it works—not just reading about it.',
+  'Good technical work goes hand in hand with clear, patient communication.',
 ] as const;
 
 export const EXPLORING_SUMMARY =
-  'Saat ini saya sedang mendalami pembuatan website dengan bantuan AI, penggunaan Supabase untuk database, dan pengelolaan proyek dengan GitHub. Saya juga terus mengasah kemampuan troubleshooting di bidang IT Support.';
+  'Right now I’m spending time building websites with AI tools, learning how to use Supabase for databases, and managing projects on GitHub—while continuing to sharpen my day-to-day IT Support troubleshooting.';
 
 export const EXPLORING_THREADS = [
-  'Pembuatan website dengan bantuan AI',
-  'Penggunaan Supabase untuk database',
-  'Pengelolaan proyek dengan GitHub',
-  'Troubleshooting di bidang IT Support',
+  'Building websites with AI tools',
+  'Using Supabase for databases',
+  'Managing projects with GitHub',
+  'Day-to-day IT Support troubleshooting',
 ] as const;
 
 export const BEYOND_WORK_TEXT =
-  'Di luar pekerjaan teknis, saya senang mengeksplorasi tools AI terbaru dan belajar hal baru secara mandiri setiap hari.';
+  'Outside of work, I like trying out new AI tools and picking up small practical skills on my own each day.';
 
 export const LOOKING_FOR_TEXT =
-  'Saya terbuka untuk kesempatan di bidang IT Support dan proyek pembuatan website sederhana. Saya senang bekerja dalam tim dan belajar dari pengalaman nyata.';
+  'I’m open to IT Support roles and straightforward web projects. I work well with a team and learn best from real, hands-on problems.';
 
 export async function copyEmailText(value: string): Promise<boolean> {
   try {
