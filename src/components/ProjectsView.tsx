@@ -21,14 +21,14 @@ interface ProjectsViewProps {
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
 const CASE_STUDY_ANCHORS = [
-  {index: '01', label: 'Ringkasan & Tujuan Proyek', targetId: 'case-summary'},
-  {index: '02', label: 'Apa yang Saya Kerjakan', targetId: 'case-role'},
-  {index: '03', label: 'Teknologi & Optimasi Mobile', targetId: 'case-tech'},
+  {index: '01', label: 'Project Overview & Goals', targetId: 'case-summary'},
+  {index: '02', label: 'What I Built', targetId: 'case-role'},
+  {index: '03', label: 'Technology & Mobile Optimization', targetId: 'case-tech'},
 ] as const;
 
 const PROJECT_INFO_ITEMS = [
   {
-    label: 'Peran',
+    label: 'Role',
     value: 'Solo Creator & AI-Assisted Dev',
   },
   {
@@ -40,7 +40,7 @@ const PROJECT_INFO_ITEMS = [
     value: 'Web & Mobile Landscape',
   },
   {
-    label: 'Teknologi & Metode',
+    label: 'Stack & Method',
     value: '2D Isometric Canvas, Procedural Textures & Web Audio, React, Tailwind',
   },
 ] as const;
@@ -48,68 +48,68 @@ const PROJECT_INFO_ITEMS = [
 const WORKFLOW_STEPS = [
   {
     step: '01',
-    title: 'Konsep Gameplay & Rantai Produksi Armory',
-    desc: 'Merancang alur permainan strategi klasik (ekonomi Popularity, pajak emas, variasi pangan, rantai senjata Stockpile → Fletcher/Poleturner/Blacksmith → Armory, dinding auto-connect, gatehouse beranimasi, dan pasukan kepung Catapult/Battering Ram).',
+    title: 'Gameplay Concept & Armory Production Chain',
+    desc: 'Designing classic strategy gameplay loops—Popularity economy, gold taxes, food variety, the Stockpile → Fletcher/Poleturner/Blacksmith → Armory weapons chain, auto-connecting walls, animated gatehouses, and Catapult/Battering Ram siege units.',
   },
   {
     step: '02',
-    title: 'Arsitektur Engine & AI-Assisted Development',
-    desc: 'Memecah aplikasi ke modul terstruktur (IsoCrusaderEngine, IsoSpriteAtlas, SoundFX Web Audio, konfigurasi peta/faksi, Stronghold-style HUD, dan lobby fullscreen) menggunakan alur pengembangan berbantuan AI yang terarah.',
+    title: 'Engine Architecture & AI-Assisted Development',
+    desc: 'Splitting the application into structured modules (IsoCrusaderEngine, IsoSpriteAtlas, procedural Web Audio SoundFX, map/faction configs, Stronghold-style HUD, and fullscreen lobby) using a directed AI-assisted development workflow.',
   },
   {
     step: '03',
-    title: 'Desain Antarmuka Batu, Perkamen & Audio Prosedural',
-    desc: 'Menghadirkan HUD bawah ala strategi klasik dengan tab Armory, Marketplace senjata, ikon isometrik mini, minimap interaktif, Royal Ledger, serta efek suara prosedural Web Audio tanpa file MP3/WAV.',
+    title: 'Stone & Parchment UI and Procedural Audio',
+    desc: 'Building a classic strategy bottom HUD with Armory tabs, a weapons Marketplace, mini isometric icons, an interactive minimap, the Royal Ledger, and procedural Web Audio sound effects with zero MP3/WAV files.',
   },
   {
     step: '04',
-    title: 'AI Benteng Perimeter, Uji Mobile & Deployment',
-    desc: 'Membangun AI Lords yang mendirikan benteng persegi lengkap dengan gatehouse dan menara pemanah, meluncurkan gelombang kepung terkoordinasi, serta menyiapkan build ringan otomatis melalui GitHub & Vercel.',
+    title: 'Perimeter Castle AI, Mobile Testing & Deployment',
+    desc: 'Building AI Lords that construct walled square fortresses with gatehouses and archer towers, launch coordinated siege waves, and shipping lightweight automated builds via GitHub & Vercel.',
   },
 ] as const;
 
 const OPTIMIZATION_ITEMS = [
   {
     index: '01',
-    title: 'Tekstur Batu & Audio 100% Prosedural',
-    desc: 'Seluruh tile gurun, oasis, air, rak senjata Armory, gatehouse, dan arsitektur benteng digenerate prosedural bersama synthesizer efek suara Web Audio API—nol aset gambar maupun file audio eksternal.',
+    title: '100% Procedural Stone Textures & Audio',
+    desc: 'Every desert tile, oasis, water body, Armory weapon rack, gatehouse, and fortress structure is procedurally generated alongside a Web Audio API sound synthesizer—zero external image or audio files.',
   },
   {
     index: '02',
-    title: 'Sprite Atlas Cache di Offscreen Canvas',
-    desc: 'Selama layar loading 0%→100%, engine memanggang dan menyimpan variasi tekstur ke offscreen canvas sehingga tiap frame pertempuran cukup memanggil drawImage berkecepatan tinggi.',
+    title: 'Offscreen Canvas Sprite Atlas Cache',
+    desc: 'During the 0%→100% loading screen, the engine bakes and caches texture variations onto offscreen canvases so every battle frame renders via high-speed drawImage calls.',
   },
   {
     index: '03',
     title: 'Dynamic Lazy-Loading & Painter Sorting',
-    desc: 'Modul engine isometrik baru diunduh saat tombol Masuk & Mainkan Game diklik, lalu objek diurutkan dengan painter’s algorithm agar kedalaman visual rapi tanpa overhead WebGL.',
+    desc: 'The isometric engine module only downloads when you click Explore Prototype, then sorts entities with the painter’s algorithm for clean depth layering without WebGL overhead.',
   },
   {
     index: '04',
-    title: 'DPR-Aware & Stabil di 100+ Unit',
-    desc: 'Resolusi canvas dikalibrasi otomatis (maks. 2x DPR) dengan batching AI, auto-connecting wall bitmask, dan kontrol layar sentuh responsif untuk pengalaman mobile landscape yang mulus.',
+    title: 'DPR-Aware & Stable with 100+ Units',
+    desc: 'Canvas resolution automatically calibrates (up to 2x DPR) with AI batching, auto-connecting wall bitmasks, and responsive touch controls for smooth mobile landscape play.',
   },
 ] as const;
 
 const TECH_STACK = [
   {
     name: '2D Isometric Canvas Engine',
-    role: 'HTML5 Canvas 2D, painter’s algorithm & animasi pertempuran',
+    role: 'HTML5 Canvas 2D, painter’s algorithm & combat animation',
     icon: Cpu,
   },
   {
     name: 'Procedural Atlas & Web Audio',
-    role: 'Tekstur batu/senjata offscreen & SFX ter-sintesis tanpa file eksternal',
+    role: 'Offscreen stone/weapon textures & synthesized SFX without external files',
     icon: AudioLines,
   },
   {
     name: 'React & TypeScript',
-    role: 'State permainan, Armory/Market HUD, lobby & Royal Ledger',
+    role: 'Game state, Armory/Market HUD, lobby & Royal Ledger',
     icon: Code2,
   },
   {
     name: 'Tailwind CSS',
-    role: 'Sistem desain portofolio & tata letak responsif mobile',
+    role: 'Portfolio design system & responsive mobile layout',
     icon: LayoutGrid,
   },
 ] as const;
@@ -214,11 +214,11 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
             </p>
 
             <p className="mt-5 max-w-[56ch] text-[15.5px] leading-[1.76] text-[var(--color-text-secondary)] sm:text-[16.5px]">
-              Game strategi real-time isometrik 2D bertema pengepungan gurun dengan tekstur batu
-              pasir, rak senjata Armory, dan efek suara Web Audio prosedural—tanpa aset gambar
-              maupun audio eksternal. Pemain mengelola rantai produksi senjata, membangun
-              gatehouse beranimasi, dan menghadapi gelombang kepung Catapult &amp; Battering Ram
-              dari AI Lords di desktop maupun mobile landscape.
+              A 2D isometric desert-siege real-time strategy game featuring sandstone textures,
+              Armory weapon racks, and procedural Web Audio sound effects—with zero external
+              image or audio assets. Players manage weapon production chains, build animated
+              gatehouses, and defend against Catapult &amp; Battering Ram siege waves from AI
+              Lords on desktop and mobile landscape.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -344,10 +344,10 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
 
         {/* EDITORIAL CASE STUDY BODY */}
         <div className="pt-14 sm:pt-16 lg:pt-20">
-          {/* 01. Ringkasan & Tujuan Proyek — Open Two-Column Composition */}
+          {/* 01. Project Overview & Goals — Open Two-Column Composition */}
           <section
             id="case-summary"
-            aria-label="Ringkasan dan Tujuan Proyek"
+            aria-label="Project Overview and Goals"
             className="scroll-mt-24 pb-14 sm:pb-16 lg:pb-20"
           >
             <motion.div
@@ -365,32 +365,31 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   <span>Project Goal</span>
                 </p>
                 <h2 className="mt-2.5 font-[var(--font-display)] text-[1.6875rem] font-bold leading-[1.18] tracking-[-0.025em] text-[var(--color-navy)] text-balance sm:text-[2rem]">
-                  Ringkasan &amp; Tujuan Proyek
+                  Project Overview &amp; Goals
                 </h2>
               </div>
 
               <div className="space-y-5 text-[15.5px] leading-[1.82] text-[var(--color-text-secondary)] sm:text-[16.5px] lg:col-span-8 lg:max-w-[64ch]">
                 <p>
-                  Proyek ini dibuat untuk membuktikan bahwa game strategi real-time yang kaya
-                  detail—mulai dari ekonomi Popularity, pembangunan dinding dan menara pertahanan,
-                  pertempuran pasukan besar, hingga minimap interaktif—dapat berjalan mulus langsung
-                  di browser ponsel menggunakan HTML5 Canvas 2D tanpa instalasi maupun file aset
-                  gambar yang berat.
+                  This project explores how a richly detailed real-time strategy game—complete
+                  with a Popularity economy, defensive walls and towers, large-scale troop
+                  battles, and an interactive minimap—can run smoothly right in a mobile browser
+                  using HTML5 Canvas 2D, with no installation or heavy image assets.
                 </p>
                 <p>
-                  Seluruh mekanisme inti dirancang ulang dari nol dengan dunia, nama kerajaan, dan
-                  arsitektur batu pasir isometrik prosedural yang orisinal agar aman dari sisi hak
-                  cipta, bebas risiko error WebGL di perangkat lawas, serta menyimpan riwayat
-                  kemenangan secara lokal di perangkat pengguna.
+                  All core mechanics are rebuilt from scratch with an original world, kingdom
+                  names, and procedural isometric sandstone architecture—avoiding copyright
+                  concerns, eliminating WebGL compatibility risks on older devices, and saving
+                  match victories locally on the user’s device.
                 </p>
               </div>
             </motion.div>
           </section>
 
-          {/* 02. Development Process — Numbered Editorial Timeline (No 4 oversized cards) */}
+          {/* 02. Development Process — Numbered Editorial Timeline */}
           <section
             id="case-role"
-            aria-label="Apa yang Saya Kerjakan"
+            aria-label="What I Built"
             className="scroll-mt-24 border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
           >
             <div className="grid grid-cols-1 gap-4 pb-8 lg:grid-cols-12 lg:items-end lg:gap-12">
@@ -402,11 +401,11 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   <span>Development Process</span>
                 </p>
                 <h2 className="mt-2.5 font-[var(--font-display)] text-[1.6875rem] font-bold leading-[1.18] tracking-[-0.025em] text-[var(--color-navy)] sm:text-[2rem]">
-                  Apa yang Saya Kerjakan
+                  What I Built
                 </h2>
               </div>
               <p className="text-sm font-medium text-[var(--color-text-muted)] lg:col-span-4 lg:justify-self-end lg:text-right">
-                4 tahapan pengembangan terstruktur
+                4 structured development stages
               </p>
             </div>
 
@@ -427,7 +426,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                       {item.step}
                     </span>
                     <span className="font-mono text-xs font-medium text-[var(--color-text-muted)] lg:hidden">
-                      Tahap {item.step}
+                      Stage {item.step}
                     </span>
                   </div>
 
@@ -446,7 +445,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
           {/* 03. Technology & Performance — Open Grid + Single Contrasting Tech Stack Band */}
           <section
             id="case-tech"
-            aria-label="Teknologi dan Optimasi Performa Mobile"
+            aria-label="Technology and Mobile Performance Optimization"
             className="scroll-mt-24 border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
           >
             <div className="grid grid-cols-1 gap-5 pb-10 lg:grid-cols-12 lg:items-end lg:gap-12">
@@ -458,14 +457,15 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   <span>Stack &amp; Engineering</span>
                 </p>
                 <h2 className="mt-2.5 font-[var(--font-display)] text-[1.6875rem] font-bold leading-[1.18] tracking-[-0.025em] text-[var(--color-navy)] sm:text-[2rem]">
-                  Teknologi &amp; Optimasi Performa Mobile
+                  Technology &amp; Mobile Optimization
                 </h2>
               </div>
 
               <p className="max-w-[54ch] text-[15px] leading-[1.72] text-[var(--color-text-secondary)] lg:col-span-6 lg:justify-self-end">
-                Tantangan utama game strategi isometrik di browser adalah menjaga ketajaman visual
-                arsitektur sekaligus kelancaran frame rate di ponsel. Berikut pendekatan teknis yang
-                diterapkan agar aplikasi tetap ringan dan responsif:
+                The main challenge of running an isometric strategy game in the browser is
+                keeping architectural visuals sharp while maintaining smooth frame rates on
+                phones. Here are the technical approaches used to keep it lightweight and
+                responsive:
               </p>
             </div>
 
@@ -483,7 +483,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   className="border-t border-[var(--color-border)] py-7 sm:py-8"
                 >
                   <p className="font-mono text-xs font-semibold tracking-[0.04em] text-[#9A6B12] tabular-nums">
-                    Optimasi {item.index}
+                    Optimization {item.index}
                   </p>
                   <h3 className="mt-2.5 font-[var(--font-display)] text-[1.0625rem] font-bold leading-[1.35] tracking-[-0.012em] text-[var(--color-navy)] sm:text-[1.125rem]">
                     {item.title}
@@ -549,11 +549,13 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
               </div>
 
               <p className="max-w-[60ch] text-[15px] leading-[1.74] text-[var(--color-text-secondary)] lg:col-span-8">
-                Proyek ini masih berada dalam tahap pengembangan aktif sehingga tangkapan layar
-                gameplay final belum dipublikasikan. Ilustrasi benteng gurun di bagian atas
-                merupakan <span className="font-semibold text-[var(--color-navy)]">Concept Visual</span>,
-                dan prototipe web interaktif yang sedang dikembangkan dapat dicoba langsung melalui
-                tombol <span className="font-semibold text-[var(--color-navy)]">Explore Prototype</span>.
+                This project is still in active development, so final gameplay screenshots have
+                not been published yet. The desert fortress illustration above is a{' '}
+                <span className="font-semibold text-[var(--color-navy)]">Concept Visual</span>,
+                and the interactive web prototype currently in progress can be tried directly
+                via the{' '}
+                <span className="font-semibold text-[var(--color-navy)]">Explore Prototype</span>{' '}
+                button.
               </p>
             </div>
           </section>
@@ -566,10 +568,10 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
             >
               <div>
                 <p className="text-xs font-semibold tracking-[0.04em] text-[#9A6B12]">
-                  Langkah Selanjutnya
+                  Next Steps
                 </p>
                 <h2 className="mt-1.5 font-[var(--font-display)] text-[1.375rem] font-bold leading-snug tracking-[-0.02em] text-[var(--color-navy)] sm:text-[1.625rem]">
-                  Tertarik mengenal kemampuan dan latar belakang saya?
+                  Interested in my skills and background?
                 </h2>
               </div>
 
@@ -579,7 +581,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   onClick={() => onSelectSection('Skills')}
                   className="group inline-flex min-h-[46px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[11px] bg-[var(--color-amber)] px-5 py-2.5 text-sm font-semibold text-[var(--color-navy)] shadow-[0_6px_18px_rgba(20,33,61,0.12)] transition-[background-color,transform] duration-150 hover:-translate-y-0.5 hover:bg-[var(--color-amber-hover)]"
                 >
-                  <span>Lihat Skills</span>
+                  <span>View Skills</span>
                   <ArrowRight
                     className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
                     strokeWidth={1.85}
@@ -591,7 +593,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   onClick={() => onSelectSection('About')}
                   className="inline-flex min-h-[46px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[11px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-5 py-2.5 text-sm font-semibold text-[var(--color-navy)] transition-colors duration-150 hover:border-[var(--color-navy)] hover:bg-[var(--color-navy)] hover:text-[var(--color-linen)]"
                 >
-                  <span>Tentang Saya</span>
+                  <span>About Me</span>
                 </button>
               </div>
             </section>
