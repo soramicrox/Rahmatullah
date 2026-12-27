@@ -252,7 +252,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
               />
             </div>
 
-            <figcaption className="mt-3 flex items-center justify-between gap-4 px-1">
+            <figcaption className="mt-6 flex items-center justify-between gap-4 px-1 lg:mt-9">
               <div className="flex min-w-0 items-center gap-2.5">
                 <EmpireCrestLogo className="h-7 w-7 shrink-0" />
                 <div className="min-w-0 leading-tight">
@@ -358,7 +358,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
               </div>
 
               <div className="space-y-5 text-[15.5px] leading-[1.82] text-[var(--color-text-secondary)] sm:text-[16.5px] lg:col-span-8 lg:max-w-[64ch]">
-                <p className="font-[var(--font-display)] text-[1.125rem] font-medium leading-[1.7] tracking-[-0.01em] text-[var(--color-navy)] sm:text-[1.225rem]">
+                <p>
                   Proyek ini dibuat untuk membuktikan bahwa game strategi real-time yang kaya
                   detail—mulai dari ekonomi Popularity, pembangunan dinding dan menara pertahanan,
                   pertempuran pasukan besar, hingga minimap interaktif—dapat berjalan mulus langsung
