@@ -47,9 +47,7 @@ function ProficiencyScale({
             ? 'font-semibold text-[var(--color-linen)]'
             : level === 'Proficient'
               ? 'font-semibold text-[var(--color-navy)]'
-              : level === 'Intermediate'
-                ? 'font-medium text-[var(--color-text-secondary)]'
-                : 'font-normal text-[var(--color-text-muted)]'
+              : 'font-medium text-[var(--color-text-secondary)]'
         }`}
       >
         {level}
@@ -71,7 +69,7 @@ function ProficiencyScale({
                       ? 'bg-[var(--color-navy)]'
                       : level === 'Intermediate'
                         ? 'bg-[var(--color-navy)]/75'
-                        : 'bg-[var(--color-navy)]/45'
+                        : 'bg-[var(--color-navy)]/65'
                     : 'bg-[var(--color-border-strong)]/60'
               }`}
             />
@@ -90,7 +88,6 @@ function EditorialSkillRow({
   prominent?: boolean;
 }) {
   const isProficient = skill.level === 'Proficient';
-  const isFamiliar = skill.level === 'Familiar';
 
   return (
     <li
@@ -105,9 +102,7 @@ function EditorialSkillRow({
               prominent
                 ? isProficient
                   ? 'text-lg font-bold text-[var(--color-navy)]'
-                  : isFamiliar
-                    ? 'text-[15px] font-medium text-[var(--color-navy)]/85'
-                    : 'text-base font-semibold text-[var(--color-navy)]'
+                  : 'text-base font-semibold text-[var(--color-navy)]'
                 : isProficient
                   ? 'text-[15px] font-semibold text-[var(--color-navy)]'
                   : 'text-[15px] font-medium text-[var(--color-navy)]/90'
@@ -116,11 +111,7 @@ function EditorialSkillRow({
             {skill.name}
           </h4>
         </div>
-        <p
-          className={`mt-1.5 max-w-[56ch] text-sm leading-[1.68] ${
-            isFamiliar ? 'text-[var(--color-text-muted)]' : 'text-[var(--color-text-secondary)]'
-          }`}
-        >
+        <p className="mt-1.5 max-w-[56ch] text-sm leading-[1.68] text-[var(--color-text-secondary)]">
           {skill.description}
         </p>
       </div>
@@ -181,7 +172,7 @@ export function CapabilityMapSection() {
                           ? 'bg-[var(--color-navy)]'
                           : item.rank === 2
                             ? 'bg-[var(--color-navy)]/75'
-                            : 'bg-[var(--color-navy)]/45'
+                            : 'bg-[var(--color-navy)]/65'
                         : 'bg-[var(--color-border-strong)]/60'
                     }`}
                   />
@@ -191,9 +182,7 @@ export function CapabilityMapSection() {
                 className={
                   item.rank === 3
                     ? 'font-semibold text-[var(--color-navy)]'
-                    : item.rank === 2
-                      ? 'font-medium text-[var(--color-text-secondary)]'
-                      : 'text-[var(--color-text-muted)]'
+                    : 'font-medium text-[var(--color-text-secondary)]'
                 }
               >
                 {item.level}

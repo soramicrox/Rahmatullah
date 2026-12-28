@@ -71,6 +71,13 @@ export const SKILL_GROUPS: SkillGroup[] = [
           'Designing structured prompts, context management, multi-agent workflows, and evaluating AI outputs.',
       },
       {
+        name: 'Office & Workspace',
+        level: 'Proficient',
+        dots: 5,
+        description:
+          'Microsoft Office and Google Workspace for documentation and administration.',
+      },
+      {
         name: 'AI-Assisted Web Development',
         level: 'Intermediate',
         dots: 3,
@@ -85,17 +92,10 @@ export const SKILL_GROUPS: SkillGroup[] = [
       },
       {
         name: 'Database & API Basics',
-        level: 'Familiar',
-        dots: 2,
+        level: 'Intermediate',
+        dots: 3,
         description:
           'Understanding relational database concepts (Supabase/PostgreSQL) and basic API integration.',
-      },
-      {
-        name: 'Office & Workspace',
-        level: 'Proficient',
-        dots: 5,
-        description:
-          'Microsoft Office and Google Workspace for documentation and administration.',
       },
     ],
   },
