@@ -1,4 +1,4 @@
-import {motion} from 'motion/react';
+import {motion, useReducedMotion} from 'motion/react';
 import type {NavSection} from '../types/navigation';
 import {CapabilityMapSection} from './skills/CapabilityMapSection';
 import {ToolsEcosystemSection} from './skills/ToolsEcosystemSection';
@@ -10,7 +10,7 @@ interface SkillsViewProps {
   onSelectSection: (section: NavSection) => void;
 }
 
-const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 const PROFILE_ANCHORS = [
   {index: '01', label: 'Core Competencies', targetId: 'skills-competencies'},
@@ -19,6 +19,8 @@ const PROFILE_ANCHORS = [
 ] as const;
 
 export function SkillsView({onSelectSection}: SkillsViewProps) {
+  const prefersReducedMotion = useReducedMotion();
+
   const scrollToTarget = (targetId: string) => {
     const target = document.getElementById(targetId);
     if (target) {
@@ -41,9 +43,9 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
       <div className="relative z-10 mx-auto max-w-7xl px-6 sm:px-12 lg:px-16">
         {/* Quiet editorial index bar */}
         <motion.div
-          initial={{opacity: 0, y: 8}}
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
           animate={{opacity: 1, y: 0}}
-          transition={{duration: 0.4, ease: EASE_OUT_CUBIC}}
+          transition={{duration: prefersReducedMotion ? 0 : 0.25, ease: EASE_OUT}}
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--color-border)] pt-5 pb-4 text-xs font-medium text-[var(--color-text-muted)] sm:pt-24 sm:pb-4 lg:pt-28"
         >
           <div className="flex items-center gap-2.5">
@@ -61,10 +63,10 @@ export function SkillsView({onSelectSection}: SkillsViewProps) {
         {/* Section 01: Introduction */}
         <motion.section
           aria-label="Skills introduction"
-          initial={{opacity: 0, y: 14}}
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
           animate={{opacity: 1, y: 0}}
-          transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-          className="pt-10 pb-12 sm:pt-14 sm:pb-16 lg:pt-16"
+          transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
+          className="pt-9 pb-10 sm:pt-12 sm:pb-14 lg:pt-14"
         >
           <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-end">
             <div className="lg:col-span-7">

@@ -1,7 +1,10 @@
 import {useState} from 'react';
+import {motion, useReducedMotion} from 'motion/react';
 import {ArrowRight, Check, Copy, Mail} from 'lucide-react';
 import type {NavSection} from '../../types/navigation';
 import {copyEmailText} from './skillsData';
+
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 interface CollaborationCtaSectionProps {
   onSelectSection: (section: NavSection) => void;
@@ -12,6 +15,7 @@ export function CollaborationCtaSection({
 }: CollaborationCtaSectionProps) {
   const [showContactCard, setShowContactCard] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
 
   const contactEmail = 'rahmatullah.surel@gmail.com';
   const gmailComposeUrl =
@@ -28,9 +32,15 @@ export function CollaborationCtaSection({
   return (
     <section
       aria-label="Next steps"
-      className="border-t border-[var(--color-border)] py-16 sm:py-22"
+      className="border-t border-[var(--color-border)] py-12 sm:py-16"
     >
-      <div className="flex flex-col items-start justify-between gap-8 sm:flex-row sm:items-end">
+      <motion.div
+        initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
+        whileInView={{opacity: 1, y: 0}}
+        viewport={{once: true, amount: 0.05}}
+        transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
+        className="flex flex-col items-start justify-between gap-8 sm:flex-row sm:items-end"
+      >
         <div className="max-w-xl">
           <span className="font-mono text-xs font-semibold tracking-[0.06em] text-[var(--color-navy)]/75 uppercase">
             Collaboration
@@ -66,7 +76,7 @@ export function CollaborationCtaSection({
             <span>Contact Me</span>
           </button>
         </div>
-      </div>
+      </motion.div>
 
       {showContactCard && (
         <div className="mt-8 flex flex-col gap-4 border-t border-[var(--color-border)] pt-6 sm:flex-row sm:items-center sm:justify-between">

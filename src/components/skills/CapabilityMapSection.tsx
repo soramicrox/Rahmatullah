@@ -1,8 +1,8 @@
 import {useState} from 'react';
-import {motion} from 'motion/react';
+import {motion, useReducedMotion} from 'motion/react';
 import {CORE_SPECIALTY, SKILL_GROUPS, type SkillItem} from './skillsData';
 
-const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 type DomainFilter = 'all' | 'it-support' | 'tech' | 'creative' | 'professional';
 type SkillLevel = SkillItem['level'];
@@ -91,8 +91,8 @@ function EditorialSkillRow({
 
   return (
     <li
-      className={`group grid grid-cols-1 gap-2 border-b border-[var(--color-border)] py-5 first:pt-0 last:border-b-0 last:pb-0 sm:grid-cols-12 sm:items-baseline sm:gap-6 ${
-        prominent ? 'sm:py-6' : 'sm:py-4.5'
+      className={`group grid grid-cols-1 gap-1.5 border-b border-[var(--color-border)] py-3.5 first:pt-0 last:border-b-0 last:pb-0 sm:grid-cols-12 sm:items-baseline sm:gap-6 ${
+        prominent ? 'sm:py-4' : 'sm:py-3.5'
       }`}
     >
       <div className="sm:col-span-8">
@@ -125,6 +125,17 @@ function EditorialSkillRow({
 
 export function CapabilityMapSection() {
   const [filter, setFilter] = useState<DomainFilter>('all');
+  const [hasFiltered, setHasFiltered] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
+
+  const skipReveal = prefersReducedMotion || hasFiltered;
+  const revealInitial = skipReveal ? false : {opacity: 0, y: 10};
+  const revealTransition = {duration: skipReveal ? 0 : 0.28, ease: EASE_OUT};
+
+  const handleFilterChange = (next: DomainFilter) => {
+    setHasFiltered(true);
+    setFilter(next);
+  };
 
   const SpecialtyIcon = CORE_SPECIALTY.icon;
   const showSpecialty = filter === 'all' || filter === 'it-support';
@@ -139,7 +150,7 @@ export function CapabilityMapSection() {
     <section
       id="skills-competencies"
       aria-label="Core Competencies"
-      className="scroll-mt-24 pt-12 pb-16 sm:pt-16 sm:pb-22"
+      className="scroll-mt-24 pt-10 pb-12 sm:pt-14 sm:pb-16"
     >
       {/* Section Header + Scale Legend */}
       <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
@@ -204,7 +215,7 @@ export function CapabilityMapSection() {
             <button
               key={option.id}
               type="button"
-              onClick={() => setFilter(option.id)}
+              onClick={() => handleFilterChange(option.id)}
               aria-pressed={isSelected}
               className={`relative -mb-[1px] cursor-pointer border-b-2 pb-3 text-sm whitespace-nowrap transition-colors duration-200 ${
                 isSelected
@@ -221,13 +232,13 @@ export function CapabilityMapSection() {
       {/* Core Specialty Feature Band — Single Dominant Anchor */}
       {showSpecialty && (
         <motion.article
-          initial={{opacity: 0, y: 12}}
+          initial={revealInitial}
           whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.08}}
-          transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-          className="mt-10 rounded-2xl bg-[var(--color-navy)] px-6 py-8 text-[var(--color-linen)] shadow-[0_14px_34px_rgba(20,33,61,0.14)] sm:px-10 sm:py-10 lg:px-12 lg:py-12"
+          viewport={{once: true, amount: 0.05}}
+          transition={revealTransition}
+          className="mt-8 rounded-2xl bg-[var(--color-navy)] px-6 py-7 text-[var(--color-linen)] shadow-[0_14px_34px_rgba(20,33,61,0.14)] sm:px-9 sm:py-8 lg:px-10 lg:py-9"
         >
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-center lg:gap-10">
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-center lg:gap-10">
             <div className="lg:col-span-8">
               <div className="flex items-center gap-3">
                 <SpecialtyIcon
@@ -240,10 +251,10 @@ export function CapabilityMapSection() {
                 </span>
               </div>
 
-              <h3 className="mt-4 font-[var(--font-display)] text-3xl font-bold tracking-[-0.025em] text-[var(--color-linen)] sm:text-[2.25rem]">
+              <h3 className="mt-3.5 font-[var(--font-display)] text-3xl font-bold tracking-[-0.025em] text-[var(--color-linen)] sm:text-[2.25rem]">
                 {CORE_SPECIALTY.title}
               </h3>
-              <p className="mt-3 max-w-[54ch] text-base leading-[1.72] text-[#F1ECE3]/85">
+              <p className="mt-2.5 max-w-[54ch] text-base leading-[1.68] text-[#F1ECE3]/85">
                 {CORE_SPECIALTY.description}
               </p>
             </div>
@@ -261,14 +272,14 @@ export function CapabilityMapSection() {
       {/* Primary Technical Group — Open Editorial Ledger */}
       {techGroup && (
         <motion.div
-          initial={{opacity: 0, y: 12}}
+          initial={revealInitial}
           whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.08}}
-          transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-          className={`grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12 ${
+          viewport={{once: true, amount: 0.05}}
+          transition={revealTransition}
+          className={`grid grid-cols-1 gap-6 lg:grid-cols-12 lg:gap-12 ${
             showSpecialty
-              ? 'mt-12 border-t border-[var(--color-border)] pt-10'
-              : 'mt-10'
+              ? 'mt-9 border-t border-[var(--color-border)] pt-8'
+              : 'mt-8'
           }`}
         >
           <div className="lg:col-span-4">
@@ -279,10 +290,10 @@ export function CapabilityMapSection() {
               <span aria-hidden="true" className="h-[1px] w-4 bg-[var(--color-amber)]" />
               <techGroup.icon className="h-4 w-4 text-[var(--color-navy)]" strokeWidth={1.75} aria-hidden="true" />
             </div>
-            <h3 className="mt-3 font-[var(--font-display)] text-xl font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-2xl">
+            <h3 className="mt-2.5 font-[var(--font-display)] text-xl font-bold tracking-[-0.02em] text-[var(--color-navy)] sm:text-2xl">
               {techGroup.title}
             </h3>
-            <p className="mt-2 font-mono text-xs text-[var(--color-text-muted)] tabular-nums">
+            <p className="mt-1.5 font-mono text-xs text-[var(--color-text-muted)] tabular-nums">
               {String(techGroup.skills.length).padStart(2, '0')} capabilities
             </p>
           </div>
@@ -300,11 +311,11 @@ export function CapabilityMapSection() {
         <div
           className={`${
             showSpecialty || techGroup
-              ? 'mt-12 border-t border-[var(--color-border)] pt-10'
-              : 'mt-10'
+              ? 'mt-9 border-t border-[var(--color-border)] pt-8'
+              : 'mt-8'
           } ${
             supportingGroups.length > 1
-              ? 'grid grid-cols-1 gap-12 lg:grid-cols-2 lg:gap-16'
+              ? 'grid grid-cols-1 gap-10 lg:grid-cols-2 lg:gap-14'
               : 'max-w-3xl'
           }`}
         >
@@ -313,13 +324,13 @@ export function CapabilityMapSection() {
             return (
               <motion.div
                 key={group.title}
-                initial={{opacity: 0, y: 12}}
+                initial={revealInitial}
                 whileInView={{opacity: 1, y: 0}}
-                viewport={{once: true, amount: 0.08}}
-                transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
+                viewport={{once: true, amount: 0.05}}
+                transition={revealTransition}
                 className="min-w-0"
               >
-                <div className="mb-6 flex items-baseline justify-between gap-4 border-b border-[var(--color-navy)]/20 pb-3.5">
+                <div className="mb-4 flex items-baseline justify-between gap-4 border-b border-[var(--color-navy)]/20 pb-2.5">
                   <div className="flex items-center gap-2.5">
                     <span className="font-mono text-xs font-semibold tabular-nums text-[var(--color-navy)]/75">
                       {group.index}
