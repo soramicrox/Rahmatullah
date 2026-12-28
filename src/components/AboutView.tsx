@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react';
-import {motion} from 'motion/react';
+import {motion, useReducedMotion} from 'motion/react';
 import type {NavSection} from '../types/navigation';
 import {BackgroundAndTimelineSection} from './about/BackgroundAndTimelineSection';
 import {PracticeAndApproachSection} from './about/PracticeAndApproachSection';
@@ -12,7 +12,7 @@ interface AboutViewProps {
   onSelectSection: (section: NavSection) => void;
 }
 
-const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 const STORY_CHAPTERS = [
   {index: '01', label: 'My Background', targetId: 'about-background'},
@@ -24,6 +24,7 @@ type ChapterTargetId = (typeof STORY_CHAPTERS)[number]['targetId'];
 
 export function AboutView({onSelectSection}: AboutViewProps) {
   const [activeChapter, setActiveChapter] = useState<ChapterTargetId>('about-background');
+  const prefersReducedMotion = useReducedMotion();
 
   useEffect(() => {
     const sections = STORY_CHAPTERS.map((ch) => document.getElementById(ch.targetId)).filter(
@@ -77,9 +78,9 @@ export function AboutView({onSelectSection}: AboutViewProps) {
       <div className="relative z-10 mx-auto max-w-6xl px-6 sm:px-10 lg:px-12">
         {/* Quiet editorial index bar */}
         <motion.div
-          initial={{opacity: 0, y: 6}}
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
           animate={{opacity: 1, y: 0}}
-          transition={{duration: 0.35, ease: EASE_OUT_CUBIC}}
+          transition={{duration: prefersReducedMotion ? 0 : 0.25, ease: EASE_OUT}}
           className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[var(--color-border)] pt-6 pb-4 text-xs text-[var(--color-text-secondary)] sm:pt-24 lg:pt-28"
         >
           <div className="flex items-center gap-3">
@@ -96,10 +97,10 @@ export function AboutView({onSelectSection}: AboutViewProps) {
 
         {/* FULL-WIDTH PROFILE INTRODUCTION HEADER */}
         <motion.header
-          initial={{opacity: 0, y: 12}}
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
           animate={{opacity: 1, y: 0}}
-          transition={{duration: 0.42, ease: EASE_OUT_CUBIC}}
-          className="grid grid-cols-1 gap-8 py-10 sm:py-12 lg:grid-cols-12 lg:items-end lg:gap-12 lg:py-14"
+          transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
+          className="grid grid-cols-1 gap-8 py-8 sm:py-10 lg:grid-cols-12 lg:items-end lg:gap-12 lg:py-12"
         >
           {/* Primary Focus: Heading & Lead Introduction */}
           <div className="lg:col-span-7 xl:col-span-8">
@@ -205,7 +206,7 @@ export function AboutView({onSelectSection}: AboutViewProps) {
         </nav>
 
         {/* FULL-WIDTH SINGLE-COLUMN EDITORIAL CONTENT */}
-        <div className="pt-12 sm:pt-14 lg:pt-16">
+        <div className="pt-10 sm:pt-12 lg:pt-14">
           {/* Sections 01 & 02: My Background + Education & Work Experience */}
           <BackgroundAndTimelineSection />
 

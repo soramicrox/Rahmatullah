@@ -1,17 +1,27 @@
-import {motion} from 'motion/react';
+import {motion, useReducedMotion} from 'motion/react';
 import {APPROACH_PRINCIPLES, WHAT_I_DO} from './aboutData';
 
-const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 export function PracticeAndApproachSection() {
+  const prefersReducedMotion = useReducedMotion();
+  const revealInitial = prefersReducedMotion ? false : {opacity: 0, y: 10};
+  const revealTransition = {duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT};
+
   return (
     <>
       {/* Section 03: What I Do — Full-Width Editorial Split */}
       <section
         aria-label="What I Do"
-        className="border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
+        className="border-t border-[var(--color-border)] py-10 sm:py-12 lg:py-14"
       >
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start lg:gap-12">
+        <motion.div
+          initial={revealInitial}
+          whileInView={{opacity: 1, y: 0}}
+          viewport={{once: true, amount: 0.05}}
+          transition={revealTransition}
+          className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start lg:gap-12"
+        >
           <div className="lg:col-span-4">
             <p className="about-chapter-kicker">
               <span className="about-chapter-kicker-rule" aria-hidden="true" />
@@ -27,19 +37,13 @@ export function PracticeAndApproachSection() {
             </p>
           </div>
 
-          <motion.div
-            initial={{opacity: 0, y: 10}}
-            whileInView={{opacity: 1, y: 0}}
-            viewport={{once: true, amount: 0.1}}
-            transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-            className="grid grid-cols-1 gap-8 sm:grid-cols-2 sm:gap-10 lg:col-span-8"
-          >
+          <div className="grid grid-cols-1 gap-8 sm:grid-cols-2 sm:gap-10 lg:col-span-8">
             {WHAT_I_DO.map((item) => {
               const Icon = item.icon;
               return (
                 <article
                   key={item.title}
-                  className="flex min-w-0 flex-col border-t border-[var(--color-navy)]/20 pt-6"
+                  className="flex min-w-0 flex-col border-t border-[var(--color-navy)]/20 pt-5"
                 >
                   <div className="flex items-center justify-between gap-4">
                     <span className="font-mono text-xs font-semibold text-[var(--color-navy)]/75 tabular-nums">
@@ -50,25 +54,31 @@ export function PracticeAndApproachSection() {
                     </span>
                   </div>
 
-                  <h3 className="mt-5 font-[var(--font-display)] text-[1.25rem] font-bold tracking-[-0.018em] text-[var(--color-navy)]">
+                  <h3 className="mt-4 font-[var(--font-display)] text-[1.25rem] font-bold tracking-[-0.018em] text-[var(--color-navy)]">
                     {item.title}
                   </h3>
-                  <p className="mt-2.5 text-[15px] leading-[1.72] text-[var(--color-text-secondary)]">
+                  <p className="mt-2 text-[15px] leading-[1.7] text-[var(--color-text-secondary)]">
                     {item.description}
                   </p>
                 </article>
               );
             })}
-          </motion.div>
-        </div>
+          </div>
+        </motion.div>
       </section>
 
       {/* Section 04: My Approach — Full-Width Four-Column Architectural Row */}
       <section
         aria-label="My Approach"
-        className="border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
+        className="border-t border-[var(--color-border)] py-10 sm:py-12 lg:py-14"
       >
-        <div className="space-y-9">
+        <motion.div
+          initial={revealInitial}
+          whileInView={{opacity: 1, y: 0}}
+          viewport={{once: true, amount: 0.05}}
+          transition={revealTransition}
+          className="space-y-7"
+        >
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-end lg:gap-12">
             <div className="lg:col-span-7">
               <p className="about-chapter-kicker">
@@ -87,19 +97,13 @@ export function PracticeAndApproachSection() {
             </p>
           </div>
 
-          <motion.ol
-            initial={{opacity: 0, y: 10}}
-            whileInView={{opacity: 1, y: 0}}
-            viewport={{once: true, amount: 0.1}}
-            transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-            className="grid grid-cols-1 border-b border-[var(--color-border)] sm:grid-cols-2 sm:gap-x-10 lg:grid-cols-4 lg:gap-x-8"
-          >
+          <ol className="grid grid-cols-1 border-b border-[var(--color-border)] sm:grid-cols-2 sm:gap-x-10 lg:grid-cols-4 lg:gap-x-8">
             {APPROACH_PRINCIPLES.map((item) => {
               const PrincipleIcon = item.icon;
               return (
                 <li
                   key={item.title}
-                  className="group flex flex-col border-t border-[var(--color-border)] py-7 sm:py-8"
+                  className="group flex flex-col border-t border-[var(--color-border)] py-6 sm:py-7"
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div>
@@ -118,17 +122,17 @@ export function PracticeAndApproachSection() {
                     </span>
                   </div>
 
-                  <h3 className="mt-5 font-[var(--font-display)] text-[1.0625rem] font-bold tracking-[-0.015em] text-[var(--color-navy)]">
+                  <h3 className="mt-4 font-[var(--font-display)] text-[1.0625rem] font-bold tracking-[-0.015em] text-[var(--color-navy)]">
                     {item.title}
                   </h3>
-                  <p className="mt-2 text-[14.5px] leading-[1.68] text-[var(--color-text-secondary)]">
+                  <p className="mt-2 text-[14.5px] leading-[1.66] text-[var(--color-text-secondary)]">
                     {item.description}
                   </p>
                 </li>
               );
             })}
-          </motion.ol>
-        </div>
+          </ol>
+        </motion.div>
       </section>
     </>
   );

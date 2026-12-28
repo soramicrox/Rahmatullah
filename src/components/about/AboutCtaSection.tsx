@@ -1,7 +1,10 @@
 import {useState} from 'react';
+import {motion, useReducedMotion} from 'motion/react';
 import {ArrowRight, Check, Copy, Mail} from 'lucide-react';
 import type {NavSection} from '../../types/navigation';
 import {copyEmailText} from './aboutData';
+
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 interface AboutCtaSectionProps {
   onSelectSection: (section: NavSection) => void;
@@ -10,6 +13,7 @@ interface AboutCtaSectionProps {
 export function AboutCtaSection({onSelectSection}: AboutCtaSectionProps) {
   const [showContactCard, setShowContactCard] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
 
   const contactEmail = 'rahmatullah.surel@gmail.com';
   const gmailComposeUrl =
@@ -26,9 +30,15 @@ export function AboutCtaSection({onSelectSection}: AboutCtaSectionProps) {
   return (
     <section
       aria-label="Contact call to action"
-      className="border-t border-[var(--color-border)] py-12 sm:py-16 lg:py-[4.5rem]"
+      className="border-t border-[var(--color-border)] py-10 sm:py-12 lg:py-14"
     >
-      <div className="flex flex-col items-start justify-between gap-7 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-7 shadow-[0_6px_24px_rgba(20,33,61,0.035)] sm:p-9 lg:flex-row lg:items-center lg:gap-10 lg:p-10">
+      <motion.div
+        initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
+        whileInView={{opacity: 1, y: 0}}
+        viewport={{once: true, amount: 0.05}}
+        transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
+        className="flex flex-col items-start justify-between gap-7 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_6px_24px_rgba(20,33,61,0.035)] sm:p-8 lg:flex-row lg:items-center lg:gap-10 lg:p-9"
+      >
         <div className="max-w-xl">
           <p className="about-chapter-kicker">
             <span className="about-chapter-kicker-rule" aria-hidden="true" />
@@ -65,7 +75,7 @@ export function AboutCtaSection({onSelectSection}: AboutCtaSectionProps) {
             <span>Contact Me</span>
           </button>
         </div>
-      </div>
+      </motion.div>
 
       {showContactCard && (
         <div className="mt-4 flex flex-col gap-4 rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-6 shadow-[0_4px_18px_rgba(20,33,61,0.045)] sm:flex-row sm:items-center sm:justify-between sm:px-8">

@@ -1,4 +1,4 @@
-import {motion} from 'motion/react';
+import {motion, useReducedMotion} from 'motion/react';
 import {
   A_FEW_THINGS,
   BEYOND_WORK_TEXT,
@@ -7,10 +7,13 @@ import {
   LOOKING_FOR_TEXT,
 } from './aboutData';
 
-const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 export function PersonalNotesAndNarrativeSection() {
   const [leadNote, ...secondaryNotes] = A_FEW_THINGS;
+  const prefersReducedMotion = useReducedMotion();
+  const revealInitial = prefersReducedMotion ? false : {opacity: 0, y: 10};
+  const revealTransition = {duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT};
 
   return (
     <>
@@ -18,7 +21,7 @@ export function PersonalNotesAndNarrativeSection() {
       <section
         id="about-notes"
         aria-label="A Few Things About Me"
-        className="scroll-mt-24 border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
+        className="scroll-mt-24 border-t border-[var(--color-border)] py-10 sm:py-12 lg:py-14"
       >
         <div className="max-w-xl">
           <p className="about-chapter-kicker">
@@ -33,14 +36,14 @@ export function PersonalNotesAndNarrativeSection() {
         </div>
 
         <motion.div
-          initial={{opacity: 0, y: 10}}
+          initial={revealInitial}
           whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.12}}
-          transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-          className="mt-9"
+          viewport={{once: true, amount: 0.05}}
+          transition={revealTransition}
+          className="mt-7"
         >
           {/* Lead Note — full-width editorial statement */}
-          <article className="border-y border-[var(--color-border)] py-8 sm:py-10 lg:grid lg:grid-cols-12 lg:items-baseline lg:gap-12">
+          <article className="border-y border-[var(--color-border)] py-6 sm:py-7 lg:grid lg:grid-cols-12 lg:items-baseline lg:gap-12">
             <p className="font-mono text-xs font-semibold text-[var(--color-text-muted)] tabular-nums lg:col-span-2">
               Note 01
             </p>
@@ -51,7 +54,7 @@ export function PersonalNotesAndNarrativeSection() {
 
           {/* Secondary Notes — matching typography for 2 total notes, 2-col split for 3+ */}
           {secondaryNotes.length === 1 ? (
-            <article className="border-b border-[var(--color-border)] py-8 sm:py-10 lg:grid lg:grid-cols-12 lg:items-baseline lg:gap-12">
+            <article className="border-b border-[var(--color-border)] py-6 sm:py-7 lg:grid lg:grid-cols-12 lg:items-baseline lg:gap-12">
               <p className="font-mono text-xs font-semibold text-[var(--color-text-muted)] tabular-nums lg:col-span-2">
                 Note 02
               </p>
@@ -84,14 +87,14 @@ export function PersonalNotesAndNarrativeSection() {
       {/* Section 06: Currently Exploring — Full-Width Recessed Tonal Band */}
       <section
         aria-label="Currently Exploring"
-        className="border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
+        className="border-t border-[var(--color-border)] py-10 sm:py-12 lg:py-14"
       >
         <motion.div
-          initial={{opacity: 0, y: 10}}
+          initial={revealInitial}
           whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.15}}
-          transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-          className="grid grid-cols-1 gap-8 rounded-2xl bg-[var(--color-surface)]/85 p-7 sm:p-9 lg:grid-cols-12 lg:items-start lg:gap-12 lg:p-11"
+          viewport={{once: true, amount: 0.05}}
+          transition={revealTransition}
+          className="grid grid-cols-1 gap-8 rounded-2xl bg-[var(--color-surface)]/85 p-6 sm:p-8 lg:grid-cols-12 lg:items-start lg:gap-12 lg:p-9"
         >
           <div className="lg:col-span-7">
             <p className="about-chapter-kicker">
@@ -134,11 +137,17 @@ export function PersonalNotesAndNarrativeSection() {
       {/* Sections 07 & 08: Balanced Contrasting Perspective Cards */}
       <section
         aria-label="Beyond Work and Looking For"
-        className="border-t border-[var(--color-border)] pt-14 pb-10 sm:pt-16 sm:pb-12 lg:pt-20 lg:pb-14"
+        className="border-t border-[var(--color-border)] pt-10 pb-8 sm:pt-12 sm:pb-10 lg:pt-14 lg:pb-12"
       >
-        <div className="grid grid-cols-1 gap-6 md:grid-cols-2 md:items-stretch lg:gap-8">
+        <motion.div
+          initial={revealInitial}
+          whileInView={{opacity: 1, y: 0}}
+          viewport={{once: true, amount: 0.05}}
+          transition={revealTransition}
+          className="grid grid-cols-1 gap-6 md:grid-cols-2 md:items-stretch lg:gap-8"
+        >
           {/* Beyond Work — Light Structural Card */}
-          <article className="flex flex-col justify-between rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-7 shadow-[0_2px_12px_rgba(20,33,61,0.03)] sm:p-9">
+          <article className="flex flex-col justify-between rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_2px_12px_rgba(20,33,61,0.03)] sm:p-8">
             <div>
               <p className="text-xs font-semibold tracking-[0.02em] text-[var(--color-text-muted)]">
                 Personal Perspective
@@ -148,13 +157,13 @@ export function PersonalNotesAndNarrativeSection() {
               </h2>
             </div>
 
-            <p className="mt-6 max-w-[48ch] text-[15.5px] leading-[1.76] text-[var(--color-text-secondary)]">
+            <p className="mt-5 max-w-[48ch] text-[15.5px] leading-[1.72] text-[var(--color-text-secondary)]">
               {BEYOND_WORK_TEXT}
             </p>
           </article>
 
           {/* What I'm Looking For — Contrasting Deep Navy Card */}
-          <article className="flex flex-col justify-between rounded-2xl bg-[var(--color-navy)] p-7 text-[var(--color-linen)] shadow-[0_14px_34px_rgba(20,33,61,0.14)] sm:p-9">
+          <article className="flex flex-col justify-between rounded-2xl bg-[var(--color-navy)] p-6 text-[var(--color-linen)] shadow-[0_14px_34px_rgba(20,33,61,0.14)] sm:p-8">
             <div>
               <p className="text-xs font-semibold tracking-[0.02em] text-[var(--color-amber)]">
                 Looking Forward
@@ -164,11 +173,11 @@ export function PersonalNotesAndNarrativeSection() {
               </h2>
             </div>
 
-            <p className="about-dark-prose mt-6 max-w-[48ch] text-[15.5px] leading-[1.76] text-[#F1ECE3]/92">
+            <p className="about-dark-prose mt-5 max-w-[48ch] text-[15.5px] leading-[1.72] text-[#F1ECE3]/92">
               {LOOKING_FOR_TEXT}
             </p>
           </article>
-        </div>
+        </motion.div>
       </section>
     </>
   );

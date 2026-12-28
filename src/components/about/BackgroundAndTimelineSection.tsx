@@ -1,4 +1,4 @@
-import {motion} from 'motion/react';
+import {motion, useReducedMotion} from 'motion/react';
 import {Briefcase, GraduationCap} from 'lucide-react';
 import {
   BACKGROUND_STORY,
@@ -6,22 +6,26 @@ import {
   WORK_EXPERIENCE,
 } from './aboutData';
 
-const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
+const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 export function BackgroundAndTimelineSection() {
+  const prefersReducedMotion = useReducedMotion();
+  const revealInitial = prefersReducedMotion ? false : {opacity: 0, y: 10};
+  const revealTransition = {duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT};
+
   return (
     <>
       {/* Section 01: My Background — Full-Width Editorial Split */}
       <section
         id="about-background"
         aria-label="My Background"
-        className="scroll-mt-24 pb-14 sm:pb-16 lg:pb-20"
+        className="scroll-mt-24 pb-10 sm:pb-12 lg:pb-14"
       >
         <motion.div
-          initial={{opacity: 0, y: 12}}
+          initial={revealInitial}
           whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.2}}
-          transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
+          viewport={{once: true, amount: 0.05}}
+          transition={revealTransition}
           className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start lg:gap-12"
         >
           <div className="lg:col-span-4">
@@ -61,9 +65,9 @@ export function BackgroundAndTimelineSection() {
       <section
         id="about-experience"
         aria-label="Education and Work Experience"
-        className="scroll-mt-24 border-t border-[var(--color-border)] py-14 sm:py-16 lg:py-20"
+        className="scroll-mt-24 border-t border-[var(--color-border)] py-10 sm:py-12 lg:py-14"
       >
-        <div className="space-y-9">
+        <div className="space-y-7">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-end lg:gap-12">
             <div className="lg:col-span-7">
               <p className="about-chapter-kicker">
@@ -117,11 +121,11 @@ export function BackgroundAndTimelineSection() {
             </div>
 
             <motion.ol
-              initial={{opacity: 0, y: 10}}
+              initial={revealInitial}
               whileInView={{opacity: 1, y: 0}}
-              viewport={{once: true, amount: 0.15}}
-              transition={{duration: 0.45, ease: EASE_OUT_CUBIC}}
-              className="space-y-6 sm:space-y-7"
+              viewport={{once: true, amount: 0.05}}
+              transition={revealTransition}
+              className="space-y-5 sm:space-y-6"
             >
               {WORK_EXPERIENCE.map((job, index) => {
                 const isLast = index === WORK_EXPERIENCE.length - 1;
