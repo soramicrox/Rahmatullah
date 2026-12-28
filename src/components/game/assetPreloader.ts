@@ -15,7 +15,7 @@ export const EOC_ASSETS = {
   createProfile: '/assets/aistudio/profile/background_polos.jpg',
   lordSelection: '/assets/aistudio/lord_selection_bg_clean.webp',
   mapSelection: '/assets/aistudio/maps_selection_bg_clean.webp',
-  skirmishSetup: '/assets/aistudio/skirmish_setup_bg_clean.webp',
+  skirmishSetup: '/assets/aistudio/skirmish/polos.webp',
   options: '/assets/aistudio/options/polos.webp',
   logoMenu: '/assets/aistudio/logo_semua_menu.png',
   menuBtnNewGame: '/assets/aistudio/menu_btns/newgame.png',
@@ -43,14 +43,12 @@ export const EOC_ASSETS = {
   profileBanner10: '/assets/aistudio/profile/banner10.png',
   profileBanner11: '/assets/aistudio/profile/banner11.png',
   profileBanner12: '/assets/aistudio/profile/banner12.png',
+  sharedRibbon: '/assets/aistudio/shared/tabel_informasi.png',
+  sharedBtn: '/assets/aistudio/shared/tombol_informasi.png',
   loadBg: '/assets/aistudio/load/polos.webp',
-  loadTitle: '/assets/aistudio/load/load.png',
   loadPanel: '/assets/aistudio/load/tabel.png',
-  loadBack: '/assets/aistudio/load/back.png',
-  optionsTitle: '/assets/aistudio/options/tabel_options.png',
   optionsPanel: '/assets/aistudio/options/tabel_besar.png',
-  optionsBack: '/assets/aistudio/options/back.png',
-  optionsApply: '/assets/aistudio/options/apply.png',
+  creditsPanel: '/assets/aistudio/credits/tabel_dan_logo.png',
 } as const;
 
 export type EocAssetKey = keyof typeof EOC_ASSETS;
@@ -94,14 +92,12 @@ export const EOC_MENU_UI_ASSETS: ReadonlyArray<{key: Exclude<EocAssetKey, 'loadi
   {key: 'profileBanner10', url: EOC_ASSETS.profileBanner10, label: 'Banner 10'},
   {key: 'profileBanner11', url: EOC_ASSETS.profileBanner11, label: 'Banner 11'},
   {key: 'profileBanner12', url: EOC_ASSETS.profileBanner12, label: 'Banner 12'},
+  {key: 'sharedRibbon', url: EOC_ASSETS.sharedRibbon, label: 'Shared Header Ribbon'},
+  {key: 'sharedBtn', url: EOC_ASSETS.sharedBtn, label: 'Shared Action Button'},
   {key: 'loadBg', url: EOC_ASSETS.loadBg, label: 'Load Game Background'},
-  {key: 'loadTitle', url: EOC_ASSETS.loadTitle, label: 'Load Game Header'},
   {key: 'loadPanel', url: EOC_ASSETS.loadPanel, label: 'Load Game Panel'},
-  {key: 'loadBack', url: EOC_ASSETS.loadBack, label: 'Load Game Back Button'},
-  {key: 'optionsTitle', url: EOC_ASSETS.optionsTitle, label: 'Options Header'},
   {key: 'optionsPanel', url: EOC_ASSETS.optionsPanel, label: 'Options Panel'},
-  {key: 'optionsBack', url: EOC_ASSETS.optionsBack, label: 'Options Back Button'},
-  {key: 'optionsApply', url: EOC_ASSETS.optionsApply, label: 'Options Apply Button'},
+  {key: 'creditsPanel', url: EOC_ASSETS.creditsPanel, label: 'Credits Panel'},
 ];
 
 /** Original PNG backup URLs used strictly as an automatic fallback if WebP fails. */

@@ -22,9 +22,9 @@ interface EmpireLoadGameProps<T extends SavedBattleItem> {
 }
 
 const BG_URL = '/assets/aistudio/load/polos.webp';
-const TITLE_URL = '/assets/aistudio/load/load.png';
+const TITLE_URL = '/assets/aistudio/shared/tabel_informasi.png';
 const PANEL_URL = '/assets/aistudio/load/tabel.png';
-const BACK_URL = '/assets/aistudio/load/back.png';
+const BACK_URL = '/assets/aistudio/shared/tombol_informasi.png';
 
 export function EmpireLoadGame<T extends SavedBattleItem>({
   savedBattles,
@@ -65,15 +65,22 @@ export function EmpireLoadGame<T extends SavedBattleItem>({
       {/* 3. KONTEN UTAMA: HEADER LOAD GAME + PANEL TENGAH + BACK */}
       <main className="relative z-10 flex h-full w-full flex-col items-center justify-between px-[clamp(14px,3.5cqw,48px)] pt-[clamp(10px,3cqh,34px)] pb-[clamp(12px,3.4cqh,32px)]">
         {/* Header PNG (sudah ada teks "Load Game") */}
-        <header className="pointer-events-none shrink-0">
+        <header className="pointer-events-none relative inline-flex shrink-0 items-center justify-center">
           <img
             src={TITLE_URL}
-            alt="Load Game"
+            alt=""
+            aria-hidden="true"
             fetchPriority="high"
             decoding="async"
             draggable={false}
-            className="block h-[clamp(34px,11cqh,66px)] w-auto max-w-[62cqw] object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.85)]"
+            className="block h-[clamp(36px,11cqh,64px)] w-auto max-w-[54cqw] object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.85)]"
           />
+          <h1
+            className="absolute inset-0 flex items-center justify-center px-[10%] text-[clamp(13px,3.4cqh,24px)] font-extrabold tracking-[0.07em] whitespace-nowrap text-[#fae8b4] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+            style={{fontFamily: "'Cinzel', serif"}}
+          >
+            Load Game
+          </h1>
         </header>
 
         {/* Panel Tengah (tabel.png — sudah ada ikon folder di atas tengah!) */}
@@ -173,16 +180,24 @@ export function EmpireLoadGame<T extends SavedBattleItem>({
             title="Back"
             {...menuPressEvents}
             onClick={(e) => runMenuPress(e.currentTarget, onBack)}
-            className="eoc-menu-press inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0 outline-none"
+            className="eoc-menu-press relative inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0 outline-none"
           >
             <img
               src={BACK_URL}
-              alt="Back"
+              alt=""
+              aria-hidden="true"
               fetchPriority="high"
               decoding="async"
               draggable={false}
-              className="pointer-events-none block h-[clamp(36px,11cqh,64px)] w-auto max-w-[54cqw] object-contain"
+              className="pointer-events-none block h-[clamp(36px,10.5cqh,62px)] w-auto max-w-[54cqw] object-contain"
             />
+            <span
+              className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 px-[12%] text-[clamp(12px,3cqh,20px)] font-extrabold tracking-[0.06em] whitespace-nowrap text-[#fae8b4] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+              style={{fontFamily: "'Cinzel', serif"}}
+            >
+              <svg className="h-[0.95em] w-[1.15em] shrink-0 text-[#f5c84c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><path d="M12 19l-7-7 7-7" /></svg>
+              <span>Back</span>
+            </span>
           </button>
         </footer>
       </main>

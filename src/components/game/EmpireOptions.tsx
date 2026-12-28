@@ -26,10 +26,10 @@ interface EmpireOptionsProps {
 }
 
 const BG_URL = '/assets/aistudio/options/polos.webp';
-const TITLE_URL = '/assets/aistudio/options/tabel_options.png';
+const TITLE_URL = '/assets/aistudio/shared/tabel_informasi.png';
 const PANEL_URL = '/assets/aistudio/options/tabel_besar.png';
-const BACK_URL = '/assets/aistudio/options/back.png';
-const APPLY_URL = '/assets/aistudio/options/apply.png';
+const BACK_URL = '/assets/aistudio/shared/tombol_informasi.png';
+const APPLY_URL = '/assets/aistudio/shared/tombol_informasi.png';
 
 const QUALITY_ORDER: ReadonlyArray<GraphicsQuality> = ['low', 'medium', 'high'];
 const QUALITY_LABEL: Record<GraphicsQuality, string> = {
@@ -216,12 +216,19 @@ export const EmpireOptions: React.FC<EmpireOptionsProps> = ({
           <div className="pointer-events-none absolute top-0 left-1/2 z-20 flex -translate-x-1/2 -translate-y-[106%] items-center justify-center">
             <img
               src={TITLE_URL}
-              alt="Options"
+              alt=""
+              aria-hidden="true"
               fetchPriority="high"
               decoding="async"
               draggable={false}
-              className="block h-[clamp(34px,10.5cqh,62px)] w-auto max-w-[44cqw] object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.82)]"
+              className="block h-[clamp(34px,10.8cqh,62px)] w-auto max-w-[46cqw] object-contain drop-shadow-[0_6px_12px_rgba(0,0,0,0.82)]"
             />
+            <h1
+              className="absolute inset-0 flex items-center justify-center px-[12%] text-[clamp(13px,3.5cqh,25px)] font-extrabold tracking-[0.08em] whitespace-nowrap text-[#fae8b4] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+              style={{fontFamily: "'Cinzel', serif"}}
+            >
+              Options
+            </h1>
           </div>
 
           {/* ISI OPTIONS */}
@@ -410,16 +417,24 @@ export const EmpireOptions: React.FC<EmpireOptionsProps> = ({
               onUiClick();
               runMenuPress(e.currentTarget, onBack);
             }}
-            className="eoc-menu-press inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0 outline-none"
+            className="eoc-menu-press relative inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0 outline-none"
           >
             <img
               src={BACK_URL}
-              alt="Back"
+              alt=""
+              aria-hidden="true"
               fetchPriority="high"
               decoding="async"
               draggable={false}
               className="pointer-events-none block h-[clamp(34px,10.2cqh,58px)] w-auto max-w-[40cqw] object-contain"
             />
+            <span
+              className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 px-[12%] text-[clamp(12px,2.9cqh,19px)] font-extrabold tracking-[0.06em] whitespace-nowrap text-[#fae8b4] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+              style={{fontFamily: "'Cinzel', serif"}}
+            >
+              <svg className="h-[0.95em] w-[1.15em] shrink-0 text-[#f5c84c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 12H5" /><path d="M12 19l-7-7 7-7" /></svg>
+              <span>Back</span>
+            </span>
           </button>
 
           <button
@@ -427,16 +442,24 @@ export const EmpireOptions: React.FC<EmpireOptionsProps> = ({
             aria-label="Apply Options"
             {...menuPressEvents}
             onClick={handleApply}
-            className="eoc-menu-press inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0 outline-none"
+            className="eoc-menu-press relative inline-flex cursor-pointer items-center justify-center border-none bg-transparent p-0 outline-none"
           >
             <img
               src={APPLY_URL}
-              alt="Apply"
+              alt=""
+              aria-hidden="true"
               fetchPriority="high"
               decoding="async"
               draggable={false}
               className="pointer-events-none block h-[clamp(34px,10.2cqh,58px)] w-auto max-w-[40cqw] object-contain"
             />
+            <span
+              className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 px-[12%] text-[clamp(12px,2.9cqh,19px)] font-extrabold tracking-[0.06em] whitespace-nowrap text-[#fae8b4] drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]"
+              style={{fontFamily: "'Cinzel', serif"}}
+            >
+              <svg className="h-[0.95em] w-[0.95em] shrink-0 text-[#f5c84c]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6L9 17l-5-5" /></svg>
+              <span>Apply</span>
+            </span>
           </button>
         </div>
       </main>

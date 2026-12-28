@@ -88,6 +88,8 @@ import {EmpireLoadingScreen} from './EmpireLoadingScreen';
 import {EmpireMainMenu} from './EmpireMainMenu';
 import {EmpireLoadGame} from './EmpireLoadGame';
 import {EmpireOptions} from './EmpireOptions';
+import {EmpireCredits} from './EmpireCredits';
+import {EmpireSkirmishSetup} from './EmpireSkirmishSetup';
 import {preloadStageOneMenuAssets} from './assetPreloader';
 
 type ModalStage =
@@ -246,8 +248,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
   const [mapSizeLabel, setMapSizeLabel] = useState<MapSizeLabel>('Large');
 
   // 8-player Skirmish Setup state
-  const [skirmishRows, setSkirmishRows] = useState<SkirmishPlayerRow[]>(() => createInitial8Rows());
-  const [startingRes, setStartingRes] = useState<StartingResourcePreset>('Normal');
+  const [skirmishRows, setSkirmishRows] = useState<SkirmishPlayerRow[]>(() => createInitial8Rows().map((r) => (r.type === 'human' ? r : {...r, type: 'empty'})));
+  const [startingRes, setStartingRes] = useState<StartingResourcePreset>('High');
+  const [skirmishAdv, setSkirmishAdv] = useState<number>(0);
   const [speedPreset, setSpeedPreset] = useState<GameSpeedPreset>('Normal');
   const [victoryMode, setVictoryMode] = useState<VictoryModePreset>('Conquest');
   const [timeLimit, setTimeLimit] = useState<TimeLimitPreset>('None');
@@ -889,9 +892,9 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
     const resCfg = resPresetToCondition(startingRes);
     const chosenMapId: MapId = mapId;
 
-    const baseHumanGold =
-      resCfg.startingGold ??
-      (resCfg.condition === 'deathmatch' ? 3500 : resCfg.condition === 'crusader' ? 1000 : 280);
+    const basePresetGold = startingRes === 'Deathmatch' ? 10000 : 2000;
+    const playerStartGold = basePresetGold + (skirmishAdv < 0 ? -skirmishAdv * 2000 : 0);
+    const aiStartGold = basePresetGold + (skirmishAdv > 0 ? skirmishAdv * 2000 : 0);
     const timeLimitSec =
       timeLimit === '30 min' ? 1800 : timeLimit === '60 min' ? 3600 : timeLimit === '90 min' ? 5400 : undefined;
 
@@ -900,8 +903,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
       mapId: chosenMapId,
       playerFaction,
       startCondition: resCfg.condition,
-      startingGold: baseHumanGold,
-      aiStartingGold: Math.round(baseHumanGold * aiGoldMultiplier),
+      startingGold: playerStartGold,
+      aiStartingGold: aiStartGold,
       peaceTimeSec,
       timeLimitSec,
       slots: mappedSlots,
@@ -1169,7 +1172,7 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* SCREEN 7: 8-PLAYER SKIRMISH SETUP */}
       {stage === 'lobby' && (
-        <SkirmishSetupView
+        <EmpireSkirmishSetup
           playerBannerId={activeProfile?.bannerId ?? profileBannerId}
           playerBannerColor={activeProfile?.bannerColorHex ?? profileBannerColor}
           selectedKingdomId={selectedKingdomId}
@@ -1177,6 +1180,8 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
           selectedMapStyle={selectedMapStyle}
           mapSizeLabel={mapSizeLabel}
           startingRes={startingRes}
+          advantage={skirmishAdv}
+          onChangeAdvantage={setSkirmishAdv}
           speedPreset={speedPreset}
           victoryMode={victoryMode}
           timeLimit={timeLimit}
@@ -1254,46 +1259,16 @@ export const IsoGameModal = forwardRef<HTMLDivElement, IsoGameModalProps>(functi
 
       {/* CREDITS (Clean custom artwork + live player stats) */}
       {stage === 'credits' && (
-        <AssetFrame src="/assets/aistudio/credits_clean.jpg" alt="Credits" zIndexClass="z-30">
-          {/* Live stats patched cleanly over the bottom stat strip */}
-          <div
-            className="eoc-font-body pointer-events-none absolute flex items-center justify-center gap-[3.5%] text-[clamp(8px,1.2vw,16px)] font-extrabold text-[#2A1806]"
-            style={{
-              left: '27.5%',
-              top: '68.8%',
-              width: '45.0%',
-              height: '7.6%',
-              backgroundImage:
-                'radial-gradient(ellipse at center, rgba(235,213,171,0.98) 0%, rgba(226,198,149,0.96) 72%, rgba(220,189,136,0.9) 100%)',
-            }}
-          >
-            <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <Trophy className="h-[1.05em] w-[1.05em] text-[#915E10]" />
-              {activeStats.matchesWon} Wins
-            </span>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <Award className="h-[1.05em] w-[1.05em] text-[#915E10]" />
-              {activeTrail.completedMissions.length}/50 Trail
-            </span>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap">
-              <Clock className="h-[1.05em] w-[1.05em] text-[#915E10]" />
-              {activeStats.fastestVictorySeconds !== null
-                ? formatDuration(activeStats.fastestVictorySeconds)
-                : '—'}
-            </span>
-          </div>
-
-          <AssetHitbox
-            aria-label="Back to Main Menu"
-            title="Back to Main Menu"
-            left="30.8%"
-            top="84.5%"
-            width="38.4%"
-            height="11.6%"
-            clipPath="polygon(4% 0%, 96% 0%, 100% 50%, 96% 100%, 4% 100%, 0% 50%)"
-            onClick={() => goStage('menu', true)}
-          />
-        </AssetFrame>
+        <EmpireCredits
+          matchesWon={activeStats.matchesWon}
+          trailCleared={activeTrail.completedMissions.length}
+          fastestVictory={
+            activeStats.fastestVictorySeconds !== null
+              ? formatDuration(activeStats.fastestVictorySeconds)
+              : '—'
+          }
+          onBack={() => goStage('menu', true)}
+        />
       )}
 
       {/* ============================================================
