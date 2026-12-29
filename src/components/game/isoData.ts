@@ -464,222 +464,222 @@ export const MAPS: readonly MapDefinition[] = [
   {
     id: 'valley_of_kings',
     name: 'Valley of Kings',
-    size: 64,
-    tagline: '64×64 · Balanced desert basin with twin oases',
+    size: 400,
+    tagline: '400×400 · Balanced desert basin with twin oases',
     accentHex: '#F5A623',
     sandBase: '#E2C58E',
     sandAlt: '#D8B97F',
     cliffColor: '#B58958',
-    traits: ['64×64', 'Balanced', '4 Outposts'],
+    traits: ['400×400', 'Balanced', '4 Outposts'],
   },
   {
     id: 'twin_oasis',
     name: 'Twin Oasis',
-    size: 64,
-    tagline: '64×64 · Lush central twin lakes & palms',
+    size: 400,
+    tagline: '400×400 · Lush central twin lakes & palms',
     accentHex: '#2F9A70',
     sandBase: '#DCC18B',
     sandAlt: '#D1B37A',
     cliffColor: '#A8865A',
-    traits: ['64×64', 'Lush Food', 'Fast Wood'],
+    traits: ['400×400', 'Lush Food', 'Fast Wood'],
   },
   {
     id: 'canyon_fortress',
     name: 'Canyon Fortress',
-    size: 64,
-    tagline: '64×64 · River crossing & cliff chokepoints',
+    size: 400,
+    tagline: '400×400 · River crossing & cliff chokepoints',
     accentHex: '#C97B4B',
     sandBase: '#D9AE78',
     sandAlt: '#CE9F66',
     cliffColor: '#98633E',
-    traits: ['64×64', 'Chokepoints', 'River Ford'],
+    traits: ['400×400', 'Chokepoints', 'River Ford'],
   },
   {
     id: 'iron_ridge',
     name: 'Iron Ridge',
-    size: 64,
-    tagline: '64×64 · Rich iron & stone mesas, contested center',
+    size: 400,
+    tagline: '400×400 · Rich iron & stone mesas, contested center',
     accentHex: '#64748B',
     sandBase: '#CFA079',
     sandAlt: '#C2916A',
     cliffColor: '#7C5342',
-    traits: ['64×64', 'Rich Iron', 'Rich Stone'],
+    traits: ['400×400', 'Rich Iron', 'Rich Stone'],
   },
   {
     id: 'salt_basin',
     name: 'Great Salt Basin',
-    size: 80,
-    tagline: '80×80 · Epic 4-lord salt flats & desert dunes',
+    size: 400,
+    tagline: '400×400 · Epic 4-lord salt flats & desert dunes',
     accentHex: '#38BDF8',
     sandBase: '#DFCCA1',
     sandAlt: '#D3BE90',
     cliffColor: '#9F8A6B',
-    traits: ['80×80', 'Epic Scale', '6 Outposts'],
+    traits: ['400×400', 'Epic Scale', '6 Outposts'],
   },
   {
     id: 'desert_stronghold',
     name: 'Desert Stronghold',
-    size: 80,
-    tagline: '80×80 · Diagonal dunes & central quarry citadel',
+    size: 400,
+    tagline: '400×400 · Diagonal dunes & central quarry citadel',
     accentHex: '#D97706',
     sandBase: '#E0BD82',
     sandAlt: '#D2AA6E',
     cliffColor: '#9C6B3B',
-    traits: ['80×80', '8 Spawns', 'Quarry Ring'],
+    traits: ['400×400', '8 Spawns', 'Quarry Ring'],
   },
   {
     id: 'mountain_pass',
     name: 'Mountain Pass',
-    size: 64,
-    tagline: '64×64 · Narrow cliff gorge & twin iron passes',
+    size: 400,
+    tagline: '400×400 · Narrow cliff gorge & twin iron passes',
     accentHex: '#78716C',
     sandBase: '#CBB18B',
     sandAlt: '#BEA076',
     cliffColor: '#69513E',
-    traits: ['64×64', '8 Spawns', 'Narrow Gorge'],
+    traits: ['400×400', '8 Spawns', 'Narrow Gorge'],
   },
   {
     id: 'river_valley',
     name: 'River Valley',
-    size: 80,
-    tagline: '80×80 · Diagonal winding river & fertile banks',
+    size: 400,
+    tagline: '400×400 · Diagonal winding river & fertile banks',
     accentHex: '#0284C7',
     sandBase: '#DBC38C',
     sandAlt: '#CFB47B',
     cliffColor: '#8B6D4B',
-    traits: ['80×80', '8 Spawns', 'Lush Banks'],
+    traits: ['400×400', '8 Spawns', 'Lush Banks'],
   },
   {
     id: 'great_desert',
     name: 'The Great Desert',
-    size: 80,
-    tagline: '80×80 · Open sand expanse with outer oases',
+    size: 400,
+    tagline: '400×400 · Open sand expanse with outer oases',
     accentHex: '#CA8A04',
     sandBase: '#E5CA90',
     sandAlt: '#D8BA7E',
     cliffColor: '#A67C4B',
-    traits: ['80×80', '8 Spawns', 'Open Field'],
+    traits: ['400×400', '8 Spawns', 'Open Field'],
   },
   {
     id: 'coastal_haven',
     name: 'Coastal Haven',
-    size: 80,
-    tagline: '80×80 · Western bay coast & eastern farmlands',
+    size: 400,
+    tagline: '400×400 · Western bay coast & eastern farmlands',
     accentHex: '#0E7490',
     sandBase: '#E3CAA0',
     sandAlt: '#D6B889',
     cliffColor: '#8C6B4A',
-    traits: ['80×80', '8 Spawns', 'Sea Coast'],
+    traits: ['400×400', '8 Spawns', 'Sea Coast'],
   },
   {
     id: 'green_plains',
     name: 'Green Plains',
-    size: 80,
-    tagline: '80×80 · Lush meadow arena for 8-lord wars',
+    size: 400,
+    tagline: '400×400 · Lush meadow arena for 8-lord wars',
     accentHex: '#15803D',
     sandBase: '#A9B675',
     sandAlt: '#9AA867',
     cliffColor: '#6E6648',
-    traits: ['80×80', '8 Spawns', 'Rich Farms'],
+    traits: ['400×400', '8 Spawns', 'Rich Farms'],
   },
   {
     id: 'arabian_city',
     name: 'The Arabian City',
-    size: 80,
-    tagline: '80×80 · Cross-canal oasis dividing 4 districts',
+    size: 400,
+    tagline: '400×400 · Cross-canal oasis dividing 4 districts',
     accentHex: '#B45309',
     sandBase: '#DEC18A',
     sandAlt: '#D2B278',
     cliffColor: '#8E623C',
-    traits: ['80×80', '8 Spawns', '4 Canals'],
+    traits: ['400×400', '8 Spawns', '4 Canals'],
   },
   {
     id: 'island_hopping',
     name: 'Island Archipelago',
-    size: 80,
-    tagline: '80×80 · 8 desert islands linked by shallow sandbars',
+    size: 400,
+    tagline: '400×400 · 8 desert islands linked by shallow sandbars',
     accentHex: '#0284C7',
     sandBase: '#E2C992',
     sandAlt: '#D6B97D',
     cliffColor: '#8B6D4B',
-    traits: ['80×80', '8 Islands', 'Sea Crossings'],
+    traits: ['400×400', '8 Islands', 'Sea Crossings'],
   },
   {
     id: 'twin_peninsulas',
     name: 'Twin Peninsulas',
-    size: 80,
-    tagline: '80×80 · Two curving bays built for 4 vs 4 sieges',
+    size: 400,
+    tagline: '400×400 · Two curving bays built for 4 vs 4 sieges',
     accentHex: '#0E7490',
     sandBase: '#DFC48D',
     sandAlt: '#D2B47A',
     cliffColor: '#7F6040',
-    traits: ['80×80', '4 vs 4', 'Bay Bridges'],
+    traits: ['400×400', '4 vs 4', 'Bay Bridges'],
   },
   {
     id: 'bullseye_crater',
     name: 'The Bulls Crater',
-    size: 80,
-    tagline: '80×80 · River cutting past a fortified central island',
+    size: 400,
+    tagline: '400×400 · River cutting past a fortified central island',
     accentHex: '#B45309',
     sandBase: '#DEC08A',
     sandAlt: '#D1B177',
     cliffColor: '#8E5F3A',
-    traits: ['80×80', 'Unbalanced', 'Center Island'],
+    traits: ['400×400', 'Unbalanced', 'Center Island'],
   },
   {
     id: 'iron_labyrinth',
     name: 'Iron Labyrinth',
-    size: 80,
-    tagline: '80×80 · Concentric cliff rings & contested iron halls',
+    size: 400,
+    tagline: '400×400 · Concentric cliff rings & contested iron halls',
     accentHex: '#475569',
     sandBase: '#CCA379',
     sandAlt: '#BF9368',
     cliffColor: '#6B503E',
-    traits: ['80×80', 'Chokepoints', 'Rich Iron'],
+    traits: ['400×400', 'Chokepoints', 'Rich Iron'],
   },
   {
     id: 'marsh_delta',
     name: 'Marsh Delta',
-    size: 80,
-    tagline: '80×80 · Three branching rivers & lush palm groves',
+    size: 400,
+    tagline: '400×400 · Three branching rivers & lush palm groves',
     accentHex: '#15803D',
     sandBase: '#C8B97F',
     sandAlt: '#B9AA6E',
     cliffColor: '#6C6447',
-    traits: ['80×80', '3 Rivers', 'Boom Economy'],
+    traits: ['400×400', '3 Rivers', 'Boom Economy'],
   },
   {
     id: 'sun_mesa',
     name: 'Sun Mesa',
-    size: 80,
-    tagline: '80×80 · High central plateau ringed by 8 oasis pools',
+    size: 400,
+    tagline: '400×400 · High central plateau ringed by 8 oasis pools',
     accentHex: '#D97706',
     sandBase: '#E0BD80',
     sandAlt: '#D2AD6E',
     cliffColor: '#9C5F34',
-    traits: ['80×80', 'High Ground', '8 Oases'],
+    traits: ['400×400', 'High Ground', '8 Oases'],
   },
   {
     id: 'scarlet_divide',
     name: 'Scarlet Divide',
-    size: 80,
-    tagline: '80×80 · Diagonal cliff wall with only two deadly passes',
+    size: 400,
+    tagline: '400×400 · Diagonal cliff wall with only two deadly passes',
     accentHex: '#B91C1C',
     sandBase: '#D9A77A',
     sandAlt: '#CA9567',
     cliffColor: '#844632',
-    traits: ['80×80', '2 Passes', 'Extreme Siege'],
+    traits: ['400×400', '2 Passes', 'Extreme Siege'],
   },
   {
     id: 'imperial_ring',
     name: 'Imperial Ring',
-    size: 80,
-    tagline: '80×80 · Grand circular lagoon around a crown island',
+    size: 400,
+    tagline: '400×400 · Grand circular lagoon around a crown island',
     accentHex: '#CA8A04',
     sandBase: '#E0C690',
     sandAlt: '#D4B67B',
     cliffColor: '#8E6A42',
-    traits: ['80×80', 'Lagoon', 'Rich Center'],
+    traits: ['400×400', 'Lagoon', 'Rich Center'],
   },
 ] as const;
 
@@ -1170,7 +1170,7 @@ function buildTrailMissions50(): TrailMissionDefinition[] {
     {
       id: 5,
       name: 'V · Crown of Extremes',
-      subtitle: 'Survive Malakor, Lady Valeria & Lord Vane (80×80)',
+      subtitle: 'Survive Malakor, Lady Valeria & Lord Vane (400×400)',
       mapId: 'salt_basin',
       startCondition: 'deathmatch',
       peaceTimeSec: 120,
@@ -1764,7 +1764,7 @@ export const LOADING_TIPS: readonly string[] = [
   'Armored Battering Rams resist 72% of arrow fire—use them with Catapults to smash Gatehouses and Stone Walls!',
   'Drag across the desert with Stone Wall selected to build continuous crenellated walls in one swipe!',
   'Tap your Royal Ledger book to balance Tax Rates & Food Rations and keep Popularity above 50.',
-  'Capture neutral or enemy Outposts to spawn free reinforcement troops across the 64×64 battlefield!',
+  'Capture neutral or enemy Outposts to spawn free reinforcement troops across the 400×400 battlefield!',
   'Spend your Extreme Power Bar on Arrow Volley, Boulder Strike, Squad, or Field Heal anywhere on the map!',
 ] as const;
 
@@ -1980,9 +1980,10 @@ export function consumeSkipMissionToken(missionId: number): ExtremeTrailProgress
   return next;
 }
 
-export function generateIsoMap(mapId: MapId): IsoMapLayout {
+const BASE_64_MAP_IDS = new Set<string>(["valley_of_kings","twin_oasis","canyon_fortress","iron_ridge","mountain_pass"]);
+function generateIsoMapBase(mapId: MapId): IsoMapLayout {
   const mapDef = getMapById(mapId);
-  const size = mapDef.size;
+  const size = BASE_64_MAP_IDS.has(mapId) ? 64 : 80;
   const mid = Math.floor(size / 2);
 
   // Unique asymmetric / geographic spawn coordinates per map (just like Stronghold Crusader!)
@@ -2686,4 +2687,182 @@ export function generateIsoMap(mapId: MapId): IsoMapLayout {
   }
 
   return {id: mapId, size, tiles, keepSpawns, outpostSpawns};
+}
+
+function eocMapHash(x: number, y: number, seed: number): number {
+  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+export function generateIsoMap(mapId: MapId): IsoMapLayout {
+  const base = generateIsoMapBase(mapId);
+  const targetSize = getMapById(mapId).size;
+  if (targetSize <= base.size) return base;
+
+  const scale = targetSize / base.size;
+  let seed = 2166136261;
+  for (let i = 0; i < mapId.length; i++) {
+    seed ^= mapId.charCodeAt(i);
+    seed = Math.imul(seed, 16777619);
+  }
+  seed = seed >>> 0;
+
+  const inB = (c: number, r: number) => c >= 0 && r >= 0 && c < targetSize && r < targetSize;
+  const keepSpawns = base.keepSpawns.map((k) => ({
+    col: Math.max(16, Math.min(targetSize - 17, Math.round(k.col * scale))),
+    row: Math.max(16, Math.min(targetSize - 17, Math.round(k.row * scale))),
+  }));
+  const outpostSpawns = base.outpostSpawns.map((op) => ({
+    ...op,
+    col: Math.max(12, Math.min(targetSize - 13, Math.round(op.col * scale))),
+    row: Math.max(12, Math.min(targetSize - 13, Math.round(op.row * scale))),
+  }));
+
+  // Domain-warped upscale -> pantai, sungai, & tebing bergelombang organik
+  const tiles: GridTile[][] = new Array(targetSize);
+  const ph1 = seed & 15, ph2 = (seed >>> 4) & 15;
+  for (let r = 0; r < targetSize; r++) {
+    const rowArr: GridTile[] = new Array(targetSize);
+    const sR = Math.sin(r * 0.085 + ph1) * 2.2;
+    const cR = Math.cos(r * 0.05) * 1.4;
+    for (let c = 0; c < targetSize; c++) {
+      const wx = sR + Math.cos(c * 0.065 - r * 0.04) * 1.6;
+      const wy = Math.cos(c * 0.085 + ph2) * 2.2 + cR;
+      const sc = Math.max(0, Math.min(base.size - 1, Math.floor((c + wx) / scale)));
+      const sr = Math.max(0, Math.min(base.size - 1, Math.floor((r + wy) / scale)));
+      const bt = base.tiles[sr][sc];
+      let resource: ResourceNodeType = "none";
+      if (bt.resource !== "none") {
+        const keepProb = bt.resource === "tree" ? 0.44 : bt.resource === "stone" ? 0.36 : 0.32;
+        if (eocMapHash(c, r, seed ^ 0x9e37) < keepProb) resource = bt.resource;
+      }
+      rowArr[c] = {col: c, row: r, terrain: bt.terrain, resource, variant: (c * 17 + r * 31) % 6, reserved: false};
+    }
+    tiles[r] = rowArr;
+  }
+
+  const distKeep = (c: number, r: number) => {
+    let best = 9999;
+    for (let i = 0; i < keepSpawns.length; i++) {
+      const d = Math.hypot(c - keepSpawns[i].col, r - keepSpawns[i].row);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  const paintBlob = (cx: number, cy: number, rad: number, terrain: TileTerrain, res: ResourceNodeType, density: number, bSeed: number) => {
+    const ri = Math.ceil(rad * 1.2);
+    const r0 = Math.max(0, cy - ri), r1 = Math.min(targetSize - 1, cy + ri);
+    const c0 = Math.max(0, cx - ri), c1 = Math.min(targetSize - 1, cx + ri);
+    for (let r = r0; r <= r1; r++) {
+      const rowArr = tiles[r];
+      for (let c = c0; c <= c1; c++) {
+        const d = Math.hypot(c - cx, r - cy) / rad;
+        if (d <= 0.78 + eocMapHash(c, r, bSeed) * 0.44) {
+          const t = rowArr[c];
+          if (terrain === "water") t.terrain = "water";
+          else if (t.terrain !== "water" && (terrain === "cliff" || t.terrain !== "cliff")) t.terrain = terrain;
+          if (res !== "none" && t.terrain !== "water" && t.terrain !== "cliff" && eocMapHash(c, r, bSeed ^ 0x71) < density) {
+            t.resource = res;
+          }
+        }
+      }
+    }
+  };
+
+  // Rantai pegunungan / tebing memanjang ala Stronghold Crusader
+  const paintRidge = (sx: number, sy: number, ang: number, len: number, thick: number, rSeed: number) => {
+    const steps = Math.max(3, Math.round(len / 3));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const wob = Math.sin(t * Math.PI * 2.5 + (rSeed & 7)) * 4;
+      const px = Math.round(sx + Math.cos(ang) * len * t + Math.cos(ang + 1.57) * wob);
+      const py = Math.round(sy + Math.sin(ang) * len * t + Math.sin(ang + 1.57) * wob);
+      if (distKeep(px, py) < 24) continue;
+      paintBlob(px, py, thick * 1.9, "rock_ground", "none", 0, rSeed + i);
+      paintBlob(px, py, thick, "cliff", "none", 0, rSeed + i * 3);
+      if (i % 2 === 0) paintBlob(px + Math.round(thick * 1.3), py + 2, thick * 1.1, "rock_ground", i % 4 === 0 ? "iron" : "stone", 0.52, rSeed + i * 7);
+    }
+  };
+
+  // Tebing gunung, oasis, hutan palem lebat, salt flat, tambang batu & besi (~180 formasi!)
+  const totalFeatures = Math.round((targetSize * targetSize) / 890); // ~180 di 400x400
+  for (let i = 0; i < totalFeatures; i++) {
+    const fx = 14 + Math.floor(eocMapHash(i, 1, seed) * (targetSize - 28));
+    const fy = 14 + Math.floor(eocMapHash(i, 2, seed) * (targetSize - 28));
+    if (distKeep(fx, fy) < 24) continue;
+    const roll = eocMapHash(i, 3, seed);
+    if (roll < 0.19) {
+      // Pegunungan / tebing memanjang + urat besi & batu
+      const ang = eocMapHash(i, 4, seed) * Math.PI * 2;
+      paintRidge(fx, fy, ang, 16 + (i % 18), 3.2 + (i % 3), seed + i * 11);
+    } else if (roll < 0.48) {
+      // Hutan palem lebat
+      const rad = 7 + (i % 7);
+      paintBlob(fx, fy, rad, "oasis", "tree", 0.5, seed + i * 5);
+    } else if (roll < 0.63) {
+      // Kolam oasis liar + hutan di tepinya
+      paintBlob(fx, fy, 9 + (i % 5), "oasis", "tree", 0.36, seed + i * 13);
+      paintBlob(fx, fy, 4 + (i % 4), "water", "none", 0, seed + i * 17);
+    } else if (roll < 0.77) {
+      // Tambang batu besar
+      paintBlob(fx, fy, 5.5 + (i % 4), "rock_ground", "stone", 0.58, seed + i * 19);
+    } else if (roll < 0.90) {
+      // Urat tambang besi kaya
+      paintBlob(fx, fy, 4.8 + (i % 3), "rock_ground", "iron", 0.55, seed + i * 23);
+    } else {
+      // Dataran garam / alkali gurun
+      paintBlob(fx, fy, 8 + (i % 7), "salt", "none", 0, seed + i * 29);
+    }
+  }
+
+  // Apron rock_ground cepat pakai Uint8Array di sekitar semua cliff
+  const cliffMask = new Uint8Array(targetSize * targetSize);
+  for (let r = 0; r < targetSize; r++) {
+    const row = tiles[r], off = r * targetSize;
+    for (let c = 0; c < targetSize; c++) if (row[c].terrain === "cliff") cliffMask[off + c] = 1;
+  }
+  for (let r = 2; r < targetSize - 2; r++) {
+    const row = tiles[r];
+    for (let c = 2; c < targetSize - 2; c++) {
+      if (row[c].terrain !== "sand") continue;
+      if (cliffMask[(r - 2) * targetSize + c] || cliffMask[(r + 2) * targetSize + c] || cliffMask[r * targetSize + c - 2] || cliffMask[r * targetSize + c + 2]) {
+        if (eocMapHash(c, r, seed ^ 0x33) < 0.7) row[c].terrain = "rock_ground";
+      }
+    }
+  }
+
+  // Halaman Keep super lega (radius 12) + resource awal melimpah di luar halaman
+  const mid = targetSize / 2;
+  keepSpawns.forEach((k, idx) => {
+    const ang = Math.atan2(mid - k.row, mid - k.col);
+    paintBlob(Math.round(k.col + Math.cos(ang + 0.85) * 19), Math.round(k.row + Math.sin(ang + 0.85) * 19), 7, "oasis", "tree", 0.54, seed + idx * 31);
+    paintBlob(Math.round(k.col + Math.cos(ang + 1.55) * 23), Math.round(k.row + Math.sin(ang + 1.55) * 23), 6, "oasis", "tree", 0.48, seed + idx * 43);
+    paintBlob(Math.round(k.col + Math.cos(ang - 0.85) * 20), Math.round(k.row + Math.sin(ang - 0.85) * 20), 5.5, "rock_ground", "stone", 0.6, seed + idx * 37);
+    paintBlob(Math.round(k.col + Math.cos(ang - 1.55) * 22), Math.round(k.row + Math.sin(ang - 1.55) * 22), 4.5, "rock_ground", "iron", 0.55, seed + idx * 41);
+
+    for (let r = k.row - 12; r <= k.row + 12; r++) {
+      for (let c = k.col - 12; c <= k.col + 12; c++) {
+        if (!inB(c, r) || Math.hypot(c - k.col, r - k.row) > 12.2) continue;
+        tiles[r][c].terrain = "sand";
+        tiles[r][c].resource = "none";
+        if (Math.abs(r - k.row) <= 2 && Math.abs(c - k.col) <= 2) tiles[r][c].reserved = true;
+      }
+    }
+  });
+
+  // Pad outpost bersih
+  for (const op of outpostSpawns) {
+    for (let r = op.row - 3; r <= op.row + 3; r++) {
+      for (let c = op.col - 3; c <= op.col + 3; c++) {
+        if (!inB(c, r)) continue;
+        if (tiles[r][c].terrain === "water" || tiles[r][c].terrain === "cliff") tiles[r][c].terrain = "sand";
+        tiles[r][c].resource = "none";
+      }
+    }
+  }
+
+  return {id: mapId, size: targetSize, tiles, keepSpawns, outpostSpawns};
 }

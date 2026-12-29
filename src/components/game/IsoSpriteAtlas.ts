@@ -326,6 +326,83 @@ function paintGrittyIsoTile(
  * Generates and caches gritty procedural bitmap isometric terrain & prop sprites.
  * Emits real progress milestones for the pre-render loading screen.
  */
+async function loadShImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img.naturalWidth > 0 ? img : null);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+async function loadShSpriteGroup(prefix: string, count: number): Promise<HTMLImageElement[]> {
+  const urls = Array.from({length: count}, (_, i) => `/assets/sh_sprites/${prefix}_${i}.png`);
+  const imgs = await Promise.all(urls.map(loadShImage));
+  return imgs.filter((x): x is HTMLImageElement => x !== null);
+}
+
+function bakeGroundTileFromImg(img: HTMLImageElement, cssFilter = ''): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(TILE_W, TILE_H);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  diamondPath(ctx, TILE_W / 2, TILE_H / 2, TILE_W + 1, TILE_H + 1);
+  ctx.clip();
+  if (cssFilter) ctx.filter = cssFilter;
+  ctx.drawImage(img, -1, -1, TILE_W + 2, TILE_H + 2);
+  ctx.filter = 'none';
+  return c;
+}
+
+function bakePropFromImg(
+  img: HTMLImageElement,
+  cw: number,
+  ch: number,
+  anchorX: number,
+  bottomY: number,
+  maxW: number,
+  maxH: number,
+  shadowRx: number,
+  shadowRy: number,
+  shadowY: number,
+  ironTint = false,
+): HTMLCanvasElement {
+  const [c, ctx] = makeCanvas(cw, ch);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  // Bayangan jatuh lembut NW -> SE agar efek 3D terasa kuat
+  ctx.save();
+  ctx.fillStyle = 'rgba(28, 20, 9, 0.34)';
+  ctx.beginPath();
+  ctx.ellipse(anchorX + 3, shadowY, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const scale = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
+  const dw = Math.round(img.naturalWidth * scale);
+  const dh = Math.round(img.naturalHeight * scale);
+  const dx = Math.round(anchorX - dw / 2);
+  const dy = Math.round(bottomY - dh);
+
+  if (ironTint) {
+    // Tint logam besi gelap di atas bentuk batu 3D Stronghold asli (via offscreen agar bayangan tidak ikut kena)
+    const [tmp, tctx] = makeCanvas(dw, dh);
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = 'high';
+    tctx.filter = 'saturate(0.32) brightness(0.76) contrast(1.25)';
+    tctx.drawImage(img, 0, 0, dw, dh);
+    tctx.filter = 'none';
+    tctx.globalCompositeOperation = 'source-atop';
+    tctx.fillStyle = 'rgba(48, 72, 102, 0.38)';
+    tctx.fillRect(0, 0, dw, dh);
+    ctx.drawImage(tmp, dx, dy);
+  } else {
+    ctx.drawImage(img, dx, dy, dw, dh);
+  }
+  return c;
+}
+
 export async function buildIsoSpriteAtlas(
   mapDef: MapDefinition,
   onProgress: (percent: number, label: string) => void,
@@ -395,9 +472,9 @@ export async function buildIsoSpriteAtlas(
     oasisBlendSprite.height / 2,
     oasisBlendSprite.width * 0.48,
   );
-  obG.addColorStop(0, 'rgba(92, 134, 58, 0.92)');
-  obG.addColorStop(0.58, 'rgba(104, 138, 66, 0.65)');
-  obG.addColorStop(0.84, 'rgba(146, 148, 86, 0.25)');
+  obG.addColorStop(0, 'rgba(92, 134, 58, 0.16)');
+  obG.addColorStop(0.55, 'rgba(104, 138, 66, 0.08)');
+  obG.addColorStop(0.82, 'rgba(146, 148, 86, 0.02)');
   obG.addColorStop(1, 'rgba(176, 152, 102, 0)');
   obCtx.save();
   obCtx.translate(oasisBlendSprite.width / 2, oasisBlendSprite.height / 2);
@@ -417,9 +494,9 @@ export async function buildIsoSpriteAtlas(
     waterBlendSprite.height / 2,
     waterBlendSprite.width * 0.48,
   );
-  wbG.addColorStop(0, 'rgba(34, 114, 146, 0.96)');
-  wbG.addColorStop(0.6, 'rgba(48, 138, 168, 0.8)');
-  wbG.addColorStop(0.82, 'rgba(138, 162, 128, 0.34)');
+  wbG.addColorStop(0, 'rgba(46, 132, 168, 0.14)');
+  wbG.addColorStop(0.6, 'rgba(48, 138, 168, 0.04)');
+  wbG.addColorStop(0.82, 'rgba(138, 162, 128, 0.04)');
   wbG.addColorStop(1, 'rgba(90, 128, 62, 0)');
   wbCtx.save();
   wbCtx.translate(waterBlendSprite.width / 2, waterBlendSprite.height / 2);
@@ -595,6 +672,32 @@ export async function buildIsoSpriteAtlas(
     ctx.fillStyle = '#E0F2FE';
     ctx.fillRect(cx - 3, by - 15, 2.8, 2);
     ironSprites.push(c);
+  }
+
+  // softEdgeClear: buang efek sisik ikan oval di atas sprite Stronghold asli
+  obCtx.clearRect(0, 0, oasisBlendSprite.width, oasisBlendSprite.height);
+  wbCtx.clearRect(0, 0, waterBlendSprite.width, waterBlendSprite.height);
+  onProgress(68, 'Loading Authentic Stronghold Crusader Sprites...');
+  const [shSand, shOasis, shRockG, shWater, shCliff, shBoulder, shTree] = await Promise.all([
+    loadShSpriteGroup('sand', 6),
+    loadShSpriteGroup('oasis', 6),
+    loadShSpriteGroup('rock_ground', 6),
+    loadShSpriteGroup('water', 4),
+    loadShSpriteGroup('cliff', 6),
+    loadShSpriteGroup('boulder', 6),
+    loadShSpriteGroup('tree', 6),
+  ]);
+
+  if (shSand.length > 0) sandTiles.splice(0, sandTiles.length, ...shSand.map((im) => bakeGroundTileFromImg(im, 'contrast(0.92) brightness(1.04)')));
+  // shOasis gelap berbatu di-skip supaya rumput oasis tetap hijau cerah bersih
+  void shOasis;
+  if (shRockG.length > 0) rockGroundTiles.splice(0, rockGroundTiles.length, ...shRockG.map((im) => bakeGroundTileFromImg(im)));
+  if (shWater.length > 0) waterTiles.splice(0, waterTiles.length, ...shWater.map((im) => bakeGroundTileFromImg(im, 'contrast(0.9) saturate(1.2) brightness(1.08)')));
+  if (shCliff.length > 0) cliffSprites.splice(0, cliffSprites.length, ...shCliff.map((im) => bakePropFromImg(im, 92, 96, 46, 86, 88, 90, 32, 14, 78)));
+  if (shTree.length > 0) palmSprites.splice(0, palmSprites.length, ...shTree.map((im) => bakePropFromImg(im, 76, 92, 38, 84, 74, 88, 22, 9, 75)));
+  if (shBoulder.length > 0) {
+    boulderSprites.splice(0, boulderSprites.length, ...shBoulder.map((im) => bakePropFromImg(im, 64, 60, 32, 52, 58, 50, 21, 9, 44)));
+    ironSprites.splice(0, ironSprites.length, ...shBoulder.map((im) => bakePropFromImg(im, 64, 60, 32, 52, 58, 50, 21, 9, 44, true)));
   }
 
   onProgress(76, 'Preparing Stronghold Keeps, Masonry & Garrisons...');
