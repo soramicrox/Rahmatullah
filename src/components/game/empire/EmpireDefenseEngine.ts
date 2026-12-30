@@ -123,7 +123,7 @@ export class EmpireDefenseEngine {
     const material = new StandardMaterial(name, this.scene);
     material.diffuseColor = color;
     material.specularColor = new Color3(0.12, 0.12, 0.12);
-    material.roughness = roughness;
+    material.specularPower = Math.max(8, (1 - roughness) * 128);
     return material;
   }
 
