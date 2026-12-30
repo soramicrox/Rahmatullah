@@ -1,0 +1,114 @@
+import {ArcRotateCamera} from '@babylonjs/core/Cameras/arcRotateCamera';
+import {KeyboardEventTypes} from '@babylonjs/core/Events/keyboardEvents';
+import {Vector3} from '@babylonjs/core/Maths/math.vector';
+import type {Scene} from '@babylonjs/core/scene';
+import type {TransformNode} from '@babylonjs/core/Meshes/transformNode';
+import type {Engine} from '@babylonjs/core/Engines/engine';
+
+export interface GuardControllerOptions {
+  scene: Scene;
+  engine: Engine;
+  characterRoot: TransformNode;
+  camera: ArcRotateCamera;
+  walkSpeed?: number;
+  runSpeed?: number;
+  jumpSpeed?: number;
+  gravity?: number;
+}
+
+/**
+ * Minimal third-person movement controller for the first playable character
+ * slice. It moves the imported GLB root; it does not generate a placeholder
+ * character or assume a particular skeleton naming convention.
+ *
+ * Input: WASD / arrow keys to move, Shift to run, Space to jump.
+ * The caller owns ground/castle collision integration and animation mapping.
+ */
+export class GuardController {
+  private readonly keys = new Set<string>();
+  private readonly walkSpeed: number;
+  private readonly runSpeed: number;
+  private readonly jumpSpeed: number;
+  private readonly gravity: number;
+  private verticalVelocity = 0;
+  private grounded = true;
+  private disposed = false;
+
+  private readonly onKeyboard = (info: {type: number; event: KeyboardEvent}) => {
+    const key = info.event.key.toLowerCase();
+    if (info.type === KeyboardEventTypes.KEYDOWN) this.keys.add(key);
+    if (info.type === KeyboardEventTypes.KEYUP) this.keys.delete(key);
+  };
+
+  constructor(private readonly options: GuardControllerOptions) {
+    this.walkSpeed = options.walkSpeed ?? 3.2;
+    this.runSpeed = options.runSpeed ?? 5.4;
+    this.jumpSpeed = options.jumpSpeed ?? 6.2;
+    this.gravity = options.gravity ?? 18;
+
+    options.scene.onKeyboardObservable.add(this.onKeyboard);
+    options.scene.onBeforeRenderObservable.add(this.update);
+  }
+
+  private readonly update = () => {
+    if (this.disposed) return;
+
+    const {scene, engine, characterRoot, camera} = this.options;
+    const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
+    if (dt <= 0) return;
+
+    const forwardInput =
+      Number(this.keys.has('w') || this.keys.has('arrowup')) -
+      Number(this.keys.has('s') || this.keys.has('arrowdown'));
+    const rightInput =
+      Number(this.keys.has('d') || this.keys.has('arrowright')) -
+      Number(this.keys.has('a') || this.keys.has('arrowleft'));
+
+    const inputLength = Math.hypot(forwardInput, rightInput);
+    if (inputLength > 0) {
+      const forward = camera.getTarget().subtract(camera.position);
+      forward.y = 0;
+      forward.normalize();
+      const right = Vector3.Cross(forward, Vector3.Up()).normalize();
+      const direction = forward.scale(forwardInput / inputLength)
+        .add(right.scale(rightInput / inputLength)).normalize();
+
+      const speed = this.keys.has('shift') ? this.runSpeed : this.walkSpeed;
+      characterRoot.position.addInPlace(direction.scale(speed * dt));
+
+      // Face the direction of travel with a stable yaw-only rotation.
+      characterRoot.rotation.y = Math.atan2(direction.x, direction.z);
+    }
+
+    if (this.keys.has(' ') && this.grounded) {
+      this.verticalVelocity = this.jumpSpeed;
+      this.grounded = false;
+    }
+
+    if (!this.grounded) {
+      this.verticalVelocity -= this.gravity * dt;
+      characterRoot.position.y += this.verticalVelocity * dt;
+      if (characterRoot.position.y <= 0) {
+        characterRoot.position.y = 0;
+        this.verticalVelocity = 0;
+        this.grounded = true;
+      }
+    }
+
+    camera.setTarget(characterRoot.position.add(new Vector3(0, 1.35, 0)));
+  };
+
+  /** Call this from the scene's collision/ground system when the guard lands. */
+  setGrounded(grounded: boolean): void {
+    this.grounded = grounded;
+    if (grounded && this.verticalVelocity < 0) this.verticalVelocity = 0;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.options.scene.onKeyboardObservable.removeCallback(this.onKeyboard);
+    this.options.scene.onBeforeRenderObservable.removeCallback(this.update);
+    this.keys.clear();
+  }
+}
