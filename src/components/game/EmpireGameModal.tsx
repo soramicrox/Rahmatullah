@@ -1,0 +1,318 @@
+import {forwardRef, useEffect, useRef, useState} from 'react';
+import {createPortal} from 'react-dom';
+import {
+  ArrowLeft,
+  ChevronUp,
+  Clock3,
+  Coins,
+  Crosshair,
+  Heart,
+  Shield,
+  Swords,
+  X,
+} from 'lucide-react';
+import {EmpireDefenseEngine, type DefenseHud} from './empire/EmpireDefenseEngine';
+
+interface EmpireGameModalProps {
+  onClose: () => void;
+}
+
+const initialHud: DefenseHud = {
+  health: 100,
+  gold: 0,
+  wave: 0,
+  enemies: 0,
+  weapon: 'Longbow',
+  weaponLevel: 1,
+  kingdom: {totalHours: 0, population: 84, treasury: 240, food: 410, castleTier: 1, defense: 54},
+  day: 1,
+  month: 1,
+  year: 1,
+  message: 'Loading the guard and preparing the castle...',
+  modelReady: false,
+  gameOver: false,
+};
+
+const panelStyle: React.CSSProperties = {
+  border: '1px solid rgba(230, 205, 154, 0.23)',
+  background: 'linear-gradient(145deg, rgba(20, 24, 22, 0.91), rgba(10, 13, 12, 0.86))',
+  boxShadow: '0 16px 45px rgba(0, 0, 0, 0.32)',
+  backdropFilter: 'blur(14px)',
+};
+
+export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
+  function EmpireGameModal({onClose}, forwardedRef) {
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const engineRef = useRef<EmpireDefenseEngine | null>(null);
+    const [hud, setHud] = useState(initialHud);
+    const [notice, setNotice] = useState(initialHud.message);
+
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const game = new EmpireDefenseEngine(canvas, setHud, setNotice);
+      engineRef.current = game;
+      return () => {
+        engineRef.current = null;
+        game.dispose();
+      };
+    }, []);
+
+    useEffect(() => {
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') onClose();
+        if (event.code === 'Space' && event.target === document.body) event.preventDefault();
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
+    }, [onClose]);
+
+    const upgradeCost = 100 * hud.weaponLevel;
+    const canUpgrade = hud.gold >= upgradeCost && hud.weaponLevel < 5;
+    const canRepair = hud.gold >= 60 && hud.kingdom.defense < 100;
+
+    return createPortal(
+      <div
+        ref={forwardedRef}
+        className="empire-defense-modal"
+        role="dialog"
+        aria-label="Empire of Crowns castle defense"
+        aria-modal="true"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 10000,
+          overflow: 'hidden',
+          color: '#f3e7ca',
+          background: '#111713',
+          fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
+        }}
+      >
+        <canvas
+          ref={canvasRef}
+          aria-label="Third-person castle defense game"
+          style={{position: 'absolute', inset: 0, width: '100%', height: '100%', touchAction: 'none'}}
+        />
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            background: 'linear-gradient(180deg, rgba(5, 8, 7, .58) 0%, transparent 23%, transparent 65%, rgba(5, 8, 7, .66) 100%)',
+          }}
+        />
+
+        <header
+          style={{
+            ...panelStyle,
+            position: 'absolute',
+            top: 18,
+            left: 20,
+            right: 20,
+            minHeight: 58,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 16,
+            padding: '9px 14px',
+            borderRadius: 13,
+            pointerEvents: 'auto',
+          }}
+        >
+          <div style={{display: 'flex', alignItems: 'center', gap: 11, minWidth: 170}}>
+            <button onClick={onClose} aria-label="Return to projects" style={iconButton}>
+              <ArrowLeft size={18} />
+            </button>
+            <div>
+              <div style={{fontSize: 12, letterSpacing: '.22em', color: '#d4ad69', fontWeight: 800}}>EMPIRE OF CROWNS</div>
+              <div style={{fontSize: 11, color: 'rgba(243,231,202,.64)', marginTop: 3}}>Castle guard · South wall watch</div>
+            </div>
+          </div>
+          <div style={{display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', justifyContent: 'center'}}>
+            <Stat icon={<Clock3 size={15} />} label={`DAY ${hud.day} · MONTH ${hud.month} · YEAR ${hud.year}`} />
+            <Stat icon={<Shield size={15} />} label={`CASTLE ${hud.kingdom.castleTier}`} />
+            <Stat icon={<Coins size={15} />} label={`${hud.gold} COINS`} accent />
+          </div>
+          <button onClick={onClose} aria-label="Close game" style={iconButton}><X size={18} /></button>
+        </header>
+
+        <div style={{position: 'absolute', left: 22, top: 96, width: 228, pointerEvents: 'none'}}>
+          <div style={{...panelStyle, borderRadius: 12, padding: 14}}>
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, letterSpacing: '.13em', color: '#d4ad69', fontWeight: 800}}>
+              <span>WATCH STATUS</span><span>WAVE {hud.wave || '—'}</span>
+            </div>
+            <div style={{display: 'flex', alignItems: 'center', gap: 8, marginTop: 13, fontSize: 12}}>
+              <Heart size={15} color="#d8705b" />
+              <span>Guard</span><strong style={{marginLeft: 'auto'}}>{hud.health}%</strong>
+            </div>
+            <Meter value={hud.health} color="#bb5e4b" />
+            <div style={{display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: 12}}>
+              <Shield size={15} color="#d4ad69" />
+              <span>Castle defense</span><strong style={{marginLeft: 'auto'}}>{hud.kingdom.defense}%</strong>
+            </div>
+            <Meter value={hud.kingdom.defense} color="#b18a51" />
+            <div style={{display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: 12, color: 'rgba(243,231,202,.72)'}}>
+              <Swords size={15} />
+              <span>{hud.enemies ? `${hud.enemies} threats inside the field` : 'No enemies at the gate'}</span>
+            </div>
+          </div>
+          <div style={{...panelStyle, borderRadius: 12, padding: 13, marginTop: 10}}>
+            <div style={{fontSize: 10, color: '#d4ad69', letterSpacing: '.15em', fontWeight: 800}}>KINGDOM REPORT</div>
+            <div style={reportRow}><span>Population</span><b>{hud.kingdom.population}</b></div>
+            <div style={reportRow}><span>Realm treasury</span><b>{hud.kingdom.treasury} g</b></div>
+            <div style={reportRow}><span>Food stores</span><b>{hud.kingdom.food}</b></div>
+            <div style={{marginTop: 8, fontSize: 10, color: 'rgba(243,231,202,.48)'}}>The realm manages itself while you serve.</div>
+          </div>
+        </div>
+
+        <div style={{position: 'absolute', right: 22, top: 96, width: 224, pointerEvents: 'auto'}}>
+          <div style={{...panelStyle, borderRadius: 12, padding: 13}}>
+            <div style={{fontSize: 10, color: '#d4ad69', letterSpacing: '.15em', fontWeight: 800}}>ARMORY · YOUR KIT</div>
+            <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, marginTop: 12}}>
+              {(['Longbow', 'Crossbow'] as const).map((weapon) => (
+                <button
+                  key={weapon}
+                  onClick={() => engineRef.current?.selectWeapon(weapon)}
+                  style={{
+                    ...actionButton,
+                    borderColor: hud.weapon === weapon ? 'rgba(216, 173, 105, .78)' : 'rgba(230,205,154,.18)',
+                    background: hud.weapon === weapon ? 'rgba(173, 123, 53, .25)' : 'rgba(255,255,255,.04)',
+                  }}
+                >{weapon}</button>
+              ))}
+            </div>
+            <div style={{fontSize: 11, color: 'rgba(243,231,202,.67)', marginTop: 11}}>
+              {hud.weapon} · level {hud.weaponLevel}
+            </div>
+            <button
+              onClick={() => engineRef.current?.buyUpgrade()}
+              disabled={!canUpgrade}
+              style={{...actionButton, width: '100%', marginTop: 8, opacity: canUpgrade ? 1 : .45}}
+            >
+              <ChevronUp size={15} /> Improve weapon · {upgradeCost}g
+            </button>
+            <button
+              onClick={() => engineRef.current?.repairCastle()}
+              disabled={!canRepair}
+              style={{...actionButton, width: '100%', marginTop: 7, opacity: canRepair ? 1 : .45}}
+            >
+              <Shield size={14} /> Help repair wall · 60g
+            </button>
+          </div>
+          <div style={{...panelStyle, borderRadius: 12, padding: '11px 13px', marginTop: 10, fontSize: 11, lineHeight: 1.5}}>
+            <div style={{display: 'flex', alignItems: 'center', gap: 7, color: '#d4ad69', fontWeight: 800, letterSpacing: '.12em', fontSize: 10}}>
+              <Crosshair size={14} /> AIM AND FIRE
+            </div>
+            <div style={{marginTop: 6, color: 'rgba(243,231,202,.68)'}}>Move: WASD · Run: Shift · Jump: Space · Aim: drag · Fire: click</div>
+          </div>
+        </div>
+
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            top: '50%',
+            left: '50%',
+            width: 26,
+            height: 26,
+            transform: 'translate(-50%, -50%)',
+            pointerEvents: 'none',
+            opacity: .78,
+          }}
+        >
+          <Crosshair size={26} strokeWidth={1.2} />
+        </div>
+
+        <div
+          style={{
+            ...panelStyle,
+            position: 'absolute',
+            left: '50%',
+            bottom: 22,
+            transform: 'translateX(-50%)',
+            maxWidth: 'min(660px, calc(100% - 32px))',
+            padding: '11px 17px',
+            borderRadius: 11,
+            textAlign: 'center',
+            fontSize: 12,
+            lineHeight: 1.45,
+            pointerEvents: 'none',
+          }}
+        >
+          {notice}
+        </div>
+
+        {!hud.modelReady && (
+          <div style={{position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none'}}>
+            <div style={{...panelStyle, maxWidth: 410, padding: 24, borderRadius: 15, textAlign: 'center'}}>
+              <div style={{color: '#d4ad69', letterSpacing: '.2em', fontSize: 11, fontWeight: 800}}>PREPARING THE WATCH</div>
+              <div style={{fontSize: 13, marginTop: 11, lineHeight: 1.55, color: 'rgba(243,231,202,.75)'}}>
+                {notice}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {hud.gameOver && (
+          <div style={{position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', background: 'rgba(6,8,8,.66)', pointerEvents: 'auto'}}>
+            <div style={{...panelStyle, borderRadius: 16, padding: 25, textAlign: 'center', width: 320}}>
+              <div style={{fontSize: 11, letterSpacing: '.2em', color: '#d4ad69', fontWeight: 800}}>WATCH ENDED</div>
+              <div style={{fontSize: 14, lineHeight: 1.5, marginTop: 12}}>{notice}</div>
+              <button onClick={onClose} style={{...actionButton, marginTop: 16, width: '100%'}}>Return to projects</button>
+            </div>
+          </div>
+        )}
+      </div>,
+      document.body,
+    );
+  },
+);
+
+function Stat({icon, label, accent = false}: {icon: React.ReactNode; label: string; accent?: boolean}) {
+  return <div style={{display: 'flex', alignItems: 'center', gap: 7, fontSize: 10, letterSpacing: '.08em', color: accent ? '#e8c27d' : 'rgba(243,231,202,.76)', fontWeight: 700}}>{icon}{label}</div>;
+}
+
+function Meter({value, color}: {value: number; color: string}) {
+  return (
+    <div style={{height: 4, borderRadius: 8, background: 'rgba(255,255,255,.11)', overflow: 'hidden', marginTop: 6}}>
+      <div style={{width: `${Math.max(0, Math.min(100, value))}%`, height: '100%', background: color, transition: 'width .25s ease'}} />
+    </div>
+  );
+}
+
+const iconButton: React.CSSProperties = {
+  width: 34,
+  height: 34,
+  border: '1px solid rgba(230,205,154,.2)',
+  borderRadius: 9,
+  color: '#f3e7ca',
+  background: 'rgba(255,255,255,.05)',
+  display: 'grid',
+  placeItems: 'center',
+  cursor: 'pointer',
+};
+
+const actionButton: React.CSSProperties = {
+  minHeight: 34,
+  padding: '7px 9px',
+  border: '1px solid rgba(230,205,154,.23)',
+  borderRadius: 8,
+  color: '#f3e7ca',
+  background: 'rgba(255,255,255,.055)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+  fontSize: 10,
+  fontWeight: 700,
+  cursor: 'pointer',
+};
+
+const reportRow: React.CSSProperties = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  gap: 10,
+  marginTop: 8,
+  fontSize: 11,
+  color: 'rgba(243,231,202,.67)',
+};
