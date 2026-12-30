@@ -14,6 +14,10 @@ export interface GuardControllerOptions {
   runSpeed?: number;
   jumpSpeed?: number;
   gravity?: number;
+  /** Height of the walkable courtyard, ramp, and wall-walk at a world position. */
+  groundHeight?: (x: number, z: number, currentY: number) => number;
+  bounds?: {minX: number; maxX: number; minZ: number; maxZ: number};
+  onMotion?: (motion: 'idle' | 'walk' | 'run' | 'jump') => void;
 }
 
 /**
@@ -33,6 +37,7 @@ export class GuardController {
   private verticalVelocity = 0;
   private grounded = true;
   private disposed = false;
+  private currentMotion = '';
 
   private readonly onKeyboard = (info: {type: number; event: KeyboardEvent}) => {
     const key = info.event.key.toLowerCase();
@@ -65,6 +70,8 @@ export class GuardController {
       Number(this.keys.has('a') || this.keys.has('arrowleft'));
 
     const inputLength = Math.hypot(forwardInput, rightInput);
+    const previousX = characterRoot.position.x;
+    const previousZ = characterRoot.position.z;
     if (inputLength > 0) {
       const forward = camera.getTarget().subtract(camera.position);
       forward.y = 0;
@@ -80,6 +87,24 @@ export class GuardController {
       characterRoot.rotation.y = Math.atan2(direction.x, direction.z);
     }
 
+    const bounds = this.options.bounds;
+    if (bounds) {
+      characterRoot.position.x = Math.max(bounds.minX, Math.min(bounds.maxX, characterRoot.position.x));
+      characterRoot.position.z = Math.max(bounds.minZ, Math.min(bounds.maxZ, characterRoot.position.z));
+    }
+
+    const getFloor = () =>
+      Math.max(0, this.options.groundHeight?.(
+        characterRoot.position.x,
+        characterRoot.position.z,
+        characterRoot.position.y,
+      ) ?? 0);
+    const floor = getFloor();
+    if (this.grounded && floor - characterRoot.position.y > 1.25) {
+      characterRoot.position.x = previousX;
+      characterRoot.position.z = previousZ;
+    }
+
     if (this.keys.has(' ') && this.grounded) {
       this.verticalVelocity = this.jumpSpeed;
       this.grounded = false;
@@ -88,11 +113,23 @@ export class GuardController {
     if (!this.grounded) {
       this.verticalVelocity -= this.gravity * dt;
       characterRoot.position.y += this.verticalVelocity * dt;
-      if (characterRoot.position.y <= 0) {
-        characterRoot.position.y = 0;
-        this.verticalVelocity = 0;
-        this.grounded = true;
-      }
+    }
+
+    const nextFloor = getFloor();
+    if (characterRoot.position.y <= nextFloor && this.verticalVelocity <= 0) {
+      characterRoot.position.y = nextFloor;
+      this.verticalVelocity = 0;
+      this.grounded = true;
+    }
+
+    const motion = !this.grounded
+      ? 'jump'
+      : inputLength > 0
+        ? (this.keys.has('shift') ? 'run' : 'walk')
+        : 'idle';
+    if (motion !== this.currentMotion) {
+      this.currentMotion = motion;
+      this.options.onMotion?.(motion);
     }
 
     camera.setTarget(characterRoot.position.add(new Vector3(0, 1.35, 0)));
