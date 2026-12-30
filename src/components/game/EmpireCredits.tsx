@@ -11,10 +11,10 @@ interface EmpireCreditsProps {
   onBack: () => void;
 }
 
-const BG_URL = '/assets/aistudio/load/polos.webp';
-const PANEL_URL = '/assets/aistudio/credits/tabel_dan_logo.png';
-const RIBBON_URL = '/assets/aistudio/shared/tabel_informasi.png';
-const BTN_URL = '/assets/aistudio/shared/tombol_informasi.png';
+const BG_URL = '/assets/aistudio/shared/bg_citadel.webp';
+const PANEL_URL = '/assets/aistudio/credits/tabel_dan_logo.webp';
+const RIBBON_URL = '/assets/aistudio/shared/tabel_informasi.webp';
+const BTN_URL = '/assets/aistudio/shared/tombol_informasi.webp';
 
 export const EmpireCredits: React.FC<EmpireCreditsProps> = ({
   matchesWon,

@@ -403,6 +403,21 @@ function bakePropFromImg(
   return c;
 }
 
+const shUnitSprites: Partial<Record<UnitType, HTMLImageElement>> = {};
+const SH_UNIT_TYPES: readonly UnitType[] = ["lord","archer","spearman","swordsman","knight","desert_bowman","raider","fire_thrower","assassin","catapult","ram"];
+let shUnitsLoaded = false;
+
+async function loadShUnitSprites(): Promise<void> {
+  if (shUnitsLoaded) return;
+  shUnitsLoaded = true;
+  await Promise.all(
+    SH_UNIT_TYPES.map(async (u) => {
+      const img = await loadShImage(`/assets/sh_units/${u}.png`);
+      if (img) shUnitSprites[u] = img;
+    }),
+  );
+}
+
 export async function buildIsoSpriteAtlas(
   mapDef: MapDefinition,
   onProgress: (percent: number, label: string) => void,
@@ -686,6 +701,7 @@ export async function buildIsoSpriteAtlas(
     loadShSpriteGroup('cliff', 6),
     loadShSpriteGroup('boulder', 6),
     loadShSpriteGroup('tree', 6),
+    loadShUnitSprites(),
   ]);
 
   if (shSand.length > 0) sandTiles.splice(0, sandTiles.length, ...shSand.map((im) => bakeGroundTileFromImg(im, 'contrast(0.92) brightness(1.04)')));
@@ -1761,6 +1777,46 @@ export function drawUnitSprite(
   const bounce = Math.abs(Math.sin(bob)) * 2.1;
   const y = by - bounce;
   const bodyColor = hitFlash > 0 ? '#FFFFFF' : primaryHex;
+
+  // Render sprite Stronghold Crusader asli jika sudah termuat!
+  const shSprite = shUnitSprites[type];
+  if (shSprite && shSprite.naturalWidth > 0) {
+    // Ring warna tim tipis di kaki supaya kawan vs musuh jelas terbaca
+    ctx.strokeStyle = friendly ? 'rgba(74, 222, 128, 0.72)' : 'rgba(248, 113, 113, 0.78)';
+    ctx.lineWidth = type === 'lord' ? 2.2 : 1.5;
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      by + 1,
+      type === 'catapult' || type === 'ram' ? 17 : type === 'lord' ? 10 : 7.5,
+      type === 'catapult' || type === 'ram' ? 7.5 : 3.8,
+      0, 0, Math.PI * 2,
+    );
+    ctx.stroke();
+
+    // Target tinggi sprite sesuai jenis unit
+    const targetH =
+      type === 'catapult' || type === 'ram' ? 52 :
+      type === 'knight' ? 42 :
+      type === 'lord' ? 40 : 32;
+    const sc = targetH / shSprite.naturalHeight;
+    const dw = shSprite.naturalWidth * sc;
+    const dh = targetH;
+    const lungeX = attackAnim > 0 ? Math.sin(attackAnim * Math.PI) * 3 : 0;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (hitFlash > 0) ctx.filter = 'brightness(2.2) contrast(1.2)';
+    else if (type === 'lord') ctx.filter = 'drop-shadow(0 0 3px rgba(255,212,72,0.85))';
+    ctx.drawImage(shSprite, cx - dw / 2 + lungeX, y - dh + 3, dw, dh);
+    ctx.restore();
+
+    if (hp < maxHp) {
+      drawHealthBar(ctx, cx, y - dh - 4, type === 'catapult' || type === 'ram' ? 28 : 18, hp, maxHp, friendly);
+    }
+    return;
+  }
 
   if (type === 'catapult') {
     drawIsoBox(ctx, cx, y - 2, 13, 6.5, 5.5, '#A27543', '#7A5229', '#593A1B');

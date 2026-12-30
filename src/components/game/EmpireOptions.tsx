@@ -25,11 +25,11 @@ interface EmpireOptionsProps {
   onEditProfile: () => void;
 }
 
-const BG_URL = '/assets/aistudio/options/polos.webp';
-const TITLE_URL = '/assets/aistudio/shared/tabel_informasi.png';
-const PANEL_URL = '/assets/aistudio/options/tabel_besar.png';
-const BACK_URL = '/assets/aistudio/shared/tombol_informasi.png';
-const APPLY_URL = '/assets/aistudio/shared/tombol_informasi.png';
+const BG_URL = '/assets/aistudio/shared/bg_citadel.webp';
+const TITLE_URL = '/assets/aistudio/shared/tabel_informasi.webp';
+const PANEL_URL = '/assets/aistudio/options/tabel_besar.webp';
+const BACK_URL = '/assets/aistudio/shared/tombol_informasi.webp';
+const APPLY_URL = '/assets/aistudio/shared/tombol_informasi.webp';
 
 const QUALITY_ORDER: ReadonlyArray<GraphicsQuality> = ['low', 'medium', 'high'];
 const QUALITY_LABEL: Record<GraphicsQuality, string> = {

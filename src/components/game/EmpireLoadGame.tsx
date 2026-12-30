@@ -21,10 +21,10 @@ interface EmpireLoadGameProps<T extends SavedBattleItem> {
   onBack: () => void;
 }
 
-const BG_URL = '/assets/aistudio/load/polos.webp';
-const TITLE_URL = '/assets/aistudio/shared/tabel_informasi.png';
-const PANEL_URL = '/assets/aistudio/load/tabel.png';
-const BACK_URL = '/assets/aistudio/shared/tombol_informasi.png';
+const BG_URL = '/assets/aistudio/shared/bg_citadel.webp';
+const TITLE_URL = '/assets/aistudio/shared/tabel_informasi.webp';
+const PANEL_URL = '/assets/aistudio/load/tabel.webp';
+const BACK_URL = '/assets/aistudio/shared/tombol_informasi.webp';
 
 export function EmpireLoadGame<T extends SavedBattleItem>({
   savedBattles,

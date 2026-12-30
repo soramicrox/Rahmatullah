@@ -19,8 +19,8 @@ const MODE_TEXT_RIGHT = '6%';                      // Batas kanan sebelum ujung 
 const MODE_TEXT_ALIGN: 'left' | 'center' = 'left'; // Ubah ke 'center' kalau mau rata tengah
 
 const BG_URL = '/assets/aistudio/select_mode/polosan.webp';
-const TITLE_URL = '/assets/aistudio/select_mode/select_mode.png';
-const BACK_URL = '/assets/aistudio/select_mode/back.png';
+const TITLE_URL = '/assets/aistudio/select_mode/select_mode.webp';
+const BACK_URL = '/assets/aistudio/select_mode/back.webp';
 
 const MODE_ITEMS: ReadonlyArray<{
   mode: PlayMode;
@@ -30,17 +30,17 @@ const MODE_ITEMS: ReadonlyArray<{
   {
     mode: 'skirmish',
     label: 'Crusader Skirmish',
-    src: '/assets/aistudio/select_mode/crusader.png',
+    src: '/assets/aistudio/select_mode/crusader.webp',
   },
   {
     mode: 'trail',
     label: 'Extreme Trail',
-    src: '/assets/aistudio/select_mode/ekstrem.png',
+    src: '/assets/aistudio/select_mode/ekstrem.webp',
   },
   {
     mode: 'freebuild',
     label: 'Castle Builder',
-    src: '/assets/aistudio/select_mode/castle.png',
+    src: '/assets/aistudio/select_mode/castle.webp',
   },
 ];
 

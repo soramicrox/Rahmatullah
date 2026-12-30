@@ -38,16 +38,16 @@ interface EmpireSkirmishSetupProps {
   onChangeAllowAllies: (v: boolean) => void; onBack: () => void; onStartGame: () => void; onUiClick: () => void;
 }
 
-const BG_URL = '/assets/aistudio/skirmish/polos.webp';
-const RIBBON_URL = '/assets/aistudio/shared/tabel_informasi.png';
-const BTN_URL = '/assets/aistudio/shared/tombol_informasi.png';
+const BG_URL = '/assets/aistudio/shared/bg_citadel.webp';
+const RIBBON_URL = '/assets/aistudio/shared/tabel_informasi.webp';
+const BTN_URL = '/assets/aistudio/shared/tombol_informasi.webp';
 const PROFILE_BANNER_SRCS: Record<BannerSymbolId, string> = {
-  crown: '/assets/aistudio/profile/banner1.png', lion: '/assets/aistudio/profile/banner2.png',
-  fleur: '/assets/aistudio/profile/banner3.png', crescent: '/assets/aistudio/profile/banner4.png',
-  eagle: '/assets/aistudio/profile/banner5.png', maltese: '/assets/aistudio/profile/banner6.png',
-  templar: '/assets/aistudio/profile/banner7.png', stag: '/assets/aistudio/profile/banner8.png',
-  dragon: '/assets/aistudio/profile/banner9.png', tower: '/assets/aistudio/profile/banner10.png',
-  skull: '/assets/aistudio/profile/banner11.png', tree: '/assets/aistudio/profile/banner12.png',
+  crown: '/assets/aistudio/profile/banner1.webp', lion: '/assets/aistudio/profile/banner2.webp',
+  fleur: '/assets/aistudio/profile/banner3.webp', crescent: '/assets/aistudio/profile/banner4.webp',
+  eagle: '/assets/aistudio/profile/banner5.webp', maltese: '/assets/aistudio/profile/banner6.webp',
+  templar: '/assets/aistudio/profile/banner7.webp', stag: '/assets/aistudio/profile/banner8.webp',
+  dragon: '/assets/aistudio/profile/banner9.webp', tower: '/assets/aistudio/profile/banner10.webp',
+  skull: '/assets/aistudio/profile/banner11.webp', tree: '/assets/aistudio/profile/banner12.webp',
 };
 const TABLE_SEAT_POS = [
   {left: '18%', top: '20%'}, {left: '50%', top: '15%'}, {left: '82%', top: '20%'}, {left: '86%', top: '50%'},

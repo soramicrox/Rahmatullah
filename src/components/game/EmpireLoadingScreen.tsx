@@ -130,7 +130,7 @@ export const EmpireLoadingScreen: React.FC<EmpireLoadingScreenProps> = ({
         <div className="flex w-full items-start justify-between gap-4">
           <img
             ref={logoRef}
-            src="/assets/aistudio/logo_loading_screen.png"
+            src="/assets/aistudio/logo_loading_screen.webp"
             alt="Empire of Crowns"
             fetchPriority="high"
             decoding="async"

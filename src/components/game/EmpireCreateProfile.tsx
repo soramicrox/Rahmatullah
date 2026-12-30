@@ -27,24 +27,24 @@ interface EmpireCreateProfileProps {
 }
 
 const PROFILE_BANNER_SRCS: Record<BannerSymbolId, string> = {
-  crown: '/assets/aistudio/profile/banner1.png',
-  lion: '/assets/aistudio/profile/banner2.png',
-  fleur: '/assets/aistudio/profile/banner3.png',
-  crescent: '/assets/aistudio/profile/banner4.png',
-  eagle: '/assets/aistudio/profile/banner5.png',
-  maltese: '/assets/aistudio/profile/banner6.png',
-  templar: '/assets/aistudio/profile/banner7.png',
-  stag: '/assets/aistudio/profile/banner8.png',
-  dragon: '/assets/aistudio/profile/banner9.png',
-  tower: '/assets/aistudio/profile/banner10.png',
-  skull: '/assets/aistudio/profile/banner11.png',
-  tree: '/assets/aistudio/profile/banner12.png',
+  crown: '/assets/aistudio/profile/banner1.webp',
+  lion: '/assets/aistudio/profile/banner2.webp',
+  fleur: '/assets/aistudio/profile/banner3.webp',
+  crescent: '/assets/aistudio/profile/banner4.webp',
+  eagle: '/assets/aistudio/profile/banner5.webp',
+  maltese: '/assets/aistudio/profile/banner6.webp',
+  templar: '/assets/aistudio/profile/banner7.webp',
+  stag: '/assets/aistudio/profile/banner8.webp',
+  dragon: '/assets/aistudio/profile/banner9.webp',
+  tower: '/assets/aistudio/profile/banner10.webp',
+  skull: '/assets/aistudio/profile/banner11.webp',
+  tree: '/assets/aistudio/profile/banner12.webp',
 };
 
-const BG_URL = '/assets/aistudio/profile/background_polos.jpg';
-const PANEL_URL = '/assets/aistudio/profile/tabel_besar_belakang.png';
-const RIBBON_URL = '/assets/aistudio/profile/tabel_teks.png';
-const ACTION_BTN_URL = '/assets/aistudio/profile/tabel_back-or-create.png';
+const BG_URL = '/assets/aistudio/profile/background_polos.webp';
+const PANEL_URL = '/assets/aistudio/profile/tabel_besar_belakang.webp';
+const RIBBON_URL = '/assets/aistudio/profile/tabel_teks.webp';
+const ACTION_BTN_URL = '/assets/aistudio/profile/tabel_back-or-create.webp';
 
 export const EmpireCreateProfile: React.FC<EmpireCreateProfileProps> = ({
   profiles,
