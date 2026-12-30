@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import type {NavSection} from '../types/navigation';
 import {EmpireCrestLogo} from './game/EmpireCrestLogo';
-import {IsoGameModal} from './game/IsoGameModal';
+import {EmpireGameModal} from './game/EmpireGameModal';
 import '../styles/projects/projects.css';
 
 interface ProjectsViewProps {
@@ -148,7 +148,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
         await orientation.lock('landscape');
       }
     } catch {
-      // Fallback handled by portrait rotation guard inside IsoGameModal
+      // Fallback keeps the game usable when orientation locking is unavailable
     }
   };
 
@@ -601,9 +601,9 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
         </div>
       </div>
 
-      {/* Fullscreen Game Modal Portal — completely untouched */}
+      {/* Fullscreen Empire of Crowns game portal */}
       {isGameOpen && (
-        <IsoGameModal
+        <EmpireGameModal
           ref={modalRef}
           onClose={() => setIsGameOpen(false)}
         />
