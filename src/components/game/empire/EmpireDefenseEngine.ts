@@ -63,7 +63,7 @@ export class EmpireDefenseEngine {
   private nextWaveAtHour = 20;
   private waveInProgress = false;
   private pendingSpawns = 0;
-  private castleTier = 0;
+  private castleTier = 1;
   private weapon: DefenseWeapon = 'Longbow';
   private weaponLevel = 1;
   private weaponDamage = 42;
@@ -84,7 +84,11 @@ export class EmpireDefenseEngine {
     this.canvas = canvas;
     this.onHud = onHud;
     this.onNotice = onNotice;
-    this.gold = this.loadPlayerGold();
+    const playerSave = this.loadPlayerSave();
+    this.gold = playerSave.gold;
+    this.weaponLevel = playerSave.weaponLevel;
+    this.weaponDamage = 42 + (this.weaponLevel - 1) * 18;
+    this.weapon = playerSave.weapon;
 
     this.engine = new Engine(canvas, true, {preserveDrawingBuffer: false, stencil: true, adaptToDeviceRatio: true});
     this.scene = new Scene(this.engine);
@@ -246,6 +250,34 @@ export class EmpireDefenseEngine {
     }
   }
 
+  private applyCastleGrowth(tier: number): void {
+    const stone = this.material(`autonomous-expansion-stone-${tier}`, new Color3(0.48, 0.45, 0.38));
+    const roof = this.material(`autonomous-expansion-roof-${tier}`, new Color3(0.23, 0.16, 0.13));
+    if (tier === 2) {
+      const keep = MeshBuilder.CreateBox('new-north-keep', {width: 4.2, height: 3.8, depth: 3.2}, this.scene);
+      keep.position.set(0, 1.9, 3.8);
+      keep.material = stone;
+      const cap = MeshBuilder.CreateCylinder('new-keep-roof', {height: 1.5, diameterTop: 0, diameterBottom: 4.6, tessellation: 4}, this.scene);
+      cap.position.set(0, 4.55, 3.8);
+      cap.material = roof;
+    } else if (tier === 3) {
+      const tower = MeshBuilder.CreateCylinder('new-central-watchtower', {height: 6.3, diameter: 2.5, tessellation: 8}, this.scene);
+      tower.position.set(0, 4.2, 5.1);
+      tower.material = stone;
+      const cap = MeshBuilder.CreateCylinder('new-watchtower-roof', {height: 1.7, diameterTop: 0, diameterBottom: 2.9, tessellation: 8}, this.scene);
+      cap.position.set(0, 8.15, 5.1);
+      cap.material = roof;
+    } else {
+      const x = tier === 4 ? -4.2 : 4.2;
+      const hall = MeshBuilder.CreateBox(`new-castle-wing-${tier}`, {width: 2.4, height: 3.1, depth: 3.4}, this.scene);
+      hall.position.set(x, 1.55, 3.2);
+      hall.material = stone;
+      const cap = MeshBuilder.CreateBox(`new-castle-wing-roof-${tier}`, {width: 2.7, height: 0.4, depth: 3.8}, this.scene);
+      cap.position.set(x, 3.3, 3.2);
+      cap.material = roof;
+    }
+  }
+
   private groundHeight(x: number, z: number, currentY: number): number {
     const rampZ = Math.abs(z) <= 1.35;
     if (rampZ && x >= -7.9 && x <= -4.2) {
@@ -301,7 +333,7 @@ export class EmpireDefenseEngine {
     this.gold -= cost;
     this.weaponLevel += 1;
     this.weaponDamage += 18;
-    this.savePlayerGold();
+    this.savePlayerState();
     this.message = `${this.weapon} upgraded to level ${this.weaponLevel}.`;
     this.onNotice(this.message);
     this.emitHud();
@@ -313,7 +345,7 @@ export class EmpireDefenseEngine {
     if (this.gold < cost || this.kingdom.snapshot.defense >= 100) return false;
     this.gold -= cost;
     this.kingdom.restoreDefense(14);
-    this.savePlayerGold();
+    this.savePlayerState();
     this.message = 'The quartermaster paid the masons to repair the wall.';
     this.onNotice(this.message);
     this.emitHud();
@@ -370,7 +402,11 @@ export class EmpireDefenseEngine {
       this.startWave();
     }
     if (snapshot.castleTier !== this.castleTier) {
+      const oldTier = this.castleTier;
       this.castleTier = snapshot.castleTier;
+      for (let tier = oldTier + 1; tier <= snapshot.castleTier; tier += 1) {
+        this.applyCastleGrowth(tier);
+      }
       this.onNotice(`The realm has expanded the castle to tier ${snapshot.castleTier} without your command.`);
     }
 
@@ -423,7 +459,7 @@ export class EmpireDefenseEngine {
       const reward = 35 + this.wave * 12;
       this.gold += reward;
       this.kingdom.addDefenseReward(40 + this.wave * 10, 5);
-      this.savePlayerGold();
+      this.savePlayerState();
       this.message = `Wave ${this.wave} repelled. You earned ${reward} coins.`;
       this.onNotice(this.message);
       this.nextWaveAtHour = this.kingdom.snapshot.totalHours + 34 + Math.min(this.wave * 2, 20);
@@ -442,7 +478,7 @@ export class EmpireDefenseEngine {
     const reward = 20;
     this.gold += reward;
     this.kingdom.addDefenseReward(8, 1);
-    this.savePlayerGold();
+    this.savePlayerState();
     this.message = `Cinder wraith banished. +${reward} coins.`;
     this.onNotice(this.message);
   }
@@ -466,18 +502,32 @@ export class EmpireDefenseEngine {
     this.onHud(hud);
   }
 
-  private loadPlayerGold(): number {
+  private loadPlayerSave(): {gold: number; weaponLevel: number; weapon: DefenseWeapon} {
     try {
-      const value = Number(window.localStorage.getItem(PLAYER_SAVE_KEY));
-      return Number.isFinite(value) ? value : STARTING_GOLD;
+      const raw = window.localStorage.getItem(PLAYER_SAVE_KEY);
+      if (!raw) return {gold: STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow'};
+      const saved = JSON.parse(raw) as Partial<{gold: number; weaponLevel: number; weapon: DefenseWeapon}>;
+      if (typeof saved.gold !== 'number') {
+        const legacyGold = Number(raw);
+        return {gold: Number.isFinite(legacyGold) ? legacyGold : STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow'};
+      }
+      return {
+        gold: Math.max(0, saved.gold),
+        weaponLevel: Math.max(1, Math.min(5, saved.weaponLevel ?? 1)),
+        weapon: saved.weapon === 'Crossbow' ? 'Crossbow' : 'Longbow',
+      };
     } catch {
-      return STARTING_GOLD;
+      return {gold: STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow'};
     }
   }
 
-  private savePlayerGold(): void {
+  private savePlayerState(): void {
     try {
-      window.localStorage.setItem(PLAYER_SAVE_KEY, String(this.gold));
+      window.localStorage.setItem(PLAYER_SAVE_KEY, JSON.stringify({
+        gold: this.gold,
+        weaponLevel: this.weaponLevel,
+        weapon: this.weapon,
+      }));
     } catch {
       // Play remains available when local storage is disabled.
     }
