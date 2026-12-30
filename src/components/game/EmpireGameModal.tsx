@@ -1,4 +1,5 @@
 import {forwardRef, useEffect, useRef, useState} from 'react';
+import type {CSSProperties, ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {
   ArrowLeft,
@@ -33,7 +34,7 @@ const initialHud: DefenseHud = {
   gameOver: false,
 };
 
-const panelStyle: React.CSSProperties = {
+const panelStyle: CSSProperties = {
   border: '1px solid rgba(230, 205, 154, 0.23)',
   background: 'linear-gradient(145deg, rgba(20, 24, 22, 0.91), rgba(10, 13, 12, 0.86))',
   boxShadow: '0 16px 45px rgba(0, 0, 0, 0.32)',
@@ -268,7 +269,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
   },
 );
 
-function Stat({icon, label, accent = false}: {icon: React.ReactNode; label: string; accent?: boolean}) {
+function Stat({icon, label, accent = false}: {icon: ReactNode; label: string; accent?: boolean}) {
   return <div style={{display: 'flex', alignItems: 'center', gap: 7, fontSize: 10, letterSpacing: '.08em', color: accent ? '#e8c27d' : 'rgba(243,231,202,.76)', fontWeight: 700}}>{icon}{label}</div>;
 }
 
@@ -280,7 +281,7 @@ function Meter({value, color}: {value: number; color: string}) {
   );
 }
 
-const iconButton: React.CSSProperties = {
+const iconButton: CSSProperties = {
   width: 34,
   height: 34,
   border: '1px solid rgba(230,205,154,.2)',
@@ -292,7 +293,7 @@ const iconButton: React.CSSProperties = {
   cursor: 'pointer',
 };
 
-const actionButton: React.CSSProperties = {
+const actionButton: CSSProperties = {
   minHeight: 34,
   padding: '7px 9px',
   border: '1px solid rgba(230,205,154,.23)',
@@ -308,7 +309,7 @@ const actionButton: React.CSSProperties = {
   cursor: 'pointer',
 };
 
-const reportRow: React.CSSProperties = {
+const reportRow: CSSProperties = {
   display: 'flex',
   justifyContent: 'space-between',
   gap: 10,
