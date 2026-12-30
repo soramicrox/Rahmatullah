@@ -1,44 +1,47 @@
-# Empire of Crowns — Rebuild Foundation
+# Empire of Crowns — Guard Defense Rebuild
 
-This folder is the new third-person game foundation. It is intentionally isolated from the legacy game implementation while the migration is in progress.
+This folder contains the active third-person game slice. The Projects page launches this game directly; the former Crusader strategy engines, game UI modules, and dedicated unit/terrain assets have been removed from this branch.
 
-## Direction
+## Player role and direction
 
-- Single-player, third-person medieval fantasy action-defense.
-- The player is a castle guard and archer, not a ruler or city-builder.
-- The kingdom, NPC population, economy, rulers, diplomacy, and wars evolve autonomously.
-- Babylon.js remains the rendering/runtime foundation.
-- Character assets must be real rigged 3D models with skeletal animation, imported as GLB.
-- The world simulation advances slowly and persists through save data.
+- The player is a castle guard, not a ruler, city builder, or RTS commander.
+- Babylon.js provides the 3D scene and runtime.
+- The kingdom calendar and resources advance autonomously while the player patrols and defends.
+- The first arena is a compact courtyard, wall walk, gate, and ramp.
+- Future character and environment assets should use game-ready models and skeletal animation.
 
-## Migration boundaries
+## Current playable slice
 
-The current project contains two legacy game paths:
-- `CrusaderEngine.ts`: Babylon.js WebGL, but its gameplay model is a strategy/skirmish simulation built largely from procedural primitives.
-- `IsoCrusaderEngine.ts` and `IsoSpriteAtlas.ts`: Canvas 2D isometric strategy simulation.
+- Third-person WASD movement, Shift to run, and Space to jump.
+- A rigged GLB guard with idle, walk, run, and jump animation clips.
+- Longbow and crossbow selection, projectile hits, cinder-wraith waves, and coin rewards.
+- Weapon upgrades and optional castle repairs bought with the guard's reward coins.
+- Kingdom time advances from days through months and years. Food, treasury, population, defense, and castle tier change without player construction controls.
+- Guard coins and kingdom state persist in browser local storage.
 
-Neither legacy engine is the target gameplay architecture. They remain untouched during the initial migration so the existing portfolio launch does not break before the replacement is ready.
+## Character asset
 
-## Initial vertical slice
+The guard model is stored at:
 
-1. Import one rigged guard GLB and its animation groups.
-2. Verify idle, walk, run, jump, bow aim, and bow release clips.
-3. Add a third-person movement controller and camera.
-4. Build one small, explorable castle courtyard/wall section.
-5. Add bow projectile combat only after the character pipeline is validated.
+`public/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb`
 
-## Asset status
+It contains a skinned mesh, a 25-joint skeleton, and 24 animation groups. The available clips include `idle`, `walk`, `run`, and `jump_air`; bow-specific animation clips are not included in this asset.
 
-The repository currently has no `.glb`, `.gltf`, `.fbx`, or `.blend` character/model files. Do not fake a rigged character with primitive meshes. Place the first validated character asset under:
+The GLB loader dependency is `@babylonjs/loaders`, matching the repository's Babylon.js 9.40 line.
 
-`public/assets/empire-of-crowns/characters/guard/`
+## Controls
 
-The loader accepts a runtime URL so the asset can be added without coupling the engine to a specific hosting path.
+- WASD or arrow keys: move
+- Shift: run
+- Space: jump
+- Drag the scene: rotate the view
+- Click the scene or use its crosshair: fire
+- Escape or the close button: leave the game
 
-## Rules
+## Next development steps
 
-- Do not modify portfolio components or unrelated pages.
-- Do not delete legacy files or image assets during this foundation stage.
-- Reuse heraldry, banners, icons, and UI artwork only where they fit the new game.
-- Keep legacy 2D strategy content out of the new third-person gameplay runtime.
-- Build and validate each vertical-slice stage before expanding simulation scope.
+1. Improve wall collision and locomotion across castle surfaces.
+2. Add bow-specific aim and release animations and a visible weapon model.
+3. Replace the wraith blockout with rigged enemy assets.
+4. Add patrol NPCs, schedule/occupation behavior, and more siege encounter types.
+5. Expand autonomous kingdom persistence and add more visible long-term castle changes.
