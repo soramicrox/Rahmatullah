@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import type {NavSection} from '../types/navigation';
 import {EmpireCrestLogo} from './game/EmpireCrestLogo';
-import {EmpireGameModal} from './game/EmpireGameModal';
 import '../styles/projects/projects.css';
 
 interface ProjectsViewProps {
@@ -116,6 +115,7 @@ const TECH_STACK = [
 
 export function ProjectsView({onSelectSection}: ProjectsViewProps) {
   const [isGameOpen, setIsGameOpen] = useState(false);
+  const [GameModal, setGameModal] = useState<typeof import('./game/EmpireGameModal').EmpireGameModal | null>(null);
   const modalRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToTarget = (targetId: string) => {
@@ -127,7 +127,9 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
 
   // Mount portal synchronously inside click gesture, then requestFullscreen on the modal container
   const handleLaunchGame = async () => {
+    const gameModule = await import('./game/EmpireGameModal');
     flushSync(() => {
+      setGameModal(() => gameModule.EmpireGameModal);
       setIsGameOpen(true);
     });
 
@@ -602,8 +604,8 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
       </div>
 
       {/* Fullscreen Empire of Crowns game portal */}
-      {isGameOpen && (
-        <EmpireGameModal
+      {isGameOpen && GameModal && (
+        <GameModal
           ref={modalRef}
           onClose={() => setIsGameOpen(false)}
         />
