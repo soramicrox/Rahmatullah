@@ -8,6 +8,7 @@ import {
   Cpu,
   LayoutGrid,
   Play,
+  Shield,
 } from 'lucide-react';
 import type {NavSection} from '../types/navigation';
 import {EmpireCrestLogo} from './game/EmpireCrestLogo';
@@ -99,12 +100,12 @@ const TECH_STACK = [
   {
     name: 'Rigged Guard Character',
     role: 'GLB skeletal mesh and imported animation groups',
-    icon: AudioLines,
+    icon: Shield,
   },
   {
     name: 'Autonomous Kingdom Clock',
     role: 'Calendar, resources, castle growth and local saves',
-    icon: Code2,
+    icon: Clock3,
   },
   {
     name: 'Tailwind CSS',
@@ -230,7 +231,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
                   strokeWidth={1.75}
                   aria-hidden="true"
                 />
-                <span>Explore Prototype</span>
+                <span>Enter the Watch</span>
               </button>
 
               <span className="text-xs font-medium text-[var(--color-text-muted)]">
