@@ -1,6 +1,6 @@
 import {ArcRotateCamera} from '@babylonjs/core/Cameras/arcRotateCamera';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
-import {Matrix, Vector3} from '@babylonjs/core/Maths/math.vector';
+import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {HemisphericLight} from '@babylonjs/core/Lights/hemisphericLight';
@@ -62,6 +62,7 @@ export class EmpireDefenseEngine {
   private wave = 0;
   private nextWaveAtHour = 20;
   private waveInProgress = false;
+  private pendingSpawns = 0;
   private castleTier = 0;
   private weapon: DefenseWeapon = 'Longbow';
   private weaponLevel = 1;
@@ -283,7 +284,6 @@ export class EmpireDefenseEngine {
       tessellation: 5,
     }, this.scene);
     bolt.position.copyFrom(origin);
-    bolt.rotationQuaternion = Matrix.Identity().decompose() ? null : null;
     bolt.lookAt(origin.add(direction));
     bolt.material = this.material('arrow-steel', new Color3(0.72, 0.63, 0.42), 0.35);
     const arrowSpeed = this.weapon === 'Longbow' ? 25 : 19;
@@ -326,6 +326,7 @@ export class EmpireDefenseEngine {
     this.message = `Wave ${this.wave}: cinder wraiths are approaching the south gate.`;
     this.onNotice(this.message);
     const count = 3 + Math.min(7, this.wave);
+    this.pendingSpawns = count;
     for (let i = 0; i < count; i += 1) {
       window.setTimeout(() => {
         if (!this.disposed && this.waveInProgress) this.spawnWraith(i);
@@ -335,6 +336,7 @@ export class EmpireDefenseEngine {
   }
 
   private spawnWraith(index: number): void {
+    this.pendingSpawns = Math.max(0, this.pendingSpawns - 1);
     const root = new TransformNode('cinder-wraith', this.scene);
     root.position.set((index % 5 - 2) * 2.4, 0.8, -19 - Math.floor(index / 5) * 2);
     const bodyMat = this.material('wraith-ash', new Color3(0.14, 0.13, 0.18), 0.3);
@@ -416,7 +418,7 @@ export class EmpireDefenseEngine {
       }
     }
 
-    if (this.waveInProgress && this.wraiths.length === 0 && this.kingdom.snapshot.totalHours > this.nextWaveAtHour - 46 - Math.min(20, this.wave * 2) + 2) {
+    if (this.waveInProgress && this.wraiths.length === 0 && this.pendingSpawns === 0) {
       this.waveInProgress = false;
       const reward = 35 + this.wave * 12;
       this.gold += reward;
