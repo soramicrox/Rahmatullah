@@ -324,6 +324,7 @@ export class EmpireDefenseEngine {
 
   selectWeapon(weapon: DefenseWeapon): void {
     this.weapon = weapon;
+    this.savePlayerState();
     this.emitHud();
   }
 
