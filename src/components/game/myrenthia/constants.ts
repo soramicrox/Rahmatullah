@@ -8,7 +8,9 @@ import type {
   Season,
   ThreatPhase,
   TimePeriod,
+  WaveMutatorId,
   WeaponId,
+  WeatherState,
 } from './types';
 
 export interface WeaponSpec {
@@ -797,6 +799,316 @@ export function getEnemyGoldReward(archetype: EnemyArchetypeId, waveNumber: numb
 /** Computes boss bonus gold scaled lightly by wave tier. */
 export function getWaveBossBonusGold(waveNumber: number): number {
   return WAVE_BOSS_BONUS_GOLD + Math.max(0, waveNumber - 1) * 15;
+}
+
+// ===== Prompt 9: Active Wall Defenses, Weakpoint/Stagger, Weather Effects & Wave Mutators =====
+
+export const GATE_OIL_DROP_CONFIG = {
+  id: 'gate-oil',
+  label: 'Gate Oil Vat',
+  minTier: 1,
+  x: 0,
+  y: KINGDOM_LAYOUT.wallY,
+  z: 34.8,
+  cooldownSec: 18,
+  halfWidthX: 18,
+  minZ: 32.5,
+  maxZ: 43.2,
+  baseDamage: 26,
+  climberMult: 1.6,
+  hulkerMult: 2.0,
+  burnDps: 7,
+  burnDurationSec: 4.5,
+  slowMult: 0.48,
+} as const;
+
+export interface WallTurretSlotSpec {
+  id: string;
+  label: string;
+  minTier: number;
+  x: number;
+  y: number;
+  z: number;
+  cooldownSec: number;
+  range: number;
+  magSize: number;
+  reloadSec: number;
+  damage: number;
+  projectileSpeed: number;
+  preferredRoles: readonly EnemyArchetypeId[];
+}
+
+/** Wall-mounted auto-ballista slots cleared strictly inside wallWalkMinX/MaxX (-37.2..37.2). */
+export const WALL_DEFENSE_SLOTS: readonly WallTurretSlotSpec[] = [
+  {
+    id: 'ballista-w1',
+    label: 'West Inner Ballista',
+    minTier: 2,
+    x: -19.0,
+    y: KINGDOM_LAYOUT.wallY,
+    z: 33.4,
+    cooldownSec: 2.6,
+    range: 52,
+    magSize: 8,
+    reloadSec: 4.0,
+    damage: 34,
+    projectileSpeed: 64,
+    preferredRoles: ['flier', 'ranged', 'climber'],
+  },
+  {
+    id: 'ballista-e1',
+    label: 'East Inner Ballista',
+    minTier: 2,
+    x: 19.0,
+    y: KINGDOM_LAYOUT.wallY,
+    z: 33.4,
+    cooldownSec: 2.6,
+    range: 52,
+    magSize: 8,
+    reloadSec: 4.0,
+    damage: 34,
+    projectileSpeed: 64,
+    preferredRoles: ['flier', 'ranged', 'climber'],
+  },
+  {
+    id: 'ballista-w2',
+    label: 'West Bastion Arbalest',
+    minTier: 4,
+    x: -30.5,
+    y: KINGDOM_LAYOUT.wallY,
+    z: 33.4,
+    cooldownSec: 2.2,
+    range: 60,
+    magSize: 10,
+    reloadSec: 3.8,
+    damage: 44,
+    projectileSpeed: 70,
+    preferredRoles: ['hulker', 'brute', 'boss', 'flier'],
+  },
+  {
+    id: 'ballista-e2',
+    label: 'East Bastion Arbalest',
+    minTier: 4,
+    x: 30.5,
+    y: KINGDOM_LAYOUT.wallY,
+    z: 33.4,
+    cooldownSec: 2.2,
+    range: 60,
+    magSize: 10,
+    reloadSec: 3.8,
+    damage: 44,
+    projectileSpeed: 70,
+    preferredRoles: ['hulker', 'brute', 'boss', 'flier'],
+  },
+] as const;
+
+export interface WeakpointStaggerSpec {
+  zoneLabel: string;
+  weakpointMinRelY: number;
+  weakpointMult: number;
+  staggerThreshold: number;
+  staggerDurationSec: number;
+  staggerBonusDamageMult: number;
+  immunityCooldownSec: number;
+}
+
+/** Weakpoint multipliers & build-up stagger gauge settings for heavy archetypes. */
+export const HEAVY_WEAKPOINT_CONFIG: Partial<Record<EnemyArchetypeId, WeakpointStaggerSpec>> = {
+  brute: {
+    zoneLabel: 'Head / Upper Torso',
+    weakpointMinRelY: 0.62,
+    weakpointMult: 1.65,
+    staggerThreshold: 90,
+    staggerDurationSec: 1.6,
+    staggerBonusDamageMult: 1.35,
+    immunityCooldownSec: 4.0,
+  },
+  hulker: {
+    zoneLabel: 'Shoulder / Head',
+    weakpointMinRelY: 0.6,
+    weakpointMult: 1.8,
+    staggerThreshold: 150,
+    staggerDurationSec: 1.8,
+    staggerBonusDamageMult: 1.4,
+    immunityCooldownSec: 4.5,
+  },
+  boss: {
+    zoneLabel: 'Crown / Upper Torso',
+    weakpointMinRelY: 0.64,
+    weakpointMult: 1.9,
+    staggerThreshold: 240,
+    staggerDurationSec: 2.1,
+    staggerBonusDamageMult: 1.45,
+    immunityCooldownSec: 5.5,
+  },
+};
+
+export interface WeatherEffectSpec {
+  id: WeatherState;
+  label: string;
+  fogMult: number;
+  rangedRangeMult: number;
+  flierSpotMult: number;
+  flierTelegraphAddSec: number;
+  brazierFlickerSpeedMult: number;
+  brazierScaleMult: number;
+  tractionLerp: number;
+  sprintMult: number;
+}
+
+export const WEATHER_ORDER: readonly WeatherState[] = ['clear', 'mist', 'rain'] as const;
+
+export const WEATHER_EFFECTS: Record<WeatherState, WeatherEffectSpec> = {
+  clear: {
+    id: 'clear',
+    label: 'Clear',
+    fogMult: 1.0,
+    rangedRangeMult: 1.0,
+    flierSpotMult: 1.0,
+    flierTelegraphAddSec: 0,
+    brazierFlickerSpeedMult: 1.0,
+    brazierScaleMult: 1.0,
+    tractionLerp: 12.0,
+    sprintMult: 1.0,
+  },
+  mist: {
+    id: 'mist',
+    label: 'Mist',
+    fogMult: 1.95,
+    rangedRangeMult: 0.78,
+    flierSpotMult: 0.84,
+    flierTelegraphAddSec: 0.2,
+    brazierFlickerSpeedMult: 1.15,
+    brazierScaleMult: 1.05,
+    tractionLerp: 10.2,
+    sprintMult: 0.97,
+  },
+  rain: {
+    id: 'rain',
+    label: 'Rain',
+    fogMult: 1.45,
+    rangedRangeMult: 0.88,
+    flierSpotMult: 0.9,
+    flierTelegraphAddSec: 0.1,
+    brazierFlickerSpeedMult: 1.65,
+    brazierScaleMult: 0.78,
+    tractionLerp: 6.2,
+    sprintMult: 0.92,
+  },
+};
+
+/** Lightweight deterministic weather state linked to the 10-minute day cycle & season. */
+export function computeScheduledWeather(day: number, hourOfDay: number, season: Season): WeatherState {
+  const h = ((hourOfDay % 24) + 24) % 24;
+  const block = Math.floor(h / 4);
+  const hash =
+    (day * 37 +
+      block * 13 +
+      (season === 'Spring' ? 3 : season === 'Autumn' ? 7 : season === 'Winter' ? 11 : 1)) %
+    100;
+  if (h >= 4.5 && h < 8 && (season === 'Autumn' || season === 'Winter' || hash < 52)) {
+    return 'mist';
+  }
+  const rainChance = season === 'Spring' ? 28 : season === 'Autumn' ? 34 : season === 'Winter' ? 22 : 12;
+  if (hash < rainChance) return 'rain';
+  const mistChance = rainChance + (season === 'Summer' ? 10 : 22);
+  if (hash < mistChance) return 'mist';
+  return 'clear';
+}
+
+export function getActiveCombatWeatherModifiers(weather: WeatherState, timePeriod: TimePeriod) {
+  const base = WEATHER_EFFECTS[weather];
+  const isLowLight = timePeriod === 'Night' || timePeriod === 'Dusk';
+  return {
+    fogMult: base.fogMult + (isLowLight ? 0.25 : 0),
+    rangedRangeMult: base.rangedRangeMult * (isLowLight ? 0.86 : 1.0),
+    flierSpotMult: base.flierSpotMult * (isLowLight ? 0.88 : 1.0),
+    flierTelegraphAddSec: base.flierTelegraphAddSec + (isLowLight ? 0.15 : 0),
+    brazierFlickerSpeedMult: base.brazierFlickerSpeedMult + (isLowLight ? 0.3 : 0),
+    brazierScaleMult: base.brazierScaleMult + (isLowLight ? 0.12 : 0),
+    tractionLerp: base.tractionLerp,
+    sprintMult: base.sprintMult,
+  };
+}
+
+export interface WaveMutatorSpec {
+  id: WaveMutatorId;
+  name: string;
+  shortDesc: string;
+  hpMult: number;
+  speedMult: number;
+  countMult: number;
+  goldBonusMult: number;
+  forcedWeather?: WeatherState;
+  weightMults: Partial<Record<EnemyArchetypeId, number>>;
+}
+
+export const WAVE_MUTATOR_ORDER: readonly WaveMutatorId[] = [
+  'none',
+  'blood_dusk',
+  'iron_convoy',
+  'swarm_tide',
+  'high_gale',
+] as const;
+
+export const WAVE_MUTATORS: Record<WaveMutatorId, WaveMutatorSpec> = {
+  none: {
+    id: 'none',
+    name: 'Standard Watch',
+    shortDesc: 'Balanced siege · 1.0× gold',
+    hpMult: 1.0,
+    speedMult: 1.0,
+    countMult: 1.0,
+    goldBonusMult: 1.0,
+    weightMults: {},
+  },
+  blood_dusk: {
+    id: 'blood_dusk',
+    name: 'Blood Dusk',
+    shortDesc: 'Brute & flier surge · +10% spd · +35%g',
+    hpMult: 1.05,
+    speedMult: 1.1,
+    countMult: 1.0,
+    goldBonusMult: 1.35,
+    weightMults: {brute: 1.6, flier: 1.5, hulker: 1.35},
+  },
+  iron_convoy: {
+    id: 'iron_convoy',
+    name: 'Iron Convoy',
+    shortDesc: 'Armored column · +28% HP · -10% spd · +45%g',
+    hpMult: 1.28,
+    speedMult: 0.9,
+    countMult: 0.95,
+    goldBonusMult: 1.45,
+    weightMults: {brute: 1.8, hulker: 1.7, rival_knight: 1.6, kroco: 0.6},
+  },
+  swarm_tide: {
+    id: 'swarm_tide',
+    name: 'Swarm Tide',
+    shortDesc: '+30% horde · +16% spd · -16% HP · +25%g',
+    hpMult: 0.84,
+    speedMult: 1.16,
+    countMult: 1.3,
+    goldBonusMult: 1.25,
+    weightMults: {kroco: 2.1, climber: 1.6, brute: 0.75},
+  },
+  high_gale: {
+    id: 'high_gale',
+    name: 'High Gale',
+    shortDesc: 'Air & ranged gusts · +8% spd · +30%g',
+    hpMult: 0.95,
+    speedMult: 1.08,
+    countMult: 1.0,
+    goldBonusMult: 1.3,
+    forcedWeather: 'rain',
+    weightMults: {flier: 2.0, ranged: 1.75},
+  },
+};
+
+export function pickWaveMutator(waveNumber: number, day: number, year: number): WaveMutatorId {
+  const pool: readonly WaveMutatorId[] = ['blood_dusk', 'iron_convoy', 'swarm_tide', 'high_gale', 'none'];
+  const seed = Math.abs(waveNumber * 73 + day * 19 + year * 7);
+  return pool[seed % pool.length] ?? 'none';
 }
 
 export const CASTLE_LAYOUT = KINGDOM_LAYOUT;

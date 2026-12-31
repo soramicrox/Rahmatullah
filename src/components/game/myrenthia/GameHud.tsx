@@ -10,11 +10,14 @@ import {
   Beer,
   Calendar,
   ChevronRight,
+  CloudFog,
+  CloudRain,
   Coins,
   Crosshair,
   Crown,
   DoorOpen,
   Flag,
+  Flame,
   Footprints,
   Gift,
   Hammer,
@@ -62,8 +65,12 @@ import {
   RIVAL_ORDER,
   TAVERN_DRINK_COST,
   TOWN_OBSTACLES,
+  WAVE_MUTATORS,
+  WAVE_MUTATOR_ORDER,
   WEAPONS,
   WEAPON_ORDER,
+  WEATHER_EFFECTS,
+  WEATHER_ORDER,
   getArmorUpgradeCost,
   getMaxAmmo,
   getPlayerMaxHp,
@@ -81,7 +88,9 @@ import type {
   MyrenthiaHudSnapshot,
   MyrenthiaLaunchMode,
   Season,
+  WaveMutatorId,
   WeaponId,
+  WeatherState,
 } from './types';
 
 const DEV_UNLOCK_KEY = 'myrenthia-dev-unlock';
@@ -736,6 +745,16 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                   {hud.clockText}
                 </span>
                 <span className="text-[11px] text-[#D7D0C2]/80">{hud.timePeriod}</span>
+                {hud.weather !== 'clear' && (
+                  <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] font-medium text-[#A9CBEB]">
+                    {hud.weather === 'rain' ? (
+                      <CloudRain className="h-3 w-3" aria-hidden="true" />
+                    ) : (
+                      <CloudFog className="h-3 w-3" aria-hidden="true" />
+                    )}
+                    {WEATHER_EFFECTS[hud.weather].label}
+                  </span>
+                )}
               </div>
 
               <span className="h-3.5 w-px bg-[#E5C17A]/22" aria-hidden="true" />
@@ -884,6 +903,37 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 <Coins className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="font-mono text-xs font-bold tabular-nums">{hud.gold}g</span>
               </div>
+
+              {(hud.activeMutatorId !== 'none' || hud.weather !== 'clear' || hud.activeTurrets > 0) && (
+                <>
+                  <span className="hidden h-3.5 w-px bg-[#E5C17A]/22 sm:inline-block" aria-hidden="true" />
+                  <div className="hidden items-center gap-2 text-[10px] font-medium sm:flex">
+                    {hud.activeMutatorId !== 'none' && (
+                      <span
+                        className="rounded-sm border border-[#E88A5F]/45 bg-[#3D1B14]/70 px-1.5 py-0.5 font-mono uppercase tracking-[0.04em] text-[#FAD1BC]"
+                        title={hud.activeMutatorDesc}
+                      >
+                        {hud.activeMutatorName}
+                      </span>
+                    )}
+                    {hud.weather !== 'clear' && (
+                      <span className="inline-flex items-center gap-0.5 text-[#A9CBEB]">
+                        {hud.weather === 'rain' ? (
+                          <CloudRain className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <CloudFog className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {WEATHER_EFFECTS[hud.weather].label}
+                      </span>
+                    )}
+                    {hud.activeTurrets > 0 && (
+                      <span className="font-mono text-[#D5E1EC]/85" title="Active wall ballista turrets">
+                        {hud.activeTurrets} TURRET{hud.activeTurrets > 1 ? 'S' : ''}
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1295,6 +1345,10 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                     ? `${activeRivalSpec.specialty} marching on the south gate.`
                     : 'Report to the south wall battlements to defend the gate.'}
                 </p>
+                <p className="mt-0.5 truncate font-mono text-[10px] text-[#F7D794]">
+                  Mutator: {hud.activeMutatorName} — {hud.activeMutatorDesc}
+                  {hud.weather !== 'clear' ? ` · ${WEATHER_EFFECTS[hud.weather].label}` : ''}
+                </p>
               </div>
             </div>
             <button
@@ -1574,23 +1628,50 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               </div>
 
               {isCombat && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    playMenuPress();
-                    engineRef.current?.reloadAmmo();
-                  }}
-                  className={`pointer-events-auto flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition active:scale-95 ${
-                    hud.reloading
-                      ? 'border-[#E5C17A]/70 bg-[#C9A052]/28 text-[#FCE7B3]'
-                      : hud.ammo <= 3
-                        ? 'border-[#E06868]/70 bg-[#2C0E0E]/75 text-[#FAD4D4]'
-                        : 'border-[#E5C17A]/30 bg-[#0A0E14]/56 text-[#F4E6C4]'
-                  }`}
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${hud.reloading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                  <span>{hud.reloading ? 'RELOAD' : `${hud.ammo}/${hud.maxAmmo}`}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={hud.oilCooldownRemaining > 0.05}
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.triggerGateOilDrop();
+                    }}
+                    title="Drop boiling oil over the south gate (Q)"
+                    className={`pointer-events-auto flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition ${
+                      hud.oilCooldownRemaining > 0.05
+                        ? 'cursor-not-allowed border-white/15 bg-[#0A0E14]/45 text-[#9AA2AC]'
+                        : 'cursor-pointer border-[#E88A5F]/75 bg-[#4B1D10]/78 text-[#FFD6AE] hover:bg-[#642615]/85 active:scale-95'
+                    }`}
+                  >
+                    <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                    {!touchMode && hud.oilCooldownRemaining <= 0.05 && (
+                      <span className="text-[10px] opacity-75">Q</span>
+                    )}
+                    <span>
+                      {hud.oilCooldownRemaining > 0.05
+                        ? `OIL ${Math.ceil(hud.oilCooldownRemaining)}s`
+                        : 'OIL'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.reloadAmmo();
+                    }}
+                    className={`pointer-events-auto flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition active:scale-95 ${
+                      hud.reloading
+                        ? 'border-[#E5C17A]/70 bg-[#C9A052]/28 text-[#FCE7B3]'
+                        : hud.ammo <= 3
+                          ? 'border-[#E06868]/70 bg-[#2C0E0E]/75 text-[#FAD4D4]'
+                          : 'border-[#E5C17A]/30 bg-[#0A0E14]/56 text-[#F4E6C4]'
+                    }`}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${hud.reloading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span>{hud.reloading ? 'RELOAD' : `${hud.ammo}/${hud.maxAmmo}`}</span>
+                  </button>
+                </>
               )}
 
               {touchMode && !hud.paused && !hud.gameOver && (
@@ -3139,6 +3220,88 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                   >
                     Clear / Victory
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devResetOilCooldown()}
+                    className="myrenthia-btn-iron col-span-2 min-h-[28px] cursor-pointer px-1.5 font-mono text-[10px]"
+                  >
+                    Reset Oil CD ({hud.activeTurrets} turrets active)
+                  </button>
+                </div>
+
+                {/* Weather Override */}
+                <div className="pt-1">
+                  <div className="mb-1 flex items-center justify-between font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#DFBC72]">
+                    <span>Weather</span>
+                    <span className="text-[#C9D0D8]">
+                      {WEATHER_EFFECTS[hud.weather].label}
+                      {hud.weatherOverride ? ' (pinned)' : ' (auto)'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.devSetWeather(null)}
+                      className={`min-h-[26px] cursor-pointer rounded-sm border font-mono text-[9.5px] font-semibold transition ${
+                        hud.weatherOverride === null
+                          ? 'border-[#E5C17A] bg-[#C9A052]/32 text-[#FCE7B3]'
+                          : 'border-white/15 bg-white/5 text-[#CBD2DA] hover:border-[#E5C17A]/45'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                    {WEATHER_ORDER.map((w: WeatherState) => (
+                      <button
+                        key={w}
+                        type="button"
+                        onClick={() => engineRef.current?.devSetWeather(w)}
+                        className={`min-h-[26px] cursor-pointer rounded-sm border font-mono text-[9.5px] font-semibold transition ${
+                          hud.weatherOverride === w
+                            ? 'border-[#E5C17A] bg-[#C9A052]/32 text-[#FCE7B3]'
+                            : 'border-white/15 bg-white/5 text-[#CBD2DA] hover:border-[#E5C17A]/45'
+                        }`}
+                      >
+                        {WEATHER_EFFECTS[w].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Wave Mutator Override */}
+                <div className="pt-1">
+                  <div className="mb-1 flex items-center justify-between font-mono text-[9.5px] uppercase tracking-[0.08em] text-[#DFBC72]">
+                    <span>Wave Mutator</span>
+                    <span className="truncate pl-2 text-[#C9D0D8]">
+                      {hud.mutatorOverride ? WAVE_MUTATORS[hud.mutatorOverride].name : 'Auto'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.devSetMutator(null)}
+                      className={`min-h-[26px] cursor-pointer rounded-sm border px-1 font-mono text-[9.5px] font-semibold transition ${
+                        hud.mutatorOverride === null
+                          ? 'border-[#E5C17A] bg-[#C9A052]/32 text-[#FCE7B3]'
+                          : 'border-white/15 bg-white/5 text-[#CBD2DA] hover:border-[#E5C17A]/45'
+                      }`}
+                    >
+                      Auto
+                    </button>
+                    {WAVE_MUTATOR_ORDER.map((m: WaveMutatorId) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => engineRef.current?.devSetMutator(m)}
+                        className={`min-h-[26px] cursor-pointer truncate rounded-sm border px-1 font-mono text-[9px] font-semibold transition ${
+                          hud.mutatorOverride === m
+                            ? 'border-[#E5C17A] bg-[#C9A052]/32 text-[#FCE7B3]'
+                            : 'border-white/15 bg-white/5 text-[#CBD2DA] hover:border-[#E5C17A]/45'
+                        }`}
+                      >
+                        {m === 'none' ? 'Standard' : WAVE_MUTATORS[m].name}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </section>
 

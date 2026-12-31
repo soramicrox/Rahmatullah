@@ -41,9 +41,11 @@ import {
   DIPLOMACY_GIFT_COST,
   ENEMY_ARCHETYPES,
   ENEMY_ARCHETYPE_ORDER,
+  GATE_OIL_DROP_CONFIG,
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
   GROWTH_BUILDINGS,
+  HEAVY_WEAKPOINT_CONFIG,
   HOSPITAL_MEDICINE_COST,
   INN_STAY_COST,
   KINGDOM_LAYOUT,
@@ -59,8 +61,12 @@ import {
   SEASON_VISUALS,
   TAVERN_DRINK_COST,
   TOWN_SOLID_COLLIDERS,
+  WALL_DEFENSE_SLOTS,
+  WAVE_MUTATORS,
   WEAPONS,
   WEAPON_ORDER,
+  computeScheduledWeather,
+  getActiveCombatWeatherModifiers,
   getArmorUpgradeCost,
   getCastleTierSpec,
   getEnemyGoldReward,
@@ -72,6 +78,8 @@ import {
   getWaveBossBonusGold,
   getWeaponCooldown,
   getWeaponDamage,
+  pickWaveMutator,
+  type WallTurretSlotSpec,
 } from './constants';
 import {
   createCollisionResolveOut,
@@ -116,7 +124,9 @@ import type {
   ThreatPhase,
   ThreatType,
   VictorySummary,
+  WaveMutatorId,
   WeaponId,
+  WeatherState,
 } from './types';
 
 interface Projectile {
@@ -134,6 +144,8 @@ interface EnemyEntity {
   rig: CharacterRig;
   hpBarBg: Mesh;
   hpBarFill: Mesh;
+  staggerBarBg: Mesh | null;
+  staggerBarFill: Mesh | null;
   kind: EnemyArchetypeId;
   behavior: EnemyBehaviorState;
   hp: number;
@@ -143,6 +155,13 @@ interface EnemyEntity {
   gold: number;
   scale: number;
   staggerResist: number;
+  staggerGauge: number;
+  staggerThreshold: number;
+  staggerTimer: number;
+  staggerImmunityTimer: number;
+  oilBurnTimer: number;
+  oilSlowTimer: number;
+  oilTickAccum: number;
   telegraphSec: number;
   telegraphTimer: number;
   pendingAttack: 'none' | 'ranged' | 'air' | 'melee' | 'boss_volley';
@@ -343,6 +362,36 @@ export class MyrenthiaEngine {
   private enemyAttacks: Array<{mesh: Mesh; velocity: Vector3; damage: number; life: number}> = [];
   private enemyAttackPool: Mesh[] = [];
   private enemyAttackMat: StandardMaterial | null = null;
+
+  // Prompt 9: Active Wall Defenses (Oil Drop & Tier-Gated Auto-Ballistas), Weather & Mutators
+  private oilCooldown = 0;
+  private oilActiveTimer = 0;
+  private oilPoolMeshes: Mesh[] = [];
+  private oilMat: StandardMaterial | null = null;
+  private turrets: Array<{
+    spec: WallTurretSlotSpec;
+    root: TransformNode;
+    yawPivot: TransformNode;
+    tipGlow: Mesh;
+    cooldown: number;
+    ammo: number;
+    reloadTimer: number;
+    telegraphTimer: number;
+    targetEnemyId: number;
+  }> = [];
+  private turretTipMat: StandardMaterial | null = null;
+  private turretOriginScratch = new Vector3();
+  private turretTargetScratch = new Vector3();
+  private turretDirScratch = new Vector3();
+  private weather: WeatherState = 'clear';
+  private weatherOverride: WeatherState | null = null;
+  private rainGroup: TransformNode | null = null;
+  private rainStreaks: Array<{mesh: Mesh; ox: number; oy: number; oz: number; speed: number}> = [];
+  private rainMat: StandardMaterial | null = null;
+  private playerVelX = 0;
+  private playerVelZ = 0;
+  private activeMutatorId: WaveMutatorId = 'none';
+  private mutatorOverride: WaveMutatorId | null = null;
   private colOut = createCollisionResolveOut();
   private waveBossBonusEarned = 0;
 
@@ -490,6 +539,9 @@ export class MyrenthiaEngine {
       if (key === '4') this.selectWeapon('ballista');
       if (key === 'r' && !this.paused && !this.gameOver) {
         this.reloadAmmo();
+      }
+      if (key === 'q' && !this.paused && !this.gameOver) {
+        this.triggerGateOilDrop();
       }
       if ((key === 'f' || key === ' ') && !this.paused && !this.gameOver) {
         if (key === ' ') e.preventDefault();
@@ -798,6 +850,8 @@ export class MyrenthiaEngine {
       if (!(await report(6, 92, 'Initializing GPU particles & object pools'))) return;
       this.buildFpvViewmodel(scene);
       this.buildDawnDustParticles(scene);
+      this.buildWallDefenses(scene);
+      this.buildRainStreaks(scene);
       this.initObjectPools(scene);
       this.applyTierVisibility(this.activeTier, false);
       this.syncAlliedGuards();
@@ -2065,6 +2119,10 @@ export class MyrenthiaEngine {
     this.perimeterNodes.forEach((node, key) => {
       node.setEnabled(key === activePerim);
     });
+    for (let i = 0; i < this.turrets.length; i += 1) {
+      const t = this.turrets[i];
+      t.root.setEnabled(tier >= t.spec.minTier);
+    }
     if (announce && this.scene) {
       playCastleExpand();
       this.spawnBurst(new Vector3(0, 12, -26), new Color3(0.95, 0.82, 0.5), 14);
@@ -2327,11 +2385,19 @@ export class MyrenthiaEngine {
       1,
     );
 
+    // Update lightweight weather state tied to 10-minute day cycle & mutator/dev override
+    const activeMut = this.threatPhase !== 'peace' ? WAVE_MUTATORS[this.activeMutatorId] : null;
+    this.weather =
+      this.weatherOverride ??
+      activeMut?.forcedWeather ??
+      computeScheduledWeather(this.kingdom.day, h, this.kingdom.season);
+    const wMods = getActiveCombatWeatherModifiers(this.weather, this.kingdom.timePeriod);
+
     const fogR = mixNum(0.08, sv.fogColor[0], dayF) + goldenF * 0.24;
     const fogG = mixNum(0.1, sv.fogColor[1], dayF) + goldenF * 0.1;
     const fogB = mixNum(0.18, sv.fogColor[2], dayF);
     this.scene.fogColor = new Color3(Math.min(1, fogR), Math.min(1, fogG), Math.min(1, fogB));
-    this.scene.fogDensity = mixNum(0.0024, sv.fogDensity, dayF);
+    this.scene.fogDensity = mixNum(0.0024, sv.fogDensity, dayF) * wMods.fogMult;
 
     this.sun.diffuse = new Color3(
       mixNum(0.32, sv.sunColor[0], dayF) + goldenF * 0.22,
@@ -2712,6 +2778,10 @@ export class MyrenthiaEngine {
     this.openLandmark = 'none';
     this.inventoryOpen = false;
     this.releaseDialogueNpc();
+    this.activeMutatorId =
+      this.mutatorOverride ??
+      pickWaveMutator(this.kingdom.data.waveNumber + 1, this.kingdom.day, this.kingdom.year);
+    const mutSpec = WAVE_MUTATORS[this.activeMutatorId];
     this.syncWeaponMesh();
     playWaveHorn();
     this.emitAmbientBark(threat === 'invasion' ? 'invasion' : 'warning', true);
@@ -2719,10 +2789,11 @@ export class MyrenthiaEngine {
       threat === 'invasion' && this.kingdom.data.activeRivalId
         ? RIVAL_KINGDOMS[this.kingdom.data.activeRivalId].name
         : 'Rival army';
+    const mutTag = this.activeMutatorId !== 'none' ? ` · [${mutSpec.name}]` : '';
     this.setBanner(
       threat === 'invasion'
-        ? `Warning: ${rivalName} marching on the south gate!`
-        : 'Warning: Monsters approaching the south gate! Report to your post.',
+        ? `Warning: ${rivalName} marching on the south gate${mutTag}!`
+        : `Warning: Monsters approaching the south gate${mutTag}! Report to your post.`,
     );
     this.emitHud();
   }
@@ -2736,17 +2807,21 @@ export class MyrenthiaEngine {
   }
 
   private pickWeightedArchetype(isWar: boolean): EnemyArchetypeId {
+    const mutMults = WAVE_MUTATORS[this.activeMutatorId].weightMults;
     let totalWeight = 0;
     for (let i = 0; i < ENEMY_ARCHETYPE_ORDER.length; i += 1) {
-      const spec = ENEMY_ARCHETYPES[ENEMY_ARCHETYPE_ORDER[i]];
-      totalWeight += isWar ? spec.invasionSpawnWeight : spec.monsterSpawnWeight;
+      const id = ENEMY_ARCHETYPE_ORDER[i];
+      const spec = ENEMY_ARCHETYPES[id];
+      const baseW = isWar ? spec.invasionSpawnWeight : spec.monsterSpawnWeight;
+      totalWeight += baseW * (mutMults[id] ?? 1);
     }
     if (totalWeight <= 0) return isWar ? 'rival_soldier' : 'kroco';
     let roll = Math.random() * totalWeight;
     for (let i = 0; i < ENEMY_ARCHETYPE_ORDER.length; i += 1) {
       const id = ENEMY_ARCHETYPE_ORDER[i];
       const spec = ENEMY_ARCHETYPES[id];
-      const w = isWar ? spec.invasionSpawnWeight : spec.monsterSpawnWeight;
+      const baseW = isWar ? spec.invasionSpawnWeight : spec.monsterSpawnWeight;
+      const w = baseW * (mutMults[id] ?? 1);
       if (w <= 0) continue;
       roll -= w;
       if (roll <= 0) return id;
@@ -2771,11 +2846,13 @@ export class MyrenthiaEngine {
     const isWar = threat === 'invasion';
     const isHeavy = Math.random() < 0.45;
     const hasBoss = isWar || isHeavy || waveNum >= 3;
-    const count = isWar
+    const mutSpec = WAVE_MUTATORS[this.activeMutatorId];
+    const baseCount = isWar
       ? (isHeavy ? 18 : 14) + Math.floor(waveNum * 1.4) + Math.floor(Math.random() * 4)
       : isHeavy
         ? 13 + Math.floor(waveNum * 1.6) + Math.floor(Math.random() * 4)
         : 9 + Math.floor(waveNum * 0.9) + Math.floor(Math.random() * 3);
+    const count = Math.max(6, Math.round(baseCount * mutSpec.countMult));
 
     const delayMin = isHeavy ? 0.9 : 0.8;
     const delaySpan = isHeavy ? 1.15 : 0.85;
@@ -2894,11 +2971,27 @@ export class MyrenthiaEngine {
     const spawnY = spec.isAerial ? flightAlt : this.getFloorHeight(sx, sz);
     root.position.set(sx, spawnY, sz);
 
+    const mutSpec = WAVE_MUTATORS[this.activeMutatorId];
+    const wMods = getActiveCombatWeatherModifiers(this.weather, this.kingdom.timePeriod);
+    if (kind === 'ranged' && spec.stopZMin !== undefined && spec.stopZMax !== undefined) {
+      // Mist & night shorten ranged acquisition range so marksmen advance closer to fire
+      const gateDistMin = Math.max(8, (spec.stopZMin - KINGDOM_LAYOUT.gateZ) * wMods.rangedRangeMult);
+      const gateDistMax = Math.max(gateDistMin + 2, (spec.stopZMax - KINGDOM_LAYOUT.gateZ) * wMods.rangedRangeMult);
+      stopZ = KINGDOM_LAYOUT.gateZ + gateDistMin + Math.random() * (gateDistMax - gateDistMin);
+    } else if (spec.isAerial && spec.stopZMin !== undefined && spec.stopZMax !== undefined) {
+      const gateDistMin = Math.max(6, (spec.stopZMin - KINGDOM_LAYOUT.gateZ) * wMods.flierSpotMult);
+      const gateDistMax = Math.max(gateDistMin + 2, (spec.stopZMax - KINGDOM_LAYOUT.gateZ) * wMods.flierSpotMult);
+      stopZ = KINGDOM_LAYOUT.gateZ + gateDistMin + Math.random() * (gateDistMax - gateDistMin);
+    }
     const maxHp = Math.round(
-      spec.baseHp * (activeRid === 'ironvale' && kind === 'rival_knight' ? 1.15 : 1.0) * waveScale,
+      spec.baseHp *
+        (activeRid === 'ironvale' && kind === 'rival_knight' ? 1.15 : 1.0) *
+        waveScale *
+        mutSpec.hpMult,
     );
-    const speed = activeRid === 'frostpeak' ? spec.baseSpeed * 1.15 : spec.baseSpeed;
-    const gold = getEnemyGoldReward(kind, waveNum);
+    const speed =
+      (activeRid === 'frostpeak' ? spec.baseSpeed * 1.15 : spec.baseSpeed) * mutSpec.speedMult;
+    const gold = Math.max(1, Math.round(getEnemyGoldReward(kind, waveNum) * mutSpec.goldBonusMult));
     const baseMat =
       activeRid && this.rivalBodyMats[activeRid]
         ? this.rivalBodyMats[activeRid]!
@@ -2976,12 +3069,46 @@ export class MyrenthiaEngine {
     hpFill.material = fillMat;
     hpFill.parent = root;
 
+    const weakSpec = HEAVY_WEAKPOINT_CONFIG[kind];
+    let staggerBg: Mesh | null = null;
+    let staggerFill: Mesh | null = null;
+    if (weakSpec) {
+      staggerBg = MeshBuilder.CreateBox(
+        `stbg-${this.nextEnemyId}`,
+        {width: (kind === 'boss' ? 1.4 : 1.08) * spec.scale, height: 0.08, depth: 0.05},
+        this.scene,
+      );
+      staggerBg.position.y = hpBg.position.y - 0.16;
+      staggerBg.material = bgMat;
+      staggerBg.parent = root;
+
+      staggerFill = MeshBuilder.CreateBox(
+        `stfill-${this.nextEnemyId}`,
+        {width: (kind === 'boss' ? 1.34 : 1.02) * spec.scale, height: 0.06, depth: 0.07},
+        this.scene,
+      );
+      staggerFill.position.y = staggerBg.position.y;
+      const stMat = new StandardMaterial(`stmat-${this.nextEnemyId}`, this.scene);
+      stMat.emissiveColor = new Color3(0.95, 0.78, 0.25);
+      stMat.disableLighting = true;
+      stMat.freeze();
+      staggerFill.material = stMat;
+      staggerFill.scaling.x = 0.01;
+      staggerFill.parent = root;
+    }
+
+    const effTelegraphSec = spec.isAerial
+      ? spec.telegraphSec + wMods.flierTelegraphAddSec
+      : spec.telegraphSec;
+
     this.enemies.push({
       id: this.nextEnemyId++,
       root,
       rig,
       hpBarBg: hpBg,
       hpBarFill: hpFill,
+      staggerBarBg: staggerBg,
+      staggerBarFill: staggerFill,
       kind,
       behavior: 'approaching',
       hp: maxHp,
@@ -2991,7 +3118,14 @@ export class MyrenthiaEngine {
       gold,
       scale: spec.scale,
       staggerResist: spec.staggerResist,
-      telegraphSec: spec.telegraphSec,
+      staggerGauge: 0,
+      staggerThreshold: weakSpec?.staggerThreshold ?? 0,
+      staggerTimer: 0,
+      staggerImmunityTimer: 0,
+      oilBurnTimer: 0,
+      oilSlowTimer: 0,
+      oilTickAccum: 0,
+      telegraphSec: effTelegraphSec,
       telegraphTimer: 0,
       pendingAttack: 'none',
       attackCooldown: 0.55,
@@ -3011,11 +3145,20 @@ export class MyrenthiaEngine {
     });
   }
 
-  private spawnProjectile(origin: Vector3, direction: Vector3, weaponId: WeaponId, fromAlly: boolean): void {
+  private spawnProjectile(
+    origin: Vector3,
+    direction: Vector3,
+    weaponId: WeaponId,
+    fromAlly: boolean,
+    damageOverride?: number,
+    speedOverride?: number,
+  ): void {
     if (!this.scene) return;
     const spec = WEAPONS[weaponId];
     const level = fromAlly ? Math.max(1, this.kingdom.data.castleTier - 1) : this.kingdom.data.weaponLevels[weaponId];
-    const damage = fromAlly ? 15 + this.kingdom.data.castleTier * 5 : getWeaponDamage(weaponId, level);
+    const damage =
+      damageOverride ??
+      (fromAlly ? 15 + this.kingdom.data.castleTier * 5 : getWeaponDamage(weaponId, level));
 
     const mesh = this.projectilePool.pop();
     if (!mesh) return;
@@ -3035,14 +3178,14 @@ export class MyrenthiaEngine {
     mesh.position.copyFrom(origin);
     mesh.setEnabled(true);
 
-    const velocity = direction.normalize().scale(fromAlly ? 52 : spec.projectileSpeed);
+    const velocity = direction.normalize().scale(speedOverride ?? (fromAlly ? 52 : spec.projectileSpeed));
     mesh.lookAt(origin.add(velocity));
     mesh.rotate(Vector3.Right(), Math.PI / 2);
 
     this.projectiles.push({
       mesh,
       velocity,
-      gravityScale: fromAlly ? 0.3 : spec.gravityScale,
+      gravityScale: fromAlly ? 0.25 : spec.gravityScale,
       damage,
       fromAlly,
       life: 3.4,
@@ -3117,10 +3260,15 @@ export class MyrenthiaEngine {
       b.mesh.updateVerticesData(VertexBuffer.PositionKind, arr);
     }
 
-    this.flames.forEach((f) => {
-      const s = 0.88 + Math.sin(this.elapsed * 8.5 + f.phase) * 0.14;
-      f.mesh.scaling.set(s, 0.9 + Math.sin(this.elapsed * 11.2 + f.phase) * 0.18, s);
-    });
+    const wModsFlame = getActiveCombatWeatherModifiers(this.weather, this.kingdom.timePeriod);
+    const fSpd = 8.5 * wModsFlame.brazierFlickerSpeedMult;
+    const fScale = wModsFlame.brazierScaleMult;
+    for (let i = 0; i < this.flames.length; i += 1) {
+      const f = this.flames[i];
+      const s = (0.88 + Math.sin(this.elapsed * fSpd + f.phase) * 0.14) * fScale;
+      f.mesh.scaling.set(s, (0.9 + Math.sin(this.elapsed * (fSpd * 1.32) + f.phase) * 0.18) * fScale, s);
+    }
+    this.updateRainVisuals(dt);
     this.updateDustMotes(dt);
     if (this.showcase && this.camera) {
       this.showcase.update(
@@ -3274,7 +3422,9 @@ export class MyrenthiaEngine {
           finishedThreat === 'invasion' && this.kingdom.data.activeRivalId
             ? RIVAL_KINGDOMS[this.kingdom.data.activeRivalId].name
             : null;
-        const bonusGold = finishedThreat === 'invasion' ? 140 : 60;
+        const baseBonusGold = finishedThreat === 'invasion' ? 140 : 60;
+        const mutGoldMult = WAVE_MUTATORS[this.activeMutatorId].goldBonusMult;
+        const bonusGold = Math.round(baseBonusGold * mutGoldMult);
         const realmBonus = finishedThreat === 'invasion' ? 220 : 80;
         const daysPassed = finishedThreat === 'invasion' ? 2 : 1;
         this.kingdom.recordThreatCleared(finishedThreat, bonusGold, realmBonus);
@@ -3319,6 +3469,7 @@ export class MyrenthiaEngine {
       }
     }
 
+    this.updateWallDefenses(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateSparks(dt);
@@ -3391,18 +3542,27 @@ export class MyrenthiaEngine {
     const prevZ = this.guardPos.z;
     const prevFloor = this.getFloorHeight(prevX, prevZ);
 
+    const wModsMove = getActiveCombatWeatherModifiers(this.weather, this.kingdom.timePeriod);
+    let targetVx = 0;
+    let targetVz = 0;
     let speed = 0;
     if (Math.abs(fwdIn) > 0.06) {
       const touchSprint =
         this.touchMoveY > 0.72 && Math.hypot(this.touchMoveX, this.touchMoveY) > 0.85;
       const sprinting = fwdIn > 0 && (this.keys.has('shift') || touchSprint);
-      speed = (sprinting ? 8.4 : 5.4) * Math.abs(fwdIn);
+      speed = (sprinting ? 8.4 * wModsMove.sprintMult : 5.4) * Math.abs(fwdIn);
       const dirSign = fwdIn >= 0 ? 1 : -1;
-      const moveX = Math.sin(this.guardYaw) * dirSign;
-      const moveZ = Math.cos(this.guardYaw) * dirSign;
+      targetVx = Math.sin(this.guardYaw) * dirSign * speed;
+      targetVz = Math.cos(this.guardYaw) * dirSign * speed;
+    }
+    const tractionAlpha = Math.min(1, wModsMove.tractionLerp * dt);
+    this.playerVelX += (targetVx - this.playerVelX) * tractionAlpha;
+    this.playerVelZ += (targetVz - this.playerVelZ) * tractionAlpha;
+    const effSpeedSq = this.playerVelX * this.playerVelX + this.playerVelZ * this.playerVelZ;
 
-      const dxStep = moveX * speed * dt;
-      const dzStep = moveZ * speed * dt;
+    if (effSpeedSq > 0.01) {
+      const dxStep = this.playerVelX * dt;
+      const dzStep = this.playerVelZ * dt;
       const nx = prevX + dxStep;
       const nz = prevZ + dzStep;
 
@@ -3928,31 +4088,92 @@ export class MyrenthiaEngine {
       if (e.hitFlash > 0) {
         e.hitFlash = Math.max(0, e.hitFlash - dt * 5);
       }
+      if (e.staggerImmunityTimer > 0) {
+        e.staggerImmunityTimer = Math.max(0, e.staggerImmunityTimer - dt);
+      }
+      if (e.oilSlowTimer > 0) {
+        e.oilSlowTimer = Math.max(0, e.oilSlowTimer - dt);
+      }
+      if (e.oilBurnTimer > 0) {
+        e.oilBurnTimer = Math.max(0, e.oilBurnTimer - dt);
+        e.oilTickAccum += dt;
+        if (e.oilTickAccum >= 0.5) {
+          e.oilTickAccum -= 0.5;
+          e.hp -= GATE_OIL_DROP_CONFIG.burnDps * 0.5;
+          e.hpBarFill.scaling.x = Math.max(0.01, e.hp / e.maxHp);
+          if (e.hp <= 0) {
+            const centerY = e.root.position.y + e.scale * 1.02;
+            const center = new Vector3(e.root.position.x, centerY, e.root.position.z);
+            this.spawnBurst(center, new Color3(1.0, 0.42, 0.12), 10);
+            this.spawnCoinDrop(center);
+            this.kingdom.recordEnemyKill(e.gold);
+            if (e.isBoss) {
+              const bossBonus = getWaveBossBonusGold(this.kingdom.data.waveNumber);
+              this.waveBossBonusEarned += bossBonus;
+              this.kingdom.data.gold += bossBonus;
+              this.kingdom.data.treasury += Math.round(bossBonus * 0.5);
+              this.setBanner(`Dread Warlord burned! +${e.gold}g · +${bossBonus}g Boss Bonus!`);
+              playCastleExpand();
+            }
+            this.disposeEnemy(e);
+            this.enemies.splice(i, 1);
+            continue;
+          }
+          if (Math.random() < 0.65) {
+            this.spawnBurst(
+              new Vector3(e.root.position.x, e.root.position.y + e.scale * 0.9, e.root.position.z),
+              new Color3(1.0, 0.48, 0.12),
+              2,
+            );
+          }
+        }
+      }
 
       if (this.camera) {
         e.hpBarBg.lookAt(this.camera.position);
         e.hpBarFill.lookAt(this.camera.position);
+        if (e.staggerBarBg && e.staggerBarFill) {
+          e.staggerBarBg.lookAt(this.camera.position);
+          e.staggerBarFill.lookAt(this.camera.position);
+          const ratio =
+            e.behavior === 'staggered'
+              ? 1
+              : e.staggerThreshold > 0
+                ? Math.min(1, e.staggerGauge / e.staggerThreshold)
+                : 0;
+          e.staggerBarFill.scaling.x = Math.max(0.01, ratio);
+        }
       }
 
+      const slowFactor = e.oilSlowTimer > 0 ? GATE_OIL_DROP_CONFIG.slowMult : 1.0;
+      const effSpeed = e.speed * slowFactor;
       let rigState: 'idle' | 'walk' | 'climbing' | 'telegraph' | 'fly' = e.isAerial ? 'fly' : 'idle';
       const distToGate = e.root.position.z - gateZ;
 
+      // ===== 0. STAGGERED (heavy telegraph interrupted, bonus damage window, no perma-stunlock) =====
+      if (e.behavior === 'staggered') {
+        e.staggerTimer -= dt;
+        rigState = 'idle';
+        if (e.staggerTimer <= 0) {
+          e.behavior = e.isClimber && e.climbProgress > 0 && !e.wallReached ? 'climbing' : 'approaching';
+        }
+      }
       // ===== 1. FLIER (elevated flight altitude & distinct flank attack lane) =====
-      if (e.isAerial) {
+      else if (e.isAerial) {
         const dzStop = e.root.position.z - e.stopZ;
         const hoverBob = Math.sin(this.elapsed * 2.8 + e.phase) * 0.55;
         if (dzStop > 0.6 && e.behavior !== 'telegraphing') {
           e.behavior = 'approaching';
           const dx = e.targetX - e.root.position.x;
           const dist = Math.hypot(dx, dzStop);
-          e.root.position.x += (dx / dist) * e.speed * dt;
-          e.root.position.z -= (dzStop / dist) * e.speed * dt;
+          e.root.position.x += (dx / dist) * effSpeed * dt;
+          e.root.position.z -= (dzStop / dist) * effSpeed * dt;
           e.root.position.y = e.flightAlt + hoverBob;
           e.root.rotation.y = Math.atan2(dx, -dzStop) + Math.PI;
           rigState = 'fly';
         } else {
           // Strafe gently in aerial lane above ground crowd
-          e.root.position.x += Math.sin(this.elapsed * 1.15 + e.phase) * 2.2 * dt;
+          e.root.position.x += Math.sin(this.elapsed * 1.15 + e.phase) * 2.2 * slowFactor * dt;
           e.root.position.x = Math.max(-24, Math.min(24, e.root.position.x));
           e.root.position.y = e.flightAlt + hoverBob;
           e.root.rotation.y = Math.atan2(-e.root.position.x, -(e.root.position.z - 32.8)) + Math.PI;
@@ -3983,7 +4204,7 @@ export class MyrenthiaEngine {
       // ===== 2. CLIMBER (explicit climbing state up outer castle wall face — never clips through!) =====
       else if (e.isClimber) {
         if (e.behavior === 'climbing') {
-          e.climbProgress = Math.min(1, e.climbProgress + dt * (e.speed / 7.2));
+          e.climbProgress = Math.min(1, e.climbProgress + dt * (effSpeed / 7.2));
           e.root.position.z = wallOuterZ;
           e.root.position.y = e.climbProgress * KINGDOM_LAYOUT.wallY;
           e.root.rotation.y = 0; // Face north straight against the stone masonry
@@ -4018,8 +4239,8 @@ export class MyrenthiaEngine {
           if (dzWall > 0.65) {
             const dx = e.targetX - e.root.position.x;
             const dist = Math.hypot(dx, dzWall);
-            const moveX = (dx / dist) * e.speed * dt;
-            const moveZ = -(dzWall / dist) * e.speed * dt;
+            const moveX = (dx / dist) * effSpeed * dt;
+            const moveZ = -(dzWall / dist) * effSpeed * dt;
             const res = resolveObstacleOverlap(
               e.root.position.x + moveX,
               e.root.position.z + moveZ,
@@ -4057,8 +4278,8 @@ export class MyrenthiaEngine {
           e.behavior = 'approaching';
           const dx = e.targetX - e.root.position.x;
           const dist = Math.hypot(dx, dzStop);
-          const moveX = (dx / dist) * e.speed * dt;
-          const moveZ = -(dzStop / dist) * e.speed * dt;
+          const moveX = (dx / dist) * effSpeed * dt;
+          const moveZ = -(dzStop / dist) * effSpeed * dt;
           const res = resolveObstacleOverlap(
             e.root.position.x + moveX,
             e.root.position.z + moveZ,
@@ -4146,8 +4367,8 @@ export class MyrenthiaEngine {
           e.behavior = 'approaching';
           const dx = e.targetX - e.root.position.x;
           const dist = Math.hypot(dx, distToGate);
-          const moveX = (dx / dist) * e.speed * dt;
-          const moveZ = -(distToGate / dist) * e.speed * dt;
+          const moveX = (dx / dist) * effSpeed * dt;
+          const moveZ = -(distToGate / dist) * effSpeed * dt;
           const res = resolveObstacleOverlap(
             e.root.position.x + moveX,
             e.root.position.z + moveZ,
@@ -4301,6 +4522,7 @@ export class MyrenthiaEngine {
     e.rig.glowMeshes.forEach((m) => this.glowMeshes.delete(m));
     e.hpBarBg.material?.dispose();
     e.hpBarFill.material?.dispose();
+    e.staggerBarFill?.material?.dispose();
     e.root.dispose(false, true);
   }
 
@@ -4347,13 +4569,39 @@ export class MyrenthiaEngine {
           const dz = p.mesh.position.z - e.root.position.z;
           const hitR = e.radius + (e.isAerial ? 0.85 : 0.62);
           if (dx * dx + dy * dy + dz * dz < hitR * hitR) {
-            e.hp -= p.damage;
+            // Weakpoint & stagger gauge handling for heavy enemies (brute, hulker, boss)
+            const weakSpec = HEAVY_WEAKPOINT_CONFIG[e.kind];
+            const relY = (p.mesh.position.y - e.root.position.y) / Math.max(0.5, 2.0 * e.scale);
+            const isWeakHit = Boolean(weakSpec && relY >= weakSpec.weakpointMinRelY);
+            let finalDamage = p.damage;
+            if (weakSpec && isWeakHit) {
+              finalDamage = Math.round(finalDamage * weakSpec.weakpointMult);
+            }
+            if (weakSpec && e.behavior === 'staggered') {
+              finalDamage = Math.round(finalDamage * weakSpec.staggerBonusDamageMult);
+            }
+            e.hp -= finalDamage;
             e.hitFlash = 1;
-            // Apply archetype stagger resistance (heavy brutes, hulkers & bosses resist flinching!)
+
+            if (weakSpec && e.behavior !== 'staggered' && e.staggerImmunityTimer <= 0) {
+              e.staggerGauge += p.damage * (isWeakHit ? 1.45 : 0.65);
+              if (e.staggerGauge >= e.staggerThreshold) {
+                e.staggerGauge = 0;
+                e.behavior = 'staggered';
+                e.staggerTimer = weakSpec.staggerDurationSec;
+                e.staggerImmunityTimer = weakSpec.staggerDurationSec + weakSpec.immunityCooldownSec;
+                e.pendingAttack = 'none';
+                e.telegraphTimer = 0;
+                triggerRigHit(e.rig, weakSpec.staggerDurationSec);
+                this.spawnBurst(p.mesh.position.clone(), new Color3(0.45, 0.92, 1.0), 10);
+              }
+            }
+
+            // Apply archetype stagger resistance for standard flinch animation
             const resist = e.staggerResist;
             const staggerScale = Math.max(0, 1 - resist);
             const staggerDur = 0.3 * staggerScale;
-            if (staggerDur >= 0.06 || p.damage >= 90) {
+            if (e.behavior !== 'staggered' && (staggerDur >= 0.06 || finalDamage >= 90)) {
               triggerRigHit(e.rig, Math.max(0.08, staggerDur));
               if (!e.isBoss && e.kind !== 'hulker' && e.behavior !== 'climbing') {
                 e.root.position.z += 0.35 * staggerScale;
@@ -4361,7 +4609,11 @@ export class MyrenthiaEngine {
             }
             e.hpBarFill.scaling.x = Math.max(0.01, e.hp / e.maxHp);
             playEnemyHit();
-            this.spawnBurst(p.mesh.position.clone(), new Color3(1.0, 0.72, 0.3), 6);
+            this.spawnBurst(
+              p.mesh.position.clone(),
+              isWeakHit ? new Color3(1.0, 0.95, 0.42) : new Color3(1.0, 0.72, 0.3),
+              isWeakHit ? 9 : 6,
+            );
             this.dustBurst?.trigger(p.mesh.position, this.isTouch ? 5 : 9);
 
             if (e.hp <= 0) {
@@ -5273,7 +5525,9 @@ export class MyrenthiaEngine {
       finishedThreat === 'invasion' && this.kingdom.data.activeRivalId
         ? RIVAL_KINGDOMS[this.kingdom.data.activeRivalId].name
         : null;
-    const bonusGold = finishedThreat === 'invasion' ? 140 : 60;
+    const baseBonusGold = finishedThreat === 'invasion' ? 140 : 60;
+    const mutGoldMult = WAVE_MUTATORS[this.activeMutatorId].goldBonusMult;
+    const bonusGold = Math.round(baseBonusGold * mutGoldMult);
     const realmBonus = finishedThreat === 'invasion' ? 220 : 80;
     const daysPassed = finishedThreat === 'invasion' ? 2 : 1;
     this.kingdom.recordThreatCleared(finishedThreat, bonusGold, realmBonus);
@@ -5362,7 +5616,306 @@ export class MyrenthiaEngine {
     this.syncWeaponMesh();
     this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
     this.applyLockedCameraMode('peace');
+    this.oilCooldown = 0;
+    this.oilActiveTimer = 0;
+    this.weatherOverride = null;
+    this.mutatorOverride = null;
+    this.activeMutatorId = 'none';
+    this.playerVelX = 0;
+    this.playerVelZ = 0;
     this.setBanner('[DEV] Save reset to Day 1 · Tier 1');
+    this.emitHud();
+  }
+
+  // ===== Prompt 9: Wall Defenses, Rain Visuals & Dev Test Hooks =====
+
+  private buildWallDefenses(scene: Scene): void {
+    const mats = this.mats;
+    if (!mats) return;
+
+    const oilMat = new StandardMaterial('mat-boiling-oil', scene);
+    oilMat.diffuseColor = new Color3(0.24, 0.11, 0.03);
+    oilMat.emissiveColor = new Color3(0.85, 0.32, 0.06);
+    oilMat.alpha = 0.85;
+    oilMat.freeze();
+    this.oilMat = oilMat;
+
+    [-9, 0, 9].forEach((ox, idx) => {
+      const pool = MeshBuilder.CreateCylinder(`oil-pool-${idx}`, {diameter: 7.4, height: 0.12, tessellation: 10}, scene);
+      pool.position.set(ox, 0.08, 36.6);
+      pool.material = oilMat;
+      pool.setEnabled(false);
+      this.oilPoolMeshes.push(pool);
+    });
+
+    const tipMat = new StandardMaterial('mat-turret-tip', scene);
+    tipMat.emissiveColor = new Color3(1.0, 0.72, 0.25);
+    tipMat.disableLighting = true;
+    tipMat.freeze();
+    this.turretTipMat = tipMat;
+
+    for (let i = 0; i < WALL_DEFENSE_SLOTS.length; i += 1) {
+      const spec = WALL_DEFENSE_SLOTS[i];
+      const root = new TransformNode(`turret-${spec.id}`, scene);
+      root.position.set(spec.x, spec.y, spec.z);
+
+      const base = MeshBuilder.CreateCylinder(`turret-base-${spec.id}`, {diameterTop: 1.0, diameterBottom: 1.35, height: 0.9, tessellation: 6}, scene);
+      base.position.y = 0.45;
+      base.material = mats.timberDark;
+      base.parent = root;
+
+      const yawPivot = new TransformNode(`turret-yaw-${spec.id}`, scene);
+      yawPivot.position.y = 1.05;
+      yawPivot.parent = root;
+
+      const stock = MeshBuilder.CreateBox(`turret-stock-${spec.id}`, {width: 0.32, height: 0.24, depth: 1.9}, scene);
+      stock.position.z = 0.45;
+      stock.material = mats.timber;
+      stock.parent = yawPivot;
+
+      const prod = MeshBuilder.CreateBox(`turret-prod-${spec.id}`, {width: 1.95, height: 0.16, depth: 0.2}, scene);
+      prod.position.set(0, 0.05, 1.05);
+      prod.material = mats.goldMetal;
+      prod.parent = yawPivot;
+
+      const tipGlow = MeshBuilder.CreateSphere(`turret-tip-${spec.id}`, {diameter: 0.28, segments: 5}, scene);
+      tipGlow.position.set(0, 0.08, 1.42);
+      tipGlow.material = tipMat;
+      tipGlow.setEnabled(false);
+      tipGlow.parent = yawPivot;
+      this.glowMeshes.add(tipGlow);
+
+      root.setEnabled(this.activeTier >= spec.minTier);
+      this.turrets.push({
+        spec,
+        root,
+        yawPivot,
+        tipGlow,
+        cooldown: 0.6 + i * 0.25,
+        ammo: spec.magSize,
+        reloadTimer: 0,
+        telegraphTimer: 0,
+        targetEnemyId: -1,
+      });
+    }
+  }
+
+  private buildRainStreaks(scene: Scene): void {
+    const group = new TransformNode('weather-rain', scene);
+    const mat = new StandardMaterial('mat-rain-streak', scene);
+    mat.emissiveColor = new Color3(0.72, 0.84, 0.98);
+    mat.alpha = 0.42;
+    mat.disableLighting = true;
+    mat.freeze();
+    this.rainMat = mat;
+
+    const count = this.isTouch ? 16 : 28;
+    for (let i = 0; i < count; i += 1) {
+      const m = MeshBuilder.CreateBox(`rain-${i}`, {width: 0.025, height: 1.05, depth: 0.025}, scene);
+      m.material = mat;
+      m.rotation.z = 0.16;
+      m.parent = group;
+      this.rainStreaks.push({
+        mesh: m,
+        ox: ((i * 73) % 28) - 14,
+        oy: (i * 19) % 14,
+        oz: ((i * 37) % 24) - 12,
+        speed: 18 + (i % 5) * 3.2,
+      });
+    }
+    group.setEnabled(false);
+    this.rainGroup = group;
+  }
+
+  private updateRainVisuals(dt: number): void {
+    if (!this.rainGroup || !this.camera) return;
+    const show = this.weather === 'rain' && !this.activeInterior;
+    this.rainGroup.setEnabled(show);
+    if (!show) return;
+    const cx = this.camera.globalPosition.x;
+    const cy = this.camera.globalPosition.y;
+    const cz = this.camera.globalPosition.z;
+    for (let i = 0; i < this.rainStreaks.length; i += 1) {
+      const s = this.rainStreaks[i];
+      s.oy -= s.speed * dt;
+      if (s.oy < -4) s.oy += 14;
+      s.mesh.position.set(cx + s.ox, cy + s.oy, cz + s.oz);
+    }
+  }
+
+  triggerGateOilDrop(): void {
+    if (this.threatPhase !== 'combat' || this.paused || this.gameOver || this.sleeping) return;
+    if (this.oilCooldown > 0) return;
+
+    this.oilCooldown = GATE_OIL_DROP_CONFIG.cooldownSec;
+    this.oilActiveTimer = GATE_OIL_DROP_CONFIG.burnDurationSec;
+    for (let i = 0; i < this.oilPoolMeshes.length; i += 1) {
+      this.oilPoolMeshes[i].setEnabled(true);
+    }
+    playGateImpact();
+    this.screenShake = Math.max(this.screenShake, 0.35);
+
+    let hits = 0;
+    for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
+      const e = this.enemies[i];
+      if (e.isAerial) continue;
+      const inZone =
+        (e.behavior === 'climbing' || e.wallReached) ||
+        (Math.abs(e.root.position.x) <= GATE_OIL_DROP_CONFIG.halfWidthX &&
+          e.root.position.z >= GATE_OIL_DROP_CONFIG.minZ &&
+          e.root.position.z <= GATE_OIL_DROP_CONFIG.maxZ);
+      if (!inZone) continue;
+
+      const mult =
+        e.kind === 'hulker'
+          ? GATE_OIL_DROP_CONFIG.hulkerMult
+          : e.isClimber
+            ? GATE_OIL_DROP_CONFIG.climberMult
+            : 1.0;
+      const dmg = Math.round(GATE_OIL_DROP_CONFIG.baseDamage * mult);
+      e.hp -= dmg;
+      e.oilBurnTimer = GATE_OIL_DROP_CONFIG.burnDurationSec;
+      e.oilSlowTimer = GATE_OIL_DROP_CONFIG.burnDurationSec;
+      e.oilTickAccum = 0;
+      e.hpBarFill.scaling.x = Math.max(0.01, e.hp / e.maxHp);
+      this.spawnBurst(
+        new Vector3(e.root.position.x, e.root.position.y + e.scale, e.root.position.z),
+        new Color3(1.0, 0.44, 0.1),
+        6,
+      );
+      hits += 1;
+
+      if (e.hp <= 0) {
+        const center = new Vector3(e.root.position.x, e.root.position.y + e.scale, e.root.position.z);
+        this.spawnCoinDrop(center);
+        this.kingdom.recordEnemyKill(e.gold);
+        this.disposeEnemy(e);
+        this.enemies.splice(i, 1);
+      }
+    }
+    this.setBanner(hits > 0 ? `Boiling oil poured! Scorched ${hits} raiders.` : 'Boiling oil poured along the gate!');
+    this.emitHud();
+  }
+
+  private updateWallDefenses(dt: number): void {
+    if (this.oilCooldown > 0) {
+      this.oilCooldown = Math.max(0, this.oilCooldown - dt);
+    }
+    if (this.oilActiveTimer > 0) {
+      this.oilActiveTimer = Math.max(0, this.oilActiveTimer - dt);
+      if (this.oilActiveTimer <= 0) {
+        for (let i = 0; i < this.oilPoolMeshes.length; i += 1) {
+          this.oilPoolMeshes[i].setEnabled(false);
+        }
+      }
+    }
+
+    if (this.threatPhase !== 'combat' || this.enemies.length === 0) {
+      for (let i = 0; i < this.turrets.length; i += 1) {
+        this.turrets[i].tipGlow.setEnabled(false);
+        this.turrets[i].telegraphTimer = 0;
+      }
+      return;
+    }
+
+    for (let i = 0; i < this.turrets.length; i += 1) {
+      const t = this.turrets[i];
+      if (this.activeTier < t.spec.minTier) continue;
+
+      if (t.reloadTimer > 0) {
+        t.reloadTimer = Math.max(0, t.reloadTimer - dt);
+        t.tipGlow.setEnabled(false);
+        if (t.reloadTimer === 0) {
+          t.ammo = t.spec.magSize;
+        }
+        continue;
+      }
+
+      if (t.telegraphTimer > 0) {
+        t.telegraphTimer -= dt;
+        t.tipGlow.setEnabled(true);
+        const pulse = 0.85 + Math.sin(this.elapsed * 32) * 0.25;
+        t.tipGlow.scaling.setAll(pulse);
+        if (t.telegraphTimer <= 0) {
+          let target = this.enemies.find((en) => en.id === t.targetEnemyId);
+          if (!target) target = this.enemies[0];
+          if (target) {
+            this.turretOriginScratch.set(t.spec.x, t.spec.y + 1.15, t.spec.z + 1.0);
+            this.turretTargetScratch.set(
+              target.root.position.x,
+              target.root.position.y + target.scale * 1.1,
+              target.root.position.z,
+            );
+            this.turretTargetScratch.subtractToRef(this.turretOriginScratch, this.turretDirScratch);
+            t.yawPivot.rotation.y = Math.atan2(this.turretDirScratch.x, this.turretDirScratch.z);
+            this.spawnProjectile(
+              this.turretOriginScratch,
+              this.turretDirScratch,
+              'arbalest',
+              true,
+              t.spec.damage,
+              t.spec.projectileSpeed,
+            );
+            t.ammo = Math.max(0, t.ammo - 1);
+            if (t.ammo === 0) {
+              t.reloadTimer = t.spec.reloadSec;
+            }
+          }
+          t.tipGlow.setEnabled(false);
+          t.cooldown = t.spec.cooldownSec;
+        }
+        continue;
+      }
+
+      t.cooldown -= dt;
+      if (t.cooldown > 0) continue;
+
+      let best: EnemyEntity | null = null;
+      let bestScore = Infinity;
+      const rangeSq = t.spec.range * t.spec.range;
+      for (let j = 0; j < this.enemies.length; j += 1) {
+        const e = this.enemies[j];
+        const dx = e.root.position.x - t.spec.x;
+        const dz = e.root.position.z - t.spec.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq > rangeSq) continue;
+        const preferred = t.spec.preferredRoles.includes(e.kind);
+        const score = dSq * (preferred ? 0.55 : 1.0);
+        if (score < bestScore) {
+          bestScore = score;
+          best = e;
+        }
+      }
+      if (best) {
+        t.targetEnemyId = best.id;
+        t.telegraphTimer = 0.35;
+        this.turretTargetScratch.set(best.root.position.x - t.spec.x, 0, best.root.position.z - t.spec.z);
+        t.yawPivot.rotation.y = Math.atan2(this.turretTargetScratch.x, this.turretTargetScratch.z);
+      } else {
+        t.cooldown = 0.25;
+      }
+    }
+  }
+
+  devSetWeather(override: WeatherState | null): void {
+    this.weatherOverride = override;
+    this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+    this.setBanner(`[DEV] Weather: ${override ? override.toUpperCase() : 'AUTO'}`);
+    this.emitHud();
+  }
+
+  devSetMutator(override: WaveMutatorId | null): void {
+    this.mutatorOverride = override;
+    if (override) {
+      this.activeMutatorId = override;
+    }
+    this.setBanner(`[DEV] Wave Mutator: ${override ? WAVE_MUTATORS[override].name : 'AUTO'}`);
+    this.emitHud();
+  }
+
+  devResetOilCooldown(): void {
+    this.oilCooldown = 0;
+    this.setBanner('[DEV] Gate Oil cooldown reset');
     this.emitHud();
   }
 
@@ -5467,6 +6020,15 @@ export class MyrenthiaEngine {
       inventoryAllowed: invAccess.allowed,
       inventoryLockReason: invAccess.reason,
       autoSaveEnabled: this.kingdom.isAutoSaveEnabled,
+      weather: this.weather,
+      weatherOverride: this.weatherOverride,
+      oilCooldownRemaining: Number(this.oilCooldown.toFixed(1)),
+      oilCooldownMax: GATE_OIL_DROP_CONFIG.cooldownSec,
+      activeTurrets: this.turrets.filter((t) => this.activeTier >= t.spec.minTier).length,
+      activeMutatorId: this.activeMutatorId,
+      activeMutatorName: WAVE_MUTATORS[this.activeMutatorId].name,
+      activeMutatorDesc: WAVE_MUTATORS[this.activeMutatorId].shortDesc,
+      mutatorOverride: this.mutatorOverride,
       introPhase: this.introPhase,
     });
   }
@@ -5488,6 +6050,9 @@ export class MyrenthiaEngine {
     for (const a of this.enemyAttacks) a.mesh.dispose();
     this.enemyAttacks = [];
     this.enemyAttackMat?.dispose();
+    this.oilMat?.dispose();
+    this.turretTipMat?.dispose();
+    this.rainMat?.dispose();
     this.interiors?.dispose();
     this.showcase?.dispose();
     this.showcase = null;

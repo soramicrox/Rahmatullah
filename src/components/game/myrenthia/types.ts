@@ -124,7 +124,17 @@ export type EnemyBehaviorState =
   | 'approaching'
   | 'climbing'
   | 'telegraphing'
-  | 'attacking';
+  | 'attacking'
+  | 'staggered';
+
+export type WeatherState = 'clear' | 'mist' | 'rain';
+
+export type WaveMutatorId =
+  | 'none'
+  | 'blood_dusk'
+  | 'iron_convoy'
+  | 'swarm_tide'
+  | 'high_gale';
 
 export interface VictorySummary {
   threatType: ThreatType;
@@ -219,6 +229,15 @@ export interface MyrenthiaHudSnapshot {
   inventoryAllowed: boolean;
   inventoryLockReason: string;
   autoSaveEnabled: boolean;
+  weather: WeatherState;
+  weatherOverride: WeatherState | null;
+  oilCooldownRemaining: number;
+  oilCooldownMax: number;
+  activeTurrets: number;
+  activeMutatorId: WaveMutatorId;
+  activeMutatorName: string;
+  activeMutatorDesc: string;
+  mutatorOverride: WaveMutatorId | null;
   introPhase: 'intro' | 'transition' | 'gameplay';
 }
 
