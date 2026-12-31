@@ -535,6 +535,62 @@ function createSmokeDustTexture(scene: Scene): DynamicTexture {
   return tex;
 }
 
+function createWeatheredPlasterSet(scene: Scene, name: string, seed: number, uScale: number, vScale: number): PbrTextureSet {
+  const size = 256;
+  const albedo = new DynamicTexture(`${name}-albedo`, {width: size, height: size}, scene, false);
+  const roughness = new DynamicTexture(`${name}-rough`, {width: size, height: size}, scene, false);
+  const heightCanvas = document.createElement('canvas');
+  heightCanvas.width = size;
+  heightCanvas.height = size;
+
+  const aCtx = albedo.getContext() as CanvasRenderingContext2D;
+  const bCtx = heightCanvas.getContext('2d')!;
+  const rCtx = roughness.getContext() as CanvasRenderingContext2D;
+  const aImg = aCtx.createImageData(size, size);
+  const bImg = bCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const n1 = tileableFbm(u, v, 4, 3, seed);
+      const n2 = tileableFbm(u, v, 10, 2, seed + 41);
+      const h = 0.65 * n1 + 0.35 * n2;
+      const damp = Math.max(0, 0.35 - v) * 0.25;
+      const r = Math.max(0, Math.min(255, Math.round((192 + (h - 0.5) * 34) * (1 - damp))));
+      const g = Math.max(0, Math.min(255, Math.round((179 + (h - 0.5) * 30) * (1 - damp))));
+      const b = Math.max(0, Math.min(255, Math.round((154 + (h - 0.5) * 26) * (1 - damp))));
+      const hv = Math.round(90 + h * 110);
+      const rv = Math.round(212 + (1 - h) * 36);
+      const idx = (y * size + x) * 4;
+      aImg.data[idx] = r;
+      aImg.data[idx + 1] = g;
+      aImg.data[idx + 2] = b;
+      aImg.data[idx + 3] = 255;
+      bImg.data[idx] = hv;
+      bImg.data[idx + 1] = hv;
+      bImg.data[idx + 2] = hv;
+      bImg.data[idx + 3] = 255;
+      rImg.data[idx] = 0;
+      rImg.data[idx + 1] = rv;
+      rImg.data[idx + 2] = 0;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+  aCtx.putImageData(aImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const normal = createNormalTextureFromHeight(scene, `${name}-normal`, heightCanvas, 1.35, uScale, vScale);
+  [albedo, roughness].forEach((t) => {
+    t.uScale = uScale;
+    t.vScale = vScale;
+    t.update(false);
+  });
+  return {albedo, normal, roughness};
+}
+
 export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   const disposables: Array<{dispose: () => void}> = [];
   const track = <T extends {dispose: () => void}>(item: T): T => {
@@ -550,6 +606,9 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
 
   const stoneSet = trackSet(createWeatheredStoneSet(scene, 'pbr-stone', 101, '#797d82', '#26292e', 6, 4, 2.5, 1.5));
   const cobbleSet = trackSet(createWeatheredStoneSet(scene, 'pbr-cobble', 202, '#646668', '#282a2c', 8, 8, 7, 7));
+  const plasterSet = trackSet(createWeatheredPlasterSet(scene, 'pbr-plaster', 257, 2, 2));
+  const roofSlateSet = trackSet(createWeatheredStoneSet(scene, 'pbr-roof-slate', 353, '#334257', '#141a24', 10, 8, 5, 5));
+  const roofWarmSet = trackSet(createWeatheredStoneSet(scene, 'pbr-roof-warm', 389, '#85432f', '#341a13', 10, 8, 5, 5));
   const timberSet = trackSet(createWeatheredTimberSet(scene, 'pbr-timber', 303, '#5a4028'));
   const groundSet = trackSet(createTerrainGroundSet(scene, 'pbr-ground', 404));
   const leafClusterTex = track(createLeafClusterTexture(scene));
@@ -593,11 +652,13 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   cobble.freeze();
 
   const plaster = track(new PBRMaterial('mat-plaster', scene));
-  plaster.albedoColor = new Color3(0.76, 0.71, 0.61);
-  plaster.bumpTexture = stoneSet.normal;
-  plaster.bumpTexture.level = 0.2;
+  plaster.albedoTexture = plasterSet.albedo;
+  plaster.bumpTexture = plasterSet.normal;
+  plaster.bumpTexture.level = 0.45;
+  plaster.metallicTexture = plasterSet.roughness;
+  plaster.useRoughnessFromMetallicTextureGreen = true;
   plaster.metallic = 0;
-  plaster.roughness = 0.96;
+  plaster.roughness = 0.94;
   plaster.freeze();
 
   const timber = track(new PBRMaterial('mat-timber', scene));
@@ -622,17 +683,21 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   timberDark.freeze();
 
   const roofSlate = track(new PBRMaterial('mat-roof', scene));
-  roofSlate.albedoColor = new Color3(0.18, 0.23, 0.3);
-  roofSlate.bumpTexture = cobbleSet.normal;
-  roofSlate.bumpTexture.level = 0.52;
+  roofSlate.albedoTexture = roofSlateSet.albedo;
+  roofSlate.bumpTexture = roofSlateSet.normal;
+  roofSlate.bumpTexture.level = 0.72;
+  roofSlate.metallicTexture = roofSlateSet.roughness;
+  roofSlate.useRoughnessFromMetallicTextureGreen = true;
   roofSlate.metallic = 0.14;
   roofSlate.roughness = 0.64;
   roofSlate.freeze();
 
   const roofWarm = track(new PBRMaterial('mat-roof-warm', scene));
-  roofWarm.albedoColor = new Color3(0.48, 0.24, 0.17);
-  roofWarm.bumpTexture = cobbleSet.normal;
-  roofWarm.bumpTexture.level = 0.52;
+  roofWarm.albedoTexture = roofWarmSet.albedo;
+  roofWarm.bumpTexture = roofWarmSet.normal;
+  roofWarm.bumpTexture.level = 0.72;
+  roofWarm.metallicTexture = roofWarmSet.roughness;
+  roofWarm.useRoughnessFromMetallicTextureGreen = true;
   roofWarm.metallic = 0.04;
   roofWarm.roughness = 0.8;
   roofWarm.freeze();

@@ -9,12 +9,14 @@ import {DirectionalLight} from '@babylonjs/core/Lights/directionalLight';
 import {HemisphericLight} from '@babylonjs/core/Lights/hemisphericLight';
 import {PointLight} from '@babylonjs/core/Lights/pointLight';
 import {ShadowGenerator} from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+import {ColorCurves} from '@babylonjs/core/Materials/colorCurves';
 import {ImageProcessingConfiguration} from '@babylonjs/core/Materials/imageProcessingConfiguration';
 import type {Material} from '@babylonjs/core/Materials/material';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
+import {VertexData} from '@babylonjs/core/Meshes/mesh.vertexData';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {VertexBuffer} from '@babylonjs/core/Buffers/buffer';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
@@ -518,11 +520,23 @@ export class MyrenthiaEngine {
       const scene = new Scene(engine);
       scene.fogMode = Scene.FOGMODE_EXP2;
 
-      // 1. ACES Filmic tone mapping for cinematic contrast
+      // 1. ACES Filmic tone mapping + ColorCurves grading for cinematic medieval contrast
       scene.imageProcessingConfiguration.toneMappingEnabled = true;
       scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
       scene.imageProcessingConfiguration.exposure = 1.08;
       scene.imageProcessingConfiguration.contrast = 1.08;
+      const curves = new ColorCurves();
+      curves.shadowsHue = 220;
+      curves.shadowsDensity = 24;
+      curves.shadowsSaturation = 16;
+      curves.midtonesHue = 36;
+      curves.midtonesDensity = 12;
+      curves.midtonesSaturation = 10;
+      curves.highlightsHue = 44;
+      curves.highlightsDensity = 20;
+      curves.highlightsSaturation = 14;
+      scene.imageProcessingConfiguration.colorCurvesEnabled = true;
+      scene.imageProcessingConfiguration.colorCurves = curves;
       this.scene = scene;
 
       // Selective GlowLayer (intensity: 0.3) ONLY for flames, glowing eyes, projectiles & coins
@@ -915,9 +929,39 @@ export class MyrenthiaEngine {
     const mats = this.mats!;
     const env = new TransformNode('outer-valley', scene);
 
-    const ground = MeshBuilder.CreateGround('valley-ground', {width: 340, height: 340}, scene);
+    // Subdivided height-displaced valley terrain (kept flat inside kingdom plateau & south approach road)
+    const ground = MeshBuilder.CreateGround(
+      'valley-ground',
+      {width: 340, height: 340, subdivisions: this.isTouch ? 48 : 72, updatable: true},
+      scene,
+    );
+    const gPos = ground.getVerticesData(VertexBuffer.PositionKind);
+    const gIdx = ground.getIndices();
+    if (gPos && gIdx) {
+      for (let i = 0; i < gPos.length; i += 3) {
+        const vx = gPos[i];
+        const vz = gPos[i + 2];
+        const plateauDist = Math.max(Math.abs(vx) - 82, Math.abs(vz + 4) - 80, 0);
+        const roadMask = Math.abs(vx) < 11 && vz > 20 && vz < 135 ? 0 : 1;
+        const blend = Math.min(1, plateauDist / 46) * roadMask;
+        if (blend > 0.001) {
+          const ridge =
+            Math.sin(vx * 0.042) * Math.cos(vz * 0.038) * 5.2 +
+            Math.sin(vx * 0.095 + vz * 0.072) * 2.1 +
+            Math.cos(vx * 0.023 - vz * 0.029) * 3.4;
+          const rimLift = Math.pow(Math.min(1, plateauDist / 85), 1.65) * 14.5;
+          gPos[i + 1] = -0.06 + (ridge + rimLift) * blend;
+        } else {
+          gPos[i + 1] = -0.06;
+        }
+      }
+      ground.updateVerticesData(VertexBuffer.PositionKind, gPos);
+      const gNorm = new Float32Array(gPos.length);
+      VertexData.ComputeNormals(gPos, gIdx, gNorm);
+      ground.setVerticesData(VertexBuffer.NormalKind, gNorm);
+    }
     ground.material = mats.ground;
-    ground.position.y = -0.06;
+    ground.receiveShadows = true;
     ground.parent = env;
 
     // Winding wide approach road outside south gate (+Z)
@@ -926,7 +970,7 @@ export class MyrenthiaEngine {
     road.position.set(0, -0.01, 82);
     road.parent = env;
 
-    // Ring of distant highland hills surrounding the valley
+    // Sculpted ridged highland mountain peaks surrounding the valley (heightfield VertexData)
     const hills: Array<[number, number, number]> = [
       [-78, 92, 42],
       [78, 95, 44],
@@ -938,14 +982,36 @@ export class MyrenthiaEngine {
       [0, -112, 54],
     ];
     hills.forEach(([x, z, r], i) => {
-      const hill = MeshBuilder.CreateCylinder(
+      const span = r * 2.15;
+      const peakH = r * 0.88;
+      const peak = MeshBuilder.CreateGround(
         `hill-${i}`,
-        {diameterTop: r * 0.42, diameterBottom: r * 1.95, height: r * 0.72, tessellation: 8},
+        {width: span, height: span, subdivisions: this.isTouch ? 10 : 14, updatable: true},
         scene,
       );
-      hill.position.set(x, r * 0.28, z);
-      hill.material = mats.stoneDark;
-      hill.parent = env;
+      const pPos = peak.getVerticesData(VertexBuffer.PositionKind);
+      const pIdx = peak.getIndices();
+      if (pPos && pIdx) {
+        const seed = (i + 1) * 1.73;
+        for (let k = 0; k < pPos.length; k += 3) {
+          const lx = pPos[k];
+          const lz = pPos[k + 2];
+          const dist = Math.hypot(lx, lz) / (span * 0.5);
+          const falloff = Math.max(0, 1 - dist);
+          const crag =
+            Math.abs(Math.sin(lx * 0.085 + seed) * Math.cos(lz * 0.092 - seed)) * 0.34 +
+            Math.sin(lx * 0.16 - lz * 0.13 + seed * 2) * 0.14;
+          pPos[k + 1] = Math.pow(falloff, 1.55) * peakH * (0.78 + crag) - 1.5;
+        }
+        peak.updateVerticesData(VertexBuffer.PositionKind, pPos);
+        const pNorm = new Float32Array(pPos.length);
+        VertexData.ComputeNormals(pPos, pIdx, pNorm);
+        peak.setVerticesData(VertexBuffer.NormalKind, pNorm);
+      }
+      peak.position.set(x, 0, z);
+      peak.material = mats.stoneDark;
+      peak.receiveShadows = true;
+      peak.parent = env;
     });
 
     // Outer pine forests outside the walled kingdom
@@ -1259,6 +1325,7 @@ export class MyrenthiaEngine {
       bodyMat.diffuseColor = new Color3(spec.bodyColor[0], spec.bodyColor[1], spec.bodyColor[2]);
       bodyMat.specularColor = new Color3(0.28, 0.28, 0.32);
       bodyMat.emissiveColor = new Color3(0.05, 0.02, 0.02);
+      bodyMat.freeze();
       this.rivalBodyMats[rid] = bodyMat;
 
       const banMat = new StandardMaterial(`mat-rival-banner-${rid}`, scene);
@@ -2032,6 +2099,7 @@ export class MyrenthiaEngine {
     mat.diffuseColor = new Color3(1.0, 0.88, 0.62);
     mat.alpha = 0.58;
     mat.disableLighting = true;
+    mat.freeze();
 
     let s = 4201;
     const rand = () => {
@@ -2620,6 +2688,7 @@ export class MyrenthiaEngine {
     const bgMat = new StandardMaterial(`hpbgmat-${this.nextEnemyId}`, this.scene);
     bgMat.diffuseColor = new Color3(0.08, 0.08, 0.08);
     bgMat.disableLighting = true;
+    bgMat.freeze();
     hpBg.material = bgMat;
     hpBg.parent = root;
 
@@ -2628,6 +2697,7 @@ export class MyrenthiaEngine {
     const fillMat = new StandardMaterial(`hpfillmat-${this.nextEnemyId}`, this.scene);
     fillMat.emissiveColor = isWar ? new Color3(0.95, 0.32, 0.28) : new Color3(0.96, 0.58, 0.18);
     fillMat.disableLighting = true;
+    fillMat.freeze();
     hpFill.material = fillMat;
     hpFill.parent = root;
 
