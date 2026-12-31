@@ -376,6 +376,7 @@ export class EmpireDefenseEngine {
         characterRoot: guard.root,
         camera: this.camera,
         bounds: {minX: -9.1, maxX: 9.1, minZ: -9.1, maxZ: 9.1},
+        canMoveTo: (x, z, currentY) => this.canGuardMove(x, z, currentY),
         groundHeight: (x, z, currentY) => this.groundHeight(x, z, currentY),
         onMotion: (motion) => this.playMotion(motion),
       });
@@ -416,6 +417,16 @@ export class EmpireDefenseEngine {
       cap.position.set(x, 3.3, 3.2);
       cap.material = roof;
     }
+  }
+
+  private canGuardMove(x: number, z: number, currentY: number): boolean {
+    const inCourtyard = Math.abs(x) <= 7.1 && Math.abs(z) <= 7.1;
+    const onRamp = x >= -8.1 && x <= -4.0 && Math.abs(z) <= 1.45;
+    const onWallWalk = currentY >= 2.35 && (
+      (Math.abs(x) >= 7.0 && Math.abs(x) <= 9.1 && Math.abs(z) <= 9.1) ||
+      (Math.abs(z) >= 7.0 && Math.abs(z) <= 9.1 && Math.abs(x) <= 9.1)
+    );
+    return inCourtyard || onRamp || onWallWalk;
   }
 
   private groundHeight(x: number, z: number, currentY: number): number {
