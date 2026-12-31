@@ -1,4 +1,4 @@
-import type {Season, WeaponId} from './types';
+import type {Season, TimePeriod, WeaponId} from './types';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -26,10 +26,10 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     id: 'longbow',
     name: 'Longbow',
     shortLabel: 'Balanced',
-    damage: 26,
-    cooldownSec: 0.46,
-    projectileSpeed: 46,
-    gravityScale: 0.42,
+    damage: 28,
+    cooldownSec: 0.45,
+    projectileSpeed: 54,
+    gravityScale: 0.36,
     unlockCost: 0,
     upgradeBaseCost: 70,
     maxLevel: 5,
@@ -40,9 +40,9 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     id: 'crossbow',
     name: 'Crossbow',
     shortLabel: 'Heavy bolt',
-    damage: 56,
-    cooldownSec: 0.84,
-    projectileSpeed: 62,
+    damage: 58,
+    cooldownSec: 0.82,
+    projectileSpeed: 68,
     gravityScale: 0.14,
     unlockCost: 0,
     upgradeBaseCost: 90,
@@ -54,10 +54,10 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     id: 'arbalest',
     name: 'Arbalest',
     shortLabel: 'Rapid volley',
-    damage: 34,
+    damage: 36,
     cooldownSec: 0.27,
-    projectileSpeed: 66,
-    gravityScale: 0.1,
+    projectileSpeed: 74,
+    gravityScale: 0.08,
     unlockCost: 160,
     upgradeBaseCost: 115,
     maxLevel: 5,
@@ -71,20 +71,25 @@ export interface CastleTierSpec {
   name: string;
   treasuryCost: number | null;
   foodReq: number;
-  garrisonArchers: number;
+  garrisonGuards: number;
   maxGateHp: number;
 }
 
+/** Autonomous kingdom tiers — starts with 6 allied guards on Day 1! */
 export const CASTLE_TIERS: readonly CastleTierSpec[] = [
-  {tier: 1, name: 'Timber Outpost', treasuryCost: null, foodReq: 0, garrisonArchers: 0, maxGateHp: 140},
-  {tier: 2, name: 'Stone Watch', treasuryCost: 150, foodReq: 100, garrisonArchers: 1, maxGateHp: 210},
-  {tier: 3, name: 'Fortified Keep', treasuryCost: 300, foodReq: 140, garrisonArchers: 2, maxGateHp: 290},
-  {tier: 4, name: 'Twin Bastion', treasuryCost: 500, foodReq: 190, garrisonArchers: 3, maxGateHp: 380},
-  {tier: 5, name: 'Grand Citadel', treasuryCost: 780, foodReq: 250, garrisonArchers: 4, maxGateHp: 500},
+  {tier: 1, name: 'Timber Outpost', treasuryCost: null, foodReq: 0, garrisonGuards: 6, maxGateHp: 220},
+  {tier: 2, name: 'Stone Watch', treasuryCost: 180, foodReq: 110, garrisonGuards: 7, maxGateHp: 310},
+  {tier: 3, name: 'Fortified Keep', treasuryCost: 360, foodReq: 160, garrisonGuards: 8, maxGateHp: 420},
+  {tier: 4, name: 'Twin Bastion', treasuryCost: 620, foodReq: 220, garrisonGuards: 9, maxGateHp: 560},
+  {tier: 5, name: 'Grand Citadel', treasuryCost: 960, foodReq: 300, garrisonGuards: 11, maxGateHp: 740},
 ] as const;
 
 export const GATE_REPAIR_COST = 45;
-export const GATE_REPAIR_AMOUNT = 55;
+export const GATE_REPAIR_AMOUNT = 65;
+
+/** 1 in-game day (24 hours) = 30 real-world minutes (1800 seconds). */
+export const REAL_SECONDS_PER_GAME_DAY = 30 * 60;
+export const GAME_HOURS_PER_REAL_SECOND = 24 / REAL_SECONDS_PER_GAME_DAY;
 
 export function getWeaponDamage(id: WeaponId, level: number): number {
   const spec = WEAPONS[id];
@@ -106,6 +111,22 @@ export function getCastleTierSpec(tier: number): CastleTierSpec {
   return CASTLE_TIERS[clamped - 1];
 }
 
+export function getTimePeriod(hour: number): TimePeriod {
+  const h = ((hour % 24) + 24) % 24;
+  if (h >= 5 && h < 8) return 'Dawn';
+  if (h >= 8 && h < 12) return 'Morning';
+  if (h >= 12 && h < 17) return 'Afternoon';
+  if (h >= 17 && h < 20) return 'Dusk';
+  return 'Night';
+}
+
+export function formatClock(hour: number): string {
+  const h = ((hour % 24) + 24) % 24;
+  const hh = Math.floor(h);
+  const mm = Math.floor((h - hh) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
 export interface SeasonVisuals {
   skyColor: [number, number, number];
   fogColor: [number, number, number];
@@ -117,56 +138,98 @@ export interface SeasonVisuals {
 
 export const SEASON_VISUALS: Record<Season, SeasonVisuals> = {
   Spring: {
-    skyColor: [0.22, 0.3, 0.4],
-    fogColor: [0.36, 0.42, 0.46],
-    sunColor: [1.0, 0.9, 0.72],
-    groundTint: [0.3, 0.38, 0.25],
-    fogDensity: 0.011,
-    sunIntensity: 1.35,
+    skyColor: [0.3, 0.44, 0.6],
+    fogColor: [0.46, 0.54, 0.6],
+    sunColor: [1.0, 0.92, 0.76],
+    groundTint: [0.32, 0.42, 0.27],
+    fogDensity: 0.0058,
+    sunIntensity: 1.4,
   },
   Summer: {
-    skyColor: [0.28, 0.38, 0.5],
-    fogColor: [0.46, 0.48, 0.44],
-    sunColor: [1.0, 0.88, 0.62],
-    groundTint: [0.34, 0.4, 0.22],
-    fogDensity: 0.0085,
-    sunIntensity: 1.5,
+    skyColor: [0.34, 0.5, 0.68],
+    fogColor: [0.54, 0.58, 0.54],
+    sunColor: [1.0, 0.9, 0.66],
+    groundTint: [0.36, 0.44, 0.24],
+    fogDensity: 0.0046,
+    sunIntensity: 1.56,
   },
   Autumn: {
-    skyColor: [0.27, 0.26, 0.32],
-    fogColor: [0.44, 0.37, 0.32],
-    sunColor: [0.98, 0.74, 0.48],
-    groundTint: [0.38, 0.31, 0.2],
-    fogDensity: 0.0125,
-    sunIntensity: 1.25,
+    skyColor: [0.38, 0.34, 0.42],
+    fogColor: [0.54, 0.44, 0.36],
+    sunColor: [0.98, 0.76, 0.48],
+    groundTint: [0.42, 0.33, 0.21],
+    fogDensity: 0.0068,
+    sunIntensity: 1.32,
   },
   Winter: {
-    skyColor: [0.18, 0.23, 0.31],
-    fogColor: [0.5, 0.56, 0.64],
-    sunColor: [0.82, 0.89, 1.0],
-    groundTint: [0.64, 0.68, 0.72],
-    fogDensity: 0.0155,
-    sunIntensity: 1.1,
+    skyColor: [0.24, 0.31, 0.42],
+    fogColor: [0.56, 0.62, 0.7],
+    sunColor: [0.85, 0.91, 1.0],
+    groundTint: [0.68, 0.72, 0.76],
+    fogDensity: 0.0085,
+    sunIntensity: 1.15,
   },
 };
 
-// Castle world coordinates (small, compact, grounded medieval outpost!)
-// Player looks toward +Z (the valley approach road where monster waves march in!)
-export const CASTLE_LAYOUT = {
-  wallY: 3.1,
-  courtyardHalfW: 6.4,
-  courtyardMinZ: -5.4,
-  courtyardMaxZ: 3.1,
-  wallMinX: -6.4,
-  wallMaxX: 6.4,
-  wallMinZ: 3.1,
-  wallMaxZ: 5.55,
-  // East-side stone ramp climbing smoothly from courtyard (z = -1.7, y = 0) up to wall walk (z = 3.1, y = 3.1)
-  rampMinX: 3.8,
-  rampMaxX: 6.1,
-  rampStartZ: -1.7,
-  rampEndZ: 3.1,
-  gateZ: 6.1,
-  // Keep / barracks footprint obstacle in back-left courtyard so player walks around it
-  shelterBox: {minX: -6.4, maxX: -2.3, minZ: -5.4, maxZ: -2.1},
+export interface RectObstacle {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  label?: string;
+}
+
+/**
+ * Expansive walled small kingdom layout (~84 x 78 units interior).
+ * South gate & front battlements face +Z toward the valley road where rare raids & Year-5+ invasions march in.
+ */
+export const KINGDOM_LAYOUT = {
+  wallY: 4.0,
+  innerHalfW: 39.5,
+  innerMinZ: -39.5,
+  innerMaxZ: 34.5,
+  wallWalkMinZ: 30.2,
+  wallWalkMaxZ: 34.6,
+  wallWalkMinX: -39.2,
+  wallWalkMaxX: 39.2,
+  gateZ: 35.8,
+  // Dual stone access ramps up to the front south battlements (West & East)
+  eastRamp: {minX: 25.0, maxX: 29.2, startZ: 21.0, endZ: 30.3},
+  westRamp: {minX: -29.2, maxX: -25.0, startZ: 21.0, endZ: 30.3},
+  // Key interactive landmarks inside the walled town
+  barracksDoor: {x: -21.5, z: 7.0},
+  forgeSpot: {x: 20.0, z: 8.5},
+  squareCenter: {x: 0, z: 4.0},
+  noticeboardSpot: {x: -6.5, z: 10.5},
+  keepEntry: {x: 0, z: -21.5},
 } as const;
+
+/** Solid building footprints inside the town so player & NPCs navigate cleanly around them. */
+export const TOWN_OBSTACLES: readonly RectObstacle[] = [
+  // Central stone fountain basin
+  {minX: -3.2, maxX: 3.2, minZ: 0.8, maxZ: 7.2, label: 'fountain'},
+  // Northern Lord's Keep & Great Hall
+  {minX: -11.5, maxX: 11.5, minZ: -36.5, maxZ: -24.5, label: 'keep'},
+  // West Guard Barracks (Sleep Quarters)
+  {minX: -31.5, maxX: -19.5, minZ: 1.5, maxZ: 12.5, label: 'barracks'},
+  // East Blacksmith Forge
+  {minX: 19.5, maxX: 29.5, minZ: 3.0, maxZ: 12.0, label: 'forge'},
+  // West Cottages
+  {minX: -34.0, maxX: -23.5, minZ: -16.5, maxZ: -8.0, label: 'cottage'},
+  {minX: -33.5, maxX: -23.5, minZ: -28.0, maxZ: -20.0, label: 'cottage'},
+  // East Cottages & Granary
+  {minX: 22.0, maxX: 33.0, minZ: -15.5, maxZ: -6.5, label: 'cottage'},
+  {minX: 22.5, maxX: 33.0, minZ: -27.5, maxZ: -19.0, label: 'granary'},
+  // South-west bakery & market hall
+  {minX: -17.5, maxX: -9.5, minZ: 17.0, maxZ: 24.5, label: 'bakery'},
+  // South-east timber inn / tavern
+  {minX: 9.5, maxX: 18.0, minZ: 17.0, maxZ: 25.0, label: 'tavern'},
+  // Chapel / gathering hall east of keep
+  {minX: 14.5, maxX: 21.5, minZ: -20.5, maxZ: -12.0, label: 'chapel'},
+  // Market stalls flanking the square
+  {minX: -12.5, maxX: -8.5, minZ: -2.5, maxZ: 0.5, label: 'stall'},
+  {minX: 8.5, maxX: 12.5, minZ: -2.5, maxZ: 0.5, label: 'stall'},
+] as const;
+
+/** Keep legacy alias minimal so any import stays clear */
+export const CASTLE_LAYOUT = KINGDOM_LAYOUT;

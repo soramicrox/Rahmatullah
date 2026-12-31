@@ -20,22 +20,24 @@ import {
   playWaveHorn,
 } from './audio';
 import {
-  CASTLE_LAYOUT,
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
+  KINGDOM_LAYOUT,
   SEASON_VISUALS,
+  TOWN_OBSTACLES,
   WEAPONS,
   getCastleTierSpec,
   getUpgradeCost,
   getWeaponCooldown,
   getWeaponDamage,
 } from './constants';
-import {KingdomSimulation} from './kingdomSim';
+import {KingdomSimulation, type KingdomTickResult} from './kingdomSim';
 import {createMyrenthiaMaterials, type MyrenthiaMaterials} from './proceduralTextures';
 import type {
+  CameraMode,
   MyrenthiaHudSnapshot,
   MyrenthiaSaveData,
-  Season,
+  ThreatType,
   WeaponId,
 } from './types';
 
@@ -54,7 +56,7 @@ interface EnemyEntity {
   body: Mesh;
   hpBarBg: Mesh;
   hpBarFill: Mesh;
-  kind: 'scout' | 'brute' | 'hulker';
+  kind: 'scout' | 'brute' | 'hulker' | 'rival_soldier' | 'rival_knight';
   hp: number;
   maxHp: number;
   speed: number;
@@ -74,10 +76,27 @@ interface Spark {
   maxLife: number;
 }
 
-interface AlliedArcher {
+interface AlliedGuard {
   root: TransformNode;
+  legL: Mesh;
+  legR: Mesh;
+  wallX: number;
+  patrol: Vector3[];
+  patrolIdx: number;
+  isWallSentry: boolean;
   fireCooldown: number;
-  slotX: number;
+  phase: number;
+}
+
+interface CitizenNpc {
+  root: TransformNode;
+  legL: Mesh;
+  legR: Mesh;
+  homePos: Vector3;
+  target: Vector3;
+  waitTimer: number;
+  speed: number;
+  phase: number;
 }
 
 interface DustMote {
@@ -89,10 +108,11 @@ interface DustMote {
   baseScale: number;
 }
 
-const GAMEPLAY_CAM_ALPHA = -Math.PI / 2;
-const GAMEPLAY_CAM_BETA = 1.19;
-const GAMEPLAY_CAM_RADIUS = 7.8;
+const INTRO_HOLD_DURATION = 4.2;
 const INTRO_LERP_DURATION = 1.5;
+const TPV_DEFAULT_RADIUS = 6.9;
+const TPV_DEFAULT_BETA = 1.24;
+const TPV_START_ALPHA = Math.PI / 2; // Facing north (-Z) into the town square & keep
 
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -105,16 +125,58 @@ function lerpAngle(from: number, to: number, t: number): number {
   return from + diff * t;
 }
 
+function mixNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+const TOWN_WAYPOINTS: Vector3[] = [
+  new Vector3(0, 0, 12.5),
+  new Vector3(-6.2, 0, 4.5),
+  new Vector3(6.2, 0, 4.5),
+  new Vector3(0, 0, -2.5),
+  new Vector3(-11.5, 0, 6.2),
+  new Vector3(11.5, 0, 6.2),
+  new Vector3(-16.0, 0, -6.5),
+  new Vector3(15.5, 0, -6.0),
+  new Vector3(-7.0, 0, -14.5),
+  new Vector3(8.5, 0, -14.0),
+  new Vector3(0, 0, 22.5),
+  new Vector3(-5.0, 0, 21.0),
+  new Vector3(5.0, 0, 21.0),
+  new Vector3(-17.5, 0, 13.5),
+  new Vector3(16.0, 0, 14.0),
+  new Vector3(12.0, 0, -22.0),
+];
+
+const EVENT_SPOTS: Vector3[] = [
+  new Vector3(-5.5, 0, 8.8),
+  new Vector3(5.5, 0, 8.8),
+  new Vector3(-4.2, 0, 0.2),
+  new Vector3(4.2, 0, 0.2),
+  new Vector3(0, 0, 10.2),
+  new Vector3(0, 0, -1.5),
+  new Vector3(-7.2, 0, 4.0),
+  new Vector3(7.2, 0, 4.0),
+];
+
+const GUARD_PATROLS: Vector3[][] = [
+  [new Vector3(-14, 0, 13), new Vector3(14, 0, 13), new Vector3(14, 0, -8), new Vector3(-14, 0, -8)],
+  [new Vector3(0, 0, 25), new Vector3(0, 0, 11), new Vector3(-8, 0, 11), new Vector3(-8, 0, 25)],
+  [new Vector3(-6, 0, -18), new Vector3(6, 0, -18), new Vector3(14, 0, -10), new Vector3(-16, 0, -10)],
+];
+
 export class MyrenthiaEngine {
   private engine: Engine | null = null;
   private scene: Scene | null = null;
   private camera: ArcRotateCamera | null = null;
   private sun: DirectionalLight | null = null;
   private hemi: HemisphericLight | null = null;
+  private townGlowLight: PointLight | null = null;
+  private wallGlowLight: PointLight | null = null;
   private mats: MyrenthiaMaterials | null = null;
   private kingdom: KingdomSimulation;
 
-  // Player state
+  // Player guard state (starts in the sunny town square facing north toward fountain & keep!)
   private guardRoot: TransformNode | null = null;
   private guardTorso: TransformNode | null = null;
   private guardLeftLeg: Mesh | null = null;
@@ -122,13 +184,20 @@ export class MyrenthiaEngine {
   private guardLeftArm: Mesh | null = null;
   private guardRightArm: TransformNode | null = null;
   private guardCloak: Mesh | null = null;
-  private weaponMeshes: Record<WeaponId, TransformNode | null> = {
+  private tpvWeaponMeshes: Record<WeaponId, TransformNode | null> = {
     longbow: null,
     crossbow: null,
     arbalest: null,
   };
-  private guardPos = new Vector3(0, CASTLE_LAYOUT.wallY, 4.3);
-  private guardYaw = 0; // 0 = facing +Z toward the valley road
+  private fpvRoot: TransformNode | null = null;
+  private fpvWeaponMeshes: Record<WeaponId, TransformNode | null> = {
+    longbow: null,
+    crossbow: null,
+    arbalest: null,
+  };
+
+  private guardPos = new Vector3(0, 0, 14.5);
+  private guardYaw = Math.PI; // Facing -Z north toward fountain & castle keep
   private guardVelY = 0;
   private grounded = true;
   private guardHp = 100;
@@ -138,25 +207,47 @@ export class MyrenthiaEngine {
   private fireCooldown = 0;
   private screenShake = 0;
 
-  // Growing 3D castle tier nodes (Tier 2..5 reveal smoothly as AI prospers!)
+  // Dynamic GTA-style TPV ↔ FPV camera state
+  private cameraMode: CameraMode = 'tpv';
+  private fpvYaw = 0; // 0 = +Z south toward enemy road, Math.PI = -Z north into town
+  private fpvPitch = 0;
+  private lastTpvAlpha = TPV_START_ALPHA;
+  private lastTpvBeta = TPV_DEFAULT_BETA;
+  private dragLookActive = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+
+  // World entities
   private tierNodes: Map<number, TransformNode> = new Map();
   private banners: Mesh[] = [];
-  private flames: Array<{mesh: Mesh; baseScale: number; phase: number}> = [];
-  private archers: AlliedArcher[] = [];
+  private flames: Array<{mesh: Mesh; phase: number}> = [];
+  private guards: AlliedGuard[] = [];
+  private citizens: CitizenNpc[] = [];
   private activeTier = 1;
 
-  // Wave & combat entities
+  // Combat & threat state (organic — zero manual wave button!)
   private enemies: EnemyEntity[] = [];
   private projectiles: Projectile[] = [];
   private sparks: Spark[] = [];
   private waveActive = false;
-  private pendingSpawns: Array<{kind: 'scout' | 'brute' | 'hulker'; delay: number}> = [];
+  private threatType: ThreatType = 'none';
+  private pendingSpawns: Array<{
+    kind: EnemyEntity['kind'];
+    delay: number;
+  }> = [];
   private spawnTimer = 0;
   private nextEnemyId = 1;
   private gameOver = false;
   private paused = false;
 
-  // Input state
+  // Sleep transition state
+  private sleeping = false;
+  private sleepTimer = 0;
+  private sleepLabel: string | null = null;
+  private sleepPendingMode: 'dawn' | 'week' | null = null;
+  private sleepExecuted = false;
+
+  // Input & HUD state
   private keys = new Set<string>();
   private touchMoveX = 0;
   private touchMoveY = 0;
@@ -167,17 +258,18 @@ export class MyrenthiaEngine {
   private hudEmitTimer = 0;
   private elapsed = 0;
   private disposed = false;
-  private currentSeason: Season;
   private webglError: string | null = null;
+  private isTouch = false;
 
-  // Real-time dawn intro & 1.5s camera lerp state
+  // Automatic real-time dawn intro state (no button required!)
   private introPhase: 'intro' | 'transition' | 'gameplay' = 'intro';
-  private introOrbitAngle = 0.62;
+  private introElapsed = 0;
+  private introOrbitAngle = 0.72;
   private introTransitionElapsed = 0;
-  private lerpFromAlpha = 0.62;
-  private lerpFromBeta = 1.2;
-  private lerpFromRadius = 18.5;
-  private lerpFromTarget = new Vector3(0, 3.2, 2.2);
+  private lerpFromAlpha = 0.72;
+  private lerpFromBeta = 1.15;
+  private lerpFromRadius = 60;
+  private lerpFromTarget = new Vector3(0, 4.5, 4);
   private dustMotes: DustMote[] = [];
 
   private readonly onHud: (snapshot: MyrenthiaHudSnapshot) => void;
@@ -188,15 +280,19 @@ export class MyrenthiaEngine {
     if (this.introPhase === 'intro') {
       if (key === 'enter' || key === ' ') {
         e.preventDefault();
-        this.startWatch();
+        this.beginIntroTransition();
       }
       return;
     }
-    if (this.introPhase !== 'gameplay') return;
+    if (this.introPhase !== 'gameplay' || this.sleeping) return;
     this.keys.add(key);
     if (key === '1') this.selectWeapon('longbow');
     if (key === '2') this.selectWeapon('crossbow');
     if (key === '3') this.selectWeapon('arbalest');
+    if (key === 'v') this.toggleCameraMode();
+    if (key === 'e' && this.isNearBed() && !this.waveActive && !this.gameOver) {
+      this.sleepAtBarracks('dawn');
+    }
     if (key === 'f' && !this.paused && !this.gameOver) this.fireWeapon();
     if (key === ' ' && e.target === document.body) e.preventDefault();
   };
@@ -206,16 +302,31 @@ export class MyrenthiaEngine {
   };
 
   private readonly handlePointerDown = (e: PointerEvent) => {
-    if (this.introPhase !== 'gameplay') return;
+    if (this.introPhase !== 'gameplay' || this.sleeping) return;
     if (e.button === 0) {
       this.pointerDown = {x: e.clientX, y: e.clientY, moved: false};
+      if (this.cameraMode === 'fpv') {
+        this.dragLookActive = true;
+        this.lastPointerX = e.clientX;
+        this.lastPointerY = e.clientY;
+      }
     }
   };
 
   private readonly handlePointerMove = (e: PointerEvent) => {
-    if (this.introPhase !== 'gameplay' || !this.pointerDown) return;
-    if (Math.hypot(e.clientX - this.pointerDown.x, e.clientY - this.pointerDown.y) > 7) {
-      this.pointerDown.moved = true;
+    if (this.introPhase !== 'gameplay') return;
+    if (this.pointerDown) {
+      if (Math.hypot(e.clientX - this.pointerDown.x, e.clientY - this.pointerDown.y) > 7) {
+        this.pointerDown.moved = true;
+      }
+    }
+    if (this.cameraMode === 'fpv' && this.dragLookActive && !this.paused) {
+      const dx = e.clientX - this.lastPointerX;
+      const dy = e.clientY - this.lastPointerY;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.fpvYaw += dx * 0.0046;
+      this.fpvPitch = Math.max(-0.55, Math.min(0.62, this.fpvPitch - dy * 0.0038));
     }
   };
 
@@ -225,11 +336,13 @@ export class MyrenthiaEngine {
       this.pointerDown &&
       !this.pointerDown.moved &&
       !this.paused &&
-      !this.gameOver
+      !this.gameOver &&
+      !this.sleeping
     ) {
       this.fireWeapon();
     }
     this.pointerDown = null;
+    this.dragLookActive = false;
   };
 
   private readonly handleResize = () => {
@@ -244,22 +357,21 @@ export class MyrenthiaEngine {
     this.canvas = canvas;
     this.onHud = onHud;
     this.kingdom = new KingdomSimulation(initialSave);
-    this.currentSeason = this.kingdom.season;
     this.activeTier = this.kingdom.data.castleTier;
+    this.isTouch = window.matchMedia('(pointer: coarse), (max-width: 820px)').matches;
 
     this.initBabylon();
   }
 
   private initBabylon(): void {
     try {
-      const isTouch = window.matchMedia('(pointer: coarse), (max-width: 820px)').matches;
-      const engine = new Engine(this.canvas, !isTouch, {
+      const engine = new Engine(this.canvas, !this.isTouch, {
         preserveDrawingBuffer: false,
         stencil: false,
-        antialias: !isTouch,
+        antialias: !this.isTouch,
         powerPreference: 'high-performance',
       });
-      engine.setHardwareScalingLevel(isTouch ? 1.25 : 1);
+      engine.setHardwareScalingLevel(this.isTouch ? 1.35 : 1);
       this.engine = engine;
 
       const scene = new Scene(engine);
@@ -271,45 +383,56 @@ export class MyrenthiaEngine {
       // Lighting
       const hemi = new HemisphericLight('hemi', new Vector3(0.1, 1, -0.2), scene);
       hemi.intensity = 0.72;
-      hemi.groundColor = new Color3(0.14, 0.14, 0.13);
+      hemi.groundColor = new Color3(0.16, 0.15, 0.14);
       this.hemi = hemi;
 
       const sun = new DirectionalLight('sun', new Vector3(-0.45, -0.78, 0.42), scene);
-      sun.position = new Vector3(24, 38, -18);
+      sun.position = new Vector3(38, 56, -28);
       this.sun = sun;
 
-      // Subtle warm brazier point light on front battlements
-      const wallGlow = new PointLight('wallGlow', new Vector3(0, CASTLE_LAYOUT.wallY + 1.8, 5.2), scene);
-      wallGlow.diffuse = new Color3(1.0, 0.68, 0.3);
-      wallGlow.intensity = 0.9;
-      wallGlow.range = 18;
+      // Two warm shared PointLights (town square lanterns + south gate braziers) — super fast on mobile!
+      const townGlow = new PointLight('townGlow', new Vector3(0, 5.5, 4.0), scene);
+      townGlow.diffuse = new Color3(1.0, 0.72, 0.36);
+      townGlow.intensity = 0.45;
+      townGlow.range = 42;
+      this.townGlowLight = townGlow;
 
-      // Start camera on wide cinematic dawn orbit around the castle (controls attached after Start Watch lerp!)
+      const wallGlow = new PointLight('wallGlow', new Vector3(0, KINGDOM_LAYOUT.wallY + 2.5, 33.0), scene);
+      wallGlow.diffuse = new Color3(1.0, 0.68, 0.3);
+      wallGlow.intensity = 0.85;
+      wallGlow.range = 34;
+      this.wallGlowLight = wallGlow;
+
+      // Automatic real-time dawn orbit showcasing the entire walled town & castle!
       const camera = new ArcRotateCamera(
         'guardCam',
         this.introOrbitAngle,
-        1.22,
-        19.2,
-        new Vector3(0, 3.2, 1.8),
+        1.14,
+        60,
+        new Vector3(0, 4.5, 2.0),
         scene,
       );
-      camera.lowerBetaLimit = 0.58;
-      camera.upperBetaLimit = 1.48;
-      camera.lowerRadiusLimit = 4.6;
-      camera.upperRadiusLimit = 24;
-      camera.angularSensibilityX = 520;
-      camera.angularSensibilityY = 580;
-      camera.wheelPrecision = 30;
+      camera.lowerBetaLimit = 0.42;
+      camera.upperBetaLimit = 1.5;
+      camera.lowerRadiusLimit = 3.8;
+      camera.upperRadiusLimit = 72;
+      camera.angularSensibilityX = 500;
+      camera.angularSensibilityY = 560;
+      camera.wheelPrecision = 24;
       camera.panningSensibility = 0;
       this.camera = camera;
 
-      this.buildWorldTerrain(scene);
-      this.buildCastle(scene);
+      this.buildOuterValley(scene);
+      this.buildKingdomWalls(scene);
+      this.buildTownAndLandmarks(scene);
+      this.buildGrowthTiers(scene);
       this.buildPlayerGuard(scene);
+      this.buildFpvViewmodel(scene);
       this.buildDawnDustParticles(scene);
       this.applyTierVisibility(this.activeTier, false);
-      this.syncAlliedArchers();
-      this.applyDawnLighting(0); // Full golden sunrise atmosphere for the intro orbit
+      this.syncAlliedGuards();
+      this.buildCitizens(scene);
+      this.applyTimeAndSeasonLighting(6.5);
 
       window.addEventListener('keydown', this.handleKeyDown);
       window.addEventListener('keyup', this.handleKeyUp);
@@ -337,264 +460,516 @@ export class MyrenthiaEngine {
     }
   }
 
-  private buildWorldTerrain(scene: Scene): void {
+  private addFlame(scene: Scene, parent: TransformNode, x: number, y: number, z: number, scale = 0.46): void {
     const mats = this.mats!;
-
-    // Ground valley plane
-    const ground = MeshBuilder.CreateGround('valley-ground', {width: 190, height: 190}, scene);
-    ground.material = mats.ground;
-    ground.position.y = -0.05;
-
-    // Winding dirt road leading straight south to the castle gate
-    const road = MeshBuilder.CreateGround('approach-road', {width: 7.4, height: 64}, scene);
-    road.material = mats.road;
-    road.position.set(0, -0.01, 36);
-
-    // Distant pine hills ring around valley
-    const hillPositions: Array<[number, number, number, number]> = [
-      [-38, 0, 58, 22],
-      [42, 0, 55, 25],
-      [0, 0, 74, 28],
-      [-52, 0, 12, 18],
-      [54, 0, 14, 19],
-      [-36, 0, -40, 20],
-      [34, 0, -42, 22],
-      [0, 0, -56, 24],
-    ];
-    hillPositions.forEach(([x, y, z, r], i) => {
-      const hill = MeshBuilder.CreateCylinder(
-        `hill-${i}`,
-        {diameterTop: r * 0.45, diameterBottom: r * 1.9, height: r * 0.68, tessellation: 8},
-        scene,
-      );
-      hill.position.set(x, y + r * 0.25, z);
-      hill.material = mats.stoneDark;
-    });
-
-    // Procedural spruce pines framing the approach valley
-    let seed = 777;
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 0xffffffff;
-    };
-    for (let i = 0; i < 42; i += 1) {
-      const angle = rand() * Math.PI * 2;
-      const dist = 16 + rand() * 34;
-      const tx = Math.cos(angle) * dist;
-      const tz = Math.sin(angle) * dist + 10;
-      // Keep approach road clear
-      if (Math.abs(tx) < 6.4 && tz > 4 && tz < 56) continue;
-      if (Math.abs(tx) < 10 && tz > -9 && tz < 9) continue;
-
-      const scale = 0.8 + rand() * 0.7;
-      const tree = new TransformNode(`tree-${i}`, scene);
-      tree.position.set(tx, 0, tz);
-
-      const t = MeshBuilder.CreateCylinder(`tr-${i}`, {diameter: 0.45 * scale, height: 2.2 * scale, tessellation: 6}, scene);
-      t.position.y = 1.1 * scale;
-      t.material = mats.trunk;
-      t.parent = tree;
-
-      const c1 = MeshBuilder.CreateCylinder(`c1-${i}`, {diameterTop: 0, diameterBottom: 2.8 * scale, height: 3.4 * scale, tessellation: 6}, scene);
-      c1.position.y = 3.0 * scale;
-      c1.material = mats.pineLeaf;
-      c1.parent = tree;
-
-      const c2 = MeshBuilder.CreateCylinder(`c2-${i}`, {diameterTop: 0, diameterBottom: 2.1 * scale, height: 2.8 * scale, tessellation: 6}, scene);
-      c2.position.y = 4.9 * scale;
-      c2.material = mats.pineLeaf;
-      c2.parent = tree;
-    }
-  }
-
-  private addFlame(scene: Scene, parent: TransformNode, x: number, y: number, z: number, scale = 0.42): void {
-    const mats = this.mats!;
-    const bowl = MeshBuilder.CreateCylinder(`brazier-${this.flames.length}`, {diameterTop: 0.65, diameterBottom: 0.36, height: 0.38, tessellation: 6}, scene);
+    const bowl = MeshBuilder.CreateCylinder(`brazier-${this.flames.length}`, {diameterTop: 0.72, diameterBottom: 0.4, height: 0.42, tessellation: 6}, scene);
     bowl.position.set(x, y, z);
     bowl.material = mats.ironMetal;
     bowl.parent = parent;
 
-    const f = MeshBuilder.CreateCylinder(`flame-${this.flames.length}`, {diameterTop: 0.04, diameterBottom: scale, height: scale * 1.45, tessellation: 6}, scene);
+    const f = MeshBuilder.CreateCylinder(`flame-${this.flames.length}`, {diameterTop: 0.04, diameterBottom: scale, height: scale * 1.5, tessellation: 6}, scene);
     f.position.set(x, y + scale * 0.9, z);
     f.material = mats.flame;
     f.parent = parent;
 
-    this.flames.push({mesh: f, baseScale: 1, phase: this.flames.length * 1.37});
+    this.flames.push({mesh: f, phase: this.flames.length * 1.37});
   }
 
-  private addBanner(scene: Scene, parent: TransformNode, x: number, y: number, z: number, height = 2.6): void {
+  private addBanner(scene: Scene, parent: TransformNode, x: number, y: number, z: number, height = 3.0): void {
     const mats = this.mats!;
-    const pole = MeshBuilder.CreateCylinder(`pole-${this.banners.length}`, {diameter: 0.12, height: height + 1.1, tessellation: 6}, scene);
+    const pole = MeshBuilder.CreateCylinder(`pole-${this.banners.length}`, {diameter: 0.13, height: height + 1.2, tessellation: 6}, scene);
     pole.position.set(x, y + height * 0.5, z);
     pole.material = mats.ironMetal;
     pole.parent = parent;
 
-    const cloth = MeshBuilder.CreateBox(`banner-${this.banners.length}`, {width: 0.9, height: 1.8, depth: 0.05}, scene);
-    cloth.position.set(x, y + height * 0.62, z + 0.1);
+    const cloth = MeshBuilder.CreateBox(`banner-${this.banners.length}`, {width: 1.0, height: 2.0, depth: 0.06}, scene);
+    cloth.position.set(x, y + height * 0.62, z + 0.12);
     cloth.material = mats.bannerCloth;
     cloth.parent = parent;
     this.banners.push(cloth);
   }
 
-  private buildCastle(scene: Scene): void {
+  private addLampPost(scene: Scene, parent: TransformNode, x: number, z: number): void {
     const mats = this.mats!;
-    const base = new TransformNode('castle-tier-1', scene);
+    const post = MeshBuilder.CreateCylinder(`lamp-p-${x}-${z}`, {diameter: 0.18, height: 3.5, tessellation: 6}, scene);
+    post.position.set(x, 1.75, z);
+    post.material = mats.ironMetal;
+    post.parent = parent;
 
-    // Compact cobblestone courtyard
-    const yard = MeshBuilder.CreateBox('yard', {width: 14.2, height: 0.18, depth: 12.2}, scene);
-    yard.position.set(0, -0.09, -0.1);
-    yard.material = mats.cobble;
-    yard.parent = base;
+    const arm = MeshBuilder.CreateBox(`lamp-a-${x}-${z}`, {width: 0.7, height: 0.12, depth: 0.12}, scene);
+    arm.position.set(x + 0.25, 3.45, z);
+    arm.material = mats.ironMetal;
+    arm.parent = parent;
 
-    // Front south wall (solid base + walkable top battlements at y = 3.1)
-    const frontWall = MeshBuilder.CreateBox('front-wall', {width: 14.6, height: 3.1, depth: 2.9}, scene);
-    frontWall.position.set(0, 1.55, 4.55);
-    frontWall.material = mats.stoneWall;
-    frontWall.parent = base;
+    const glass = MeshBuilder.CreateBox(`lamp-g-${x}-${z}`, {width: 0.34, height: 0.44, depth: 0.34}, scene);
+    glass.position.set(x + 0.52, 3.16, z);
+    glass.material = mats.lampGlass;
+    glass.parent = parent;
+  }
 
-    // Front gate recessed timber door (faces +Z toward monsters!)
-    const gateFrame = MeshBuilder.CreateBox('gate-frame', {width: 3.6, height: 2.9, depth: 0.55}, scene);
-    gateFrame.position.set(0, 1.45, 5.95);
+  private addHouse(
+    scene: Scene,
+    parent: TransformNode,
+    name: string,
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    h: number,
+    warmRoof: boolean,
+  ): void {
+    const mats = this.mats!;
+    const group = new TransformNode(name, scene);
+    group.position.set(x, 0, z);
+    group.parent = parent;
+
+    const plinth = MeshBuilder.CreateBox(`${name}-base`, {width: w + 0.3, height: 0.75, depth: d + 0.3}, scene);
+    plinth.position.y = 0.375;
+    plinth.material = mats.stoneDark;
+    plinth.parent = group;
+
+    const body = MeshBuilder.CreateBox(`${name}-wall`, {width: w, height: h, depth: d}, scene);
+    body.position.y = 0.75 + h * 0.5;
+    body.material = mats.plaster;
+    body.parent = group;
+
+    // Timber framing beam
+    const beam = MeshBuilder.CreateBox(`${name}-beam`, {width: w + 0.14, height: 0.24, depth: d + 0.14}, scene);
+    beam.position.y = 0.75 + h * 0.52;
+    beam.material = mats.timberDark;
+    beam.parent = group;
+
+    // Pitched pyramid roof
+    const roof = MeshBuilder.CreateCylinder(`${name}-roof`, {diameterTop: 0.2, diameterBottom: Math.hypot(w, d) * 1.12, height: h * 0.85, tessellation: 4}, scene);
+    roof.position.y = 0.75 + h + h * 0.4;
+    roof.rotation.y = Math.PI / 4;
+    roof.material = warmRoof ? mats.roofWarm : mats.roofSlate;
+    roof.parent = group;
+
+    // Warm lit windows on front & back faces
+    [-w * 0.24, w * 0.24].forEach((wx, idx) => {
+      const winF = MeshBuilder.CreateBox(`${name}-wf-${idx}`, {width: 0.9, height: 1.0, depth: 0.12}, scene);
+      winF.position.set(wx, 0.75 + h * 0.45, d * 0.5 + 0.04);
+      winF.material = mats.windowGlow;
+      winF.parent = group;
+
+      const winB = MeshBuilder.CreateBox(`${name}-wb-${idx}`, {width: 0.9, height: 1.0, depth: 0.12}, scene);
+      winB.position.set(wx, 0.75 + h * 0.45, -d * 0.5 - 0.04);
+      winB.material = mats.windowGlow;
+      winB.parent = group;
+    });
+
+    // Timber door
+    const door = MeshBuilder.CreateBox(`${name}-door`, {width: 1.25, height: 2.0, depth: 0.15}, scene);
+    door.position.set(0, 1.0, d * 0.5 + 0.05);
+    door.material = mats.timber;
+    door.parent = group;
+  }
+
+  private addTree(scene: Scene, parent: TransformNode, id: string, x: number, z: number, scale: number): void {
+    const mats = this.mats!;
+    const tree = new TransformNode(`tree-${id}`, scene);
+    tree.position.set(x, 0, z);
+    tree.parent = parent;
+
+    const t = MeshBuilder.CreateCylinder(`tr-${id}`, {diameter: 0.48 * scale, height: 2.3 * scale, tessellation: 6}, scene);
+    t.position.y = 1.15 * scale;
+    t.material = mats.trunk;
+    t.parent = tree;
+
+    const c1 = MeshBuilder.CreateCylinder(`c1-${id}`, {diameterTop: 0, diameterBottom: 3.1 * scale, height: 3.7 * scale, tessellation: 6}, scene);
+    c1.position.y = 3.2 * scale;
+    c1.material = mats.pineLeaf;
+    c1.parent = tree;
+
+    const c2 = MeshBuilder.CreateCylinder(`c2-${id}`, {diameterTop: 0, diameterBottom: 2.3 * scale, height: 3.0 * scale, tessellation: 6}, scene);
+    c2.position.y = 5.2 * scale;
+    c2.material = mats.pineLeaf;
+    c2.parent = tree;
+  }
+
+  private buildOuterValley(scene: Scene): void {
+    const mats = this.mats!;
+    const env = new TransformNode('outer-valley', scene);
+
+    const ground = MeshBuilder.CreateGround('valley-ground', {width: 340, height: 340}, scene);
+    ground.material = mats.ground;
+    ground.position.y = -0.06;
+    ground.parent = env;
+
+    // Winding wide approach road outside south gate (+Z)
+    const road = MeshBuilder.CreateGround('approach-road', {width: 11, height: 95}, scene);
+    road.material = mats.road;
+    road.position.set(0, -0.01, 82);
+    road.parent = env;
+
+    // Ring of distant highland hills surrounding the valley
+    const hills: Array<[number, number, number]> = [
+      [-78, 92, 42],
+      [78, 95, 44],
+      [0, 128, 52],
+      [-105, 18, 42],
+      [108, 18, 44],
+      [-86, -86, 46],
+      [84, -88, 45],
+      [0, -112, 54],
+    ];
+    hills.forEach(([x, z, r], i) => {
+      const hill = MeshBuilder.CreateCylinder(
+        `hill-${i}`,
+        {diameterTop: r * 0.42, diameterBottom: r * 1.95, height: r * 0.72, tessellation: 8},
+        scene,
+      );
+      hill.position.set(x, r * 0.28, z);
+      hill.material = mats.stoneDark;
+      hill.parent = env;
+    });
+
+    // Outer pine forests outside the walled kingdom
+    let seed = 9091;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0xffffffff;
+    };
+    const count = this.isTouch ? 36 : 58;
+    for (let i = 0; i < count; i += 1) {
+      const angle = rand() * Math.PI * 2;
+      const dist = 58 + rand() * 52;
+      const tx = Math.cos(angle) * dist;
+      const tz = Math.sin(angle) * dist;
+      if (Math.abs(tx) < 10 && tz > 30 && tz < 120) continue;
+      if (Math.abs(tx) < 46 && tz > -46 && tz < 44) continue;
+      this.addTree(scene, env, `out-${i}`, tx, tz, 0.85 + rand() * 0.85);
+    }
+  }
+
+  private buildKingdomWalls(scene: Scene): void {
+    const mats = this.mats!;
+    const walls = new TransformNode('kingdom-walls', scene);
+
+    // Wide cobblestone ground inside the entire walled town (~82 x 78)
+    const cobbleGround = MeshBuilder.CreateBox('town-cobble', {width: 82, height: 0.16, depth: 78}, scene);
+    cobbleGround.position.set(0, -0.08, -2.5);
+    cobbleGround.material = mats.cobble;
+    cobbleGround.parent = walls;
+
+    // Cross-avenues in dirt/stone tint for rich spatial readability
+    const nsRoad = MeshBuilder.CreateGround('ns-road', {width: 8.6, height: 68}, scene);
+    nsRoad.position.set(0, 0.02, 1.5);
+    nsRoad.material = mats.road;
+    nsRoad.parent = walls;
+
+    const ewRoad = MeshBuilder.CreateGround('ew-road', {width: 68, height: 7.4}, scene);
+    ewRoad.position.set(0, 0.02, 4.0);
+    ewRoad.material = mats.road;
+    ewRoad.parent = walls;
+
+    // Front south wall (walkable battlements at y = 4.0)
+    const southWall = MeshBuilder.CreateBox('south-wall', {width: 83, height: KINGDOM_LAYOUT.wallY, depth: 5.2}, scene);
+    southWall.position.set(0, KINGDOM_LAYOUT.wallY * 0.5, 32.8);
+    southWall.material = mats.stoneWall;
+    southWall.parent = walls;
+
+    // Gatehouse stone frame & heavy oak double gate
+    const gateFrame = MeshBuilder.CreateBox('gate-frame', {width: 9.2, height: 5.2, depth: 1.8}, scene);
+    gateFrame.position.set(0, 2.6, 35.1);
     gateFrame.material = mats.stoneDark;
-    gateFrame.parent = base;
+    gateFrame.parent = walls;
 
-    const gateDoor = MeshBuilder.CreateBox('gate-door', {width: 2.7, height: 2.5, depth: 0.25}, scene);
-    gateDoor.position.set(0, 1.25, 6.08);
+    const gateDoor = MeshBuilder.CreateBox('gate-door', {width: 6.2, height: 4.1, depth: 0.45}, scene);
+    gateDoor.position.set(0, 2.05, 35.82);
     gateDoor.material = mats.timberDark;
-    gateDoor.parent = base;
+    gateDoor.parent = walls;
 
-    // Low front crenellations (merlons) giving real battlement cover & silhouette
-    for (let x = -6.6; x <= 6.6; x += 1.65) {
-      const merlon = MeshBuilder.CreateBox(`merlon-${x}`, {width: 0.92, height: 0.85, depth: 0.42}, scene);
-      merlon.position.set(x, CASTLE_LAYOUT.wallY + 0.42, 5.8);
-      merlon.material = mats.stoneDark;
-      merlon.parent = base;
+    // Front battlements merlons
+    for (let x = -38; x <= 38; x += 2.6) {
+      const m = MeshBuilder.CreateBox(`merlon-s-${x}`, {width: 1.35, height: 1.05, depth: 0.65}, scene);
+      m.position.set(x, KINGDOM_LAYOUT.wallY + 0.52, 35.05);
+      m.material = mats.stoneDark;
+      m.parent = walls;
     }
 
-    // Small rear wall & side walls enclosing the compact courtyard
-    const backWall = MeshBuilder.CreateBox('back-wall', {width: 14.6, height: 2.7, depth: 0.9}, scene);
-    backWall.position.set(0, 1.35, -5.9);
-    backWall.material = mats.stoneWall;
-    backWall.parent = base;
+    // West, East, and North perimeter curtain walls
+    const westWall = MeshBuilder.CreateBox('west-wall', {width: 3.2, height: 4.5, depth: 78}, scene);
+    westWall.position.set(-41.2, 2.25, -2.5);
+    westWall.material = mats.stoneWall;
+    westWall.parent = walls;
 
-    const leftWall = MeshBuilder.CreateBox('left-wall', {width: 0.9, height: 2.7, depth: 11.4}, scene);
-    leftWall.position.set(-6.9, 1.35, -0.3);
-    leftWall.material = mats.stoneWall;
-    leftWall.parent = base;
+    const eastWall = MeshBuilder.CreateBox('east-wall', {width: 3.2, height: 4.5, depth: 78}, scene);
+    eastWall.position.set(41.2, 2.25, -2.5);
+    eastWall.material = mats.stoneWall;
+    eastWall.parent = walls;
 
-    const rightWall = MeshBuilder.CreateBox('right-wall', {width: 0.9, height: 2.7, depth: 11.4}, scene);
-    rightWall.position.set(6.9, 1.35, -0.3);
-    rightWall.material = mats.stoneWall;
-    rightWall.parent = base;
+    const northWall = MeshBuilder.CreateBox('north-wall', {width: 85, height: 4.8, depth: 3.2}, scene);
+    northWall.position.set(0, 2.4, -41.2);
+    northWall.material = mats.stoneWall;
+    northWall.parent = walls;
 
-    // East wooden access ramp leading smoothly up from courtyard (z=-1.7, y=0) to wall-walk (z=3.1, y=3.1)
-    const rampLen = Math.hypot(CASTLE_LAYOUT.rampEndZ - CASTLE_LAYOUT.rampStartZ, CASTLE_LAYOUT.wallY);
-    const rampAngle = Math.atan2(CASTLE_LAYOUT.wallY, CASTLE_LAYOUT.rampEndZ - CASTLE_LAYOUT.rampStartZ);
-    const ramp = MeshBuilder.CreateBox('wall-ramp', {width: 2.3, height: 0.28, depth: rampLen}, scene);
-    ramp.position.set(
-      (CASTLE_LAYOUT.rampMinX + CASTLE_LAYOUT.rampMaxX) * 0.5,
-      CASTLE_LAYOUT.wallY * 0.5 - 0.14,
-      (CASTLE_LAYOUT.rampStartZ + CASTLE_LAYOUT.rampEndZ) * 0.5,
-    );
-    ramp.rotation.x = -rampAngle;
-    ramp.material = mats.timber;
-    ramp.parent = base;
+    // Four stout corner watchtowers
+    [
+      [-41.2, 33.4],
+      [41.2, 33.4],
+      [-41.2, -41.2],
+      [41.2, -41.2],
+    ].forEach(([tx, tz], i) => {
+      const tower = MeshBuilder.CreateBox(`corner-tower-${i}`, {width: 7.4, height: 8.8, depth: 7.4}, scene);
+      tower.position.set(tx, 4.4, tz);
+      tower.material = mats.stoneDark;
+      tower.parent = walls;
 
-    // Small wooden guard shelter in back-left courtyard (matches CASTLE_LAYOUT.shelterBox)
-    const shelter = MeshBuilder.CreateBox('shelter', {width: 3.9, height: 2.4, depth: 3.1}, scene);
-    shelter.position.set(-4.35, 1.2, -3.75);
-    shelter.material = mats.timber;
-    shelter.parent = base;
-
-    const shelterRoof = MeshBuilder.CreateCylinder('shelter-roof', {diameter: 4.8, height: 1.5, tessellation: 4}, scene);
-    shelterRoof.position.set(-4.35, 3.05, -3.75);
-    shelterRoof.rotation.y = Math.PI / 4;
-    shelterRoof.material = mats.roofSlate;
-    shelterRoof.parent = base;
-
-    // Braziers on front corners
-    this.addFlame(scene, base, -5.8, CASTLE_LAYOUT.wallY + 0.22, 5.15, 0.44);
-    this.addFlame(scene, base, 5.8, CASTLE_LAYOUT.wallY + 0.22, 5.15, 0.44);
-
-    // Tier 2: Stone Watch — corner towers + gatehouse arch + pennant
-    const t2 = new TransformNode('castle-tier-2', scene);
-    [-7.1, 7.1].forEach((tx, idx) => {
-      const tower = MeshBuilder.CreateBox(`t2-tower-${idx}`, {width: 2.8, height: 5.8, depth: 2.8}, scene);
-      tower.position.set(tx, 2.9, 5.1);
-      tower.material = mats.stoneWall;
-      tower.parent = t2;
-      const cap = MeshBuilder.CreateCylinder(`t2-cap-${idx}`, {diameterTop: 0, diameterBottom: 3.5, height: 2.1, tessellation: 4}, scene);
-      cap.position.set(tx, 6.85, 5.1);
+      const cap = MeshBuilder.CreateCylinder(`corner-cap-${i}`, {diameterTop: 0.3, diameterBottom: 9.8, height: 3.8, tessellation: 4}, scene);
+      cap.position.set(tx, 10.7, tz);
       cap.rotation.y = Math.PI / 4;
       cap.material = mats.roofSlate;
-      cap.parent = t2;
-      this.addFlame(scene, t2, tx, 5.95, 6.1, 0.36);
+      cap.parent = walls;
     });
-    const arch = MeshBuilder.CreateBox('t2-gatehouse', {width: 4.4, height: 1.4, depth: 2.2}, scene);
-    arch.position.set(0, 3.5, 6.2);
-    arch.material = mats.stoneDark;
-    arch.parent = t2;
-    this.addBanner(scene, t2, -2.6, CASTLE_LAYOUT.wallY, 5.75);
-    this.tierNodes.set(2, t2);
 
-    // Tier 3: Fortified Keep — rising inner stone keep + twin banners
-    const t3 = new TransformNode('castle-tier-3', scene);
-    const keep = MeshBuilder.CreateBox('t3-keep', {width: 5.2, height: 7.4, depth: 4.6}, scene);
-    keep.position.set(-3.6, 3.7, -7.8);
+    // Dual stone access ramps up to the front south wall battlements
+    [KINGDOM_LAYOUT.eastRamp, KINGDOM_LAYOUT.westRamp].forEach((r, idx) => {
+      const len = Math.hypot(r.endZ - r.startZ, KINGDOM_LAYOUT.wallY);
+      const angle = Math.atan2(KINGDOM_LAYOUT.wallY, r.endZ - r.startZ);
+      const ramp = MeshBuilder.CreateBox(`ramp-${idx}`, {width: r.maxX - r.minX, height: 0.5, depth: len}, scene);
+      ramp.position.set(
+        (r.minX + r.maxX) * 0.5,
+        KINGDOM_LAYOUT.wallY * 0.5 - 0.25,
+        (r.startZ + r.endZ) * 0.5,
+      );
+      ramp.rotation.x = -angle;
+      ramp.material = mats.stoneDark;
+      ramp.parent = walls;
+    });
+
+    // Front wall braziers & banners
+    [-16, -6, 6, 16, -30, 30].forEach((bx) => {
+      this.addFlame(scene, walls, bx, KINGDOM_LAYOUT.wallY + 0.25, 34.1, 0.5);
+    });
+    this.addBanner(scene, walls, -4.6, KINGDOM_LAYOUT.wallY + 0.4, 34.6, 3.2);
+    this.addBanner(scene, walls, 4.6, KINGDOM_LAYOUT.wallY + 0.4, 34.6, 3.2);
+  }
+
+  private buildTownAndLandmarks(scene: Scene): void {
+    const mats = this.mats!;
+    const town = new TransformNode('town-base', scene);
+
+    // 1. Central Town Fountain in the square
+    const basin = MeshBuilder.CreateCylinder('fountain-basin', {diameter: 6.2, height: 1.0, tessellation: 10}, scene);
+    basin.position.set(0, 0.5, 4.0);
+    basin.material = mats.stoneDark;
+    basin.parent = town;
+
+    const water = MeshBuilder.CreateCylinder('fountain-water', {diameter: 5.3, height: 0.2, tessellation: 10}, scene);
+    water.position.set(0, 0.92, 4.0);
+    water.material = mats.water;
+    water.parent = town;
+
+    const spire = MeshBuilder.CreateCylinder('fountain-spire', {diameterTop: 0.35, diameterBottom: 1.05, height: 2.6, tessellation: 8}, scene);
+    spire.position.set(0, 1.8, 4.0);
+    spire.material = mats.stoneWall;
+    spire.parent = town;
+
+    // 2. Northern Lord's Keep & Great Hall
+    const keep = MeshBuilder.CreateBox('keep-main', {width: 22.5, height: 10.5, depth: 11.5}, scene);
+    keep.position.set(0, 5.25, -30.5);
     keep.material = mats.stoneWall;
-    keep.parent = t3;
-    const keepRoof = MeshBuilder.CreateCylinder('t3-keep-roof', {diameterTop: 0, diameterBottom: 6.4, height: 2.8, tessellation: 4}, scene);
-    keepRoof.position.set(-3.6, 8.8, -7.8);
+    keep.parent = town;
+
+    const keepRoof = MeshBuilder.CreateCylinder('keep-roof', {diameterTop: 1.2, diameterBottom: 24.5, height: 5.4, tessellation: 4}, scene);
+    keepRoof.position.set(0, 13.1, -30.5);
     keepRoof.rotation.y = Math.PI / 4;
     keepRoof.material = mats.roofSlate;
-    keepRoof.parent = t3;
-    this.addBanner(scene, t3, 2.6, CASTLE_LAYOUT.wallY, 5.75);
-    this.addBanner(scene, t3, -3.6, 7.2, -6.1, 2.9);
-    this.tierNodes.set(3, t3);
+    keepRoof.parent = town;
 
-    // Tier 4: Twin Bastion — rear flank towers + beacons
-    const t4 = new TransformNode('castle-tier-4', scene);
-    [-7.3, 7.3].forEach((tx, idx) => {
-      const b = MeshBuilder.CreateBox(`t4-bastion-${idx}`, {width: 3.1, height: 7.2, depth: 3.1}, scene);
-      b.position.set(tx, 3.6, -5.8);
-      b.material = mats.stoneDark;
-      b.parent = t4;
-      const spire = MeshBuilder.CreateCylinder(`t4-spire-${idx}`, {diameterTop: 0, diameterBottom: 3.8, height: 2.6, tessellation: 4}, scene);
-      spire.position.set(tx, 8.5, -5.8);
+    const keepDoor = MeshBuilder.CreateBox('keep-door', {width: 3.6, height: 4.2, depth: 0.5}, scene);
+    keepDoor.position.set(0, 2.1, -24.6);
+    keepDoor.material = mats.timberDark;
+    keepDoor.parent = town;
+    this.addBanner(scene, town, -5.8, 5.5, -24.4, 4.2);
+    this.addBanner(scene, town, 5.8, 5.5, -24.4, 4.2);
+    this.addFlame(scene, town, -3.2, 0.6, -23.5, 0.45);
+    this.addFlame(scene, town, 3.2, 0.6, -23.5, 0.45);
+
+    // 3. Guard Barracks (SLEEP QUARTERS!) on West Square with warm lantern marker
+    this.addHouse(scene, town, 'barracks', -25.5, 7.0, 11.2, 10.2, 4.2, false);
+    this.addFlame(scene, town, -19.2, 1.0, 7.0, 0.48);
+
+    // 4. Blacksmith Forge on East Square with glowing ember hearth
+    this.addHouse(scene, town, 'blacksmith', 24.5, 7.5, 9.2, 8.2, 3.6, true);
+    this.addFlame(scene, town, 19.3, 0.9, 8.5, 0.56);
+
+    // 5. Living town cottages, bakery, tavern, granary & chapel
+    this.addHouse(scene, town, 'cottage-nw1', -28.8, -12.2, 9.8, 7.6, 3.6, true);
+    this.addHouse(scene, town, 'cottage-nw2', -28.5, -24.0, 9.4, 7.2, 3.5, false);
+    this.addHouse(scene, town, 'cottage-ne1', 27.5, -11.0, 10.2, 8.0, 3.6, true);
+    this.addHouse(scene, town, 'granary', 27.8, -23.2, 9.8, 7.8, 4.6, false);
+    this.addHouse(scene, town, 'bakery', -13.5, 20.8, 7.4, 6.8, 3.4, true);
+    this.addHouse(scene, town, 'tavern', 13.8, 21.0, 7.8, 7.2, 4.1, true);
+    this.addHouse(scene, town, 'chapel', 18.0, -16.2, 6.6, 7.8, 5.2, false);
+
+    // Market Stalls with striped medieval awnings flanking the central square
+    const stallSpecs = [
+      {x: -10.5, z: -1.0, mat: mats.awningBlue},
+      {x: 10.5, z: -1.0, mat: mats.awningGold},
+    ];
+    stallSpecs.forEach((s, i) => {
+      const counter = MeshBuilder.CreateBox(`stall-c-${i}`, {width: 3.6, height: 1.0, depth: 1.4}, scene);
+      counter.position.set(s.x, 0.5, s.z);
+      counter.material = mats.timber;
+      counter.parent = town;
+
+      const awning = MeshBuilder.CreateBox(`stall-a-${i}`, {width: 4.0, height: 0.25, depth: 2.6}, scene);
+      awning.position.set(s.x, 2.55, s.z);
+      awning.rotation.x = 0.22;
+      awning.material = s.mat;
+      awning.parent = town;
+    });
+
+    // Town noticeboard near the square
+    const nb = MeshBuilder.CreateBox('noticeboard', {width: 1.9, height: 1.4, depth: 0.18}, scene);
+    nb.position.set(-6.5, 1.4, 10.5);
+    nb.material = mats.timberDark;
+    nb.parent = town;
+
+    // Decorative hay bales near granary & tavern
+    [
+      [21.0, -22.5],
+      [21.8, -24.2],
+      [-21.5, 19.0],
+    ].forEach(([hx, hz], i) => {
+      const hay = MeshBuilder.CreateCylinder(`hay-${i}`, {diameter: 1.35, height: 1.15, tessellation: 8}, scene);
+      hay.position.set(hx, 0.58, hz);
+      hay.rotation.z = Math.PI / 2;
+      hay.material = mats.hay;
+      hay.parent = town;
+    });
+
+    // Street Lantern Posts glowing at dusk & night across the square & roads
+    [
+      [-7.2, 13.5],
+      [7.2, 13.5],
+      [-7.2, -5.5],
+      [7.2, -5.5],
+      [-17.5, 4.0],
+      [17.5, 4.0],
+      [-4.8, 25.0],
+      [4.8, 25.0],
+    ].forEach(([lx, lz]) => this.addLampPost(scene, town, lx, lz));
+
+    // Inner garden trees softening the town corners
+    this.addTree(scene, town, 'in-1', -17.5, -26.5, 0.9);
+    this.addTree(scene, town, 'in-2', 14.5, -29.0, 1.0);
+    this.addTree(scene, town, 'in-3', -35.5, 19.5, 0.85);
+    this.addTree(scene, town, 'in-4', 35.5, 19.5, 0.85);
+  }
+
+  private buildGrowthTiers(scene: Scene): void {
+    const mats = this.mats!;
+
+    // Tier 2: Stone Watch — Gatehouse twin turrets & royal banner expansion
+    const t2 = new TransformNode('tier-2', scene);
+    [-6.2, 6.2].forEach((tx, i) => {
+      const t = MeshBuilder.CreateBox(`t2-turret-${i}`, {width: 4.2, height: 9.2, depth: 4.2}, scene);
+      t.position.set(tx, 4.6, 33.8);
+      t.material = mats.stoneDark;
+      t.parent = t2;
+      const spire = MeshBuilder.CreateCylinder(`t2-spire-${i}`, {diameterTop: 0.2, diameterBottom: 5.2, height: 3.4, tessellation: 4}, scene);
+      spire.position.set(tx, 10.9, 33.8);
       spire.rotation.y = Math.PI / 4;
       spire.material = mats.roofSlate;
-      spire.parent = t4;
-      this.addFlame(scene, t4, tx, 7.35, -4.6, 0.4);
+      spire.parent = t2;
+    });
+    this.tierNodes.set(2, t2);
+
+    // Tier 3: Fortified Keep — tall keep wing & chapel belltower
+    const t3 = new TransformNode('tier-3', scene);
+    const keepWing = MeshBuilder.CreateBox('t3-wing', {width: 7.5, height: 15.5, depth: 7.5}, scene);
+    keepWing.position.set(-10.5, 7.75, -33.2);
+    keepWing.material = mats.stoneWall;
+    keepWing.parent = t3;
+    const wingRoof = MeshBuilder.CreateCylinder('t3-wing-r', {diameterTop: 0.2, diameterBottom: 9.4, height: 4.6, tessellation: 4}, scene);
+    wingRoof.position.set(-10.5, 17.8, -33.2);
+    wingRoof.rotation.y = Math.PI / 4;
+    wingRoof.material = mats.roofSlate;
+    wingRoof.parent = t3;
+    const bell = MeshBuilder.CreateBox('t3-bell', {width: 3.0, height: 11.2, depth: 3.0}, scene);
+    bell.position.set(18.0, 5.6, -21.0);
+    bell.material = mats.stoneDark;
+    bell.parent = t3;
+    this.tierNodes.set(3, t3);
+
+    // Tier 4: Twin Bastion — flanking gate bastions & extra houses
+    const t4 = new TransformNode('tier-4', scene);
+    [-19, 19].forEach((bx, i) => {
+      const b = MeshBuilder.CreateBox(`t4-bast-${i}`, {width: 5.2, height: 10.4, depth: 5.2}, scene);
+      b.position.set(bx, 5.2, 33.6);
+      b.material = mats.stoneWall;
+      b.parent = t4;
+      this.addFlame(scene, t4, bx, 10.7, 35.0, 0.52);
     });
     this.tierNodes.set(4, t4);
 
-    // Tier 5: Grand Citadel — central royal golden spire + towering war banners
-    const t5 = new TransformNode('castle-tier-5', scene);
-    const grandTower = MeshBuilder.CreateBox('t5-citadel', {width: 6.4, height: 11.4, depth: 5.4}, scene);
-    grandTower.position.set(3.2, 5.7, -8.8);
-    grandTower.material = mats.stoneWall;
-    grandTower.parent = t5;
-    const crown = MeshBuilder.CreateCylinder('t5-crown', {diameterTop: 0, diameterBottom: 7.2, height: 4.2, tessellation: 4}, scene);
-    crown.position.set(3.2, 13.5, -8.8);
+    // Tier 5: Grand Citadel — towering central golden royal spire
+    const t5 = new TransformNode('tier-5', scene);
+    const spireBase = MeshBuilder.CreateBox('t5-base', {width: 9.2, height: 22.0, depth: 8.6}, scene);
+    spireBase.position.set(10.5, 11.0, -33.5);
+    spireBase.material = mats.stoneWall;
+    spireBase.parent = t5;
+    const crown = MeshBuilder.CreateCylinder('t5-crown', {diameterTop: 0.3, diameterBottom: 11.4, height: 7.4, tessellation: 4}, scene);
+    crown.position.set(10.5, 25.6, -33.5);
     crown.rotation.y = Math.PI / 4;
     crown.material = mats.roofSlate;
     crown.parent = t5;
-    const finial = MeshBuilder.CreateSphere('t5-finial', {diameter: 0.72, segments: 8}, scene);
-    finial.position.set(3.2, 15.85, -8.8);
-    finial.material = mats.goldMetal;
-    finial.parent = t5;
-    this.addBanner(scene, t5, 3.2, 11.0, -6.2, 3.2);
-    this.addFlame(scene, t5, 0, CASTLE_LAYOUT.wallY + 1.1, 6.2, 0.5);
+    const orb = MeshBuilder.CreateSphere('t5-orb', {diameter: 1.4, segments: 8}, scene);
+    orb.position.set(10.5, 29.8, -33.5);
+    orb.material = mats.goldMetal;
+    orb.parent = t5;
+    this.addBanner(scene, t5, 10.5, 21.0, -29.0, 4.4);
     this.tierNodes.set(5, t5);
+  }
+
+  private buildWeaponRig(scene: Scene, namePrefix: string, parent: TransformNode): Record<WeaponId, TransformNode> {
+    const mats = this.mats!;
+
+    const bow = new TransformNode(`${namePrefix}-longbow`, scene);
+    bow.position.set(0, -0.06, 0.52);
+    bow.parent = parent;
+    const bowArc = MeshBuilder.CreateTorus(`${namePrefix}-bow-arc`, {diameter: 1.05, thickness: 0.06, tessellation: 12}, scene);
+    bowArc.rotation.y = Math.PI / 2;
+    bowArc.scaling.z = 0.6;
+    bowArc.material = mats.timber;
+    bowArc.parent = bow;
+
+    const xbow = new TransformNode(`${namePrefix}-crossbow`, scene);
+    xbow.position.set(0, -0.08, 0.55);
+    xbow.parent = parent;
+    const stock = MeshBuilder.CreateBox(`${namePrefix}-xbow-s`, {width: 0.12, height: 0.12, depth: 0.78}, scene);
+    stock.material = mats.timberDark;
+    stock.parent = xbow;
+    const limbs = MeshBuilder.CreateBox(`${namePrefix}-xbow-l`, {width: 0.78, height: 0.07, depth: 0.08}, scene);
+    limbs.position.z = 0.28;
+    limbs.material = mats.ironMetal;
+    limbs.parent = xbow;
+
+    const arb = new TransformNode(`${namePrefix}-arbalest`, scene);
+    arb.position.set(0, -0.06, 0.58);
+    arb.parent = parent;
+    const aStock = MeshBuilder.CreateBox(`${namePrefix}-arb-s`, {width: 0.14, height: 0.14, depth: 0.92}, scene);
+    aStock.material = mats.ironMetal;
+    aStock.parent = arb;
+    const aLimbs = MeshBuilder.CreateBox(`${namePrefix}-arb-l`, {width: 0.96, height: 0.09, depth: 0.1}, scene);
+    aLimbs.position.z = 0.34;
+    aLimbs.material = mats.goldMetal;
+    aLimbs.parent = arb;
+
+    return {longbow: bow, crossbow: xbow, arbalest: arb};
   }
 
   private buildPlayerGuard(scene: Scene): void {
     const mats = this.mats!;
     const root = new TransformNode('player-guard', scene);
     root.position.copyFrom(this.guardPos);
+    root.rotation.y = this.guardYaw;
     this.guardRoot = root;
 
-    // Legs
     const legL = MeshBuilder.CreateBox('guard-leg-l', {width: 0.24, height: 0.78, depth: 0.26}, scene);
     legL.position.set(-0.16, 0.39, 0);
     legL.material = mats.ironMetal;
@@ -607,7 +982,6 @@ export class MyrenthiaEngine {
     legR.parent = root;
     this.guardRightLeg = legR;
 
-    // Torso pivot
     const torso = new TransformNode('guard-torso', scene);
     torso.position.set(0, 0.78, 0);
     torso.parent = root;
@@ -623,7 +997,6 @@ export class MyrenthiaEngine {
     belt.material = mats.goldMetal;
     belt.parent = torso;
 
-    // Shoulder pauldrons
     [-0.36, 0.36].forEach((px, i) => {
       const p = MeshBuilder.CreateSphere(`guard-pauldron-${i}`, {diameter: 0.28, segments: 6}, scene);
       p.position.set(px, 0.64, 0);
@@ -631,12 +1004,9 @@ export class MyrenthiaEngine {
       p.parent = torso;
     });
 
-    // Head + Kettle Helm
     const head = MeshBuilder.CreateSphere('guard-head', {diameter: 0.38, segments: 8}, scene);
     head.position.y = 0.94;
-    const skin = new StandardMaterial('mat-skin', scene);
-    skin.diffuseColor = new Color3(0.76, 0.61, 0.5);
-    head.material = skin;
+    head.material = mats.skin;
     head.parent = torso;
 
     const helm = MeshBuilder.CreateCylinder('guard-helm', {diameterTop: 0.26, diameterBottom: 0.52, height: 0.22, tessellation: 10}, scene);
@@ -649,7 +1019,6 @@ export class MyrenthiaEngine {
     plume.material = mats.guardCloak;
     plume.parent = torso;
 
-    // Flowing guard cloak (on -Z back so player sees it cleanly in 3rd-person!)
     const cloak = MeshBuilder.CreateBox('guard-cloak', {width: 0.56, height: 0.95, depth: 0.06}, scene);
     cloak.position.set(0, 0.22, -0.24);
     cloak.rotation.x = 0.14;
@@ -657,14 +1026,12 @@ export class MyrenthiaEngine {
     cloak.parent = torso;
     this.guardCloak = cloak;
 
-    // Left arm
     const armL = MeshBuilder.CreateBox('guard-arm-l', {width: 0.19, height: 0.62, depth: 0.2}, scene);
     armL.position.set(-0.42, 0.42, 0.04);
     armL.material = mats.guardTunic;
     armL.parent = torso;
     this.guardLeftArm = armL;
 
-    // Right aiming arm + swappable weapon rigs
     const armRPivot = new TransformNode('guard-arm-r-pivot', scene);
     armRPivot.position.set(0.42, 0.58, 0.06);
     armRPivot.parent = torso;
@@ -676,50 +1043,29 @@ export class MyrenthiaEngine {
     armR.material = mats.guardTunic;
     armR.parent = armRPivot;
 
-    // Weapon 1: Longbow
-    const bow = new TransformNode('w-longbow', scene);
-    bow.position.set(0, -0.06, 0.52);
-    bow.parent = armRPivot;
-    const bowArc = MeshBuilder.CreateTorus('bow-arc', {diameter: 1.05, thickness: 0.06, tessellation: 12}, scene);
-    bowArc.rotation.y = Math.PI / 2;
-    bowArc.scaling.z = 0.6;
-    bowArc.material = mats.timber;
-    bowArc.parent = bow;
-    this.weaponMeshes.longbow = bow;
+    this.tpvWeaponMeshes = this.buildWeaponRig(scene, 'tpv-w', armRPivot);
+    this.syncWeaponMesh();
+  }
 
-    // Weapon 2: Crossbow
-    const xbow = new TransformNode('w-crossbow', scene);
-    xbow.position.set(0, -0.08, 0.55);
-    xbow.parent = armRPivot;
-    const stock = MeshBuilder.CreateBox('xbow-stock', {width: 0.12, height: 0.12, depth: 0.78}, scene);
-    stock.material = mats.timberDark;
-    stock.parent = xbow;
-    const limbs = MeshBuilder.CreateBox('xbow-limbs', {width: 0.78, height: 0.07, depth: 0.08}, scene);
-    limbs.position.z = 0.28;
-    limbs.material = mats.ironMetal;
-    limbs.parent = xbow;
-    this.weaponMeshes.crossbow = xbow;
+  /** Clean first-person weapon viewmodel visible only when in FPV combat/duty mode */
+  private buildFpvViewmodel(scene: Scene): void {
+    const root = new TransformNode('fpv-viewmodel', scene);
+    root.setEnabled(false);
+    this.fpvRoot = root;
 
-    // Weapon 3: War Arbalest (gold-inlaid heavy bow)
-    const arb = new TransformNode('w-arbalest', scene);
-    arb.position.set(0, -0.06, 0.58);
-    arb.parent = armRPivot;
-    const aStock = MeshBuilder.CreateBox('arb-stock', {width: 0.14, height: 0.14, depth: 0.92}, scene);
-    aStock.material = mats.ironMetal;
-    aStock.parent = arb;
-    const aLimbs = MeshBuilder.CreateBox('arb-limbs', {width: 0.96, height: 0.09, depth: 0.1}, scene);
-    aLimbs.position.z = 0.34;
-    aLimbs.material = mats.goldMetal;
-    aLimbs.parent = arb;
-    this.weaponMeshes.arbalest = arb;
+    const pivot = new TransformNode('fpv-pivot', scene);
+    pivot.position.set(0.28, -0.22, 0.3);
+    pivot.parent = root;
 
+    this.fpvWeaponMeshes = this.buildWeaponRig(scene, 'fpv-w', pivot);
     this.syncWeaponMesh();
   }
 
   private syncWeaponMesh(): void {
     const selected = this.kingdom.data.selectedWeapon;
-    (Object.keys(this.weaponMeshes) as WeaponId[]).forEach((id) => {
-      this.weaponMeshes[id]?.setEnabled(id === selected);
+    (Object.keys(this.tpvWeaponMeshes) as WeaponId[]).forEach((id) => {
+      this.tpvWeaponMeshes[id]?.setEnabled(id === selected);
+      this.fpvWeaponMeshes[id]?.setEnabled(id === selected);
     });
   }
 
@@ -729,155 +1075,470 @@ export class MyrenthiaEngine {
     });
     if (announce && this.scene) {
       playCastleExpand();
-      this.spawnBurst(new Vector3(0, CASTLE_LAYOUT.wallY + 1.5, 5.2), new Color3(0.95, 0.82, 0.5), 14);
+      this.spawnBurst(new Vector3(0, 12, -26), new Color3(0.95, 0.82, 0.5), 14);
     }
   }
 
-  private syncAlliedArchers(): void {
+  /** Starts with 6 living allied guards on Day 1 (wall sentries + town patrols!) */
+  private syncAlliedGuards(): void {
     if (!this.scene || !this.mats) return;
-    const desired = getCastleTierSpec(this.kingdom.data.castleTier).garrisonArchers;
-    const slots = [-3.9, 3.6, -1.9, 2.0];
+    const desired = getCastleTierSpec(this.kingdom.data.castleTier).garrisonGuards;
+    const wallSlots = [-12, -5.5, 5.5, 12, -20, 20, -28, 28];
 
-    while (this.archers.length < desired) {
-      const idx = this.archers.length;
-      const sx = slots[idx] ?? 0;
-      const root = new TransformNode(`ally-archer-${idx}`, this.scene);
-      root.position.set(sx, CASTLE_LAYOUT.wallY, 4.95);
+    while (this.guards.length < desired) {
+      const idx = this.guards.length;
+      const isSentry = idx < 3 || idx >= 6;
+      const wallX = wallSlots[idx % wallSlots.length];
+      const patrol = GUARD_PATROLS[idx % GUARD_PATROLS.length];
 
-      const body = MeshBuilder.CreateCylinder(`aa-body-${idx}`, {diameterTop: 0.45, diameterBottom: 0.56, height: 1.45, tessellation: 8}, this.scene);
-      body.position.y = 0.72;
+      const root = new TransformNode(`ally-guard-${idx}`, this.scene);
+      if (isSentry) {
+        root.position.set(wallX, KINGDOM_LAYOUT.wallY, 32.8);
+      } else {
+        root.position.copyFrom(patrol[0]);
+      }
+
+      const legL = MeshBuilder.CreateBox(`ag-ll-${idx}`, {width: 0.22, height: 0.72, depth: 0.22}, this.scene);
+      legL.position.set(-0.14, 0.36, 0);
+      legL.material = this.mats.ironMetal;
+      legL.parent = root;
+
+      const legR = MeshBuilder.CreateBox(`ag-lr-${idx}`, {width: 0.22, height: 0.72, depth: 0.22}, this.scene);
+      legR.position.set(0.14, 0.36, 0);
+      legR.material = this.mats.ironMetal;
+      legR.parent = root;
+
+      const body = MeshBuilder.CreateBox(`ag-b-${idx}`, {width: 0.58, height: 0.78, depth: 0.34}, this.scene);
+      body.position.y = 1.08;
       body.material = this.mats.guardTunic;
       body.parent = root;
 
-      const helm = MeshBuilder.CreateSphere(`aa-helm-${idx}`, {diameter: 0.42, segments: 6}, this.scene);
-      helm.position.y = 1.62;
-      helm.material = this.mats.ironMetal;
-      helm.parent = root;
+      const head = MeshBuilder.CreateSphere(`ag-h-${idx}`, {diameter: 0.38, segments: 6}, this.scene);
+      head.position.y = 1.66;
+      head.material = this.mats.ironMetal;
+      head.parent = root;
 
-      const cape = MeshBuilder.CreateBox(`aa-cape-${idx}`, {width: 0.48, height: 0.75, depth: 0.05}, this.scene);
-      cape.position.set(0, 0.9, -0.24);
+      const cape = MeshBuilder.CreateBox(`ag-c-${idx}`, {width: 0.48, height: 0.72, depth: 0.05}, this.scene);
+      cape.position.set(0, 1.02, -0.2);
       cape.material = this.mats.goldMetal;
       cape.parent = root;
 
-      this.archers.push({root, fireCooldown: 1.2 + idx * 0.6, slotX: sx});
+      this.guards.push({
+        root,
+        legL,
+        legR,
+        wallX,
+        patrol,
+        patrolIdx: 1 % patrol.length,
+        isWallSentry: isSentry,
+        fireCooldown: 1.0 + idx * 0.4,
+        phase: idx * 1.1,
+      });
     }
   }
 
-  private applySeasonVisuals(season: Season): void {
-    if (!this.scene || !this.sun || !this.mats) return;
-    const v = SEASON_VISUALS[season];
-    this.scene.clearColor = new Color4(v.skyColor[0], v.skyColor[1], v.skyColor[2], 1);
-    this.scene.fogColor = new Color3(v.fogColor[0], v.fogColor[1], v.fogColor[2]);
-    this.scene.fogDensity = v.fogDensity;
-    this.sun.diffuse = new Color3(v.sunColor[0], v.sunColor[1], v.sunColor[2]);
-    this.sun.intensity = v.sunIntensity;
-    this.mats.ground.diffuseColor = new Color3(v.groundTint[0], v.groundTint[1], v.groundTint[2]);
+  /** Wandering town citizens attending daily life & town events */
+  private buildCitizens(scene: Scene): void {
+    const mats = this.mats!;
+    const count = this.isTouch ? 12 : 16;
+
+    for (let i = 0; i < count; i += 1) {
+      const start = TOWN_WAYPOINTS[i % TOWN_WAYPOINTS.length].clone();
+      start.x += (Math.random() - 0.5) * 3;
+      start.z += (Math.random() - 0.5) * 3;
+
+      const root = new TransformNode(`citizen-${i}`, scene);
+      root.position.copyFrom(start);
+
+      const legL = MeshBuilder.CreateBox(`cz-ll-${i}`, {width: 0.18, height: 0.62, depth: 0.18}, scene);
+      legL.position.set(-0.12, 0.31, 0);
+      legL.material = mats.timberDark;
+      legL.parent = root;
+
+      const legR = MeshBuilder.CreateBox(`cz-lr-${i}`, {width: 0.18, height: 0.62, depth: 0.18}, scene);
+      legR.position.set(0.12, 0.31, 0);
+      legR.material = mats.timberDark;
+      legR.parent = root;
+
+      const tunic = MeshBuilder.CreateCylinder(`cz-t-${i}`, {diameterTop: 0.44, diameterBottom: 0.56, height: 0.85, tessellation: 6}, scene);
+      tunic.position.y = 0.96;
+      tunic.material = mats.citizenColors[i % mats.citizenColors.length];
+      tunic.parent = root;
+
+      const head = MeshBuilder.CreateSphere(`cz-h-${i}`, {diameter: 0.34, segments: 6}, scene);
+      head.position.y = 1.54;
+      head.material = mats.skin;
+      head.parent = root;
+
+      this.citizens.push({
+        root,
+        legL,
+        legR,
+        homePos: start.clone(),
+        target: TOWN_WAYPOINTS[(i + 3) % TOWN_WAYPOINTS.length].clone(),
+        waitTimer: Math.random() * 2,
+        speed: 1.45 + Math.random() * 0.65,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  private buildDawnDustParticles(scene: Scene): void {
+    const mat = new StandardMaterial('mat-dawn-dust', scene);
+    mat.emissiveColor = new Color3(1.0, 0.86, 0.54);
+    mat.diffuseColor = new Color3(1.0, 0.88, 0.62);
+    mat.alpha = 0.58;
+    mat.disableLighting = true;
+
+    let s = 4201;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 0xffffffff;
+    };
+
+    const count = this.isTouch ? 30 : 60;
+    for (let i = 0; i < count; i += 1) {
+      const mesh = MeshBuilder.CreateSphere(`dust-${i}`, {diameter: 0.14, segments: 4}, scene);
+      mesh.position.set(
+        (rand() - 0.5) * 76,
+        1.0 + rand() * 14.0,
+        (rand() - 0.5) * 70,
+      );
+      mesh.material = mat;
+      const baseScale = 0.6 + rand() * 1.1;
+      mesh.scaling.setAll(baseScale);
+      this.dustMotes.push({
+        mesh,
+        vx: (rand() - 0.5) * 0.5,
+        vy: 0.18 + rand() * 0.34,
+        vz: (rand() - 0.5) * 0.5,
+        phase: rand() * Math.PI * 2,
+        baseScale,
+      });
+    }
+  }
+
+  private updateDustMotes(dt: number): void {
+    for (let i = 0; i < this.dustMotes.length; i += 1) {
+      const d = this.dustMotes[i];
+      d.mesh.position.x += (d.vx + Math.sin(this.elapsed * 0.7 + d.phase) * 0.25) * dt;
+      d.mesh.position.y += d.vy * dt;
+      d.mesh.position.z += (d.vz + Math.cos(this.elapsed * 0.6 + d.phase) * 0.22) * dt;
+      const shimmer = 0.78 + Math.sin(this.elapsed * 2.2 + d.phase) * 0.26;
+      d.mesh.scaling.setAll(d.baseScale * shimmer);
+      if (d.mesh.position.y > 16) {
+        d.mesh.position.y = 1.0;
+      }
+    }
+  }
+
+  /** Smooth 24-hour lighting cycle blending Dawn, Morning, Afternoon, Dusk & lantern-lit Night with active Season */
+  private applyTimeAndSeasonLighting(hour: number): void {
+    if (!this.scene || !this.sun || !this.hemi || !this.mats) return;
+    const h = ((hour % 24) + 24) % 24;
+    const sv = SEASON_VISUALS[this.kingdom.season];
+
+    // daylight factor 0 = deep night, 1 = bright midday
+    let dayF = 0;
+    let goldenF = 0;
+    if (h >= 5 && h < 8) {
+      dayF = (h - 5) / 3;
+      goldenF = Math.sin(dayF * Math.PI);
+    } else if (h >= 8 && h < 17) {
+      dayF = 1;
+    } else if (h >= 17 && h < 20) {
+      const t = (h - 17) / 3;
+      dayF = 1 - t;
+      goldenF = Math.sin(t * Math.PI);
+    } else {
+      dayF = 0;
+    }
+
+    const skyR = mixNum(0.05, sv.skyColor[0], dayF) + goldenF * 0.28;
+    const skyG = mixNum(0.07, sv.skyColor[1], dayF) + goldenF * 0.14;
+    const skyB = mixNum(0.14, sv.skyColor[2], dayF) + goldenF * 0.04;
+    this.scene.clearColor = new Color4(
+      Math.min(1, skyR),
+      Math.min(1, skyG),
+      Math.min(1, skyB),
+      1,
+    );
+
+    const fogR = mixNum(0.08, sv.fogColor[0], dayF) + goldenF * 0.24;
+    const fogG = mixNum(0.1, sv.fogColor[1], dayF) + goldenF * 0.1;
+    const fogB = mixNum(0.18, sv.fogColor[2], dayF);
+    this.scene.fogColor = new Color3(Math.min(1, fogR), Math.min(1, fogG), Math.min(1, fogB));
+    this.scene.fogDensity = mixNum(0.0082, sv.fogDensity, dayF);
+
+    this.sun.diffuse = new Color3(
+      mixNum(0.32, sv.sunColor[0], dayF) + goldenF * 0.22,
+      mixNum(0.4, sv.sunColor[1], dayF) + goldenF * 0.04,
+      mixNum(0.68, sv.sunColor[2], dayF) - goldenF * 0.14,
+    );
+    this.sun.intensity = mixNum(0.34, sv.sunIntensity, dayF) + goldenF * 0.18;
+
+    const sunAngle = ((h - 6) / 12) * Math.PI;
+    this.sun.direction = new Vector3(-Math.cos(sunAngle) * 0.72, -Math.max(0.28, Math.sin(sunAngle) * 0.85), 0.42);
+    this.hemi.intensity = mixNum(0.34, 0.76, dayF);
+
+    this.mats.ground.diffuseColor = new Color3(
+      mixNum(0.12, sv.groundTint[0], dayF),
+      mixNum(0.14, sv.groundTint[1], dayF),
+      mixNum(0.16, sv.groundTint[2], dayF),
+    );
+
+    // Night lamps & cozy cottage windows glow warmly at dusk/night!
+    const nightF = 1 - dayF * 0.85;
+    this.mats.lampGlass.emissiveColor = new Color3(
+      mixNum(0.35, 1.0, nightF),
+      mixNum(0.28, 0.74, nightF),
+      mixNum(0.14, 0.28, nightF),
+    );
+    this.mats.windowGlow.emissiveColor = new Color3(
+      mixNum(0.04, 0.92, nightF),
+      mixNum(0.04, 0.62, nightF),
+      mixNum(0.05, 0.22, nightF),
+    );
+    if (this.townGlowLight) {
+      this.townGlowLight.intensity = mixNum(0.2, 1.35, nightF);
+    }
+    if (this.wallGlowLight) {
+      this.wallGlowLight.intensity = mixNum(0.35, 1.3, nightF);
+    }
   }
 
   private getFloorHeight(x: number, z: number): number {
-    // Smooth stone ramp connecting courtyard (z=-1.7, y=0) to wall-walk (z=3.1, y=3.1)
+    const checkRamp = (r: {minX: number; maxX: number; startZ: number; endZ: number}) => {
+      if (x >= r.minX && x <= r.maxX && z >= r.startZ && z <= r.endZ) {
+        const t = (z - r.startZ) / (r.endZ - r.startZ);
+        return Math.max(0, Math.min(KINGDOM_LAYOUT.wallY, t * KINGDOM_LAYOUT.wallY));
+      }
+      return null;
+    };
+    const e = checkRamp(KINGDOM_LAYOUT.eastRamp);
+    if (e !== null) return e;
+    const w = checkRamp(KINGDOM_LAYOUT.westRamp);
+    if (w !== null) return w;
+
     if (
-      x >= CASTLE_LAYOUT.rampMinX &&
-      x <= CASTLE_LAYOUT.rampMaxX &&
-      z >= CASTLE_LAYOUT.rampStartZ &&
-      z <= CASTLE_LAYOUT.rampEndZ
+      z >= KINGDOM_LAYOUT.wallWalkMinZ &&
+      z <= KINGDOM_LAYOUT.wallWalkMaxZ &&
+      Math.abs(x) <= KINGDOM_LAYOUT.wallWalkMaxX
     ) {
-      const t = (z - CASTLE_LAYOUT.rampStartZ) / (CASTLE_LAYOUT.rampEndZ - CASTLE_LAYOUT.rampStartZ);
-      return Math.max(0, Math.min(CASTLE_LAYOUT.wallY, t * CASTLE_LAYOUT.wallY));
-    }
-    // Front battlements wall walk
-    if (
-      z >= CASTLE_LAYOUT.wallMinZ &&
-      z <= CASTLE_LAYOUT.wallMaxZ &&
-      Math.abs(x) <= CASTLE_LAYOUT.wallMaxX
-    ) {
-      return CASTLE_LAYOUT.wallY;
+      return KINGDOM_LAYOUT.wallY;
     }
     return 0;
   }
 
   private canStandAt(x: number, z: number): boolean {
-    if (Math.abs(x) > CASTLE_LAYOUT.courtyardHalfW) return false;
-    if (z < CASTLE_LAYOUT.courtyardMinZ || z > CASTLE_LAYOUT.wallMaxZ) return false;
-    // Block courtyard guard shelter box
-    const b = CASTLE_LAYOUT.shelterBox;
-    if (x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) return false;
+    if (Math.abs(x) > KINGDOM_LAYOUT.innerHalfW) return false;
+    if (z < KINGDOM_LAYOUT.innerMinZ || z > KINGDOM_LAYOUT.innerMaxZ) return false;
+    for (let i = 0; i < TOWN_OBSTACLES.length; i += 1) {
+      const b = TOWN_OBSTACLES[i];
+      if (x > b.minX - 0.5 && x < b.maxX + 0.5 && z > b.minZ - 0.5 && z < b.maxZ + 0.5) {
+        return false;
+      }
+    }
     return true;
   }
 
-  private spawnWave(): void {
-    const waveNum = this.kingdom.markWaveStarted();
-    this.waveActive = true;
-    this.pendingSpawns = [];
+  private isNearBed(): boolean {
+    return (
+      Math.hypot(
+        this.guardPos.x - KINGDOM_LAYOUT.barracksDoor.x,
+        this.guardPos.z - KINGDOM_LAYOUT.barracksDoor.z,
+      ) < 4.6
+    );
+  }
 
-    const count = 4 + waveNum * 2;
-    for (let i = 0; i < count; i += 1) {
-      let kind: 'scout' | 'brute' | 'hulker' = 'scout';
-      if (waveNum >= 3 && i === count - 1) kind = 'hulker';
-      else if (i % 3 === 1 || (waveNum >= 2 && i % 2 === 0)) kind = 'brute';
-      this.pendingSpawns.push({kind, delay: Math.max(0.55, 1.35 - waveNum * 0.06)});
-    }
-    this.spawnTimer = 0.25;
+  private isNearForge(): boolean {
+    return (
+      Math.hypot(
+        this.guardPos.x - KINGDOM_LAYOUT.forgeSpot.x,
+        this.guardPos.z - KINGDOM_LAYOUT.forgeSpot.z,
+      ) < 4.6
+    );
+  }
 
-    // Auto-station guard up on the front battlements if down in the courtyard!
-    if (this.guardPos.y < CASTLE_LAYOUT.wallY - 0.5) {
-      this.guardPos.set(0, CASTLE_LAYOUT.wallY, 4.35);
-      this.guardYaw = 0;
-      this.guardVelY = 0;
-      this.grounded = true;
-      if (this.camera) {
-        this.camera.alpha = -Math.PI / 2;
-        this.camera.beta = 1.19;
+  private isNearNoticeboard(): boolean {
+    return (
+      Math.hypot(
+        this.guardPos.x - KINGDOM_LAYOUT.noticeboardSpot.x,
+        this.guardPos.z - KINGDOM_LAYOUT.noticeboardSpot.z,
+      ) < 3.6
+    );
+  }
+
+  private applyCameraMode(mode: CameraMode, instant = false): void {
+    if (!this.camera || !this.guardRoot || !this.fpvRoot) return;
+    const prev = this.cameraMode;
+    this.cameraMode = mode;
+
+    if (mode === 'fpv') {
+      if (prev === 'tpv') {
+        this.lastTpvAlpha = this.camera.alpha;
+        this.lastTpvBeta = this.camera.beta;
+        // Align FPV look direction with current camera/guard heading
+        const look = this.camera.getTarget().subtract(this.camera.position);
+        this.fpvYaw = Math.atan2(look.x, look.z);
+        this.fpvPitch = 0;
       }
+      this.camera.detachControl();
+      this.guardRoot.setEnabled(false);
+      this.fpvRoot.setEnabled(true);
+    } else {
+      this.guardRoot.setEnabled(true);
+      this.fpvRoot.setEnabled(false);
+      this.camera.radius = TPV_DEFAULT_RADIUS;
+      this.camera.alpha = instant ? TPV_START_ALPHA : this.lastTpvAlpha;
+      this.camera.beta = instant ? TPV_DEFAULT_BETA : this.lastTpvBeta;
+      this.camera.attachControl(this.canvas, true);
     }
-
-    playWaveHorn();
-    this.setBanner(`Wave ${waveNum} approaching the south gate — defend the wall!`);
     this.emitHud();
   }
 
-  private spawnEnemy(kind: 'scout' | 'brute' | 'hulker'): void {
+  private beginIntroTransition(): void {
+    if (this.introPhase !== 'intro' || !this.camera) return;
+    this.lerpFromAlpha = this.camera.alpha;
+    this.lerpFromBeta = this.camera.beta;
+    this.lerpFromRadius = this.camera.radius;
+    this.lerpFromTarget = this.camera.getTarget().clone();
+    this.introTransitionElapsed = 0;
+    this.introPhase = 'transition';
+    this.emitHud();
+  }
+
+  private handleKingdomTick(tick: KingdomTickResult): void {
+    if (tick.tierExpanded !== null && tick.tierExpanded !== this.activeTier) {
+      this.activeTier = tick.tierExpanded;
+      this.applyTierVisibility(this.activeTier, true);
+      this.syncAlliedGuards();
+    }
+    if (tick.eventMessage) {
+      this.setBanner(tick.eventMessage);
+    }
+    if (tick.triggerThreat !== 'none' && !this.waveActive) {
+      this.spawnThreat(tick.triggerThreat);
+    }
+  }
+
+  private spawnThreat(threat: ThreatType): void {
+    if (threat === 'none') return;
+    const waveNum = this.kingdom.markThreatStarted();
+    this.waveActive = true;
+    this.threatType = threat;
+    this.pendingSpawns = [];
+
+    const isWar = threat === 'invasion';
+    const count = isWar ? 12 + Math.floor(waveNum * 2) : 6 + waveNum * 2;
+    for (let i = 0; i < count; i += 1) {
+      let kind: EnemyEntity['kind'] = isWar ? 'rival_soldier' : 'scout';
+      if (isWar) {
+        if (i % 4 === 3) kind = 'rival_knight';
+        else if (i === count - 1) kind = 'hulker';
+      } else {
+        if (waveNum >= 3 && i === count - 1) kind = 'hulker';
+        else if (i % 3 === 1) kind = 'brute';
+      }
+      this.pendingSpawns.push({kind, delay: Math.max(0.55, isWar ? 0.9 : 1.25)});
+    }
+    this.spawnTimer = 0.4;
+
+    // Rally player onto the south battlements and shift seamlessly into FPV combat duty!
+    this.guardPos.set(0, KINGDOM_LAYOUT.wallY, 32.8);
+    this.guardYaw = 0;
+    this.guardVelY = 0;
+    this.grounded = true;
+    this.fpvYaw = 0; // Looking straight out (+Z) down the valley approach road
+    this.fpvPitch = -0.06;
+    this.applyCameraMode('fpv', true);
+
+    playWaveHorn();
+    this.setBanner(
+      isWar
+        ? `Rival Kingdom Invasion! All ${this.guards.length} guards rallying to the south wall!`
+        : `Monsters spotted on the valley road — hold the south wall!`,
+    );
+    this.emitHud();
+  }
+
+  private spawnEnemy(kind: EnemyEntity['kind']): void {
     if (!this.scene || !this.mats) return;
-    const waveScale = 1 + (this.kingdom.data.waveNumber - 1) * 0.22;
+    const isWar = kind === 'rival_soldier' || kind === 'rival_knight';
+    const waveScale = 1 + (this.kingdom.data.waveNumber - 1) * 0.2;
     const root = new TransformNode(`enemy-${this.nextEnemyId}`, this.scene);
-    const sx = (Math.random() - 0.5) * 14;
-    const sz = 36 + Math.random() * 8;
+    const sx = (Math.random() - 0.5) * 20;
+    const sz = 78 + Math.random() * 14;
     root.position.set(sx, 0, sz);
 
-    const scale = kind === 'hulker' ? 1.55 : kind === 'brute' ? 1.15 : 0.85;
-    const baseHp = kind === 'hulker' ? 175 : kind === 'brute' ? 68 : 34;
+    const scale =
+      kind === 'hulker'
+        ? 1.65
+        : kind === 'rival_knight'
+          ? 1.25
+          : kind === 'brute'
+            ? 1.15
+            : 0.9;
+    const baseHp =
+      kind === 'hulker'
+        ? 190
+        : kind === 'rival_knight'
+          ? 110
+          : kind === 'brute'
+            ? 70
+            : kind === 'rival_soldier'
+              ? 60
+              : 36;
     const maxHp = Math.round(baseHp * waveScale);
-    const speed = kind === 'scout' ? 4.4 : kind === 'brute' ? 2.7 : 1.9;
-    const damage = kind === 'hulker' ? 22 : kind === 'brute' ? 11 : 6;
-    const gold = kind === 'hulker' ? 45 : kind === 'brute' ? 16 : 10;
+    const speed =
+      kind === 'scout'
+        ? 4.8
+        : kind === 'rival_soldier'
+          ? 3.8
+          : kind === 'brute'
+            ? 3.0
+            : kind === 'rival_knight'
+              ? 2.8
+              : 2.1;
+    const damage = kind === 'hulker' ? 24 : kind === 'rival_knight' ? 16 : kind === 'brute' ? 11 : 7;
+    const gold = kind === 'hulker' ? 50 : kind === 'rival_knight' ? 32 : kind === 'brute' ? 18 : 12;
 
     const body = MeshBuilder.CreateBox(`eb-${this.nextEnemyId}`, {width: 0.9 * scale, height: 1.55 * scale, depth: 0.72 * scale}, this.scene);
     body.position.y = 0.8 * scale;
-    const mat = this.mats.enemyBody.clone(`emat-${this.nextEnemyId}`);
-    body.material = mat;
+    const baseMat = isWar ? this.mats.rivalBody : this.mats.enemyBody;
+    body.material = baseMat.clone(`emat-${this.nextEnemyId}`);
     body.parent = root;
 
-    // Glowing eyes facing the castle (-Z)
-    [-0.18 * scale, 0.18 * scale].forEach((ex, i) => {
-      const eye = MeshBuilder.CreateBox(`eye-${this.nextEnemyId}-${i}`, {width: 0.14 * scale, height: 0.08 * scale, depth: 0.08 * scale}, this.scene);
-      eye.position.set(ex, 1.24 * scale, -0.36 * scale);
-      eye.material = this.mats.enemyEye;
-      eye.parent = root;
-    });
+    if (isWar) {
+      const helm = MeshBuilder.CreateCylinder(`eh-${this.nextEnemyId}`, {diameterTop: 0.35 * scale, diameterBottom: 0.55 * scale, height: 0.35 * scale, tessellation: 6}, this.scene);
+      helm.position.y = 1.72 * scale;
+      helm.material = this.mats.ironMetal;
+      helm.parent = root;
+      const pennant = MeshBuilder.CreateBox(`ep-${this.nextEnemyId}`, {width: 0.14, height: 0.85 * scale, depth: 0.45 * scale}, this.scene);
+      pennant.position.set(0.32 * scale, 1.95 * scale, -0.1);
+      pennant.material = this.mats.rivalBanner;
+      pennant.parent = root;
+    } else {
+      [-0.18 * scale, 0.18 * scale].forEach((ex, i) => {
+        const eye = MeshBuilder.CreateBox(`eye-${this.nextEnemyId}-${i}`, {width: 0.14 * scale, height: 0.08 * scale, depth: 0.08 * scale}, this.scene);
+        eye.position.set(ex, 1.24 * scale, -0.36 * scale);
+        eye.material = this.mats.enemyEye;
+        eye.parent = root;
+      });
+    }
 
-    // Overhead mini HP bar
-    const hpBg = MeshBuilder.CreateBox(`hpbg-${this.nextEnemyId}`, {width: 1.1 * scale, height: 0.12, depth: 0.05}, this.scene);
-    hpBg.position.y = 1.95 * scale;
+    const hpBg = MeshBuilder.CreateBox(`hpbg-${this.nextEnemyId}`, {width: 1.15 * scale, height: 0.13, depth: 0.05}, this.scene);
+    hpBg.position.y = 2.08 * scale;
     const bgMat = new StandardMaterial(`hpbgmat-${this.nextEnemyId}`, this.scene);
     bgMat.diffuseColor = new Color3(0.08, 0.08, 0.08);
     bgMat.disableLighting = true;
     hpBg.material = bgMat;
     hpBg.parent = root;
 
-    const hpFill = MeshBuilder.CreateBox(`hpfill-${this.nextEnemyId}`, {width: 1.02 * scale, height: 0.08, depth: 0.07}, this.scene);
-    hpFill.position.y = 1.95 * scale;
+    const hpFill = MeshBuilder.CreateBox(`hpfill-${this.nextEnemyId}`, {width: 1.08 * scale, height: 0.09, depth: 0.07}, this.scene);
+    hpFill.position.y = 2.08 * scale;
     const fillMat = new StandardMaterial(`hpfillmat-${this.nextEnemyId}`, this.scene);
-    fillMat.emissiveColor = kind === 'hulker' ? new Color3(0.95, 0.55, 0.15) : new Color3(0.88, 0.25, 0.2);
+    fillMat.emissiveColor = isWar ? new Color3(0.95, 0.32, 0.28) : new Color3(0.96, 0.58, 0.18);
     fillMat.disableLighting = true;
     hpFill.material = fillMat;
     hpFill.parent = root;
@@ -897,8 +1558,8 @@ export class MyrenthiaEngine {
       attackCooldown: 0.6,
       phase: Math.random() * Math.PI * 2,
       hitFlash: 0,
-      radius: 0.85 * scale,
-      targetX: (Math.random() - 0.5) * 3.0,
+      radius: 0.88 * scale,
+      targetX: (Math.random() - 0.5) * 6.0,
     });
   }
 
@@ -906,7 +1567,7 @@ export class MyrenthiaEngine {
     if (!this.scene) return;
     const spec = WEAPONS[weaponId];
     const level = fromAlly ? Math.max(1, this.kingdom.data.castleTier - 1) : this.kingdom.data.weaponLevels[weaponId];
-    const damage = fromAlly ? 14 + this.kingdom.data.castleTier * 5 : getWeaponDamage(weaponId, level);
+    const damage = fromAlly ? 15 + this.kingdom.data.castleTier * 5 : getWeaponDamage(weaponId, level);
 
     const mesh = MeshBuilder.CreateCylinder(
       `proj-${performance.now()}`,
@@ -921,24 +1582,24 @@ export class MyrenthiaEngine {
     mat.disableLighting = true;
     mesh.material = mat;
 
-    const velocity = direction.normalize().scale(fromAlly ? 44 : spec.projectileSpeed);
+    const velocity = direction.normalize().scale(fromAlly ? 52 : spec.projectileSpeed);
     mesh.lookAt(origin.add(velocity));
     mesh.rotate(Vector3.Right(), Math.PI / 2);
 
     this.projectiles.push({
       mesh,
       velocity,
-      gravityScale: fromAlly ? 0.35 : spec.gravityScale,
+      gravityScale: fromAlly ? 0.3 : spec.gravityScale,
       damage,
       fromAlly,
-      life: 3.2,
+      life: 3.4,
     });
   }
 
   private spawnBurst(pos: Vector3, color: Color3, count = 7): void {
     if (!this.scene) return;
     for (let i = 0; i < count; i += 1) {
-      const m = MeshBuilder.CreateBox(`sp-${i}-${performance.now()}`, {size: 0.16}, this.scene);
+      const m = MeshBuilder.CreateBox(`sp-${i}-${performance.now()}`, {size: 0.18}, this.scene);
       m.position.copyFrom(pos);
       const mat = new StandardMaterial(`spmat-${m.name}`, this.scene);
       mat.emissiveColor = color;
@@ -957,98 +1618,6 @@ export class MyrenthiaEngine {
     }
   }
 
-  private buildDawnDustParticles(scene: Scene): void {
-    const mat = new StandardMaterial('mat-dawn-dust', scene);
-    mat.emissiveColor = new Color3(1.0, 0.85, 0.52);
-    mat.diffuseColor = new Color3(1.0, 0.88, 0.62);
-    mat.alpha = 0.62;
-    mat.disableLighting = true;
-
-    let s = 4201;
-    const rand = () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 0xffffffff;
-    };
-
-    const isTouch = window.matchMedia('(pointer: coarse), (max-width: 820px)').matches;
-    const count = isTouch ? 36 : 68;
-    for (let i = 0; i < count; i += 1) {
-      const mesh = MeshBuilder.CreateSphere(`dust-${i}`, {diameter: 0.11, segments: 4}, scene);
-      mesh.position.set(
-        (rand() - 0.5) * 34,
-        0.8 + rand() * 10.5,
-        (rand() - 0.5) * 32 + 3,
-      );
-      mesh.material = mat;
-      const baseScale = 0.55 + rand() * 1.15;
-      mesh.scaling.setAll(baseScale);
-
-      this.dustMotes.push({
-        mesh,
-        vx: (rand() - 0.5) * 0.45,
-        vy: 0.18 + rand() * 0.34,
-        vz: (rand() - 0.5) * 0.45,
-        phase: rand() * Math.PI * 2,
-        baseScale,
-      });
-    }
-  }
-
-  private updateDustMotes(dt: number): void {
-    for (let i = 0; i < this.dustMotes.length; i += 1) {
-      const d = this.dustMotes[i];
-      d.mesh.position.x += (d.vx + Math.sin(this.elapsed * 0.7 + d.phase) * 0.25) * dt;
-      d.mesh.position.y += d.vy * dt;
-      d.mesh.position.z += (d.vz + Math.cos(this.elapsed * 0.6 + d.phase) * 0.22) * dt;
-
-      const shimmer = 0.78 + Math.sin(this.elapsed * 2.2 + d.phase) * 0.28;
-      d.mesh.scaling.setAll(d.baseScale * shimmer);
-
-      if (d.mesh.position.y > 12.2) {
-        d.mesh.position.y = 0.6;
-        d.mesh.position.x = (Math.random() - 0.5) * 34;
-        d.mesh.position.z = (Math.random() - 0.5) * 32 + 3;
-      }
-    }
-  }
-
-  /** Smoothly blends warm golden dawn lighting into the active season's daylight (t: 0..1). */
-  private applyDawnLighting(t: number): void {
-    if (!this.scene || !this.sun || !this.hemi || !this.mats) return;
-    const v = SEASON_VISUALS[this.currentSeason];
-    const mix = (a: number, b: number) => a + (b - a) * t;
-
-    const skyR = mix(0.36, v.skyColor[0]);
-    const skyG = mix(0.28, v.skyColor[1]);
-    const skyB = mix(0.34, v.skyColor[2]);
-    this.scene.clearColor = new Color4(skyR, skyG, skyB, 1);
-
-    this.scene.fogColor = new Color3(
-      mix(0.68, v.fogColor[0]),
-      mix(0.49, v.fogColor[1]),
-      mix(0.36, v.fogColor[2]),
-    );
-    this.scene.fogDensity = mix(0.0135, v.fogDensity);
-
-    this.sun.diffuse = new Color3(
-      mix(1.0, v.sunColor[0]),
-      mix(0.7, v.sunColor[1]),
-      mix(0.38, v.sunColor[2]),
-    );
-    this.sun.intensity = mix(1.58, v.sunIntensity);
-    this.sun.direction = new Vector3(
-      mix(-0.72, -0.45),
-      mix(-0.34, -0.78),
-      mix(0.58, 0.42),
-    );
-    this.hemi.intensity = mix(0.62, 0.72);
-    this.mats.ground.diffuseColor = new Color3(
-      mix(0.4, v.groundTint[0]),
-      mix(0.37, v.groundTint[1]),
-      mix(0.24, v.groundTint[2]),
-    );
-  }
-
   private update(dt: number): void {
     this.elapsed += dt;
     if (this.bannerTimer > 0) {
@@ -1056,9 +1625,9 @@ export class MyrenthiaEngine {
       if (this.bannerTimer <= 0) this.bannerMessage = null;
     }
 
-    // Animate cloth banners, brazier flames & floating golden dust motes in EVERY phase!
+    // Alive banners, braziers & floating golden motes in every phase
     this.banners.forEach((b, i) => {
-      b.rotation.x = 0.08 + Math.sin(this.elapsed * 2.6 + i) * 0.12;
+      b.rotation.x = 0.08 + Math.sin(this.elapsed * 2.5 + i) * 0.11;
       b.rotation.z = Math.sin(this.elapsed * 1.9 + i * 1.2) * 0.05;
     });
     this.flames.forEach((f) => {
@@ -1067,41 +1636,58 @@ export class MyrenthiaEngine {
     });
     this.updateDustMotes(dt);
 
-    // Subtle living guard idle breathing during intro & transition
-    if (this.introPhase !== 'gameplay' && this.guardTorso && this.guardCloak) {
-      this.guardTorso.position.y = 0.78 + Math.sin(this.elapsed * 2.1) * 0.025;
-      this.guardCloak.rotation.x = 0.16 + Math.sin(this.elapsed * 2.4) * 0.06;
-    }
-
-    // INTRO ORBIT: Slow sweeping dawn showcase around the small castle
-    if (this.introPhase === 'intro' && this.camera) {
-      this.introOrbitAngle += dt * 0.135;
-      this.camera.alpha = this.introOrbitAngle;
-      this.camera.beta = 1.2 + Math.sin(this.elapsed * 0.25) * 0.06;
-      this.camera.radius = 19.2 + Math.sin(this.elapsed * 0.22) * 1.1;
-      this.camera.setTarget(new Vector3(0, 3.15 + Math.sin(this.elapsed * 0.3) * 0.2, 1.8));
+    // Handle sleep fade sequence cleanly
+    if (this.sleeping) {
+      this.sleepTimer += dt;
+      if (!this.sleepExecuted && this.sleepTimer >= 0.45 && this.sleepPendingMode) {
+        this.sleepExecuted = true;
+        const tick = this.kingdom.sleepDays(this.sleepPendingMode);
+        this.guardHp = this.guardMaxHp;
+        this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+        this.handleKingdomTick(tick);
+      }
+      if (this.sleepTimer >= 1.1) {
+        this.sleeping = false;
+        this.sleepTimer = 0;
+        this.sleepPendingMode = null;
+        this.sleepLabel = null;
+        this.emitHud();
+      }
       return;
     }
 
-    // TRANSITION: Smooth 1.5s ease-in-out cubic lerp directly behind the wall guard
+    // Real-time automatic dawn intro (NO Start Watch button!)
+    if (this.introPhase === 'intro' && this.camera) {
+      this.introElapsed += dt;
+      this.introOrbitAngle += dt * 0.14;
+      this.camera.alpha = this.introOrbitAngle;
+      this.camera.beta = 1.14 + Math.sin(this.elapsed * 0.25) * 0.05;
+      this.camera.radius = 58 + Math.sin(this.elapsed * 0.2) * 2.5;
+      this.camera.setTarget(new Vector3(0, 4.5, 2.0));
+      if (this.introElapsed >= INTRO_HOLD_DURATION) {
+        this.beginIntroTransition();
+      }
+      return;
+    }
+
+    // Smooth 1.5s lerp behind the guard into GTA-style Third-Person View
     if (this.introPhase === 'transition' && this.camera) {
       this.introTransitionElapsed += dt;
       const rawT = Math.min(1, this.introTransitionElapsed / INTRO_LERP_DURATION);
       const t = easeInOutCubic(rawT);
-      const targetEnd = this.guardPos.add(new Vector3(0, 1.7, 0));
+      const targetEnd = this.guardPos.add(new Vector3(0, 1.75, 0));
 
-      this.camera.alpha = lerpAngle(this.lerpFromAlpha, GAMEPLAY_CAM_ALPHA, t);
-      this.camera.beta = this.lerpFromBeta + (GAMEPLAY_CAM_BETA - this.lerpFromBeta) * t;
-      this.camera.radius = this.lerpFromRadius + (GAMEPLAY_CAM_RADIUS - this.lerpFromRadius) * t;
+      this.camera.alpha = lerpAngle(this.lerpFromAlpha, TPV_START_ALPHA, t);
+      this.camera.beta = mixNum(this.lerpFromBeta, TPV_DEFAULT_BETA, t);
+      this.camera.radius = mixNum(this.lerpFromRadius, TPV_DEFAULT_RADIUS, t);
       this.camera.setTarget(Vector3.Lerp(this.lerpFromTarget, targetEnd, t));
-      this.applyDawnLighting(t);
 
       if (rawT >= 1) {
-        this.camera.upperRadiusLimit = 13.5;
         this.camera.attachControl(this.canvas, true);
         this.introPhase = 'gameplay';
-        this.applySeasonVisuals(this.currentSeason);
-        this.setBanner(`Dawn watch begins · ${getCastleTierSpec(this.activeTier).name}`);
+        this.setBanner(
+          `Year ${this.kingdom.year} · Day ${this.kingdom.day} — roam Myrenthia freely or rest at the west barracks`,
+        );
         this.emitHud();
       }
       return;
@@ -1109,33 +1695,23 @@ export class MyrenthiaEngine {
 
     if (this.gameOver) return;
 
-    // 1. Autonomous AI Kingdom Clock & Growth
+    // 1. Slow real-time kingdom clock (1 in-game day = 30 real-world minutes)
     const tick = this.kingdom.advance(dt, this.waveActive);
-    if (tick.newSeason) {
-      this.currentSeason = this.kingdom.season;
-      this.applySeasonVisuals(this.currentSeason);
-    }
-    if (tick.tierExpanded !== null && tick.tierExpanded !== this.activeTier) {
-      this.activeTier = tick.tierExpanded;
-      this.applyTierVisibility(this.activeTier, true);
-      this.syncAlliedArchers();
-    }
-    if (tick.eventMessage) {
-      this.setBanner(tick.eventMessage);
-    }
-    if (tick.triggerWave && !this.waveActive) {
-      this.spawnWave();
-    }
+    this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+    this.handleKingdomTick(tick);
 
-    // Slow guard HP recovery during peace
     if (!this.waveActive && this.guardHp < this.guardMaxHp) {
-      this.guardHp = Math.min(this.guardMaxHp, this.guardHp + dt * 4);
+      this.guardHp = Math.min(this.guardMaxHp, this.guardHp + dt * 2.5);
     }
 
-    // 2. Player movement & ramp physics
+    // 2. Player movement & FPV/TPV camera
     this.updatePlayer(dt);
 
-    // 3. Wave spawning & enemy AI
+    // 3. Living town citizens & 6+ allied patrolling/wall guards
+    this.updateCitizens(dt);
+    this.updateAlliedGuards(dt);
+
+    // 4. Organic rare raids & Year-5+ kingdom invasions
     if (this.waveActive) {
       if (this.pendingSpawns.length > 0) {
         this.spawnTimer -= dt;
@@ -1145,28 +1721,42 @@ export class MyrenthiaEngine {
           this.spawnTimer = next.delay;
         }
       } else if (this.enemies.length === 0) {
-        // Wave cleared!
+        const finishedThreat = this.threatType;
         this.waveActive = false;
-        const bonusGold = 35 + this.kingdom.data.waveNumber * 18;
-        const realmBonus = 45 + this.kingdom.data.waveNumber * 20;
-        this.kingdom.recordWaveCleared(bonusGold, realmBonus);
+        this.threatType = 'none';
+        const bonusGold = finishedThreat === 'invasion' ? 140 : 60;
+        const realmBonus = finishedThreat === 'invasion' ? 220 : 80;
+        this.kingdom.recordThreatCleared(finishedThreat, bonusGold, realmBonus);
         playCoinReward();
-        this.setBanner(`Wave ${this.kingdom.data.waveNumber} repelled · +${bonusGold}g reward`);
+        this.applyCameraMode('tpv', false);
+        this.setBanner(
+          finishedThreat === 'invasion'
+            ? `Invasion repelled! Myrenthia celebrates · +${bonusGold}g`
+            : `Raid cleared · +${bonusGold}g`,
+        );
         this.emitHud();
       }
     }
 
-    this.updateAlliedArchers(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateSparks(dt);
 
-    // Throttle React HUD updates (~8 Hz) for zero frame hitch
     this.hudEmitTimer -= dt;
     if (this.hudEmitTimer <= 0) {
-      this.hudEmitTimer = 0.12;
+      this.hudEmitTimer = 0.14;
       this.emitHud();
     }
+  }
+
+  private getLookForwardXZ(): Vector3 {
+    if (this.cameraMode === 'fpv') {
+      return new Vector3(Math.sin(this.fpvYaw), 0, Math.cos(this.fpvYaw)).normalize();
+    }
+    if (!this.camera) return new Vector3(0, 0, -1);
+    const f = this.camera.getTarget().subtract(this.camera.position);
+    f.y = 0;
+    return f.lengthSquared() > 0.0001 ? f.normalize() : new Vector3(0, 0, -1);
   }
 
   private updatePlayer(dt: number): void {
@@ -1193,48 +1783,51 @@ export class MyrenthiaEngine {
 
     let speed = 0;
     if (mag > 0.05) {
-      const forward = cam.getTarget().subtract(cam.position);
-      forward.y = 0;
-      forward.normalize();
-      // Babylon left-handed: Up × forward = +right
+      const forward = this.getLookForwardXZ();
       const right = Vector3.Cross(Vector3.Up(), forward).normalize();
       const moveDir = forward.scale(fwdIn / mag).add(right.scale(rightIn / mag)).normalize();
 
-      const sprinting = this.keys.has('shift');
-      speed = sprinting ? 6.8 : 4.2;
+      const sprinting = this.keys.has('shift') && this.kingdom.data.energy > 16;
+      speed = sprinting ? 9.2 : 5.4;
+      if (sprinting) this.kingdom.drainEnergy(dt * 3.8);
+      else this.kingdom.drainEnergy(dt * 0.45);
+
       const nx = this.guardPos.x + moveDir.x * speed * dt;
       const nz = this.guardPos.z + moveDir.z * speed * dt;
 
       if (this.canStandAt(nx, nz)) {
         const nextFloor = this.getFloorHeight(nx, nz);
-        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.72) {
+        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.85) {
           this.guardPos.x = nx;
           this.guardPos.z = nz;
         }
       } else if (this.canStandAt(nx, prevZ)) {
         const nextFloor = this.getFloorHeight(nx, prevZ);
-        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.72) this.guardPos.x = nx;
+        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.85) this.guardPos.x = nx;
       } else if (this.canStandAt(prevX, nz)) {
         const nextFloor = this.getFloorHeight(prevX, nz);
-        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.72) this.guardPos.z = nz;
+        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.85) this.guardPos.z = nz;
       }
 
-      const targetYaw = Math.atan2(moveDir.x, moveDir.z);
-      let diff = targetYaw - this.guardYaw;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.guardYaw += diff * Math.min(1, dt * 12);
+      if (this.cameraMode === 'tpv') {
+        const targetYaw = Math.atan2(moveDir.x, moveDir.z);
+        this.guardYaw = lerpAngle(this.guardYaw, targetYaw, Math.min(1, dt * 12));
+      }
+    } else {
+      // Standing calm slowly catches breath
+      this.kingdom.restoreEnergy(dt * 0.4);
     }
 
     if ((this.keys.has(' ') || this.jumpQueued) && this.grounded) {
-      this.guardVelY = 6.6;
+      this.guardVelY = 7.0;
       this.grounded = false;
       this.jumpQueued = false;
+      this.kingdom.drainEnergy(1.4);
     }
 
     const floorY = this.getFloorHeight(this.guardPos.x, this.guardPos.z);
     if (!this.grounded) {
-      this.guardVelY -= 18 * dt;
+      this.guardVelY -= 19 * dt;
       this.guardPos.y += this.guardVelY * dt;
       if (this.guardPos.y <= floorY && this.guardVelY <= 0) {
         this.guardPos.y = floorY;
@@ -1248,9 +1841,9 @@ export class MyrenthiaEngine {
     root.position.copyFrom(this.guardPos);
     root.rotation.y = this.guardYaw;
 
-    // Articulated procedural animations
+    // Articulated TPV walk animation
     if (speed > 0 && this.grounded) {
-      this.walkAnim += dt * (speed > 5 ? 12 : 8);
+      this.walkAnim += dt * (speed > 7 ? 12.5 : 8.5);
       const swing = Math.sin(this.walkAnim) * 0.55;
       if (this.guardLeftLeg) this.guardLeftLeg.rotation.x = swing;
       if (this.guardRightLeg) this.guardRightLeg.rotation.x = -swing;
@@ -1269,41 +1862,128 @@ export class MyrenthiaEngine {
       this.guardRightArm.rotation.x = -0.15 - this.shootRecoil * 0.32;
     }
 
-    // Subtle screen shake decay & smooth camera tracking
     this.screenShake = Math.max(0, this.screenShake - dt * 2.5);
-    const sx = (Math.random() - 0.5) * this.screenShake * 0.22;
-    const sy = (Math.random() - 0.5) * this.screenShake * 0.22;
-    cam.setTarget(this.guardPos.add(new Vector3(sx, 1.7 + sy, 0)));
+    const sx = (Math.random() - 0.5) * this.screenShake * 0.18;
+    const sy = (Math.random() - 0.5) * this.screenShake * 0.18;
+
+    if (this.cameraMode === 'fpv') {
+      const eye = this.guardPos.add(new Vector3(sx, 1.66 + sy, 0));
+      const lookDir = new Vector3(
+        Math.sin(this.fpvYaw) * Math.cos(this.fpvPitch),
+        Math.sin(this.fpvPitch),
+        Math.cos(this.fpvYaw) * Math.cos(this.fpvPitch),
+      ).normalize();
+      cam.position.copyFrom(eye);
+      cam.setTarget(eye.add(lookDir.scale(14)));
+
+      if (this.fpvRoot) {
+        const bob = speed > 0 && this.grounded ? Math.sin(this.walkAnim) * 0.025 : Math.sin(this.elapsed * 2) * 0.008;
+        this.fpvRoot.position.copyFrom(eye);
+        this.fpvRoot.rotation.set(-this.fpvPitch - this.shootRecoil * 0.14, this.fpvYaw, bob);
+      }
+    } else {
+      cam.setTarget(this.guardPos.add(new Vector3(sx, 1.75 + sy, 0)));
+    }
   }
 
-  private updateAlliedArchers(dt: number): void {
-    if (!this.waveActive || this.enemies.length === 0) return;
+  private updateAlliedGuards(dt: number): void {
+    for (let i = 0; i < this.guards.length; i += 1) {
+      const g = this.guards[i];
+      if (this.waveActive && this.enemies.length > 0) {
+        // Rally all allied guards onto the south wall battlements during combat!
+        g.root.position.x = mixNum(g.root.position.x, g.wallX, Math.min(1, dt * 3));
+        g.root.position.z = mixNum(g.root.position.z, 32.6, Math.min(1, dt * 3));
+        g.root.position.y = KINGDOM_LAYOUT.wallY;
+        g.legL.rotation.x *= 0.8;
+        g.legR.rotation.x *= 0.8;
 
-    for (const archer of this.archers) {
-      archer.fireCooldown -= dt;
-      if (archer.fireCooldown > 0) continue;
-
-      // Target nearest enemy
-      let nearest = this.enemies[0];
-      let bestDist = nearest.root.position.z;
-      for (const e of this.enemies) {
-        if (e.root.position.z < bestDist) {
-          bestDist = e.root.position.z;
-          nearest = e;
+        g.fireCooldown -= dt;
+        if (g.fireCooldown <= 0) {
+          let nearest = this.enemies[0];
+          let bestDist = nearest.root.position.z;
+          for (const e of this.enemies) {
+            if (e.root.position.z < bestDist) {
+              bestDist = e.root.position.z;
+              nearest = e;
+            }
+          }
+          if (nearest && bestDist < 82) {
+            const origin = g.root.position.add(new Vector3(0, 1.4, 0.5));
+            const aim = nearest.root.position.add(new Vector3(0, 1.1, 0)).subtract(origin);
+            g.root.rotation.y = Math.atan2(aim.x, aim.z);
+            this.spawnProjectile(origin, aim, 'longbow', true);
+            g.fireCooldown = 1.65 + Math.random() * 0.9;
+          }
+        }
+      } else {
+        if (g.isWallSentry) {
+          g.root.position.set(g.wallX, KINGDOM_LAYOUT.wallY, 32.8);
+          g.root.rotation.y = Math.sin(this.elapsed * 0.4 + g.phase) * 0.35;
+          g.legL.rotation.x *= 0.8;
+          g.legR.rotation.x *= 0.8;
+        } else {
+          const target = g.patrol[g.patrolIdx];
+          const dx = target.x - g.root.position.x;
+          const dz = target.z - g.root.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.8) {
+            g.patrolIdx = (g.patrolIdx + 1) % g.patrol.length;
+          } else {
+            const spd = 2.0;
+            g.root.position.x += (dx / dist) * spd * dt;
+            g.root.position.z += (dz / dist) * spd * dt;
+            g.root.position.y = 0;
+            g.root.rotation.y = Math.atan2(dx, dz);
+            g.phase += dt * 6;
+            const sw = Math.sin(g.phase) * 0.4;
+            g.legL.rotation.x = sw;
+            g.legR.rotation.x = -sw;
+          }
         }
       }
-      if (nearest && bestDist < 42) {
-        const origin = archer.root.position.add(new Vector3(0, 1.35, 0.4));
-        const aim = nearest.root.position.add(new Vector3(0, 1.1, 0)).subtract(origin);
-        archer.root.rotation.y = Math.atan2(aim.x, aim.z);
-        this.spawnProjectile(origin, aim, 'longbow', true);
-        archer.fireCooldown = 1.9 + Math.random() * 0.8;
+    }
+  }
+
+  private updateCitizens(dt: number): void {
+    const h = this.kingdom.hourOfDay;
+    const isNight = h >= 22 || h < 5.5;
+    const activeEvent = this.kingdom.townEvent;
+
+    for (let i = 0; i < this.citizens.length; i += 1) {
+      const c = this.citizens[i];
+      if (isNight || this.waveActive) {
+        c.target.copyFrom(c.homePos);
+      }
+
+      const dx = c.target.x - c.root.position.x;
+      const dz = c.target.z - c.root.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.65) {
+        c.legL.rotation.x *= 0.8;
+        c.legR.rotation.x *= 0.8;
+        c.waitTimer -= dt;
+        if (c.waitTimer <= 0 && !isNight && !this.waveActive) {
+          c.waitTimer = 1.6 + Math.random() * 4.2;
+          if (activeEvent && Math.random() < 0.65) {
+            c.target.copyFrom(EVENT_SPOTS[Math.floor(Math.random() * EVENT_SPOTS.length)]);
+          } else {
+            c.target.copyFrom(TOWN_WAYPOINTS[Math.floor(Math.random() * TOWN_WAYPOINTS.length)]);
+          }
+        }
+      } else {
+        c.root.position.x += (dx / dist) * c.speed * dt;
+        c.root.position.z += (dz / dist) * c.speed * dt;
+        c.root.rotation.y = Math.atan2(dx, dz);
+        c.phase += dt * c.speed * 3.8;
+        const sw = Math.sin(c.phase) * 0.45;
+        c.legL.rotation.x = sw;
+        c.legR.rotation.x = -sw;
       }
     }
   }
 
   private updateEnemies(dt: number): void {
-    const gateZ = CASTLE_LAYOUT.gateZ + 0.65;
+    const gateZ = KINGDOM_LAYOUT.gateZ + 0.8;
 
     for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
       const e = this.enemies[i];
@@ -1311,36 +1991,39 @@ export class MyrenthiaEngine {
         e.hitFlash -= dt * 5;
         const m = e.body.material as StandardMaterial;
         if (m) {
-          m.emissiveColor = e.hitFlash > 0
-            ? new Color3(0.9, 0.72, 0.45)
-            : new Color3(0.08, 0.03, 0.02);
+          m.emissiveColor =
+            e.hitFlash > 0 ? new Color3(0.92, 0.72, 0.45) : new Color3(0.06, 0.02, 0.02);
         }
       }
 
-      // Billboard overhead HP bars toward camera
       if (this.camera) {
         e.hpBarBg.lookAt(this.camera.position);
         e.hpBarFill.lookAt(this.camera.position);
       }
 
       const dz = e.root.position.z - gateZ;
-      if (dz > 0.25) {
+      if (dz > 0.35) {
         const dx = e.targetX - e.root.position.x;
         const dist = Math.hypot(dx, dz);
         e.root.position.x += (dx / dist) * e.speed * dt;
         e.root.position.z -= (dz / dist) * e.speed * dt;
         e.phase += dt * e.speed * 2.2;
-        e.body.position.y = Math.abs(Math.sin(e.phase)) * 0.14 + (e.kind === 'hulker' ? 1.24 : e.kind === 'brute' ? 0.92 : 0.68);
+        e.body.position.y =
+          Math.abs(Math.sin(e.phase)) * 0.14 +
+          (e.kind === 'hulker' ? 1.28 : e.kind === 'rival_knight' ? 0.96 : 0.72);
         e.root.rotation.y = Math.atan2(dx, -dz) + Math.PI;
       } else {
-        // Batter the front castle gate!
         e.attackCooldown -= dt;
         if (e.attackCooldown <= 0) {
           e.attackCooldown = e.kind === 'hulker' ? 1.6 : 1.15;
           const remaining = this.kingdom.damageGate(e.damage);
           playGateImpact();
           this.screenShake = 0.65;
-          this.spawnBurst(new Vector3(e.root.position.x, 1.3, CASTLE_LAYOUT.gateZ + 0.1), new Color3(0.9, 0.45, 0.2), 5);
+          this.spawnBurst(
+            new Vector3(e.root.position.x, 1.4, KINGDOM_LAYOUT.gateZ + 0.1),
+            new Color3(0.9, 0.45, 0.2),
+            5,
+          );
           if (remaining <= 0) {
             this.gameOver = true;
             this.setBanner('The south gate has fallen');
@@ -1357,8 +2040,7 @@ export class MyrenthiaEngine {
       const p = this.projectiles[i];
       p.life -= dt;
       p.velocity.y -= 9.8 * p.gravityScale * dt;
-      const move = p.velocity.scale(dt);
-      p.mesh.position.addInPlace(move);
+      p.mesh.position.addInPlace(p.velocity.scale(dt));
 
       if (p.velocity.lengthSquared() > 0.01) {
         p.mesh.lookAt(p.mesh.position.add(p.velocity));
@@ -1366,28 +2048,21 @@ export class MyrenthiaEngine {
       }
 
       let remove = p.life <= 0 || p.mesh.position.y <= 0.05;
-
       if (!remove) {
         for (let j = this.enemies.length - 1; j >= 0; j -= 1) {
           const e = this.enemies[j];
-          const center = e.root.position.add(new Vector3(0, e.kind === 'hulker' ? 1.3 : 0.9, 0));
-          const dist = Vector3.Distance(p.mesh.position, center);
-          if (dist < e.radius + 0.52) {
+          const center = e.root.position.add(new Vector3(0, e.kind === 'hulker' ? 1.4 : 1.0, 0));
+          if (Vector3.Distance(p.mesh.position, center) < e.radius + 0.62) {
             e.hp -= p.damage;
             e.hitFlash = 1;
-            const ratio = Math.max(0.01, e.hp / e.maxHp);
-            e.hpBarFill.scaling.x = ratio;
+            e.hpBarFill.scaling.x = Math.max(0.01, e.hp / e.maxHp);
             playEnemyHit();
             this.spawnBurst(p.mesh.position.clone(), new Color3(1.0, 0.72, 0.3), 6);
 
             if (e.hp <= 0) {
               this.spawnBurst(center, new Color3(1.0, 0.45, 0.16), 12);
-              if (!p.fromAlly) {
-                this.kingdom.recordEnemyKill(e.gold);
-                playCoinReward();
-              } else {
-                this.kingdom.recordEnemyKill(Math.ceil(e.gold * 0.6));
-              }
+              this.kingdom.recordEnemyKill(p.fromAlly ? Math.ceil(e.gold * 0.6) : e.gold);
+              if (!p.fromAlly) playCoinReward();
               e.root.dispose(false, true);
               this.enemies.splice(j, 1);
             }
@@ -1410,8 +2085,7 @@ export class MyrenthiaEngine {
       s.life += dt;
       s.velocity.y -= 12 * dt;
       s.mesh.position.addInPlace(s.velocity.scale(dt));
-      const scale = Math.max(0.01, 1 - s.life / s.maxLife);
-      s.mesh.scaling.setAll(scale);
+      s.mesh.scaling.setAll(Math.max(0.01, 1 - s.life / s.maxLife));
       if (s.life >= s.maxLife) {
         s.mesh.dispose(false, true);
         this.sparks.splice(i, 1);
@@ -1421,13 +2095,28 @@ export class MyrenthiaEngine {
 
   private setBanner(message: string): void {
     this.bannerMessage = message;
-    this.bannerTimer = 4.2;
+    this.bannerTimer = 4.6;
   }
 
-  // ===== Public controls called by React HUD / touch buttons =====
+  // ===== Public HUD Controls =====
+
+  toggleCameraMode(): void {
+    if (this.introPhase !== 'gameplay' || this.sleeping) return;
+    this.applyCameraMode(this.cameraMode === 'tpv' ? 'fpv' : 'tpv', false);
+  }
+
+  sleepAtBarracks(mode: 'dawn' | 'week'): void {
+    if (this.introPhase !== 'gameplay' || this.sleeping || this.waveActive || this.gameOver) return;
+    this.sleeping = true;
+    this.sleepTimer = 0;
+    this.sleepExecuted = false;
+    this.sleepPendingMode = mode;
+    this.sleepLabel = mode === 'week' ? 'A week passes in Myrenthia…' : 'Resting until dawn…';
+    this.emitHud();
+  }
 
   fireWeapon(): void {
-    if (this.gameOver || this.paused || !this.camera || !this.guardRoot) return;
+    if (this.gameOver || this.paused || this.sleeping || !this.camera) return;
     if (this.fireCooldown > 0) return;
 
     const id = this.kingdom.data.selectedWeapon;
@@ -1436,17 +2125,19 @@ export class MyrenthiaEngine {
     this.fireCooldown = getWeaponCooldown(id, lvl);
     this.shootRecoil = 1;
 
-    // Face camera look direction when firing
     const lookDir = this.camera.getTarget().subtract(this.camera.position).normalize();
-    this.guardYaw = Math.atan2(lookDir.x, lookDir.z);
+    if (this.cameraMode === 'tpv') {
+      this.guardYaw = Math.atan2(lookDir.x, lookDir.z);
+    }
+    const origin =
+      this.cameraMode === 'fpv'
+        ? this.camera.position.add(lookDir.scale(0.85)).add(new Vector3(0, -0.1, 0))
+        : this.guardPos.add(new Vector3(0, 1.55, 0)).add(lookDir.scale(0.8));
 
-    const origin = this.guardPos.add(new Vector3(0, 1.55, 0)).add(lookDir.scale(0.8));
-
-    // Gentle reticle aim-assist toward nearest enemy aligned near camera forward ray
     let bestDir = lookDir.clone();
-    let bestDot = 0.965;
+    let bestDot = 0.96;
     for (const e of this.enemies) {
-      const target = e.root.position.add(new Vector3(0, e.kind === 'hulker' ? 1.3 : 0.95, 0));
+      const target = e.root.position.add(new Vector3(0, e.kind === 'hulker' ? 1.4 : 1.0, 0));
       const toEnemy = target.subtract(origin).normalize();
       const dot = Vector3.Dot(lookDir, toEnemy);
       if (dot > bestDot) {
@@ -1456,7 +2147,7 @@ export class MyrenthiaEngine {
     }
 
     this.spawnProjectile(origin, bestDir, id, false);
-    this.screenShake = id === 'crossbow' ? 0.25 : 0.12;
+    this.screenShake = id === 'crossbow' ? 0.22 : 0.1;
     playBowRelease(id !== 'longbow');
   }
 
@@ -1491,7 +2182,7 @@ export class MyrenthiaEngine {
     d.weaponLevels[id] = cur + 1;
     this.kingdom.save();
     playCastleExpand();
-    this.setBanner(`${WEAPONS[id].name} upgraded to level ${cur + 1}`);
+    this.setBanner(`${WEAPONS[id].name} upgraded to Lv.${cur + 1}`);
     this.emitHud();
   }
 
@@ -1505,11 +2196,6 @@ export class MyrenthiaEngine {
     this.emitHud();
   }
 
-  callWaveNow(): void {
-    if (this.waveActive || this.gameOver) return;
-    this.spawnWave();
-  }
-
   retryAfterDefeat(): void {
     for (const e of this.enemies) e.root.dispose(false, true);
     this.enemies = [];
@@ -1517,11 +2203,13 @@ export class MyrenthiaEngine {
     this.projectiles = [];
     this.pendingSpawns = [];
     this.waveActive = false;
+    this.threatType = 'none';
     this.gameOver = false;
     this.guardHp = this.guardMaxHp;
-    this.guardPos.set(0, CASTLE_LAYOUT.wallY, 4.3);
+    this.guardPos.set(0, 0, 14.5);
+    this.applyCameraMode('tpv', true);
     this.kingdom.resetAfterDefeat();
-    this.setBanner('The gate is rebuilt. Hold the wall.');
+    this.setBanner('The gate is rebuilt. Peace returns to Myrenthia.');
     this.emitHud();
   }
 
@@ -1532,28 +2220,21 @@ export class MyrenthiaEngine {
 
   lookTouch(dx: number, dy: number): void {
     if (!this.camera) return;
-    this.camera.alpha -= dx * 0.0055;
-    this.camera.beta = Math.max(0.58, Math.min(1.48, this.camera.beta - dy * 0.0045));
+    if (this.cameraMode === 'fpv') {
+      this.fpvYaw += dx * 0.0052;
+      this.fpvPitch = Math.max(-0.55, Math.min(0.62, this.fpvPitch - dy * 0.0044));
+    } else {
+      this.camera.alpha -= dx * 0.0055;
+      this.camera.beta = Math.max(0.45, Math.min(1.48, this.camera.beta - dy * 0.0045));
+    }
   }
 
   jump(): void {
     this.jumpQueued = true;
   }
 
-  startWatch(): void {
-    if (this.introPhase !== 'intro' || !this.camera) return;
-    this.lerpFromAlpha = this.camera.alpha;
-    this.lerpFromBeta = this.camera.beta;
-    this.lerpFromRadius = this.camera.radius;
-    this.lerpFromTarget = this.camera.getTarget().clone();
-    this.introTransitionElapsed = 0;
-    this.introPhase = 'transition';
-    playWaveHorn();
-    this.emitHud();
-  }
-
   setPaused(paused: boolean): void {
-    if (this.introPhase !== 'gameplay') return;
+    if (this.introPhase !== 'gameplay' || this.sleeping) return;
     this.paused = paused;
     this.emitHud();
   }
@@ -1572,8 +2253,12 @@ export class MyrenthiaEngine {
       year: this.kingdom.year,
       season: this.kingdom.season,
       hourOfDay: this.kingdom.hourOfDay,
+      timePeriod: this.kingdom.timePeriod,
+      clockText: this.kingdom.clockText,
       guardHp: Math.round(this.guardHp),
       guardMaxHp: this.guardMaxHp,
+      guardEnergy: Math.round(d.energy),
+      guardMaxEnergy: 100,
       gateHp: Math.round(d.gateHp),
       gateMaxHp: d.gateMaxHp,
       gold: d.gold,
@@ -1587,14 +2272,23 @@ export class MyrenthiaEngine {
       population: d.population,
       treasury: d.treasury,
       food: d.food,
-      garrisonArchers: tierSpec.garrisonArchers,
+      garrisonGuards: this.guards.length,
+      citizenCount: this.citizens.length,
+      townEvent: this.kingdom.townEvent,
       waveNumber: d.waveNumber,
       wavesWon: d.wavesWon,
+      warsWon: d.warsWon,
       totalKills: d.totalKills,
       waveActive: this.waveActive,
+      threatType: this.threatType,
       enemiesRemaining: this.enemies.length + this.pendingSpawns.length,
-      nextWaveDays: this.kingdom.daysUntilWave,
-      onWall: this.guardPos.y >= CASTLE_LAYOUT.wallY - 0.5,
+      onWall: this.guardPos.y >= KINGDOM_LAYOUT.wallY - 0.5,
+      nearBed: this.isNearBed(),
+      nearForge: this.isNearForge(),
+      nearNoticeboard: this.isNearNoticeboard(),
+      cameraMode: this.cameraMode,
+      sleeping: this.sleeping,
+      sleepLabel: this.sleepLabel,
       gameOver: this.gameOver,
       banner: this.bannerMessage,
       webglError: this.webglError,

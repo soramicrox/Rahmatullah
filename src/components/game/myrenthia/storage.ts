@@ -1,7 +1,7 @@
 import {CASTLE_TIERS} from './constants';
 import type {MyrenthiaSaveData, Season, WeaponId} from './types';
 
-const SAVE_STORAGE_KEY = 'myrenthia-chronicle-v1';
+const SAVE_STORAGE_KEY = 'myrenthia-chronicle-v2';
 
 const VALID_SEASONS: readonly Season[] = ['Spring', 'Summer', 'Autumn', 'Winter'];
 
@@ -27,12 +27,15 @@ export function readMyrenthiaSave(): MyrenthiaSaveData | null {
         ? p.selectedWeapon
         : 'longbow';
 
+    const day = Math.max(1, Math.floor(p.day));
+
     return {
-      version: 2,
-      totalHours: typeof p.totalHours === 'number' ? Math.max(0, p.totalHours) : (Math.max(1, p.day) - 1) * 24,
-      day: Math.max(1, Math.floor(p.day)),
+      version: 3,
+      totalHours:
+        typeof p.totalHours === 'number' ? Math.max(0, p.totalHours) : (day - 1) * 24 + 6.5,
+      day,
       season,
-      gold: typeof p.gold === 'number' ? Math.max(0, Math.floor(p.gold)) : 40,
+      gold: typeof p.gold === 'number' ? Math.max(0, Math.floor(p.gold)) : 60,
       selectedWeapon,
       weaponLevels: {
         longbow: Math.max(1, Math.min(5, Math.floor(p.weaponLevels?.longbow ?? 1))),
@@ -45,14 +48,23 @@ export function readMyrenthiaSave(): MyrenthiaSaveData | null {
         arbalest: Boolean(p.unlockedWeapons?.arbalest),
       },
       castleTier: tier,
-      population: typeof p.population === 'number' ? Math.max(12, Math.floor(p.population)) : 26,
-      treasury: typeof p.treasury === 'number' ? Math.max(0, Math.floor(p.treasury)) : 65,
-      food: typeof p.food === 'number' ? Math.max(0, Math.floor(p.food)) : 120,
-      gateHp: typeof p.gateHp === 'number' ? Math.max(10, Math.min(maxGateHp, Math.floor(p.gateHp))) : maxGateHp,
+      population: typeof p.population === 'number' ? Math.max(18, Math.floor(p.population)) : 38,
+      treasury: typeof p.treasury === 'number' ? Math.max(0, Math.floor(p.treasury)) : 80,
+      food: typeof p.food === 'number' ? Math.max(0, Math.floor(p.food)) : 140,
+      gateHp:
+        typeof p.gateHp === 'number'
+          ? Math.max(10, Math.min(maxGateHp, Math.floor(p.gateHp)))
+          : maxGateHp,
       gateMaxHp: maxGateHp,
+      energy: typeof p.energy === 'number' ? Math.max(10, Math.min(100, p.energy)) : 100,
       waveNumber: typeof p.waveNumber === 'number' ? Math.max(0, Math.floor(p.waveNumber)) : 0,
       wavesWon: typeof p.wavesWon === 'number' ? Math.max(0, Math.floor(p.wavesWon)) : 0,
+      warsWon: typeof p.warsWon === 'number' ? Math.max(0, Math.floor(p.warsWon)) : 0,
       totalKills: typeof p.totalKills === 'number' ? Math.max(0, Math.floor(p.totalKills)) : 0,
+      nextMonsterDay:
+        typeof p.nextMonsterDay === 'number' ? Math.max(day + 2, Math.floor(p.nextMonsterDay)) : 22,
+      nextWarYear:
+        typeof p.nextWarYear === 'number' ? Math.max(5, Math.floor(p.nextWarYear)) : 5,
       startedAt: p.startedAt,
       lastPlayedAt: typeof p.lastPlayedAt === 'string' ? p.lastPlayedAt : p.startedAt,
     };
@@ -65,11 +77,11 @@ export function createNewMyrenthiaSave(): MyrenthiaSaveData {
   const now = new Date().toISOString();
   const baseGate = CASTLE_TIERS[0].maxGateHp;
   const data: MyrenthiaSaveData = {
-    version: 2,
-    totalHours: 6.5, // Starts at golden dawn matching the real-time castle intro
+    version: 3,
+    totalHours: 6.5, // Golden dawn on Day 1
     day: 1,
     season: 'Spring',
-    gold: 40,
+    gold: 60,
     selectedWeapon: 'longbow',
     weaponLevels: {
       longbow: 1,
@@ -82,14 +94,18 @@ export function createNewMyrenthiaSave(): MyrenthiaSaveData {
       arbalest: false,
     },
     castleTier: 1,
-    population: 26,
-    treasury: 65,
-    food: 120,
+    population: 38,
+    treasury: 80,
+    food: 140,
     gateHp: baseGate,
     gateMaxHp: baseGate,
+    energy: 100,
     waveNumber: 0,
     wavesWon: 0,
+    warsWon: 0,
     totalKills: 0,
+    nextMonsterDay: 22, // Rare organic monster raid — peaceful early town life!
+    nextWarYear: 5, // Major rival kingdom invasion waits until Year 5+ when realm grows big
     startedAt: now,
     lastPlayedAt: now,
   };

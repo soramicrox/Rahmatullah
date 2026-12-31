@@ -3,19 +3,21 @@ import type {PointerEvent as ReactPointerEvent} from 'react';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {
   ArrowLeft,
-  ChevronRight,
   ChevronUp,
   Coins,
   Crosshair,
+  Eye,
   Hammer,
   LogOut,
+  Moon,
   Pause,
   Play,
   RotateCcw,
   Shield,
+  Sparkles,
+  Sun,
   Swords,
   Users,
-  Volume2,
 } from 'lucide-react';
 import {
   GATE_REPAIR_COST,
@@ -26,7 +28,7 @@ import {
 } from './constants';
 import {MyrenthiaCrest} from './MyrenthiaCrest';
 import type {MyrenthiaEngine} from './MyrenthiaEngine';
-import {playMenuHover, playMenuPress} from './uiAudio';
+import {playMenuPress} from './uiAudio';
 import type {MyrenthiaHudSnapshot, MyrenthiaLaunchMode, WeaponId} from './types';
 
 interface GameHudProps {
@@ -61,6 +63,11 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const canUpgrade = !isMax && hud.gold >= upgradeCost;
   const canRepair = hud.gold >= GATE_REPAIR_COST && hud.gateHp < hud.gateMaxHp;
   const gatePct = Math.max(0, Math.min(100, (hud.gateHp / Math.max(1, hud.gateMaxHp)) * 100));
+  const energyPct = Math.max(
+    0,
+    Math.min(100, (hud.guardEnergy / Math.max(1, hud.guardMaxEnergy)) * 100),
+  );
+  const isNight = hud.timePeriod === 'Night' || hud.timePeriod === 'Dusk';
 
   const moveJoystick = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -139,12 +146,11 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
     );
   }
 
-  // Real-time in-engine dawn intro & 1.5s camera lerp overlay
+  // Automatic real-time dawn intro (zero buttons — fades cleanly into gameplay!)
   if (hud.introPhase !== 'gameplay') {
     return (
       <AnimatePresence>
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between overflow-hidden select-none">
-          {/* Subtle cinematic top matte band */}
           <motion.div
             aria-hidden="true"
             initial={prefersReducedMotion ? false : {opacity: 0, y: -16}}
@@ -153,10 +159,9 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               y: hud.introPhase === 'intro' ? 0 : -24,
             }}
             transition={{duration: prefersReducedMotion ? 0 : 0.7, ease: [0.22, 1, 0.36, 1]}}
-            className="h-10 w-full bg-gradient-to-b from-[#06090D]/88 to-transparent sm:h-16"
+            className="h-10 w-full bg-gradient-to-b from-[#06090D]/82 to-transparent sm:h-16"
           />
 
-          {/* Subtle cinematic title & Start Watch action */}
           <motion.div
             initial={prefersReducedMotion ? false : {opacity: 0, y: 18}}
             animate={{
@@ -164,11 +169,11 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               y: hud.introPhase === 'intro' ? 0 : 12,
             }}
             transition={{
-              duration: prefersReducedMotion ? 0 : hud.introPhase === 'intro' ? 0.95 : 0.45,
-              delay: hud.introPhase === 'intro' && !prefersReducedMotion ? 0.35 : 0,
+              duration: prefersReducedMotion ? 0 : hud.introPhase === 'intro' ? 0.9 : 0.5,
+              delay: hud.introPhase === 'intro' && !prefersReducedMotion ? 0.25 : 0,
               ease: [0.22, 1, 0.36, 1],
             }}
-            className="flex flex-col items-center px-6 pb-8 text-center sm:pb-12"
+            className="flex flex-col items-center px-6 pb-10 text-center sm:pb-14"
           >
             <MyrenthiaCrest className="h-10 w-10 drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] sm:h-12 sm:w-12" />
             <h1 className="myrenthia-title-gold mt-3 text-[clamp(2rem,5.2vw,4rem)] font-bold leading-none tracking-[0.22em]">
@@ -176,32 +181,14 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             </h1>
             <p className="mt-2.5 text-xs tracking-[0.06em] text-[#EFE8D9]/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] sm:text-sm">
               {launchMode === 'new'
-                ? 'Dawn breaks over the south wall. Your watch begins.'
+                ? 'Year 1 · Dawn rises over a living walled town'
                 : `Year ${hud.year} · ${hud.season} · ${hud.castleName}`}
             </p>
-
-            <button
-              type="button"
-              onMouseEnter={playMenuHover}
-              onMouseDown={playMenuPress}
-              onClick={() => engineRef.current?.startWatch()}
-              className={`myrenthia-btn-gold group mt-6 inline-flex min-h-[48px] items-center justify-center gap-2.5 whitespace-nowrap px-8 py-3 text-sm font-bold tracking-[0.08em] sm:min-h-[52px] sm:px-10 sm:text-[15px] ${
-                hud.introPhase === 'intro' ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
-              }`}
-            >
-              <span>{launchMode === 'new' ? 'Start Watch' : 'Resume Watch'}</span>
-              <ChevronRight
-                className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-1"
-                strokeWidth={2.5}
-                aria-hidden="true"
-              />
-            </button>
           </motion.div>
 
-          {/* Subtle bottom gradient grounding the title legibly over dawn stone */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-56 bg-gradient-to-t from-[#070A0F]/82 via-[#070A0F]/38 to-transparent transition-opacity duration-500"
+            className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-52 bg-gradient-to-t from-[#070A0F]/80 via-[#070A0F]/35 to-transparent transition-opacity duration-500"
             style={{opacity: hud.introPhase === 'intro' ? 1 : 0}}
           />
         </div>
@@ -211,10 +198,10 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden text-[#F3EEE2] select-none">
-      {/* Touch open-screen orbit drag surface */}
-      {touchMode && !hud.gameOver && !hud.paused && (
+      {/* Touch open-screen look drag surface */}
+      {touchMode && !hud.gameOver && !hud.paused && !hud.sleeping && (
         <div
-          aria-label="Drag to aim camera"
+          aria-label="Drag to look"
           onPointerDown={startLook}
           onPointerMove={moveLook}
           onPointerUp={endLook}
@@ -223,18 +210,18 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         />
       )}
 
-      {/* Subtle center aim reticle */}
-      {!hud.gameOver && !hud.paused && (
+      {/* Center aim reticle — crisp in FPV, subtle during combat */}
+      {!hud.gameOver && !hud.paused && !hud.sleeping && (hud.cameraMode === 'fpv' || hud.waveActive) && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
-          style={{opacity: hud.weaponCooldownRatio > 0.15 ? 0.38 : 0.82}}
+          style={{opacity: hud.weaponCooldownRatio > 0.15 ? 0.36 : 0.88}}
         >
-          <Crosshair className="h-6 w-6 text-[#F4DDA1] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]" strokeWidth={1.5} />
+          <Crosshair className="h-6 w-6 text-[#F4DDA1] drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]" strokeWidth={1.6} />
         </div>
       )}
 
-      {/* TOP BAR — Single clean AAA dark-iron ledger */}
+      {/* TOP BAR — Real-time clock (30m/day), Calendar, Castle Tier & Threats */}
       <header className="pointer-events-auto absolute top-2.5 right-3 left-3 flex items-center justify-between gap-2 rounded-md border border-[#C89B49]/35 bg-[#0C1117]/88 px-3 py-1.5 backdrop-blur-md sm:top-3.5 sm:right-5 sm:left-5 sm:px-4 sm:py-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <button
@@ -248,20 +235,32 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
           <span className="myrenthia-font-display hidden text-xs font-bold tracking-[0.14em] text-[#E5C17A] sm:inline">
             Myrenthia
           </span>
+          <span className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#F4DDA1] tabular-nums">
+            {isNight ? <Moon className="h-3 w-3 text-[#9BB7E8]" /> : <Sun className="h-3 w-3 text-[#F4C462]" />}
+            {hud.clockText}
+            <span className="hidden text-[#B9C3CC] sm:inline">· {hud.timePeriod}</span>
+          </span>
           <span className="truncate text-[11px] font-medium text-[#CFD6DC] tabular-nums sm:text-xs">
-            Year {hud.year} · Mo {hud.month} · Day {hud.day} · {hud.season}
+            Y{hud.year} · M{hud.month} · D{hud.day} · {hud.season}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3 text-[11px] font-semibold tabular-nums sm:gap-5 sm:text-xs">
+        <div className="flex shrink-0 items-center gap-3 text-[11px] font-semibold tabular-nums sm:gap-4 sm:text-xs">
           <span className="hidden items-center gap-1.5 text-[#D8CFC0] md:inline-flex">
             <Shield className="h-3.5 w-3.5 text-[#C89B49]" aria-hidden="true" />
-            {hud.castleName} (T{hud.castleTier})
+            {hud.castleName}
           </span>
-          <span className="inline-flex items-center gap-1.5 text-[#F1D593]">
-            <Swords className="h-3.5 w-3.5" aria-hidden="true" />
-            {hud.waveActive ? `Wave ${hud.waveNumber} · ${hud.enemiesRemaining}` : `Wave in ${hud.nextWaveDays}d`}
-          </span>
+          {hud.waveActive ? (
+            <span className="inline-flex items-center gap-1.5 text-[#FF9C7A]">
+              <Swords className="h-3.5 w-3.5" aria-hidden="true" />
+              {hud.threatType === 'invasion' ? 'War' : 'Raid'} · {hud.enemiesRemaining}
+            </span>
+          ) : (
+            <span className="hidden items-center gap-1.5 text-[#BFD4C5] sm:inline-flex">
+              <Users className="h-3.5 w-3.5 text-[#C89B49]" aria-hidden="true" />
+              {hud.garrisonGuards} Guards
+            </span>
+          )}
           <span className="inline-flex items-center gap-1 text-[#F6D37C]">
             <Coins className="h-3.5 w-3.5" aria-hidden="true" />
             {hud.gold}g
@@ -269,17 +268,17 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         </div>
       </header>
 
-      {/* LEFT STATUS — Compact Guard & Autonomous AI Kingdom Ledger */}
-      <aside className={`absolute top-14 left-3 z-10 w-[190px] sm:top-[64px] sm:left-5 sm:w-[224px] ${touchMode ? 'pointer-events-none' : 'pointer-events-auto'}`}>
+      {/* LEFT STATUS — Gate, Guard Energy & Living Realm Ledger */}
+      <aside className={`absolute top-14 left-3 z-10 w-[190px] sm:top-[64px] sm:left-5 sm:w-[228px] ${touchMode ? 'pointer-events-none' : 'pointer-events-auto'}`}>
         <div className="rounded-md border border-[#C89B49]/30 bg-[#0C1117]/84 p-2.5 backdrop-blur-md sm:p-3.5">
           <div className="flex items-center justify-between text-[11px] font-semibold text-[#D9D2C4] tabular-nums">
             <span className="inline-flex items-center gap-1.5">
               <Shield className="h-3.5 w-3.5 text-[#C89B49]" aria-hidden="true" />
-              Gate
+              South Gate
             </span>
             <span>{hud.gateHp}/{hud.gateMaxHp}</span>
           </div>
-          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/12">
             <div
               className="h-full rounded-full transition-[width] duration-150"
               style={{
@@ -289,37 +288,52 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             />
           </div>
 
-          {!touchMode && (
-            <>
-              <div className="mt-3 border-t border-white/10 pt-2.5 text-[11px] text-[#C2CCD4] tabular-nums">
-                <p className="font-semibold text-[#E5C17A]">Autonomous Realm</p>
-                <div className="mt-1.5 flex justify-between"><span>Population</span><strong className="text-[#F3EEE2]">{hud.population}</strong></div>
-                <div className="mt-1 flex justify-between"><span>Treasury</span><strong className="text-[#F3EEE2]">{hud.treasury}g{hud.nextTierCost ? ` / ${hud.nextTierCost}g` : ''}</strong></div>
-                <div className="mt-1 flex justify-between"><span>Food stores</span><strong className="text-[#F3EEE2]">{hud.food}</strong></div>
-                <div className="mt-1 flex justify-between">
-                  <span className="inline-flex items-center gap-1"><Users className="h-3 w-3" />AI Archers</span>
-                  <strong className="text-[#F3EEE2]">{hud.garrisonArchers}</strong>
-                </div>
-                <div className="mt-1 flex justify-between"><span>Kills · Wins</span><strong className="text-[#F3EEE2]">{hud.totalKills} · {hud.wavesWon}</strong></div>
-              </div>
-            </>
-          )}
+          <div className="mt-2.5 flex items-center justify-between text-[11px] font-semibold text-[#D9D2C4] tabular-nums">
+            <span>Energy</span>
+            <span>{hud.guardEnergy}%</span>
+          </div>
+          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+            <div
+              className="h-full rounded-full bg-[#6DA888] transition-[width] duration-150"
+              style={{width: `${energyPct}%`}}
+            />
+          </div>
 
-          {!hud.waveActive && !hud.gameOver && (
-            <button
-              type="button"
-              onClick={() => engineRef.current?.callWaveNow()}
-              className="pointer-events-auto myrenthia-btn-gold mt-2.5 inline-flex min-h-[34px] w-full cursor-pointer items-center justify-center gap-1.5 px-3 py-1.5 text-[11px] font-bold tracking-[0.04em]"
-            >
-              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Sound Horn (Wave)</span>
-            </button>
+          {!touchMode && (
+            <div className="mt-3 border-t border-white/10 pt-2.5 text-[11px] text-[#C2CCD4] tabular-nums">
+              <p className="font-semibold text-[#E5C17A]">Autonomous Realm</p>
+              <div className="mt-1.5 flex justify-between"><span>Citizens</span><strong className="text-[#F3EEE2]">{hud.population}</strong></div>
+              <div className="mt-1 flex justify-between"><span>Guards on duty</span><strong className="text-[#F3EEE2]">{hud.garrisonGuards}</strong></div>
+              <div className="mt-1 flex justify-between"><span>Treasury</span><strong className="text-[#F3EEE2]">{hud.treasury}g{hud.nextTierCost ? ` / ${hud.nextTierCost}g` : ''}</strong></div>
+              <div className="mt-1 flex justify-between"><span>Food stores</span><strong className="text-[#F3EEE2]">{hud.food}</strong></div>
+              {hud.warsWon > 0 && (
+                <div className="mt-1 flex justify-between"><span>Wars won</span><strong className="text-[#F3EEE2]">{hud.warsWon}</strong></div>
+              )}
+              {hud.townEvent && !hud.waveActive && (
+                <p className="mt-2 inline-flex w-full items-center gap-1.5 rounded border border-[#C89B49]/30 bg-[#C89B49]/12 px-2 py-1 text-[10.5px] font-medium text-[#F1DCA0]">
+                  <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{hud.townEvent}</span>
+                </p>
+              )}
+            </div>
           )}
         </div>
       </aside>
 
-      {/* RIGHT ARMORY — Weapons, Upgrade & Gate Repair */}
+      {/* RIGHT ARMORY & CAMERA POV TOGGLE (TPV GTA ↔ FPV Duty) */}
       <aside className="pointer-events-auto absolute top-14 right-3 z-10 w-[166px] sm:top-[64px] sm:right-5 sm:w-[228px]">
+        <button
+          type="button"
+          onClick={() => {
+            playMenuPress();
+            engineRef.current?.toggleCameraMode();
+          }}
+          className="myrenthia-btn-iron mb-1.5 inline-flex min-h-[34px] w-full cursor-pointer items-center justify-center gap-1.5 px-3 py-1 text-[11px] font-semibold"
+        >
+          <Eye className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+          <span>{hud.cameraMode === 'fpv' ? 'FPV · First Person (V)' : 'TPV · Third Person (V)'}</span>
+        </button>
+
         {touchMode && (
           <button
             type="button"
@@ -331,7 +345,9 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         )}
 
         <div className={`rounded-md border border-[#C89B49]/30 bg-[#0C1117]/84 p-3 backdrop-blur-md ${touchMode ? (kitOpen ? 'mt-1.5 block' : 'hidden') : 'block'}`}>
-          <p className="text-[11px] font-semibold text-[#E5C17A]">Guard Armory</p>
+          <p className="text-[11px] font-semibold text-[#E5C17A]">
+            {hud.nearForge ? 'Blacksmith Forge' : 'Guard Armory'}
+          </p>
 
           <div className="mt-2 flex flex-col gap-1.5">
             {WEAPON_ORDER.map((id) => {
@@ -383,21 +399,60 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
 
           {!touchMode && (
             <p className="mt-2.5 border-t border-white/10 pt-2 text-[10.5px] leading-relaxed text-[#9DA7B0]">
-              WASD move · Shift run · Space jump · Drag aim · Click / F fire
+              WASD walk · Shift run · V camera · E rest · Drag look · Click / F fire
             </p>
           )}
         </div>
       </aside>
 
-      {/* Bottom Event Banner */}
-      {hud.banner && !hud.gameOver && (
-        <div className="pointer-events-none absolute bottom-4 left-1/2 max-w-[min(560px,calc(100%-24px))] -translate-x-1/2 rounded-md border border-[#C89B49]/40 bg-[#0B1016]/88 px-4 py-2 text-center text-xs font-medium text-[#F2E9D8] backdrop-blur-md sm:bottom-5 sm:text-[13px]">
+      {/* Contextual Guard Barracks Sleep Quarters Prompt */}
+      {hud.nearBed && !hud.waveActive && !hud.gameOver && !hud.sleeping && (
+        <div className="pointer-events-auto absolute bottom-16 left-1/2 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-md border border-[#C89B49]/55 bg-[#0B1016]/92 px-4 py-2.5 backdrop-blur-md">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F1DCA0]">
+            <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+            Guard Barracks
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              playMenuPress();
+              engineRef.current?.sleepAtBarracks('dawn');
+            }}
+            className="myrenthia-btn-gold inline-flex min-h-[34px] cursor-pointer items-center px-3.5 py-1 text-[11px] font-bold"
+          >
+            Sleep to Dawn (E)
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              playMenuPress();
+              engineRef.current?.sleepAtBarracks('week');
+            }}
+            className="myrenthia-btn-iron inline-flex min-h-[34px] cursor-pointer items-center px-3.5 py-1 text-[11px] font-semibold"
+          >
+            Rest 1 Week
+          </button>
+        </div>
+      )}
+
+      {/* Subtle Town Noticeboard / Blacksmith context badge */}
+      {hud.nearNoticeboard && !hud.nearBed && !hud.waveActive && !hud.gameOver && (
+        <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-md border border-[#C89B49]/35 bg-[#0B1016]/88 px-4 py-2 text-center text-xs text-[#E8DFCE] backdrop-blur-md">
+          {hud.townEvent
+            ? `Noticeboard · Today: ${hud.townEvent}`
+            : `Noticeboard · Peaceful watch · ${hud.season} Year ${hud.year}`}
+        </div>
+      )}
+
+      {/* Bottom Realm Event Banner */}
+      {hud.banner && !hud.gameOver && !hud.sleeping && (
+        <div className="pointer-events-none absolute bottom-4 left-1/2 max-w-[min(580px,calc(100%-24px))] -translate-x-1/2 rounded-md border border-[#C89B49]/40 bg-[#0B1016]/88 px-4 py-2 text-center text-xs font-medium text-[#F2E9D8] backdrop-blur-md sm:bottom-5 sm:text-[13px]">
           {hud.banner}
         </div>
       )}
 
       {/* MOBILE LANDSCAPE TOUCH CONTROLS */}
-      {touchMode && !hud.gameOver && !hud.paused && (
+      {touchMode && !hud.gameOver && !hud.paused && !hud.sleeping && (
         <>
           <div
             role="application"
@@ -443,13 +498,34 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         </>
       )}
 
+      {/* SERENE SLEEP FADE OVERLAY */}
+      <AnimatePresence>
+        {hud.sleeping && (
+          <motion.div
+            key="sleep-overlay"
+            initial={{opacity: 0}}
+            animate={{opacity: 1}}
+            exit={{opacity: 0}}
+            transition={{duration: 0.35}}
+            className="pointer-events-auto absolute inset-0 z-40 grid place-items-center bg-[#06090E]/96 text-center"
+          >
+            <div>
+              <Moon className="mx-auto h-7 w-7 text-[#E5C17A]" aria-hidden="true" />
+              <p className="myrenthia-title-gold mt-3 text-xl font-bold tracking-[0.14em]">
+                {hud.sleepLabel ?? 'Resting…'}
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* PAUSE OVERLAY */}
       {hud.paused && !hud.gameOver && (
         <div className="pointer-events-auto absolute inset-0 z-30 grid place-items-center bg-[#070A0E]/72 p-6 backdrop-blur-sm">
           <div className="flex w-full max-w-xs flex-col items-center rounded-md border border-[#C89B49]/45 bg-[#0D131A]/95 p-7 text-center">
             <h2 className="myrenthia-title-gold text-2xl font-bold tracking-[0.14em]">Paused</h2>
             <p className="mt-1.5 text-xs text-[#B9C3CC] tabular-nums">
-              Year {hud.year} · Day {hud.day} · {hud.castleName}
+              Year {hud.year} · Day {hud.day} · {hud.clockText} · {hud.castleName}
             </p>
             <div className="mt-6 flex w-full flex-col gap-2.5">
               <button
@@ -457,7 +533,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 onClick={() => engineRef.current?.setPaused(false)}
                 className="myrenthia-btn-gold min-h-[44px] w-full cursor-pointer text-sm font-bold"
               >
-                Resume Watch
+                Resume
               </button>
               <button
                 type="button"
@@ -486,10 +562,10 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
           <div className="flex w-full max-w-sm flex-col items-center rounded-md border border-[#C89B49]/50 bg-[#0D131A]/96 p-7 text-center">
             <h2 className="myrenthia-title-gold text-2xl font-bold tracking-[0.14em]">Gate Fallen</h2>
             <p className="mt-2 text-sm text-[#CFD6DC]">
-              The south gate broke on Wave {hud.waveNumber} (Year {hud.year}, Day {hud.day}).
+              The south gate broke during Year {hud.year}, Day {hud.day}.
             </p>
             <p className="mt-1 text-xs text-[#9EA9B3] tabular-nums">
-              {hud.totalKills} enemies defeated · {hud.wavesWon} waves held
+              {hud.totalKills} enemies defeated · {hud.wavesWon} raids · {hud.warsWon} wars
             </p>
             <div className="mt-6 flex w-full flex-col gap-2.5">
               <button
@@ -498,7 +574,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 className="myrenthia-btn-gold inline-flex min-h-[46px] w-full cursor-pointer items-center justify-center gap-2 text-sm font-bold"
               >
                 <RotateCcw className="h-4 w-4" />
-                Rebuild &amp; Hold Again
+                Rebuild &amp; Continue
               </button>
               <button
                 type="button"

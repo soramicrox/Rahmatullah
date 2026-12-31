@@ -8,6 +8,12 @@ export type MyrenthiaLaunchMode = 'new' | 'load';
 
 export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
 
+export type TimePeriod = 'Dawn' | 'Morning' | 'Afternoon' | 'Dusk' | 'Night';
+
+export type CameraMode = 'tpv' | 'fpv';
+
+export type ThreatType = 'none' | 'monsters' | 'invasion';
+
 export type WeaponId = 'longbow' | 'crossbow' | 'arbalest';
 
 export interface LoadProgress {
@@ -20,7 +26,7 @@ export interface LoadProgress {
 
 export interface MyrenthiaSaveData {
   version: number;
-  /** Elapsed in-game hours (24h = 1 day, 7d = 1 week, 28d = 1 month, 112d = 1 year / 4 seasons) */
+  /** Elapsed in-game hours (24h = 1 day [30 real mins], 7d = 1 week, 28d = 1 month, 112d = 1 year) */
   totalHours: number;
   day: number;
   season: Season;
@@ -34,9 +40,13 @@ export interface MyrenthiaSaveData {
   food: number;
   gateHp: number;
   gateMaxHp: number;
+  energy: number;
   waveNumber: number;
   wavesWon: number;
+  warsWon: number;
   totalKills: number;
+  nextMonsterDay: number;
+  nextWarYear: number;
   startedAt: string;
   lastPlayedAt: string;
 }
@@ -49,8 +59,12 @@ export interface MyrenthiaHudSnapshot {
   year: number;
   season: Season;
   hourOfDay: number;
+  timePeriod: TimePeriod;
+  clockText: string;
   guardHp: number;
   guardMaxHp: number;
+  guardEnergy: number;
+  guardMaxEnergy: number;
   gateHp: number;
   gateMaxHp: number;
   gold: number;
@@ -64,14 +78,23 @@ export interface MyrenthiaHudSnapshot {
   population: number;
   treasury: number;
   food: number;
-  garrisonArchers: number;
+  garrisonGuards: number;
+  citizenCount: number;
+  townEvent: string | null;
   waveNumber: number;
   wavesWon: number;
+  warsWon: number;
   totalKills: number;
   waveActive: boolean;
+  threatType: ThreatType;
   enemiesRemaining: number;
-  nextWaveDays: number;
   onWall: boolean;
+  nearBed: boolean;
+  nearForge: boolean;
+  nearNoticeboard: boolean;
+  cameraMode: CameraMode;
+  sleeping: boolean;
+  sleepLabel: string | null;
   gameOver: boolean;
   banner: string | null;
   webglError: string | null;
