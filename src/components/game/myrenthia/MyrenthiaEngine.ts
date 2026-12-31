@@ -18,7 +18,7 @@ import {PointLight} from '@babylonjs/core/Lights/pointLight';
 import {ShadowGenerator} from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import {ColorCurves} from '@babylonjs/core/Materials/colorCurves';
 import {ImageProcessingConfiguration} from '@babylonjs/core/Materials/imageProcessingConfiguration';
-import type {Material} from '@babylonjs/core/Materials/material';
+import {Material} from '@babylonjs/core/Materials/material';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
@@ -842,6 +842,24 @@ export class MyrenthiaEngine {
         try {
           const meadow = await SceneLoader.LoadAssetContainerAsync('', artRoot + 'southern-meadow-' + artProfile + '.glb', scene);
           if (this.disposed) { meadow.dispose(); return; }
+          // Fade the sculpted surface into the existing valley at its boundaries.
+          for (const mesh of meadow.meshes) {
+            if (!(mesh instanceof Mesh) || mesh.material?.name !== 'Meadow soil and turf') continue;
+            const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
+            if (!positions) continue;
+            const colors: number[] = [];
+            for (let i = 0; i < positions.length; i += 3) {
+              const x = Math.abs(positions[i]);
+              const z = positions[i + 2];
+              const edge = Math.min(x - 5.8, 24 - x, z - 1.8, 40 - z);
+              const t = Math.max(0, Math.min(1, (edge - 0.65) / 4.2));
+              colors.push(1, 1, 1, t * t * (3 - 2 * t));
+            }
+            mesh.setVerticesData(VertexBuffer.ColorKind, colors, false, 4);
+            mesh.useVertexColors = true;
+            mesh.hasVertexAlpha = true;
+            mesh.material.transparencyMode = Material.MATERIAL_ALPHABLEND;
+          }
           this.meadowAssets = meadow;
         } catch (error) {
           console.warn('Myrenthia southern meadow could not be loaded:', error);
