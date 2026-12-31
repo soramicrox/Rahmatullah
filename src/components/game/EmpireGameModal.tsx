@@ -271,9 +271,12 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
               <button aria-label="Fire weapon" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.fire(); }} style={{...actionButton, width: 68, height: 58, fontSize: 11, touchAction: 'none', background: 'rgba(141,54,39,.84)'}}>
                 <Crosshair size={18} /> FIRE
               </button>
+              <button aria-label="Talk to nearby resident" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.interactWithNearestNpc(); }} style={{...actionButton, width: 68, height: 48, fontSize: 10, touchAction: 'none', background: 'rgba(20,24,22,.82)'}}>
+                <Users size={16} /> TALK
+              </button>
             </div>
             <div style={{position: 'absolute', right: 92, bottom: 25, maxWidth: 118, padding: '7px 9px', borderRadius: 8, color: 'rgba(243,231,202,.78)', background: 'rgba(12,17,15,.52)', fontSize: 9, lineHeight: 1.35, textAlign: 'right'}}>
-              Drag open screen to aim. Tap F near a resident to talk.
+              Drag open screen to aim. Tap TALK beside a resident.
             </div>
           </div>
         )}
@@ -299,7 +302,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             ...panelStyle,
             position: 'absolute',
             left: '50%',
-            bottom: touchMode ? 148 : 22,
+            bottom: touchMode ? 210 : 22,
             transform: 'translateX(-50%)',
             maxWidth: 'min(660px, calc(100% - 32px))',
             padding: '11px 17px',
