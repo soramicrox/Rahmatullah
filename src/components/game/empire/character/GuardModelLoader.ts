@@ -51,6 +51,13 @@ export async function loadGuardModel(
     }
   }
 
+  const renderableMeshes = imported.meshes.filter((mesh) => mesh.getTotalVertices() > 0);
+  if (renderableMeshes.length === 0) {
+    for (const mesh of imported.meshes) mesh.dispose(false, false);
+    throw new Error('The GLB loaded but contained no renderable character meshes.');
+  }
+  for (const mesh of renderableMeshes) mesh.setEnabled(true);
+
   const animationGroups = imported.animationGroups ?? [];
   let disposed = false;
 
