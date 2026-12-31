@@ -594,7 +594,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
       {isGameOpen && (GameModal ? (
         <GameModal onClose={handleCloseGame} />
       ) : (
-        <div role="status" aria-live="polite" style={{position:'fixed',inset:0,zIndex:10000,display:'grid',placeItems:'center',background:'#111713',color:'#f3e7ca',fontFamily:'Inter,system-ui,sans-serif'}}>
+        <div role="status" aria-live="polite" style={{position:'fixed',inset:0,zIndex:10000,display:'grid',placeItems:'center',background:'#111713',color:'#f3e7ca',fontFamily:'Inter,system-ui,sans-serif',visibility:'visible'}}>
           <style>{'@media (orientation:portrait) and (max-width:900px){.empire-launch-loading{width:100dvh!important;height:100vw!important;left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%) rotate(90deg)!important}}'}</style>
           <div className="empire-launch-loading" style={{position:'absolute',inset:0,display:'grid',placeItems:'center',background:'#111713'}}><div style={{textAlign:'center',padding:24}}><div style={{color:'#d4ad69',fontSize:12,letterSpacing:'.22em',fontWeight:800}}>EMPIRE OF CROWNS</div><div style={{marginTop:14,fontSize:14}}>Preparing the watch menu…</div><div style={{margin:'18px auto 0',width:180,height:3,background:'rgba(243,231,202,.15)',overflow:'hidden'}}><div style={{width:'45%',height:'100%',background:'#d4ad69'}} /></div></div></div>
         </div>
