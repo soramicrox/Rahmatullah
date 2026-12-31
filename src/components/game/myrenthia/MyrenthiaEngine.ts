@@ -80,6 +80,31 @@ interface AlliedArcher {
   slotX: number;
 }
 
+interface DustMote {
+  mesh: Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  phase: number;
+  baseScale: number;
+}
+
+const GAMEPLAY_CAM_ALPHA = -Math.PI / 2;
+const GAMEPLAY_CAM_BETA = 1.19;
+const GAMEPLAY_CAM_RADIUS = 7.8;
+const INTRO_LERP_DURATION = 1.5;
+
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function lerpAngle(from: number, to: number, t: number): number {
+  let diff = to - from;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return from + diff * t;
+}
+
 export class MyrenthiaEngine {
   private engine: Engine | null = null;
   private scene: Scene | null = null;
@@ -145,11 +170,29 @@ export class MyrenthiaEngine {
   private currentSeason: Season;
   private webglError: string | null = null;
 
+  // Real-time dawn intro & 1.5s camera lerp state
+  private introPhase: 'intro' | 'transition' | 'gameplay' = 'intro';
+  private introOrbitAngle = 0.62;
+  private introTransitionElapsed = 0;
+  private lerpFromAlpha = 0.62;
+  private lerpFromBeta = 1.2;
+  private lerpFromRadius = 18.5;
+  private lerpFromTarget = new Vector3(0, 3.2, 2.2);
+  private dustMotes: DustMote[] = [];
+
   private readonly onHud: (snapshot: MyrenthiaHudSnapshot) => void;
   private readonly canvas: HTMLCanvasElement;
 
   private readonly handleKeyDown = (e: KeyboardEvent) => {
     const key = e.key.toLowerCase();
+    if (this.introPhase === 'intro') {
+      if (key === 'enter' || key === ' ') {
+        e.preventDefault();
+        this.startWatch();
+      }
+      return;
+    }
+    if (this.introPhase !== 'gameplay') return;
     this.keys.add(key);
     if (key === '1') this.selectWeapon('longbow');
     if (key === '2') this.selectWeapon('crossbow');
@@ -163,20 +206,27 @@ export class MyrenthiaEngine {
   };
 
   private readonly handlePointerDown = (e: PointerEvent) => {
+    if (this.introPhase !== 'gameplay') return;
     if (e.button === 0) {
       this.pointerDown = {x: e.clientX, y: e.clientY, moved: false};
     }
   };
 
   private readonly handlePointerMove = (e: PointerEvent) => {
-    if (!this.pointerDown) return;
+    if (this.introPhase !== 'gameplay' || !this.pointerDown) return;
     if (Math.hypot(e.clientX - this.pointerDown.x, e.clientY - this.pointerDown.y) > 7) {
       this.pointerDown.moved = true;
     }
   };
 
   private readonly handlePointerUp = () => {
-    if (this.pointerDown && !this.pointerDown.moved && !this.paused && !this.gameOver) {
+    if (
+      this.introPhase === 'gameplay' &&
+      this.pointerDown &&
+      !this.pointerDown.moved &&
+      !this.paused &&
+      !this.gameOver
+    ) {
       this.fireWeapon();
     }
     this.pointerDown = null;
@@ -234,34 +284,32 @@ export class MyrenthiaEngine {
       wallGlow.intensity = 0.9;
       wallGlow.range = 18;
 
-      // Camera behind guard looking out across the valley (+Z)
+      // Start camera on wide cinematic dawn orbit around the castle (controls attached after Start Watch lerp!)
       const camera = new ArcRotateCamera(
         'guardCam',
-        -Math.PI / 2,
-        1.19,
-        7.8,
-        new Vector3(0, CASTLE_LAYOUT.wallY + 1.7, 4.3),
+        this.introOrbitAngle,
+        1.22,
+        19.2,
+        new Vector3(0, 3.2, 1.8),
         scene,
       );
       camera.lowerBetaLimit = 0.58;
       camera.upperBetaLimit = 1.48;
       camera.lowerRadiusLimit = 4.6;
-      camera.upperRadiusLimit = 13.5;
+      camera.upperRadiusLimit = 24;
       camera.angularSensibilityX = 520;
       camera.angularSensibilityY = 580;
       camera.wheelPrecision = 30;
       camera.panningSensibility = 0;
-      camera.attachControl(this.canvas, true);
       this.camera = camera;
 
       this.buildWorldTerrain(scene);
       this.buildCastle(scene);
       this.buildPlayerGuard(scene);
+      this.buildDawnDustParticles(scene);
       this.applyTierVisibility(this.activeTier, false);
       this.syncAlliedArchers();
-      this.applySeasonVisuals(this.currentSeason);
-
-      this.setBanner(`Watch begins · ${getCastleTierSpec(this.activeTier).name}`);
+      this.applyDawnLighting(0); // Full golden sunrise atmosphere for the intro orbit
 
       window.addEventListener('keydown', this.handleKeyDown);
       window.addEventListener('keyup', this.handleKeyUp);
@@ -909,6 +957,97 @@ export class MyrenthiaEngine {
     }
   }
 
+  private buildDawnDustParticles(scene: Scene): void {
+    const mat = new StandardMaterial('mat-dawn-dust', scene);
+    mat.emissiveColor = new Color3(1.0, 0.85, 0.52);
+    mat.diffuseColor = new Color3(1.0, 0.88, 0.62);
+    mat.alpha = 0.62;
+    mat.disableLighting = true;
+
+    let s = 4201;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 0xffffffff;
+    };
+
+    const count = 68;
+    for (let i = 0; i < count; i += 1) {
+      const mesh = MeshBuilder.CreateSphere(`dust-${i}`, {diameter: 0.11, segments: 4}, scene);
+      mesh.position.set(
+        (rand() - 0.5) * 34,
+        0.8 + rand() * 10.5,
+        (rand() - 0.5) * 32 + 3,
+      );
+      mesh.material = mat;
+      const baseScale = 0.55 + rand() * 1.15;
+      mesh.scaling.setAll(baseScale);
+
+      this.dustMotes.push({
+        mesh,
+        vx: (rand() - 0.5) * 0.45,
+        vy: 0.18 + rand() * 0.34,
+        vz: (rand() - 0.5) * 0.45,
+        phase: rand() * Math.PI * 2,
+        baseScale,
+      });
+    }
+  }
+
+  private updateDustMotes(dt: number): void {
+    for (let i = 0; i < this.dustMotes.length; i += 1) {
+      const d = this.dustMotes[i];
+      d.mesh.position.x += (d.vx + Math.sin(this.elapsed * 0.7 + d.phase) * 0.25) * dt;
+      d.mesh.position.y += d.vy * dt;
+      d.mesh.position.z += (d.vz + Math.cos(this.elapsed * 0.6 + d.phase) * 0.22) * dt;
+
+      const shimmer = 0.78 + Math.sin(this.elapsed * 2.2 + d.phase) * 0.28;
+      d.mesh.scaling.setAll(d.baseScale * shimmer);
+
+      if (d.mesh.position.y > 12.2) {
+        d.mesh.position.y = 0.6;
+        d.mesh.position.x = (Math.random() - 0.5) * 34;
+        d.mesh.position.z = (Math.random() - 0.5) * 32 + 3;
+      }
+    }
+  }
+
+  /** Smoothly blends warm golden dawn lighting into the active season's daylight (t: 0..1). */
+  private applyDawnLighting(t: number): void {
+    if (!this.scene || !this.sun || !this.hemi || !this.mats) return;
+    const v = SEASON_VISUALS[this.currentSeason];
+    const mix = (a: number, b: number) => a + (b - a) * t;
+
+    const skyR = mix(0.36, v.skyColor[0]);
+    const skyG = mix(0.28, v.skyColor[1]);
+    const skyB = mix(0.34, v.skyColor[2]);
+    this.scene.clearColor = new Color4(skyR, skyG, skyB, 1);
+
+    this.scene.fogColor = new Color3(
+      mix(0.68, v.fogColor[0]),
+      mix(0.49, v.fogColor[1]),
+      mix(0.36, v.fogColor[2]),
+    );
+    this.scene.fogDensity = mix(0.0135, v.fogDensity);
+
+    this.sun.diffuse = new Color3(
+      mix(1.0, v.sunColor[0]),
+      mix(0.7, v.sunColor[1]),
+      mix(0.38, v.sunColor[2]),
+    );
+    this.sun.intensity = mix(1.58, v.sunIntensity);
+    this.sun.direction = new Vector3(
+      mix(-0.72, -0.45),
+      mix(-0.34, -0.78),
+      mix(0.58, 0.42),
+    );
+    this.hemi.intensity = mix(0.62, 0.72);
+    this.mats.ground.diffuseColor = new Color3(
+      mix(0.4, v.groundTint[0]),
+      mix(0.37, v.groundTint[1]),
+      mix(0.24, v.groundTint[2]),
+    );
+  }
+
   private update(dt: number): void {
     this.elapsed += dt;
     if (this.bannerTimer > 0) {
@@ -916,7 +1055,7 @@ export class MyrenthiaEngine {
       if (this.bannerTimer <= 0) this.bannerMessage = null;
     }
 
-    // Animate cloth banners & brazier flames smoothly
+    // Animate cloth banners, brazier flames & floating golden dust motes in EVERY phase!
     this.banners.forEach((b, i) => {
       b.rotation.x = 0.08 + Math.sin(this.elapsed * 2.6 + i) * 0.12;
       b.rotation.z = Math.sin(this.elapsed * 1.9 + i * 1.2) * 0.05;
@@ -925,6 +1064,47 @@ export class MyrenthiaEngine {
       const s = 0.88 + Math.sin(this.elapsed * 8.5 + f.phase) * 0.14;
       f.mesh.scaling.set(s, 0.9 + Math.sin(this.elapsed * 11.2 + f.phase) * 0.18, s);
     });
+    this.updateDustMotes(dt);
+
+    // Subtle living guard idle breathing during intro & transition
+    if (this.introPhase !== 'gameplay' && this.guardTorso && this.guardCloak) {
+      this.guardTorso.position.y = 0.78 + Math.sin(this.elapsed * 2.1) * 0.025;
+      this.guardCloak.rotation.x = 0.16 + Math.sin(this.elapsed * 2.4) * 0.06;
+    }
+
+    // INTRO ORBIT: Slow sweeping dawn showcase around the small castle
+    if (this.introPhase === 'intro' && this.camera) {
+      this.introOrbitAngle += dt * 0.135;
+      this.camera.alpha = this.introOrbitAngle;
+      this.camera.beta = 1.2 + Math.sin(this.elapsed * 0.25) * 0.06;
+      this.camera.radius = 19.2 + Math.sin(this.elapsed * 0.22) * 1.1;
+      this.camera.setTarget(new Vector3(0, 3.15 + Math.sin(this.elapsed * 0.3) * 0.2, 1.8));
+      return;
+    }
+
+    // TRANSITION: Smooth 1.5s ease-in-out cubic lerp directly behind the wall guard
+    if (this.introPhase === 'transition' && this.camera) {
+      this.introTransitionElapsed += dt;
+      const rawT = Math.min(1, this.introTransitionElapsed / INTRO_LERP_DURATION);
+      const t = easeInOutCubic(rawT);
+      const targetEnd = this.guardPos.add(new Vector3(0, 1.7, 0));
+
+      this.camera.alpha = lerpAngle(this.lerpFromAlpha, GAMEPLAY_CAM_ALPHA, t);
+      this.camera.beta = this.lerpFromBeta + (GAMEPLAY_CAM_BETA - this.lerpFromBeta) * t;
+      this.camera.radius = this.lerpFromRadius + (GAMEPLAY_CAM_RADIUS - this.lerpFromRadius) * t;
+      this.camera.setTarget(Vector3.Lerp(this.lerpFromTarget, targetEnd, t));
+      this.applyDawnLighting(t);
+
+      if (rawT >= 1) {
+        this.camera.upperRadiusLimit = 13.5;
+        this.camera.attachControl(this.canvas, true);
+        this.introPhase = 'gameplay';
+        this.applySeasonVisuals(this.currentSeason);
+        this.setBanner(`Dawn watch begins · ${getCastleTierSpec(this.activeTier).name}`);
+        this.emitHud();
+      }
+      return;
+    }
 
     if (this.gameOver) return;
 
@@ -1359,7 +1539,20 @@ export class MyrenthiaEngine {
     this.jumpQueued = true;
   }
 
+  startWatch(): void {
+    if (this.introPhase !== 'intro' || !this.camera) return;
+    this.lerpFromAlpha = this.camera.alpha;
+    this.lerpFromBeta = this.camera.beta;
+    this.lerpFromRadius = this.camera.radius;
+    this.lerpFromTarget = this.camera.getTarget().clone();
+    this.introTransitionElapsed = 0;
+    this.introPhase = 'transition';
+    playWaveHorn();
+    this.emitHud();
+  }
+
   setPaused(paused: boolean): void {
+    if (this.introPhase !== 'gameplay') return;
     this.paused = paused;
     this.emitHud();
   }
@@ -1405,6 +1598,7 @@ export class MyrenthiaEngine {
       banner: this.bannerMessage,
       webglError: this.webglError,
       paused: this.paused,
+      introPhase: this.introPhase,
     });
   }
 

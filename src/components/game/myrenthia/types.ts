@@ -76,6 +76,7 @@ export interface MyrenthiaHudSnapshot {
   banner: string | null;
   webglError: string | null;
   paused: boolean;
+  introPhase: 'intro' | 'transition' | 'gameplay';
 }
 
 export interface MenuAssets {

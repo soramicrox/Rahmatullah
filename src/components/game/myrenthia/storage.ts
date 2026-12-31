@@ -66,7 +66,7 @@ export function createNewMyrenthiaSave(): MyrenthiaSaveData {
   const baseGate = CASTLE_TIERS[0].maxGateHp;
   const data: MyrenthiaSaveData = {
     version: 2,
-    totalHours: 14, // Starts in crisp late-afternoon watch light
+    totalHours: 6.5, // Starts at golden dawn matching the real-time castle intro
     day: 1,
     season: 'Spring',
     gold: 40,

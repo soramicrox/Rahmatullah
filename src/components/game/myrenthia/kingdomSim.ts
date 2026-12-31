@@ -27,7 +27,7 @@ export class KingdomSimulation {
     this.state = {...initialSave};
     this.lastDay = this.day;
     this.lastSeason = this.season;
-    const baseWaveDay = this.state.waveNumber === 0 ? 3 : this.day + WAVE_INTERVAL_DAYS;
+    const baseWaveDay = this.state.waveNumber === 0 ? 4 : this.day + WAVE_INTERVAL_DAYS;
     this.nextWaveDay = Math.max(this.day + 1, baseWaveDay);
   }
 

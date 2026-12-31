@@ -89,6 +89,7 @@ const INITIAL_HUD: MyrenthiaHudSnapshot = {
   banner: null,
   webglError: null,
   paused: false,
+  introPhase: 'intro',
 };
 
 function settleDelay(ms: number, signal: AbortSignal): Promise<void> {
@@ -617,6 +618,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
             />
             <GameHud
               hud={hud}
+              launchMode={launchMode}
               engineRef={engineRef}
               onReturnToMenu={handleReturnToMenu}
               onExit={handleExit}

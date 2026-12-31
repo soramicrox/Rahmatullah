@@ -1,7 +1,9 @@
 import {useEffect, useRef, useState} from 'react';
 import type {PointerEvent as ReactPointerEvent} from 'react';
+import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {
   ArrowLeft,
+  ChevronRight,
   ChevronUp,
   Coins,
   Crosshair,
@@ -22,17 +24,21 @@ import {
   getUpgradeCost,
   getWeaponDamage,
 } from './constants';
+import {MyrenthiaCrest} from './MyrenthiaCrest';
 import type {MyrenthiaEngine} from './MyrenthiaEngine';
-import type {MyrenthiaHudSnapshot, WeaponId} from './types';
+import {playMenuHover, playMenuPress} from './uiAudio';
+import type {MyrenthiaHudSnapshot, MyrenthiaLaunchMode, WeaponId} from './types';
 
 interface GameHudProps {
   hud: MyrenthiaHudSnapshot;
+  launchMode: MyrenthiaLaunchMode;
   engineRef: React.RefObject<MyrenthiaEngine | null>;
   onReturnToMenu: () => void;
   onExit: () => void;
 }
 
-export function GameHud({hud, engineRef, onReturnToMenu, onExit}: GameHudProps) {
+export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: GameHudProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [touchMode, setTouchMode] = useState(false);
   const [kitOpen, setKitOpen] = useState(false);
   const [stick, setStick] = useState({x: 0, y: 0});
@@ -130,6 +136,76 @@ export function GameHud({hud, engineRef, onReturnToMenu, onExit}: GameHudProps) 
           </div>
         </div>
       </div>
+    );
+  }
+
+  // Real-time in-engine dawn intro & 1.5s camera lerp overlay
+  if (hud.introPhase !== 'gameplay') {
+    return (
+      <AnimatePresence>
+        <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between overflow-hidden select-none">
+          {/* Subtle cinematic top matte band */}
+          <motion.div
+            aria-hidden="true"
+            initial={prefersReducedMotion ? false : {opacity: 0, y: -16}}
+            animate={{
+              opacity: hud.introPhase === 'intro' ? 1 : 0,
+              y: hud.introPhase === 'intro' ? 0 : -24,
+            }}
+            transition={{duration: prefersReducedMotion ? 0 : 0.7, ease: [0.22, 1, 0.36, 1]}}
+            className="h-10 w-full bg-gradient-to-b from-[#06090D]/88 to-transparent sm:h-16"
+          />
+
+          {/* Subtle cinematic title & Start Watch action */}
+          <motion.div
+            initial={prefersReducedMotion ? false : {opacity: 0, y: 18}}
+            animate={{
+              opacity: hud.introPhase === 'intro' ? 1 : 0,
+              y: hud.introPhase === 'intro' ? 0 : 12,
+            }}
+            transition={{
+              duration: prefersReducedMotion ? 0 : hud.introPhase === 'intro' ? 0.95 : 0.45,
+              delay: hud.introPhase === 'intro' && !prefersReducedMotion ? 0.35 : 0,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+            className="flex flex-col items-center px-6 pb-8 text-center sm:pb-12"
+          >
+            <MyrenthiaCrest className="h-10 w-10 drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] sm:h-12 sm:w-12" />
+            <h1 className="myrenthia-title-gold mt-3 text-[clamp(2rem,5.2vw,4rem)] font-bold leading-none tracking-[0.22em]">
+              Myrenthia
+            </h1>
+            <p className="mt-2.5 text-xs tracking-[0.06em] text-[#EFE8D9]/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] sm:text-sm">
+              {launchMode === 'new'
+                ? 'Dawn breaks over the south wall. Your watch begins.'
+                : `Year ${hud.year} · ${hud.season} · ${hud.castleName}`}
+            </p>
+
+            <button
+              type="button"
+              onMouseEnter={playMenuHover}
+              onMouseDown={playMenuPress}
+              onClick={() => engineRef.current?.startWatch()}
+              className={`myrenthia-btn-gold group mt-6 inline-flex min-h-[48px] items-center justify-center gap-2.5 whitespace-nowrap px-8 py-3 text-sm font-bold tracking-[0.08em] sm:min-h-[52px] sm:px-10 sm:text-[15px] ${
+                hud.introPhase === 'intro' ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
+              }`}
+            >
+              <span>{launchMode === 'new' ? 'Start Watch' : 'Resume Watch'}</span>
+              <ChevronRight
+                className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-1"
+                strokeWidth={2.5}
+                aria-hidden="true"
+              />
+            </button>
+          </motion.div>
+
+          {/* Subtle bottom gradient grounding the title legibly over dawn stone */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-56 bg-gradient-to-t from-[#070A0F]/82 via-[#070A0F]/38 to-transparent transition-opacity duration-500"
+            style={{opacity: hud.introPhase === 'intro' ? 1 : 0}}
+          />
+        </div>
+      </AnimatePresence>
     );
   }
 
