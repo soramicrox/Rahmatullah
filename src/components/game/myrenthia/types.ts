@@ -12,7 +12,7 @@ export type TimePeriod = 'Dawn' | 'Morning' | 'Afternoon' | 'Dusk' | 'Night';
 
 export type ThreatType = 'none' | 'monsters' | 'invasion';
 
-export type ThreatPhase = 'peace' | 'warning' | 'combat';
+export type ThreatPhase = 'peace' | 'warning' | 'combat' | 'victory';
 
 export type InteriorId =
   | 'home'
@@ -32,7 +32,8 @@ export type ActiveLandmark =
   | 'hospital'
   | 'market'
   | 'keep'
-  | 'noticeboard';
+  | 'noticeboard'
+  | 'guard';
 
 export type MapLocationId =
   | 'home'
@@ -79,6 +80,7 @@ export interface MyrenthiaSaveData {
   gold: number;
   playerHp?: number;
   armorLevel?: number;
+  quiverLevel?: number;
   selectedWeapon: WeaponId;
   weaponLevels: Record<WeaponId, number>;
   unlockedWeapons: Record<WeaponId, boolean>;
@@ -99,6 +101,22 @@ export interface MyrenthiaSaveData {
   activeRivalId?: RivalKingdomId | null;
   startedAt: string;
   lastPlayedAt: string;
+}
+
+export interface AmbientBark {
+  id: number;
+  speaker: string;
+  text: string;
+}
+
+export interface VictorySummary {
+  threatType: ThreatType;
+  rivalName: string | null;
+  waveNumber: number;
+  bonusGold: number;
+  realmBonus: number;
+  dayAdvanced: number;
+  tierExpanded: number | null;
 }
 
 export interface MyrenthiaHudSnapshot {
@@ -123,6 +141,10 @@ export interface MyrenthiaHudSnapshot {
   weaponLevels: Record<WeaponId, number>;
   unlockedWeapons: Record<WeaponId, boolean>;
   weaponCooldownRatio: number;
+  ammo: number;
+  maxAmmo: number;
+  reloading: boolean;
+  quiverLevel: number;
   castleTier: number;
   castleName: string;
   nextTierName: string | null;
@@ -155,6 +177,9 @@ export interface MyrenthiaHudSnapshot {
   nearExitDoor: boolean;
   nearbyLandmark: ActiveLandmark;
   openLandmark: ActiveLandmark;
+  dialogueLine: string | null;
+  activeBark: AmbientBark | null;
+  victorySummary: VictorySummary | null;
   playerX: number;
   playerZ: number;
   playerYaw: number;

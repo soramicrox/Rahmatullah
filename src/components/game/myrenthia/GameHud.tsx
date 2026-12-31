@@ -4,6 +4,7 @@ import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUp,
   BedDouble,
   Beer,
   Calendar,
@@ -19,11 +20,13 @@ import {
   Home,
   LogOut,
   Map as MapIcon,
+  MessageSquare,
   Moon,
   Navigation,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Shield,
@@ -49,6 +52,7 @@ import {
   MARKET_STONE_COST,
   MARKET_TIMBER_COST,
   MARKET_TONIC_COST,
+  QUIVER_MAX_LEVEL,
   RIVAL_KINGDOMS,
   RIVAL_ORDER,
   TAVERN_DRINK_COST,
@@ -56,7 +60,9 @@ import {
   WEAPONS,
   WEAPON_ORDER,
   getArmorUpgradeCost,
+  getMaxAmmo,
   getPlayerMaxHp,
+  getQuiverUpgradeCost,
   getUpgradeCost,
   getWeaponDamage,
 } from './constants';
@@ -89,6 +95,7 @@ const LANDMARK_META: Record<Exclude<ActiveLandmark, 'none'>, {label: string; sub
   market: {label: 'Market Hall', sub: 'Travel tonics & repair timber'},
   keep: {label: "Lord's Keep", sub: 'Realm overview & garrison status'},
   noticeboard: {label: 'Noticeboard', sub: 'Scheduled festivals'},
+  guard: {label: 'Watch Guard', sub: 'Gate report & patrol briefing'},
 };
 
 const SHELL_ROTATED_QUERY = '(orientation: portrait) and (max-width: 900px)';
@@ -114,6 +121,7 @@ const MOBILE_SHORT_LABEL: Record<Exclude<ActiveLandmark, 'none'>, string> = {
   market: 'Shop',
   keep: 'Steward',
   noticeboard: 'Board',
+  guard: 'Talk',
 };
 
 function formatWaveTimer(sec: number): string {
@@ -229,6 +237,9 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const armorMaxed = hud.armorLevel >= ARMOR_MAX_LEVEL;
   const armorCost = getArmorUpgradeCost(hud.armorLevel);
   const canUpgradeArmor = !armorMaxed && hud.gold >= armorCost;
+  const quiverMaxed = hud.quiverLevel >= QUIVER_MAX_LEVEL;
+  const quiverCost = getQuiverUpgradeCost(hud.quiverLevel);
+  const canUpgradeQuiver = !quiverMaxed && hud.gold >= quiverCost;
   const activeRivalSpec = hud.activeRivalId ? RIVAL_KINGDOMS[hud.activeRivalId] : null;
 
   const waveRemainingSec = Math.max(0, hud.waveDurationSec - hud.waveElapsedSec);
@@ -1284,6 +1295,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                     {hud.nearbyLandmark === 'market' && <Store className="h-5 w-5" aria-hidden="true" />}
                     {hud.nearbyLandmark === 'keep' && <Crown className="h-5 w-5" aria-hidden="true" />}
                     {hud.nearbyLandmark === 'noticeboard' && <Calendar className="h-5 w-5" aria-hidden="true" />}
+                    {hud.nearbyLandmark === 'guard' && <MessageSquare className="h-5 w-5" aria-hidden="true" />}
                     <span className="mt-0.5">{MOBILE_SHORT_LABEL[hud.nearbyLandmark]}</span>
                   </button>
                 ) : hud.nearDoorBuilding ? (
@@ -1320,9 +1332,28 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 )
               ) : null}
 
+              {touchMode &&
+                !hud.paused &&
+                !hud.respawning &&
+                !hud.gameOver &&
+                hud.openLandmark === 'none' &&
+                hud.threatPhase !== 'victory' && (
+                  <button
+                    type="button"
+                    aria-label="Jump"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      engineRef.current?.triggerJump();
+                    }}
+                    className="pointer-events-auto absolute right-[104px] bottom-5 flex h-12 w-12 cursor-pointer items-center justify-center rounded-full border border-[#E5C17A]/40 bg-[#0A0E14]/48 text-[#F4E4BE] backdrop-blur-sm active:scale-90"
+                  >
+                    <ArrowUp className="h-4 w-4 text-[#E5C17A]" aria-hidden="true" />
+                  </button>
+                )}
+
               {!touchMode && !isWarning && hud.openLandmark === 'none' && (
                 <p className="rounded-sm bg-[#0A0E14]/32 px-2.5 py-1 text-[10px] tracking-[0.04em] text-[#E6DEC9]/72 backdrop-blur-sm">
-                  W/S walk · A/D turn · Drag look · M map · E interact
+                  W/S walk · A/D turn · Space jump · Drag look · M map · E interact
                 </p>
               )}
             </>
@@ -1368,6 +1399,26 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 })}
               </div>
 
+              {isCombat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playMenuPress();
+                    engineRef.current?.reloadAmmo();
+                  }}
+                  className={`pointer-events-auto flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition active:scale-95 ${
+                    hud.reloading
+                      ? 'border-[#E5C17A]/70 bg-[#C9A052]/28 text-[#FCE7B3]'
+                      : hud.ammo <= 3
+                        ? 'border-[#E06868]/70 bg-[#2C0E0E]/75 text-[#FAD4D4]'
+                        : 'border-[#E5C17A]/30 bg-[#0A0E14]/56 text-[#F4E6C4]'
+                  }`}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${hud.reloading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                  <span>{hud.reloading ? 'RELOAD' : `${hud.ammo}/${hud.maxAmmo}`}</span>
+                </button>
+              )}
+
               {touchMode && !hud.paused && !hud.gameOver && (
                 <button
                   type="button"
@@ -1387,6 +1438,123 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
           )}
         </div>
       )}
+
+      {/* ===== AMBIENT NPC-TO-NPC BANTER BUBBLE (Single non-overlapping slot with cooldown) ===== */}
+      <AnimatePresence>
+        {hud.introPhase === 'gameplay' &&
+          hud.activeBark &&
+          hud.openLandmark === 'none' &&
+          hud.threatPhase !== 'combat' &&
+          hud.threatPhase !== 'victory' &&
+          !hud.paused &&
+          !hud.gameOver && (
+            <motion.div
+              key={`bark-${hud.activeBark.id}`}
+              initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
+              animate={{opacity: 1, y: 0}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0, y: 6}}
+              transition={{duration: 0.22}}
+              className="pointer-events-none absolute bottom-20 left-1/2 z-25 w-[min(360px,calc(100%-2rem))] -translate-x-1/2 rounded-sm border border-[#E5C17A]/30 bg-[#0A0E14]/78 px-3.5 py-2 text-center shadow-[0_8px_24px_rgba(0,0,0,0.48)] backdrop-blur-md"
+            >
+              <span className="text-[9.5px] font-bold uppercase tracking-[0.12em] text-[#E5C17A]">
+                {hud.activeBark.speaker}
+              </span>
+              <p className="mt-0.5 text-[11px] italic leading-snug text-[#F0E8D6]">
+                “{hud.activeBark.text}”
+              </p>
+            </motion.div>
+          )}
+      </AnimatePresence>
+
+      {/* ===== WAVE VICTORY / REPAIR PHASE MODAL ===== */}
+      <AnimatePresence>
+        {hud.introPhase === 'gameplay' &&
+          hud.threatPhase === 'victory' &&
+          hud.victorySummary &&
+          !hud.paused &&
+          !hud.gameOver && (
+            <motion.div
+              key="wave-victory-modal"
+              initial={prefersReducedMotion ? false : {opacity: 0}}
+              animate={{opacity: 1}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0}}
+              className="pointer-events-auto absolute inset-0 z-45 flex items-center justify-center bg-[#06090D]/72 p-4 backdrop-blur-[3px]"
+            >
+              <div className="w-full max-w-md border border-[#E5C17A]/45 bg-[#10161F]/96 p-5 text-center shadow-[0_22px_64px_rgba(0,0,0,0.72)]">
+                <Crown className="mx-auto h-7 w-7 text-[#F2CA74]" aria-hidden="true" />
+                <h2 className="myrenthia-title-gold mt-2 text-xl font-bold tracking-[0.14em]">
+                  {hud.victorySummary.threatType === 'invasion'
+                    ? 'INVASION REPELLED'
+                    : `WAVE ${hud.victorySummary.waveNumber} CLEARED`}
+                </h2>
+                <p className="mt-1 text-xs text-[#D5CFC2]">
+                  {hud.victorySummary.rivalName
+                    ? `${hud.victorySummary.rivalName} forces retreated beyond the valley.`
+                    : `The south gate holds · +${hud.victorySummary.dayAdvanced} day(s) passed.`}
+                </p>
+
+                <div className="mt-4 grid grid-cols-3 gap-2 border-y border-[#E5C17A]/18 py-3 text-xs">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.08em] text-[#A9B3BC]">Gold</p>
+                    <p className="mt-0.5 font-mono font-bold text-[#F5D68F]">+{hud.victorySummary.bonusGold}g</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.08em] text-[#A9B3BC]">Treasury</p>
+                    <p className="mt-0.5 font-mono font-bold text-[#9BC7E3]">+{hud.victorySummary.realmBonus}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] uppercase tracking-[0.08em] text-[#A9B3BC]">Gate HP</p>
+                    <p className="mt-0.5 font-mono font-bold text-[#EAE2D0]">
+                      {hud.gateHp}/{hud.gateMaxHp}
+                    </p>
+                  </div>
+                </div>
+
+                {hud.victorySummary.tierExpanded !== null && (
+                  <p className="mt-3 rounded-sm border border-[#E5C17A]/35 bg-[#C9A052]/14 px-3 py-1.5 text-[11px] font-semibold text-[#FCE7B3]">
+                    Castle Evolved → {hud.castleName} (Tier {hud.victorySummary.tierExpanded})!
+                  </p>
+                )}
+
+                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    disabled={!canRepair}
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.closeVictory('repair');
+                    }}
+                    className="myrenthia-btn-iron inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Shield className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                    <span>Repair ({GATE_REPAIR_COST}g)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.closeVictory('forge');
+                    }}
+                    className="myrenthia-btn-iron inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold"
+                  >
+                    <Hammer className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                    <span>Blacksmith</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.closeVictory('town');
+                    }}
+                    className="myrenthia-btn-gold inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-bold"
+                  >
+                    <span>Return to Town</span>
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+      </AnimatePresence>
 
       {/* ===== LANDMARK DIALOG MODAL (tap backdrop or X to close; scrollable on short mobile screens) ===== */}
       <AnimatePresence>
@@ -1436,6 +1604,9 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                   {hud.openLandmark === 'noticeboard' && (
                     <Calendar className="h-5 w-5 text-[#E5C17A]" aria-hidden="true" />
                   )}
+                  {hud.openLandmark === 'guard' && (
+                    <MessageSquare className="h-5 w-5 text-[#E5C17A]" aria-hidden="true" />
+                  )}
                   <div>
                     <h2 className="myrenthia-title-gold text-base font-bold tracking-[0.08em]">
                       {openLandmarkMeta.label}
@@ -1454,6 +1625,42 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               </div>
 
               <div className="mt-4 space-y-3 text-xs text-[#E4DDD0]">
+                {hud.dialogueLine && (
+                  <p className="border-l-2 border-[#E5C17A]/60 bg-white/[0.03] px-3 py-2 text-[11px] italic leading-relaxed text-[#EFE6D2]">
+                    {hud.dialogueLine}
+                  </p>
+                )}
+
+                {/* ALLY GUARD DIALOGUE */}
+                {hud.openLandmark === 'guard' && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.setWaypoint('blacksmith');
+                        engineRef.current?.closeLandmark();
+                      }}
+                      className="myrenthia-btn-iron inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold"
+                    >
+                      <Hammer className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                      <span>Guide to Forge</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.setWaypoint('keep');
+                        engineRef.current?.closeLandmark();
+                      }}
+                      className="myrenthia-btn-iron inline-flex min-h-[42px] cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold"
+                    >
+                      <Crown className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                      <span>Guide to Keep</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* BLACKSMITH */}
                 {hud.openLandmark === 'blacksmith' && (
                   <>
@@ -1542,6 +1749,32 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                         >
                           <Shield className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
                           <span>{armorMaxed ? 'Maxed' : `Forge (${armorCost}g)`}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="border border-white/10 bg-white/[0.03] p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-semibold text-[#F4ECDA]">
+                            Quiver Capacity{' '}
+                            <span className="font-mono text-[10px] text-[#E5C17A]">
+                              Lv.{hud.quiverLevel}/{QUIVER_MAX_LEVEL}
+                            </span>
+                          </p>
+                          <p className="text-[10px] text-[#A9B3BC]">
+                            Bolts per reload: {hud.maxAmmo}
+                            {!quiverMaxed ? ` → ${getMaxAmmo(hud.quiverLevel + 1)}` : ' (Maxed)'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canUpgradeQuiver}
+                          onClick={() => engineRef.current?.upgradeQuiver()}
+                          className="myrenthia-btn-iron inline-flex shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                          <span>{quiverMaxed ? 'Maxed' : `Expand (${quiverCost}g)`}</span>
                         </button>
                       </div>
                     </div>

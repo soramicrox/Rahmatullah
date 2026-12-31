@@ -55,14 +55,19 @@ import {
   SEASON_VISUALS,
   TAVERN_DRINK_COST,
   TOWN_OBSTACLES,
+  QUIVER_MAX_LEVEL,
+  RELOAD_DURATION_SEC,
   WEAPONS,
   getArmorUpgradeCost,
   getCastleTierSpec,
+  getMaxAmmo,
   getPlayerMaxHp,
+  getQuiverUpgradeCost,
   getUpgradeCost,
   getWeaponCooldown,
   getWeaponDamage,
 } from './constants';
+import {getNpcDialogueLine, pickAmbientBanter, type BanterContext} from './dialogue';
 import {
   INTERIOR_ORDER,
   INTERIOR_SPECS,
@@ -81,6 +86,7 @@ import {
 } from './visualShowcase';
 import type {
   ActiveLandmark,
+  AmbientBark,
   InteriorId,
   MapLocationId,
   MyrenthiaHudSnapshot,
@@ -88,6 +94,7 @@ import type {
   RivalKingdomId,
   ThreatPhase,
   ThreatType,
+  VictorySummary,
   WeaponId,
 } from './types';
 
@@ -340,6 +347,22 @@ export class MyrenthiaEngine {
   private gameOver = false;
   private paused = false;
 
+  // Quiver / ammo & jump state
+  private ammo = 14;
+  private maxAmmo = 14;
+  private reloadTimer = 0;
+  private guardVelY = 0;
+  private guardJumpOffset = 0;
+
+  // Proximity dialogue & anti-spam ambient banter state
+  private dialogueLine: string | null = null;
+  private activeBark: AmbientBark | null = null;
+  private barkTimer = 0;
+  private barkCooldown = 9;
+  private nextBarkId = 1;
+  private lastPeriodForBark: string = 'Dawn';
+  private victorySummary: VictorySummary | null = null;
+
   // Sleep transition state
   private sleeping = false;
   private sleepTimer = 0;
@@ -397,6 +420,9 @@ export class MyrenthiaEngine {
       if (key === '2') this.selectWeapon('crossbow');
       if (key === '3') this.selectWeapon('arbalest');
       if (key === '4') this.selectWeapon('ballista');
+      if (key === 'r' && !this.paused && !this.gameOver) {
+        this.reloadAmmo();
+      }
       if ((key === 'f' || key === ' ') && !this.paused && !this.gameOver) {
         if (key === ' ') e.preventDefault();
         this.fireWeapon();
@@ -411,7 +437,10 @@ export class MyrenthiaEngine {
         this.interactNearby();
       }
     }
-    if (key === ' ' && e.target === document.body) e.preventDefault();
+    if (key === ' ' && !this.paused && !this.gameOver && this.openLandmark === 'none') {
+      e.preventDefault();
+      this.triggerJump();
+    }
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent) => {
@@ -483,6 +512,8 @@ export class MyrenthiaEngine {
     this.onHud = onHud;
     this.kingdom = new KingdomSimulation(initialSave);
     this.guardMaxHp = getPlayerMaxHp(this.kingdom.data.armorLevel ?? 1);
+    this.maxAmmo = getMaxAmmo(this.kingdom.data.quiverLevel ?? 1);
+    this.ammo = this.maxAmmo;
     this.guardHp = Math.max(10, Math.min(this.guardMaxHp, initialSave.playerHp ?? this.guardMaxHp));
     this.activeTier = this.kingdom.data.castleTier;
     this.isTouch = window.matchMedia('(pointer: coarse), (max-width: 820px)').matches;
@@ -2199,7 +2230,7 @@ export class MyrenthiaEngine {
   }
 
   private getNearbyLandmark(): ActiveLandmark {
-    if (this.threatPhase === 'combat') return 'none';
+    if (this.threatPhase === 'combat' || this.threatPhase === 'victory') return 'none';
     if (this.activeInterior) {
       const s = INTERIOR_SPECS[this.activeInterior];
       const lx = this.guardPos.x - s.centerX;
@@ -2216,6 +2247,15 @@ export class MyrenthiaEngine {
       ) <= 3.4
     ) {
       return 'noticeboard';
+    }
+    for (let i = 0; i < this.guards.length; i += 1) {
+      const g = this.guards[i];
+      if (
+        Math.abs(g.root.position.y - this.guardPos.y) < 1.8 &&
+        Math.hypot(this.guardPos.x - g.root.position.x, this.guardPos.z - g.root.position.z) <= 3.2
+      ) {
+        return 'guard';
+      }
     }
     return 'none';
   }
@@ -2410,7 +2450,9 @@ export class MyrenthiaEngine {
       this.kingdom.data.activeRivalId = rivalId;
     }
     this.openLandmark = 'none';
+    this.dialogueLine = null;
     playWaveHorn();
+    this.emitAmbientBark(threat === 'invasion' ? 'invasion' : 'warning', true);
     const rivalName =
       threat === 'invasion' && this.kingdom.data.activeRivalId
         ? RIVAL_KINGDOMS[this.kingdom.data.activeRivalId].name
@@ -2436,8 +2478,12 @@ export class MyrenthiaEngine {
     const waveNum = this.kingdom.markThreatStarted();
     this.threatPhase = 'combat';
     this.threatType = threat;
+    this.victorySummary = null;
     this.pendingSpawns = [];
     this.waveElapsedSec = 0;
+    this.maxAmmo = getMaxAmmo(this.kingdom.data.quiverLevel ?? 1);
+    this.ammo = this.maxAmmo;
+    this.reloadTimer = 0;
 
     const isWar = threat === 'invasion';
     // Variable wave size & duration so some raids are brief skirmishes and others long sieges
@@ -2838,8 +2884,7 @@ export class MyrenthiaEngine {
     const tick = this.kingdom.advance(dt, this.threatPhase !== 'peace');
     this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
     this.handleKingdomTick(tick);
-
-    // NOTE: No automatic full HP regen in Peace Mode — visit the Hospital (or Inn/Tavern/Market) to heal!
+    this.updateAmbientBanter(dt);
 
     // 2. Player movement / locked chase TPV (Peace/Warning) or stationary aim FPV (Combat)
     this.updatePlayer(dt);
@@ -2852,34 +2897,59 @@ export class MyrenthiaEngine {
     this.updateAlliedGuards(dt);
     this.updateLandmarkRigs(dt);
 
-    // 4. Active Combat wave progression & variable timer
+    // 4. Active Combat wave progression with mobile FPS enemy cap
     if (this.threatPhase === 'combat') {
       this.waveElapsedSec += dt;
-      if (this.pendingSpawns.length > 0) {
+      const maxActiveEnemies = this.isTouch ? 12 : 20;
+      if (this.pendingSpawns.length > 0 && this.enemies.length < maxActiveEnemies) {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0) {
           const next = this.pendingSpawns.shift()!;
           this.spawnEnemy(next.kind);
           this.spawnTimer = next.delay;
         }
-      } else if (this.enemies.length === 0) {
+      } else if (this.pendingSpawns.length === 0 && this.enemies.length === 0) {
         const finishedThreat = this.threatType;
-        this.threatPhase = 'peace';
+        const rivalName =
+          finishedThreat === 'invasion' && this.kingdom.data.activeRivalId
+            ? RIVAL_KINGDOMS[this.kingdom.data.activeRivalId].name
+            : null;
+        const bonusGold = finishedThreat === 'invasion' ? 140 : 60;
+        const realmBonus = finishedThreat === 'invasion' ? 220 : 80;
+        const daysPassed = finishedThreat === 'invasion' ? 2 : 1;
+        this.kingdom.recordThreatCleared(finishedThreat, bonusGold, realmBonus);
+        const victoryTick = this.kingdom.advanceAfterVictory(daysPassed);
+        if (victoryTick.tierExpanded !== null && victoryTick.tierExpanded !== this.activeTier) {
+          this.activeTier = victoryTick.tierExpanded;
+          this.applyTierVisibility(this.activeTier, true);
+          this.syncAlliedGuards();
+          this.syncCitizens();
+        } else {
+          this.syncCitizens();
+        }
+        this.threatPhase = 'victory';
         this.threatType = 'none';
         this.waveElapsedSec = 0;
         this.waveDurationSec = 0;
         this.waveTotalEnemies = 0;
-        const bonusGold = finishedThreat === 'invasion' ? 140 : 60;
-        const realmBonus = finishedThreat === 'invasion' ? 220 : 80;
-        this.kingdom.recordThreatCleared(finishedThreat, bonusGold, realmBonus);
+        this.victorySummary = {
+          threatType: finishedThreat,
+          rivalName,
+          waveNumber: this.kingdom.data.waveNumber,
+          bonusGold,
+          realmBonus,
+          dayAdvanced: daysPassed,
+          tierExpanded: victoryTick.tierExpanded,
+        };
         playCoinReward();
+        this.emitAmbientBark('victory', true);
         this.guardPos.set(0, 0, 14.5);
         this.guardYaw = Math.PI;
         this.applyLockedCameraMode('peace');
         this.setBanner(
           finishedThreat === 'invasion'
-            ? `Invasion repelled! Myrenthia celebrates · +${bonusGold}g`
-            : `Wave cleared · +${bonusGold}g`,
+            ? `Victory! ${rivalName ?? 'Rival army'} repelled · +${bonusGold}g`
+            : `Wave cleared! Dawn rises on Day ${this.kingdom.day} · +${bonusGold}g`,
         );
         this.emitHud();
       }
@@ -2904,6 +2974,13 @@ export class MyrenthiaEngine {
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.shootRecoil = Math.max(0, this.shootRecoil - dt * 5);
+    if (this.reloadTimer > 0) {
+      this.reloadTimer = Math.max(0, this.reloadTimer - dt);
+      if (this.reloadTimer === 0) {
+        this.ammo = this.maxAmmo;
+        this.emitHud();
+      }
+    }
     this.screenShake = Math.max(0, this.screenShake - dt * 2.5);
     const sx = (Math.random() - 0.5) * this.screenShake * 0.18;
     const sy = (Math.random() - 0.5) * this.screenShake * 0.18;
@@ -2928,7 +3005,7 @@ export class MyrenthiaEngine {
     }
 
     // ===== PEACE / WARNING MODE: STRICT CLOSE AUTO-FOLLOW THIRD-PERSON VIEW (NO JUMP, NO FIRE) =====
-    const blockMove = this.openLandmark !== 'none';
+    const blockMove = this.openLandmark !== 'none' || this.threatPhase === 'victory';
     const kFwd = blockMove
       ? 0
       : Number(this.keys.has('w') || this.keys.has('arrowup')) -
@@ -2978,7 +3055,16 @@ export class MyrenthiaEngine {
       }
     }
 
-    this.guardPos.y = this.getFloorHeight(this.guardPos.x, this.guardPos.z);
+    const baseFloor = this.getFloorHeight(this.guardPos.x, this.guardPos.z);
+    if (this.guardJumpOffset > 0 || this.guardVelY > 0) {
+      this.guardVelY -= 19.5 * dt;
+      this.guardJumpOffset += this.guardVelY * dt;
+      if (this.guardJumpOffset <= 0) {
+        this.guardJumpOffset = 0;
+        this.guardVelY = 0;
+      }
+    }
+    this.guardPos.y = baseFloor + this.guardJumpOffset;
     root.position.copyFrom(this.guardPos);
     root.rotation.y = this.guardYaw;
 
@@ -3506,6 +3592,14 @@ export class MyrenthiaEngine {
     const nearby = this.getNearbyLandmark();
     if (nearby !== 'none') {
       this.openLandmark = nearby;
+      this.dialogueLine = getNpcDialogueLine(nearby, {
+        castleTier: this.kingdom.data.castleTier,
+        timePeriod: this.kingdom.timePeriod,
+        season: this.kingdom.season,
+        gateRatio: this.kingdom.data.gateHp / Math.max(1, this.kingdom.data.gateMaxHp),
+        threatType: this.threatType,
+        nextMonsterDays: this.kingdom.data.nextMonsterDay - this.kingdom.day,
+      });
       this.emitHud();
       return;
     }
@@ -3518,7 +3612,124 @@ export class MyrenthiaEngine {
   closeLandmark(): void {
     if (this.openLandmark !== 'none') {
       this.openLandmark = 'none';
+      this.dialogueLine = null;
       this.emitHud();
+    }
+  }
+
+  triggerJump(): void {
+    if (
+      this.introPhase !== 'gameplay' ||
+      this.threatPhase === 'combat' ||
+      this.threatPhase === 'victory' ||
+      this.paused ||
+      this.sleeping ||
+      this.respawning ||
+      this.gameOver ||
+      this.openLandmark !== 'none'
+    ) {
+      return;
+    }
+    if (this.guardJumpOffset <= 0.01) {
+      this.guardVelY = 7.4;
+    }
+  }
+
+  reloadAmmo(): void {
+    if (this.threatPhase !== 'combat' || this.reloadTimer > 0 || this.ammo >= this.maxAmmo) return;
+    this.reloadTimer = RELOAD_DURATION_SEC;
+    this.emitHud();
+  }
+
+  upgradeQuiver(): void {
+    const d = this.kingdom.data;
+    const cur = d.quiverLevel ?? 1;
+    if (cur >= QUIVER_MAX_LEVEL) return;
+    const cost = getQuiverUpgradeCost(cur);
+    if (d.gold < cost) {
+      this.setBanner(`Need ${cost}g to expand quiver capacity.`);
+      this.emitHud();
+      return;
+    }
+    d.gold -= cost;
+    d.quiverLevel = cur + 1;
+    this.maxAmmo = getMaxAmmo(d.quiverLevel);
+    this.ammo = this.maxAmmo;
+    this.kingdom.save();
+    playCoinReward();
+    this.setBanner(`Quiver expanded to Lv.${d.quiverLevel} (${this.maxAmmo} bolts)!`);
+    this.emitHud();
+  }
+
+  closeVictory(action: 'town' | 'repair' | 'forge'): void {
+    if (this.threatPhase !== 'victory') return;
+    if (action === 'repair') {
+      this.repairGate();
+    }
+    this.threatPhase = 'peace';
+    this.victorySummary = null;
+    if (action === 'forge') {
+      this.openLandmark = 'blacksmith';
+      this.dialogueLine = getNpcDialogueLine('blacksmith', {
+        castleTier: this.kingdom.data.castleTier,
+        timePeriod: this.kingdom.timePeriod,
+        season: this.kingdom.season,
+        gateRatio: this.kingdom.data.gateHp / Math.max(1, this.kingdom.data.gateMaxHp),
+        threatType: this.threatType,
+        nextMonsterDays: this.kingdom.data.nextMonsterDay - this.kingdom.day,
+      });
+    }
+    this.emitHud();
+  }
+
+  private emitAmbientBark(ctx: BanterContext, force = false): void {
+    if (!force) {
+      if (
+        this.threatPhase === 'combat' ||
+        this.threatPhase === 'victory' ||
+        this.openLandmark !== 'none' ||
+        this.sleeping ||
+        this.respawning ||
+        this.paused
+      ) {
+        return;
+      }
+      if (this.activeBark) return;
+    }
+    const line = pickAmbientBanter(ctx);
+    this.activeBark = {id: this.nextBarkId++, speaker: line.speaker, text: line.text};
+    this.barkTimer = 5.2;
+    this.barkCooldown = 16 + Math.random() * 10;
+    this.emitHud();
+  }
+
+  private updateAmbientBanter(dt: number): void {
+    if (this.activeBark) {
+      this.barkTimer -= dt;
+      if (this.barkTimer <= 0) {
+        this.activeBark = null;
+        this.emitHud();
+      }
+    }
+
+    const period = this.kingdom.timePeriod;
+    if (period !== this.lastPeriodForBark) {
+      this.lastPeriodForBark = period;
+      if (period === 'Dawn' && this.threatPhase === 'peace' && this.barkCooldown <= 12) {
+        this.emitAmbientBark('dawn');
+        return;
+      }
+      if (period === 'Dusk' && this.threatPhase === 'peace' && this.barkCooldown <= 12) {
+        this.emitAmbientBark('dusk');
+        return;
+      }
+    }
+
+    if (this.threatPhase === 'peace' && !this.activeBark) {
+      this.barkCooldown -= dt;
+      if (this.barkCooldown <= 0) {
+        this.emitAmbientBark('peace');
+      }
     }
   }
 
@@ -3715,12 +3926,20 @@ export class MyrenthiaEngine {
 
   fireWeapon(): void {
     if (this.gameOver || this.paused || this.sleeping || this.threatPhase !== 'combat' || !this.camera) return;
-    if (this.fireCooldown > 0) return;
+    if (this.fireCooldown > 0 || this.reloadTimer > 0) return;
+    if (this.ammo <= 0) {
+      this.reloadAmmo();
+      return;
+    }
 
     const id = this.kingdom.data.selectedWeapon;
     if (!this.kingdom.data.unlockedWeapons[id]) return;
     const lvl = this.kingdom.data.weaponLevels[id];
     this.fireCooldown = getWeaponCooldown(id, lvl);
+    this.ammo = Math.max(0, this.ammo - 1);
+    if (this.ammo === 0) {
+      this.reloadTimer = RELOAD_DURATION_SEC;
+    }
     this.shootRecoil = 1;
 
     const lookDir = this.camera.getTarget().subtract(this.camera.position).normalize();
@@ -3921,6 +4140,10 @@ export class MyrenthiaEngine {
       weaponLevels: {...d.weaponLevels},
       unlockedWeapons: {...d.unlockedWeapons},
       weaponCooldownRatio: Math.max(0, Math.min(1, this.fireCooldown / maxCd)),
+      ammo: this.ammo,
+      maxAmmo: this.maxAmmo,
+      reloading: this.reloadTimer > 0,
+      quiverLevel: d.quiverLevel ?? 1,
       castleTier: d.castleTier,
       castleName: tierSpec.name,
       nextTierName: hasNextTier ? nextTier.name : null,
@@ -3953,6 +4176,9 @@ export class MyrenthiaEngine {
       nearExitDoor: this.isNearExitDoor(),
       nearbyLandmark: this.getNearbyLandmark(),
       openLandmark: this.openLandmark,
+      dialogueLine: this.dialogueLine,
+      activeBark: this.activeBark,
+      victorySummary: this.victorySummary,
       playerX: this.activeInterior ? INTERIOR_SPECS[this.activeInterior].doorX : this.guardPos.x,
       playerZ: this.activeInterior ? INTERIOR_SPECS[this.activeInterior].doorZ : this.guardPos.z,
       playerYaw: this.guardYaw,

@@ -439,4 +439,15 @@ export const MAP_LOCATIONS: readonly MapLocationSpec[] = [
   {id: 'gate', name: 'South Gate', short: 'Gate', x: 0, z: 31.5, color: '#E57468', desc: 'Defense wall'},
 ] as const;
 
+export const QUIVER_MAX_LEVEL = 5;
+export const RELOAD_DURATION_SEC = 1.05;
+
+export function getMaxAmmo(quiverLevel: number): number {
+  return 14 + Math.max(0, quiverLevel - 1) * 4;
+}
+
+export function getQuiverUpgradeCost(quiverLevel: number): number {
+  return Math.round(55 * Math.pow(1.42, Math.max(0, quiverLevel - 1)));
+}
+
 export const CASTLE_LAYOUT = KINGDOM_LAYOUT;

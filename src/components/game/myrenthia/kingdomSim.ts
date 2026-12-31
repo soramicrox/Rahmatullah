@@ -54,6 +54,7 @@ export class KingdomSimulation {
     this.state = {
       ...initialSave,
       armorLevel: initialSave.armorLevel ?? 1,
+      quiverLevel: initialSave.quiverLevel ?? 1,
       rivalKingdoms: initialSave.rivalKingdoms
         ? {...initialSave.rivalKingdoms}
         : createInitialRivalStates(),
@@ -373,6 +374,29 @@ export class KingdomSimulation {
     this.state.treasury += realmTreasuryBonus;
     this.state.population += threat === 'invasion' ? 14 : 6;
     this.save();
+  }
+
+  /** Advance day/month/year cycle following a wave or invasion victory (triggers economy & tier evolution). */
+  advanceAfterVictory(days: number): KingdomTickResult {
+    const result: KingdomTickResult = {
+      newDay: false,
+      newSeason: false,
+      tierExpanded: null,
+      triggerThreat: 'none',
+      triggerRivalId: null,
+      eventMessage: null,
+    };
+    const targetDayIndex = this.day - 1 + Math.max(1, days);
+    this.state.totalHours = targetDayIndex * HOURS_PER_DAY + 6.5;
+    while (this.lastDay < this.day) {
+      this.lastDay += 1;
+      result.newDay = true;
+      this.runDailyEconomy(result, false);
+    }
+    this.state.day = this.day;
+    this.lastFestival = this.getActiveFestivalName();
+    this.save();
+    return result;
   }
 
   sendDiplomaticGift(id: RivalKingdomId, goldCost: number): {ok: boolean; message: string} {
