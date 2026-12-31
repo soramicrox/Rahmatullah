@@ -1,3 +1,4 @@
+import {addHumanFeatures, addHumanHand, makeClothedTorso, makeLimb} from './humanSurfaces';
 import type {Material} from '@babylonjs/core/Materials/material';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import type {Mesh} from '@babylonjs/core/Meshes/mesh';
@@ -204,46 +205,62 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
         ? mats.enemyBody
         : mats.skin;
 
-  const legL = MeshBuilder.CreateBox(`${name}-leg-l`, {width: legW, height: legLen, depth: legW * 1.08}, scene);
-  legL.position.set(0, -legLen * 0.5, 0);
-  legL.material = legMat;
-  legL.parent = hipL;
+  const human = archetype === 'player_guard' || archetype === 'soldier' ||
+    archetype === 'citizen' || archetype === 'artisan' || archetype === 'enemy_rival';
+  if (human) {
+    makeLimb(name + '-leg-l', scene, hipL, legMat, legLen, legW, legW * 1.08, true);
+    makeLimb(name + '-leg-r', scene, hipR, legMat, legLen, legW, legW * 1.08, true);
+    const chest = makeClothedTorso(name + '-chest', scene, torso, bodyMat, torsoW, torsoH, torsoD);
+    shadowMeshes.push(chest);
+    makeLimb(name + '-arm-l', scene, shoulderL, armMat, armLen, armW, armW * 1.05, false);
+    makeLimb(name + '-arm-r', scene, shoulderR, armMat, armLen, armW, armW * 1.05, false);
+    addHumanFeatures(name, scene, head, headSize, mats.skin, mats.timberDark, mats.timberDark);
+    addHumanHand(name + '-hand-l', scene, shoulderL, armLen, s, mats.skin, -1);
+    addHumanHand(name + '-hand-r', scene, shoulderR, armLen, s, mats.skin, 1);
+  } else {
+    const legL = MeshBuilder.CreateBox(`${name}-leg-l`, {width: legW, height: legLen, depth: legW * 1.08}, scene);
+    legL.position.set(0, -legLen * 0.5, 0);
+    legL.material = legMat;
+    legL.parent = hipL;
 
-  const legR = MeshBuilder.CreateBox(`${name}-leg-r`, {width: legW, height: legLen, depth: legW * 1.08}, scene);
-  legR.position.set(0, -legLen * 0.5, 0);
-  legR.material = legMat;
-  legR.parent = hipR;
+    const legR = MeshBuilder.CreateBox(`${name}-leg-r`, {width: legW, height: legLen, depth: legW * 1.08}, scene);
+    legR.position.set(0, -legLen * 0.5, 0);
+    legR.material = legMat;
+    legR.parent = hipR;
 
-  const chest =
-    archetype === 'citizen' || archetype === 'artisan'
-      ? MeshBuilder.CreateCylinder(
-          `${name}-chest`,
-          {diameterTop: torsoW * 0.92, diameterBottom: torsoW * 1.12, height: torsoH, tessellation: 6},
-          scene,
-        )
-      : MeshBuilder.CreateBox(`${name}-chest`, {width: torsoW, height: torsoH, depth: torsoD}, scene);
-  chest.position.set(0, torsoH * 0.5, 0);
-  chest.material = bodyMat;
-  chest.parent = torso;
-  shadowMeshes.push(chest);
+    const chest =
+      archetype === 'citizen' || archetype === 'artisan'
+        ? MeshBuilder.CreateCylinder(
+            `${name}-chest`,
+            {diameterTop: torsoW * 0.92, diameterBottom: torsoW * 1.12, height: torsoH, tessellation: 6},
+            scene,
+          )
+        : MeshBuilder.CreateBox(`${name}-chest`, {width: torsoW, height: torsoH, depth: torsoD}, scene);
+    chest.position.set(0, torsoH * 0.5, 0);
+    chest.material = bodyMat;
+    chest.parent = torso;
+    shadowMeshes.push(chest);
 
-  const armL = MeshBuilder.CreateBox(`${name}-arm-l`, {width: armW, height: armLen, depth: armW * 1.05}, scene);
-  armL.position.set(0, -armLen * 0.5, 0);
-  armL.material = armMat;
-  armL.parent = shoulderL;
+    const armL = MeshBuilder.CreateBox(`${name}-arm-l`, {width: armW, height: armLen, depth: armW * 1.05}, scene);
+    armL.position.set(0, -armLen * 0.5, 0);
+    armL.material = armMat;
+    armL.parent = shoulderL;
 
-  const armR = MeshBuilder.CreateBox(`${name}-arm-r`, {width: armW, height: armLen, depth: armW * 1.05}, scene);
-  armR.position.set(0, -armLen * 0.5, 0);
-  armR.material = armMat;
-  armR.parent = shoulderR;
+    const armR = MeshBuilder.CreateBox(`${name}-arm-r`, {width: armW, height: armLen, depth: armW * 1.05}, scene);
+    armR.position.set(0, -armLen * 0.5, 0);
+    armR.material = armMat;
+    armR.parent = shoulderR;
 
-  const headMesh = MeshBuilder.CreateSphere(
-    `${name}-head-mesh`,
-    {diameter: headSize, segments: archetype === 'player_guard' ? 8 : 6},
-    scene,
-  );
-  headMesh.material = headMat;
-  headMesh.parent = head;
+    const headMesh = MeshBuilder.CreateSphere(
+      `${name}-head-mesh`,
+      {diameter: headSize, segments: archetype === 'player_guard' ? 8 : 6},
+      scene,
+    );
+    headMesh.material = headMat;
+    headMesh.parent = head;
+
+
+  }
 
   // Archetype-specific attachments parented strictly to the right joint pivot
   if (archetype === 'player_guard' || archetype === 'soldier') {

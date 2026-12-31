@@ -1,3 +1,4 @@
+import {addTownFacade, makeTownRoof} from './townArchitecture';
 import '@babylonjs/core/Culling/ray';
 import '@babylonjs/core/Layers/effectLayerSceneComponent';
 import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
@@ -1009,12 +1010,9 @@ export class MyrenthiaEngine {
     beam.material = mats.timberDark;
     beam.parent = group;
 
-    // Pitched pyramid roof
-    const roof = MeshBuilder.CreateCylinder(`${name}-roof`, {diameterTop: 0.2, diameterBottom: Math.hypot(w, d) * 1.12, height: h * 0.85, tessellation: 4}, scene);
-    roof.position.y = 0.75 + h + h * 0.4;
-    roof.rotation.y = Math.PI / 4;
-    roof.material = warmRoof ? mats.roofWarm : mats.roofSlate;
-    roof.parent = group;
+    makeTownRoof(name + '-roof', scene, group, w, d, 0.75 + h, h * 0.85,
+      warmRoof ? mats.roofWarm : mats.roofSlate);
+    addTownFacade(name, scene, group, w, d, h, mats);
 
     // Warm lit windows on front & back faces
     [-w * 0.24, w * 0.24].forEach((wx, idx) => {
