@@ -284,6 +284,12 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         return;
       }
 
+      if (e.key === 'Escape' && mapOpen) {
+        e.preventDefault();
+        setMapOpen(false);
+        return;
+      }
+
       if (e.shiftKey && e.key === 'F9' && hud.introPhase === 'gameplay') {
         e.preventDefault();
         if (devDrawerOpen) {
@@ -320,7 +326,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hud.introPhase, hud.threatPhase, hud.paused, hud.openLandmark, devDrawerOpen]);
+  }, [hud.introPhase, hud.threatPhase, hud.paused, hud.openLandmark, devDrawerOpen, mapOpen]);
 
   useEffect(() => {
     if (hud.threatPhase === 'combat') {
@@ -701,7 +707,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             onPointerUp={endAimDrag}
             onPointerCancel={endAimDrag}
             onLostPointerCapture={endAimDrag}
-            className="pointer-events-auto absolute inset-x-0 top-14 bottom-24 z-10 touch-none"
+            className="pointer-events-auto absolute inset-x-0 top-14 bottom-32 z-10 touch-none"
             aria-label="Drag to aim, tap to fire"
           />
         )}
@@ -944,7 +950,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               aria-label={hud.inventoryAllowed ? (hud.inventoryOpen ? 'Close inventory' : 'Open inventory') : hud.inventoryLockReason}
               aria-expanded={hud.inventoryOpen}
               aria-disabled={!hud.inventoryAllowed}
-              title={hud.inventoryAllowed ? 'Inventory (I)' : hud.inventoryLockReason}
+              title={hud.inventoryAllowed ? (touchMode ? 'Inventory' : 'Inventory (I)') : hud.inventoryLockReason}
               onClick={() => {
                 playMenuPress();
                 engineRef.current?.toggleInventory();
@@ -1078,7 +1084,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                     type="button"
                     aria-label="Close map"
                     onClick={() => setMapOpen(false)}
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-sm border border-white/15 text-[#C6BEB0] hover:border-[#E5C17A]/55 hover:text-[#F6EBD4]"
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-sm border border-white/15 text-[#C6BEB0] hover:border-[#E5C17A]/55 hover:text-[#F6EBD4] sm:h-8 sm:w-8"
                   >
                     <X className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -1587,92 +1593,161 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             </>
           )}
 
-          {/* COMBAT FPV MODE: Weapon selector pills + mobile hold-to-auto-fire button ONLY */}
+          {/* COMBAT FPV MODE: Stacked touch layout to prevent narrow-phone overlap; inline bar on desktop */}
           {isCombat && (
             <>
-              <div className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1.5 overflow-x-auto rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/52 p-1 backdrop-blur-md">
-                {WEAPON_ORDER.map((id) => {
-                  const spec = WEAPONS[id];
-                  const unlocked = hud.unlockedWeapons[id];
-                  const selected = hud.selectedWeapon === id;
-                  return (
+              <div
+                className={`pointer-events-auto flex min-w-0 flex-1 gap-1.5 ${
+                  touchMode ? 'flex-col items-stretch' : 'flex-row items-center justify-between'
+                }`}
+              >
+                {touchMode && (
+                  <div className="flex items-center gap-1.5">
                     <button
-                      key={id}
+                      type="button"
+                      disabled={hud.oilCooldownRemaining > 0.05}
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.triggerGateOilDrop();
+                      }}
+                      title="Pour boiling oil over the south gate (auto-triggers on breach)"
+                      className={`relative flex min-h-[44px] flex-1 items-center justify-center gap-1.5 overflow-hidden rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition ${
+                        hud.oilCooldownRemaining > 0.05
+                          ? 'cursor-not-allowed border-white/15 bg-[#0A0E14]/45 text-[#9AA2AC]'
+                          : 'cursor-pointer border-[#E88A5F]/75 bg-[#4B1D10]/78 text-[#FFD6AE] active:scale-95'
+                      }`}
+                    >
+                      <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {hud.oilCooldownRemaining > 0.05
+                          ? `OIL ${Math.ceil(hud.oilCooldownRemaining)}s`
+                          : 'OIL READY'}
+                      </span>
+                      {hud.oilCooldownRemaining > 0.05 && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 bottom-0 h-1 bg-[#E88A5F]/55 transition-all duration-150"
+                          style={{
+                            width: `${Math.max(0, Math.min(100, (1 - hud.oilCooldownRemaining / Math.max(1, hud.oilCooldownMax)) * 100))}%`,
+                          }}
+                        />
+                      )}
+                    </button>
+
+                    <button
                       type="button"
                       onClick={() => {
                         playMenuPress();
-                        engineRef.current?.selectWeapon(id);
+                        engineRef.current?.reloadAmmo();
                       }}
-                      className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
-                        selected
-                          ? 'bg-[#D7AE5A] text-[#1A1307]'
-                          : unlocked
-                            ? 'text-[#E5DEC9] hover:bg-white/10'
-                            : 'text-[#B5AEA0]/75 hover:bg-white/5'
+                      className={`flex min-h-[44px] flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition active:scale-95 ${
+                        hud.reloading
+                          ? 'border-[#E5C17A]/70 bg-[#C9A052]/28 text-[#FCE7B3]'
+                          : hud.ammo <= 3
+                            ? 'border-[#E06868]/70 bg-[#2C0E0E]/75 text-[#FAD4D4]'
+                            : 'border-[#E5C17A]/30 bg-[#0A0E14]/56 text-[#F4E6C4]'
                       }`}
                     >
-                      {!touchMode && (
-                        <span className="font-mono text-[10px] opacity-75">{spec.hotkey}</span>
+                      <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${hud.reloading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      <span>{hud.reloading ? 'RELOAD' : `${hud.ammo}/${hud.maxAmmo}`}</span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/52 p-1 backdrop-blur-md">
+                  {WEAPON_ORDER.map((id) => {
+                    const spec = WEAPONS[id];
+                    const unlocked = hud.unlockedWeapons[id];
+                    const selected = hud.selectedWeapon === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          playMenuPress();
+                          engineRef.current?.selectWeapon(id);
+                        }}
+                        className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold transition active:scale-95 sm:px-3 ${
+                          selected
+                            ? 'bg-[#D7AE5A] text-[#1A1307]'
+                            : unlocked
+                              ? 'text-[#E5DEC9] hover:bg-white/10'
+                              : 'text-[#B5AEA0]/75 hover:bg-white/5'
+                        }`}
+                      >
+                        {!touchMode && (
+                          <span className="font-mono text-[10px] opacity-75">{spec.hotkey}</span>
+                        )}
+                        <span>{spec.name}</span>
+                        {unlocked ? (
+                          <span className="font-mono text-[10px] opacity-80">
+                            Lv.{hud.weaponLevels[id]}
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[10px]">{spec.unlockCost}g</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {!touchMode && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={hud.oilCooldownRemaining > 0.05}
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.triggerGateOilDrop();
+                      }}
+                      title="Pour boiling oil over the south gate (Q) · auto-triggers on breach"
+                      className={`relative flex min-h-[44px] shrink-0 items-center gap-1.5 overflow-hidden rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition ${
+                        hud.oilCooldownRemaining > 0.05
+                          ? 'cursor-not-allowed border-white/15 bg-[#0A0E14]/45 text-[#9AA2AC]'
+                          : 'cursor-pointer border-[#E88A5F]/75 bg-[#4B1D10]/78 text-[#FFD6AE] hover:bg-[#642615]/85 active:scale-95'
+                      }`}
+                    >
+                      <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+                      {hud.oilCooldownRemaining <= 0.05 && (
+                        <span className="text-[10px] opacity-75">Q</span>
                       )}
-                      <span>{spec.name}</span>
-                      {unlocked ? (
-                        <span className="font-mono text-[10px] opacity-80">
-                          Lv.{hud.weaponLevels[id]}
-                        </span>
-                      ) : (
-                        <span className="font-mono text-[10px]">{spec.unlockCost}g</span>
+                      <span>
+                        {hud.oilCooldownRemaining > 0.05
+                          ? `OIL ${Math.ceil(hud.oilCooldownRemaining)}s`
+                          : 'OIL'}
+                      </span>
+                      {hud.oilCooldownRemaining > 0.05 && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute inset-x-0 bottom-0 h-1 bg-[#E88A5F]/55 transition-all duration-150"
+                          style={{
+                            width: `${Math.max(0, Math.min(100, (1 - hud.oilCooldownRemaining / Math.max(1, hud.oilCooldownMax)) * 100))}%`,
+                          }}
+                        />
                       )}
                     </button>
-                  );
-                })}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.reloadAmmo();
+                      }}
+                      title="Reload (R)"
+                      className={`flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition active:scale-95 ${
+                        hud.reloading
+                          ? 'border-[#E5C17A]/70 bg-[#C9A052]/28 text-[#FCE7B3]'
+                          : hud.ammo <= 3
+                            ? 'border-[#E06868]/70 bg-[#2C0E0E]/75 text-[#FAD4D4]'
+                            : 'border-[#E5C17A]/30 bg-[#0A0E14]/56 text-[#F4E6C4]'
+                      }`}
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${hud.reloading ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      <span>{hud.reloading ? 'RELOAD' : `${hud.ammo}/${hud.maxAmmo}`}</span>
+                    </button>
+                  </div>
+                )}
               </div>
-
-              {isCombat && (
-                <>
-                  <button
-                    type="button"
-                    disabled={hud.oilCooldownRemaining > 0.05}
-                    onClick={() => {
-                      playMenuPress();
-                      engineRef.current?.triggerGateOilDrop();
-                    }}
-                    title="Drop boiling oil over the south gate (Q)"
-                    className={`pointer-events-auto flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition ${
-                      hud.oilCooldownRemaining > 0.05
-                        ? 'cursor-not-allowed border-white/15 bg-[#0A0E14]/45 text-[#9AA2AC]'
-                        : 'cursor-pointer border-[#E88A5F]/75 bg-[#4B1D10]/78 text-[#FFD6AE] hover:bg-[#642615]/85 active:scale-95'
-                    }`}
-                  >
-                    <Flame className="h-3.5 w-3.5" aria-hidden="true" />
-                    {!touchMode && hud.oilCooldownRemaining <= 0.05 && (
-                      <span className="text-[10px] opacity-75">Q</span>
-                    )}
-                    <span>
-                      {hud.oilCooldownRemaining > 0.05
-                        ? `OIL ${Math.ceil(hud.oilCooldownRemaining)}s`
-                        : 'OIL'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playMenuPress();
-                      engineRef.current?.reloadAmmo();
-                    }}
-                    className={`pointer-events-auto flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-1.5 font-mono text-[11px] font-bold backdrop-blur-md transition active:scale-95 ${
-                      hud.reloading
-                        ? 'border-[#E5C17A]/70 bg-[#C9A052]/28 text-[#FCE7B3]'
-                        : hud.ammo <= 3
-                          ? 'border-[#E06868]/70 bg-[#2C0E0E]/75 text-[#FAD4D4]'
-                          : 'border-[#E5C17A]/30 bg-[#0A0E14]/56 text-[#F4E6C4]'
-                    }`}
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${hud.reloading ? 'animate-spin' : ''}`} aria-hidden="true" />
-                    <span>{hud.reloading ? 'RELOAD' : `${hud.ammo}/${hud.maxAmmo}`}</span>
-                  </button>
-                </>
-              )}
 
               {touchMode && !hud.paused && !hud.gameOver && (
                 <button
@@ -1728,7 +1803,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                   playMenuPress();
                   engineRef.current?.toggleBarksMuted();
                 }}
-                className="pointer-events-auto flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#9FB2C5] transition hover:bg-white/10 hover:text-[#ECE4D2]"
+                className="pointer-events-auto flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#9FB2C5] transition hover:bg-white/10 hover:text-[#ECE4D2] sm:h-5 sm:w-5"
               >
                 <Volume2 className="h-3 w-3" aria-hidden="true" />
               </button>
@@ -1752,7 +1827,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               playMenuPress();
               engineRef.current?.toggleBarksMuted();
             }}
-            className="pointer-events-auto absolute top-14 left-3 z-25 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[#0A0E14]/45 text-[#9BA3AC] backdrop-blur-sm transition hover:border-[#E5C17A]/45 hover:text-[#F4E6C4] sm:left-5"
+            className="pointer-events-auto absolute top-14 left-3 z-25 inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[#0A0E14]/45 text-[#9BA3AC] backdrop-blur-sm transition hover:border-[#E5C17A]/45 hover:text-[#F4E6C4] sm:left-5 sm:h-6 sm:w-6"
           >
             <VolumeX className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -1885,7 +1960,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                     playMenuPress();
                     engineRef.current?.closeLandmark();
                   }}
-                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm border border-white/12 text-[#C8C0B2] transition hover:border-[#E5C17A]/50 hover:text-[#F6EBD4]"
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-sm border border-white/12 text-[#C8C0B2] transition hover:border-[#E5C17A]/50 hover:text-[#F6EBD4] sm:h-7 sm:w-7"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -2965,45 +3040,54 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
       {/* Hidden Developer Cheat Drawer (mounts ONLY when unlocked & triggered; zero normal HUD buttons) */}
       <AnimatePresence>
         {devUnlocked && devDrawerOpen && hud.introPhase === 'gameplay' && (
-          <motion.aside
-            key="dev-cheat-drawer"
-            initial={prefersReducedMotion ? false : {opacity: 0, x: 24}}
-            animate={{opacity: 1, x: 0}}
-            exit={prefersReducedMotion ? undefined : {opacity: 0, x: 24}}
-            transition={{duration: 0.16, ease: [0.22, 1, 0.36, 1]}}
-            aria-label="Developer tools"
-            className="pointer-events-auto fixed inset-y-2 right-2 z-50 flex w-[min(320px,calc(100%-1rem))] flex-col overflow-hidden rounded-sm border border-[#E5C17A]/48 bg-[#0B1018]/96 text-[#EAE2D0] shadow-[0_18px_48px_rgba(0,0,0,0.72)] backdrop-blur-md"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[#E5C17A]/22 px-3 py-2">
-              <div className="min-w-0">
-                <p className="font-mono text-[11px] font-bold tracking-[0.12em] text-[#F6DFA2]">
-                  DEV CONSOLE
-                </p>
-                <p className="truncate font-mono text-[9.5px] text-[#AEB6C0]">
-                  Holster &amp; Bag gates intact · {hud.autoSaveEnabled ? 'Auto-Save ON' : 'Auto-Save OFF'}
-                </p>
+          <>
+            <div
+              onPointerDown={() => {
+                setDevDrawerOpen(false);
+                setDevResetConfirm(false);
+              }}
+              className="pointer-events-auto fixed inset-0 z-45"
+              aria-hidden="true"
+            />
+            <motion.aside
+              key="dev-cheat-drawer"
+              initial={prefersReducedMotion ? false : {opacity: 0, x: 24}}
+              animate={{opacity: 1, x: 0}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0, x: 24}}
+              transition={{duration: 0.16, ease: [0.22, 1, 0.36, 1]}}
+              aria-label="Developer tools"
+              className="pointer-events-auto fixed inset-y-2 right-2 z-50 flex w-[min(320px,calc(100%-1rem))] flex-col overflow-hidden rounded-sm border border-[#E5C17A]/48 bg-[#0B1018]/96 text-[#EAE2D0] shadow-[0_18px_48px_rgba(0,0,0,0.72)] backdrop-blur-md"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[#E5C17A]/22 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="font-mono text-[11px] font-bold tracking-[0.12em] text-[#F6DFA2]">
+                    DEV CONSOLE
+                  </p>
+                  <p className="truncate font-mono text-[9.5px] text-[#AEB6C0]">
+                    Holster &amp; Bag gates intact · {hud.autoSaveEnabled ? 'Auto-Save ON' : 'Auto-Save OFF'}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={lockDevDrawer}
+                    className="cursor-pointer rounded-sm border border-white/15 bg-white/5 px-2 py-2 font-mono text-[9.5px] text-[#CBD2DA] hover:border-[#E5C17A]/45 sm:py-1"
+                  >
+                    Lock
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Close developer console"
+                    onClick={() => {
+                      setDevDrawerOpen(false);
+                      setDevResetConfirm(false);
+                    }}
+                    className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-sm border border-white/15 bg-white/5 text-[#E8DEC8] hover:border-[#E5C17A]/55 sm:h-7 sm:w-7"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={lockDevDrawer}
-                  className="cursor-pointer rounded-sm border border-white/15 bg-white/5 px-2 py-1 font-mono text-[9.5px] text-[#CBD2DA] hover:border-[#E5C17A]/45"
-                >
-                  Lock
-                </button>
-                <button
-                  type="button"
-                  aria-label="Close developer console"
-                  onClick={() => {
-                    setDevDrawerOpen(false);
-                    setDevResetConfirm(false);
-                  }}
-                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm border border-white/15 bg-white/5 text-[#E8DEC8] hover:border-[#E5C17A]/55"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
 
             <div className="flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-[10.5px]">
               {/* Gold */}
@@ -3362,6 +3446,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               </section>
             </div>
           </motion.aside>
+          </>
         )}
       </AnimatePresence>
     </div>

@@ -5743,7 +5743,7 @@ export class MyrenthiaEngine {
     }
   }
 
-  triggerGateOilDrop(): void {
+  triggerGateOilDrop(auto = false): void {
     if (this.threatPhase !== 'combat' || this.paused || this.gameOver || this.sleeping) return;
     if (this.oilCooldown > 0) return;
 
@@ -5793,7 +5793,13 @@ export class MyrenthiaEngine {
         this.enemies.splice(i, 1);
       }
     }
-    this.setBanner(hits > 0 ? `Boiling oil poured! Scorched ${hits} raiders.` : 'Boiling oil poured along the gate!');
+    this.setBanner(
+      auto
+        ? `Gate cauldron auto-poured! Scorched ${hits} raiders.`
+        : hits > 0
+          ? `Boiling oil poured! Scorched ${hits} raiders.`
+          : 'Boiling oil poured along the gate!',
+    );
     this.emitHud();
   }
 
@@ -5816,6 +5822,31 @@ export class MyrenthiaEngine {
         this.turrets[i].telegraphTimer = 0;
       }
       return;
+    }
+
+    // Autonomous gate oil cauldron trigger when climbers/raiders breach the gate threshold.
+    if (this.oilCooldown <= 0 && !this.paused && !this.gameOver && !this.sleeping) {
+      let gateThreatCount = 0;
+      let hulkerAtGate = false;
+      for (let i = 0; i < this.enemies.length; i += 1) {
+        const e = this.enemies[i];
+        if (e.isAerial) continue;
+        const inZone =
+          e.behavior === 'climbing' ||
+          e.wallReached ||
+          (Math.abs(e.root.position.x) <= GATE_OIL_DROP_CONFIG.halfWidthX &&
+            e.root.position.z >= GATE_OIL_DROP_CONFIG.minZ &&
+            e.root.position.z <= GATE_OIL_DROP_CONFIG.maxZ);
+        if (!inZone) continue;
+        gateThreatCount += 1;
+        if (e.kind === 'hulker' || e.kind === 'boss') {
+          hulkerAtGate = true;
+          break;
+        }
+      }
+      if (hulkerAtGate || gateThreatCount >= 2) {
+        this.triggerGateOilDrop(true);
+      }
     }
 
     for (let i = 0; i < this.turrets.length; i += 1) {
