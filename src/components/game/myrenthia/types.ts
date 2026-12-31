@@ -73,7 +73,7 @@ export interface LoadProgress {
 
 export interface MyrenthiaSaveData {
   version: number;
-  /** Elapsed in-game hours (24h = 1 day [30 real mins], 7d = 1 week, 28d = 1 month, 112d = 1 year) */
+  /** Elapsed in-game hours (24h = 1 day [10 real mins], 7d = 1 week, 28d = 1 month, 112d = 1 year) */
   totalHours: number;
   day: number;
   season: Season;
@@ -211,6 +211,9 @@ export interface MyrenthiaHudSnapshot {
   banner: string | null;
   webglError: string | null;
   paused: boolean;
+  inventoryOpen: boolean;
+  inventoryAllowed: boolean;
+  inventoryLockReason: string;
   introPhase: 'intro' | 'transition' | 'gameplay';
 }
 

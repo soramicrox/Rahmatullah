@@ -1,9 +1,12 @@
 import type {SolidCollider} from './collision';
 import type {
+  ActiveLandmark,
   EnemyArchetypeId,
+  InteriorId,
   RivalKingdomId,
   RivalKingdomState,
   Season,
+  ThreatPhase,
   TimePeriod,
   WeaponId,
 } from './types';
@@ -211,9 +214,57 @@ export function createInitialRivalStates(): Record<RivalKingdomId, RivalKingdomS
   };
 }
 
-/** 1 in-game day (24 hours) = 30 real-world minutes (1800 seconds). */
-export const REAL_SECONDS_PER_GAME_DAY = 30 * 60;
+/** 1 in-game day (24 hours) = 10 real-world minutes (600 seconds). */
+export const REAL_SECONDS_PER_GAME_DAY = 10 * 60;
 export const GAME_HOURS_PER_REAL_SECOND = 24 / REAL_SECONDS_PER_GAME_DAY;
+
+export interface InventoryGateContext {
+  threatPhase: ThreatPhase;
+  openLandmark: ActiveLandmark;
+  activeInterior: InteriorId | null;
+  paused: boolean;
+  gameOver: boolean;
+  sleeping: boolean;
+  respawning: boolean;
+  introPhase: 'intro' | 'transition' | 'gameplay';
+}
+
+export interface InventoryAccessResult {
+  allowed: boolean;
+  reason: string;
+}
+
+/** Single source of truth gating Inventory UI access by gameplay context. */
+export function getInventoryAccess(ctx: InventoryGateContext): InventoryAccessResult {
+  if (
+    ctx.introPhase !== 'gameplay' ||
+    ctx.paused ||
+    ctx.gameOver ||
+    ctx.sleeping ||
+    ctx.respawning
+  ) {
+    return {allowed: false, reason: 'Inventory unavailable right now.'};
+  }
+  if (ctx.threatPhase === 'combat') {
+    return {allowed: true, reason: 'Active wave combat'};
+  }
+  if (ctx.openLandmark === 'blacksmith') {
+    return {allowed: true, reason: 'Blacksmith / Weapon Shop'};
+  }
+  if (ctx.openLandmark === 'market') {
+    return {allowed: true, reason: 'Market Hall / Stalls'};
+  }
+  if (ctx.activeInterior === 'blacksmith') {
+    return {allowed: true, reason: 'Inside Blacksmith'};
+  }
+  if (ctx.activeInterior === 'market') {
+    return {allowed: true, reason: 'Inside Market Hall'};
+  }
+  return {
+    allowed: false,
+    reason: 'Inventory locked during free roam — open in combat, Blacksmith, or Market.',
+  };
+}
 
 /** Scheduled town festivals — strictly specific calendar dates, NOT daily! */
 export const FESTIVAL_SCHEDULE: ReadonlyArray<{season: Season; dayOfMonth: number; name: string}> = [

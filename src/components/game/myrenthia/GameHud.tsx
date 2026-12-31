@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowUp,
+  Backpack,
   BedDouble,
   Beer,
   Calendar,
@@ -18,6 +19,7 @@ import {
   Hammer,
   Heart,
   Home,
+  Lock,
   LogOut,
   Map as MapIcon,
   MessageSquare,
@@ -210,6 +212,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
     engineRef,
     hud.threatPhase,
     hud.openLandmark,
+    hud.inventoryOpen,
     hud.paused,
     hud.sleeping,
     hud.respawning,
@@ -535,6 +538,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
       {hud.introPhase === 'gameplay' &&
         !isCombat &&
         hud.openLandmark === 'none' &&
+        !hud.inventoryOpen &&
         !hud.paused &&
         !hud.respawning &&
         !hud.gameOver && (
@@ -550,17 +554,22 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         )}
 
       {/* Stationary Combat FPV Touch Aim Surface (no walk; drag to aim, tap to shoot!) */}
-      {hud.introPhase === 'gameplay' && isCombat && touchMode && !hud.paused && !hud.gameOver && (
-        <div
-          onPointerDown={startAimDrag}
-          onPointerMove={moveAimDrag}
-          onPointerUp={endAimDrag}
-          onPointerCancel={endAimDrag}
-          onLostPointerCapture={endAimDrag}
-          className="pointer-events-auto absolute inset-x-0 top-14 bottom-24 z-10 touch-none"
-          aria-label="Drag to aim, tap to fire"
-        />
-      )}
+      {hud.introPhase === 'gameplay' &&
+        isCombat &&
+        touchMode &&
+        !hud.inventoryOpen &&
+        !hud.paused &&
+        !hud.gameOver && (
+          <div
+            onPointerDown={startAimDrag}
+            onPointerMove={moveAimDrag}
+            onPointerUp={endAimDrag}
+            onPointerCancel={endAimDrag}
+            onLostPointerCapture={endAimDrag}
+            className="pointer-events-auto absolute inset-x-0 top-14 bottom-24 z-10 touch-none"
+            aria-label="Drag to aim, tap to fire"
+          />
+        )}
 
       {/* Center Reticle — COMBAT FPV ONLY */}
       {hud.introPhase === 'gameplay' && isCombat && !hud.paused && !hud.gameOver && (
@@ -749,8 +758,36 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             </div>
           )}
 
-          {/* Right corner controls: Map toggle (Peace/Warning only) + Pause */}
+          {/* Right corner controls: Context-gated Inventory + Map toggle (Peace/Warning only) + Pause */}
           <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-label={hud.inventoryAllowed ? (hud.inventoryOpen ? 'Close inventory' : 'Open inventory') : hud.inventoryLockReason}
+              aria-expanded={hud.inventoryOpen}
+              aria-disabled={!hud.inventoryAllowed}
+              title={hud.inventoryAllowed ? 'Inventory (I)' : hud.inventoryLockReason}
+              onClick={() => {
+                playMenuPress();
+                engineRef.current?.toggleInventory();
+              }}
+              className={`flex h-10 cursor-pointer items-center gap-1.5 rounded-sm border px-3 text-[11px] font-semibold backdrop-blur-md transition active:scale-95 ${
+                hud.inventoryOpen
+                  ? 'border-[#E5C17A]/75 bg-[#C9A052]/32 text-[#FCE7B3]'
+                  : hud.inventoryAllowed
+                    ? 'border-[#E5C17A]/35 bg-[#0A0E14]/42 text-[#F1E6CE] hover:border-[#E5C17A]/65'
+                    : 'border-white/12 bg-[#0A0E14]/32 text-[#9BA3AC]/70 hover:border-white/25'
+              }`}
+            >
+              {hud.inventoryAllowed ? (
+                <Backpack className="h-4 w-4 text-[#E5C17A]" aria-hidden="true" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 text-[#9BA3AC]/75" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">
+                {hud.inventoryAllowed ? 'Bag' : 'Locked'}
+              </span>
+            </button>
+
             {!isCombat && (
               <button
                 type="button"
@@ -1614,14 +1651,29 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                     <p className="text-[11px] text-[#B8C0C8]">{openLandmarkMeta.sub}</p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => engineRef.current?.closeLandmark()}
-                  aria-label="Close"
-                  className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center border border-white/15 text-[#D8D1C2] hover:border-[#C9A052]/50 active:scale-95"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {(hud.openLandmark === 'blacksmith' || hud.openLandmark === 'market') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.openInventory();
+                      }}
+                      className="inline-flex h-10 cursor-pointer items-center gap-1.5 border border-[#E5C17A]/40 bg-[#C9A052]/16 px-2.5 text-[11px] font-semibold text-[#F6E2B3] hover:border-[#E5C17A]/70 active:scale-95"
+                    >
+                      <Backpack className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                      <span>Bag</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.closeLandmark()}
+                    aria-label="Close"
+                    className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center border border-white/15 text-[#D8D1C2] hover:border-[#C9A052]/50 active:scale-95"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
 
               <div className="mt-4 space-y-3 text-xs text-[#E4DDD0]">
@@ -2223,6 +2275,212 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             </motion.div>
           </motion.div>
         )}
+      </AnimatePresence>
+
+      {/* ===== CONTEXT-GATED INVENTORY DRAWER (Combat, Blacksmith, or Market ONLY) ===== */}
+      <AnimatePresence>
+        {hud.introPhase === 'gameplay' &&
+          hud.inventoryOpen &&
+          hud.inventoryAllowed &&
+          !hud.paused &&
+          !hud.gameOver && (
+            <motion.div
+              key="gated-inventory-modal"
+              initial={prefersReducedMotion ? false : {opacity: 0}}
+              animate={{opacity: 1}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0}}
+              onPointerDown={(e) => {
+                if (e.target === e.currentTarget) {
+                  playMenuPress();
+                  engineRef.current?.closeInventory();
+                }
+              }}
+              className="pointer-events-auto absolute inset-0 z-45 flex items-center justify-center bg-black/58 p-3 backdrop-blur-[2px] sm:p-4"
+            >
+              <motion.div
+                initial={prefersReducedMotion ? false : {scale: 0.96, y: 8}}
+                animate={{scale: 1, y: 0}}
+                exit={prefersReducedMotion ? undefined : {scale: 0.96, y: 8}}
+                className="max-h-[88%] w-full max-w-md overflow-y-auto border border-[#E5C17A]/45 bg-[#10161F]/97 p-4 shadow-[0_22px_64px_rgba(0,0,0,0.72)] sm:p-5"
+                aria-label="Inventory"
+              >
+                <div className="flex items-start justify-between gap-3 border-b border-[#C9A052]/20 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <Backpack className="h-5 w-5 text-[#E5C17A]" aria-hidden="true" />
+                    <div>
+                      <h2 className="myrenthia-title-gold text-base font-bold tracking-[0.08em]">
+                        Inventory
+                      </h2>
+                      <p className="text-[11px] text-[#C8BEAA]">{hud.inventoryLockReason}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.closeInventory();
+                    }}
+                    aria-label="Close inventory"
+                    className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center border border-white/15 text-[#D8D1C2] hover:border-[#C9A052]/50 active:scale-95"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="mt-3.5 space-y-3 text-xs text-[#E4DDD0]">
+                  <div className="grid grid-cols-3 gap-2 border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px]">
+                    <div>
+                      <p className="text-[9.5px] uppercase tracking-[0.06em] text-[#9EA8B3]">Gold</p>
+                      <p className="font-mono font-bold text-[#F5D68F]">{hud.gold}g</p>
+                    </div>
+                    <div>
+                      <p className="text-[9.5px] uppercase tracking-[0.06em] text-[#9EA8B3]">Armor</p>
+                      <p className="font-mono font-semibold text-[#F4ECDA]">
+                        Lv.{hud.armorLevel} ({hud.playerMaxHp} HP)
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[9.5px] uppercase tracking-[0.06em] text-[#9EA8B3]">Quiver</p>
+                      <p className="font-mono font-semibold text-[#F4ECDA]">
+                        {hud.ammo}/{hud.maxAmmo}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#E5C17A]">
+                      Weapons
+                    </p>
+                    {WEAPON_ORDER.map((id) => {
+                      const spec = WEAPONS[id];
+                      const unlocked = hud.unlockedWeapons[id];
+                      const lvl = hud.weaponLevels[id];
+                      const active = hud.selectedWeapon === id;
+                      return (
+                        <button
+                          key={`inv-${id}`}
+                          type="button"
+                          onClick={() => {
+                            playMenuPress();
+                            engineRef.current?.selectWeapon(id);
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between border px-3 py-2 text-left transition ${
+                            active
+                              ? 'border-[#E5C17A]/70 bg-[#C9A052]/16'
+                              : 'border-white/10 bg-white/[0.03] hover:border-[#C9A052]/40'
+                          }`}
+                        >
+                          <div>
+                            <p className="font-semibold text-[#F4ECDA]">
+                              {spec.name}{' '}
+                              {unlocked && (
+                                <span className="font-mono text-[10px] text-[#E5C17A]">
+                                  Lv.{lvl}
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[10px] text-[#A9B3BC]">
+                              {spec.shortLabel} · {getWeaponDamage(id, lvl)} dmg
+                            </p>
+                          </div>
+                          <span className="font-mono text-[11px] font-semibold text-[#F1D593]">
+                            {unlocked ? (active ? 'Equipped' : 'Equip') : `Buy ${spec.unlockCost}g`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {(hud.openLandmark === 'blacksmith' || hud.activeInterior === 'blacksmith') && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={!canUpgrade}
+                        onClick={() => {
+                          playMenuPress();
+                          engineRef.current?.upgradeSelectedWeapon();
+                        }}
+                        className="myrenthia-btn-gold inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <Hammer className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{isMax ? 'Max Level' : `Upgrade (${upgradeCost}g)`}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canUpgradeQuiver}
+                        onClick={() => {
+                          playMenuPress();
+                          engineRef.current?.upgradeQuiver();
+                        }}
+                        className="myrenthia-btn-iron inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                        <span>{quiverMaxed ? 'Quiver Max' : `Quiver (${quiverCost}g)`}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {(hud.openLandmark === 'market' || hud.activeInterior === 'market') && (
+                    <div className="space-y-1.5 pt-1">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[#E5C17A]">
+                        Market Supplies
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={!isHurt || hud.gold < MARKET_TONIC_COST}
+                          onClick={() => {
+                            playMenuPress();
+                            engineRef.current?.buyMarketTonic();
+                          }}
+                          className="myrenthia-btn-gold inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1 px-2 py-1.5 text-[10.5px] font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Heart className="h-3 w-3" aria-hidden="true" />
+                          <span>Tonic ({MARKET_TONIC_COST}g)</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isHurt || hud.gold < MARKET_ELIXIR_COST}
+                          onClick={() => {
+                            playMenuPress();
+                            engineRef.current?.buyMarketElixir();
+                          }}
+                          className="myrenthia-btn-iron inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1 px-2 py-1.5 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Sparkles className="h-3 w-3 text-[#67D9A1]" aria-hidden="true" />
+                          <span>Elixir ({MARKET_ELIXIR_COST}g)</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={hud.gateHp >= hud.gateMaxHp || hud.gold < MARKET_TIMBER_COST}
+                          onClick={() => {
+                            playMenuPress();
+                            engineRef.current?.buyMarketTimber();
+                          }}
+                          className="myrenthia-btn-iron inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1 px-2 py-1.5 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Shield className="h-3 w-3" aria-hidden="true" />
+                          <span>Timber ({MARKET_TIMBER_COST}g)</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={hud.gateHp >= hud.gateMaxHp || hud.gold < MARKET_STONE_COST}
+                          onClick={() => {
+                            playMenuPress();
+                            engineRef.current?.buyMarketStone();
+                          }}
+                          className="myrenthia-btn-iron inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1 px-2 py-1.5 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Shield className="h-3 w-3 text-[#E5C17A]" aria-hidden="true" />
+                          <span>Stone ({MARKET_STONE_COST}g)</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
       </AnimatePresence>
 
       {/* Pause Overlay */}

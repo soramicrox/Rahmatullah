@@ -37,6 +37,7 @@ export interface CharacterRig {
   shoulderL: TransformNode;
   shoulderR: TransformNode;
   weaponPivot: TransformNode;
+  holsterPivot: TransformNode | null;
   hipL: TransformNode;
   hipR: TransformNode;
   cloakPivot: TransformNode | null;
@@ -79,6 +80,7 @@ export interface RigUpdateContext {
   camPos?: Vector3;
   camForward?: Vector3;
   isPlayer?: boolean;
+  weaponHolstered?: boolean;
   ignoreCulling?: boolean;
   lodMode?: 'auto' | 'full';
 }
@@ -579,7 +581,66 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     blade.parent = weaponPivot;
   }
 
-  const pivotCount = (hasCloak ? 10 : 9) + (wingPivotL ? 2 : 0);
+  // Compact back holster (stowed bow + quiver) shown on player guard during peace/victory exploration
+  let holsterPivot: TransformNode | null = null;
+  if (archetype === 'player_guard') {
+    holsterPivot = new TransformNode(`${name}-holster-pivot`, scene);
+    holsterPivot.position.set(0.03 * s, torsoH * 0.56, -(torsoD * 0.5 + 0.095 * s));
+    holsterPivot.rotation.z = -0.56;
+    holsterPivot.parent = torso;
+
+    const quiver = MeshBuilder.CreateCylinder(
+      `${name}-quiver`,
+      {diameterTop: 0.13 * s, diameterBottom: 0.085 * s, height: 0.48 * s, tessellation: 6},
+      scene,
+    );
+    quiver.position.set(-0.08 * s, 0.0, 0);
+    quiver.material = mats.timberDark;
+    quiver.parent = holsterPivot;
+
+    const quiverBand = MeshBuilder.CreateCylinder(
+      `${name}-quiver-band`,
+      {diameter: 0.125 * s, height: 0.045 * s, tessellation: 6},
+      scene,
+    );
+    quiverBand.position.set(-0.08 * s, 0.12 * s, 0);
+    quiverBand.material = mats.goldMetal;
+    quiverBand.parent = holsterPivot;
+
+    [-0.03 * s, 0.03 * s].forEach((ax, i) => {
+      const fletch = MeshBuilder.CreateBox(
+        `${name}-fletch-${i}`,
+        {width: 0.045 * s, height: 0.14 * s, depth: 0.02 * s},
+        scene,
+      );
+      fletch.position.set(-0.08 * s + ax, 0.28 * s, 0);
+      fletch.material = mats.hay;
+      fletch.parent = holsterPivot;
+    });
+
+    const stowedGrip = MeshBuilder.CreateCylinder(
+      `${name}-hbow-grip`,
+      {diameter: 0.055 * s, height: 0.18 * s, tessellation: 6},
+      scene,
+    );
+    stowedGrip.position.set(0.06 * s, 0.0, -0.04 * s);
+    stowedGrip.material = mats.timberDark;
+    stowedGrip.parent = holsterPivot;
+
+    [-1, 1].forEach((dir) => {
+      const sLimb = MeshBuilder.CreateCylinder(
+        `${name}-hbow-limb-${dir}`,
+        {diameterTop: 0.026 * s, diameterBottom: 0.044 * s, height: 0.36 * s, tessellation: 6},
+        scene,
+      );
+      sLimb.position.set(0.06 * s, dir * 0.22 * s, -0.01 * s);
+      sLimb.rotation.x = dir * 0.36;
+      sLimb.material = mats.timber;
+      sLimb.parent = holsterPivot;
+    });
+  }
+
+  const pivotCount = (hasCloak ? 10 : 9) + (wingPivotL ? 2 : 0) + (holsterPivot ? 1 : 0);
 
   return {
     name,
@@ -592,6 +653,7 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     shoulderL,
     shoulderR,
     weaponPivot,
+    holsterPivot,
     hipL,
     hipR,
     cloakPivot,
@@ -626,7 +688,15 @@ export function triggerRigHit(rig: CharacterRig, duration = 0.28): void {
  * Updates hierarchical pivots with smooth state blending and distance/offscreen LOD throttling.
  */
 export function updateCharacterRig(rig: CharacterRig, ctx: RigUpdateContext): void {
-  const {dt: rawDt, camPos, camForward, isPlayer = false, ignoreCulling = false, lodMode = 'auto'} = ctx;
+  const {
+    dt: rawDt,
+    camPos,
+    camForward,
+    isPlayer = false,
+    weaponHolstered = false,
+    ignoreCulling = false,
+    lodMode = 'auto',
+  } = ctx;
   const dtRaw = Math.min(0.06, Math.max(0.001, rawDt));
 
   // Timers decay continuously even if a distant NPC skips bone posing this frame
@@ -717,7 +787,12 @@ export function updateCharacterRig(rig: CharacterRig, ctx: RigUpdateContext): vo
     torsoRotY = sway * 0.04;
     headRotY = -sway * 0.08 + Math.sin(rig.phase * 0.35) * 0.05;
     shLRotX = breath * 0.03;
-    shRRotX = isPlayer ? -1.05 : rig.archetype === 'artisan' ? -0.35 + breath * 0.08 : -breath * 0.03;
+    shRRotX =
+      isPlayer && !weaponHolstered
+        ? -1.05
+        : rig.archetype === 'artisan'
+          ? -0.35 + breath * 0.08
+          : -breath * 0.03;
     shLRotZ = -0.06;
     shRRotZ = 0.06;
     cloakRotX = 0.14 + breath * 0.045;
@@ -727,7 +802,7 @@ export function updateCharacterRig(rig: CharacterRig, ctx: RigUpdateContext): vo
     hipLRotX = sw * stride;
     hipRRotX = -sw * stride;
     shLRotX = -sw * stride * 0.68;
-    shRRotX = isPlayer ? -1.08 + sw * 0.14 : sw * stride * 0.56;
+    shRRotX = isPlayer && !weaponHolstered ? -1.08 + sw * 0.14 : sw * stride * 0.56;
     shLRotZ = -0.08;
     shRRotZ = 0.08;
     pelvisY = rig.basePelvisY + Math.abs(Math.cos(rig.phase)) * 0.045;

@@ -63,6 +63,7 @@ import {
   getArmorUpgradeCost,
   getCastleTierSpec,
   getEnemyGoldReward,
+  getInventoryAccess,
   getMaxAmmo,
   getPlayerMaxHp,
   getQuiverUpgradeCost,
@@ -375,6 +376,7 @@ export class MyrenthiaEngine {
   private nextEnemyId = 1;
   private gameOver = false;
   private paused = false;
+  private inventoryOpen = false;
 
   // Quiver / ammo & jump state
   private ammo = 14;
@@ -438,8 +440,19 @@ export class MyrenthiaEngine {
       return;
     }
     if (this.introPhase !== 'gameplay' || this.sleeping) return;
-    if (key === 'escape' && this.openLandmark !== 'none') {
-      this.closeLandmark();
+    if (key === 'escape') {
+      if (this.inventoryOpen) {
+        this.closeInventory();
+        return;
+      }
+      if (this.openLandmark !== 'none') {
+        this.closeLandmark();
+        return;
+      }
+    }
+    if ((key === 'i' || key === 'b') && !this.paused && !this.gameOver) {
+      e.preventDefault();
+      this.toggleInventory();
       return;
     }
     this.keys.add(key);
@@ -1977,11 +1990,33 @@ export class MyrenthiaEngine {
     this.syncWeaponMesh();
   }
 
+  private isWeaponHolstered(): boolean {
+    return this.threatPhase === 'peace' || this.threatPhase === 'victory';
+  }
+
+  private getInventoryAccessState() {
+    return getInventoryAccess({
+      threatPhase: this.threatPhase,
+      openLandmark: this.openLandmark,
+      activeInterior: this.activeInterior,
+      paused: this.paused,
+      gameOver: this.gameOver,
+      sleeping: this.sleeping,
+      respawning: this.respawning,
+      introPhase: this.introPhase,
+    });
+  }
+
   private syncWeaponMesh(): void {
     const selected = this.kingdom.data.selectedWeapon;
+    const holstered = this.isWeaponHolstered();
+    if (this.guardRig) {
+      this.guardRig.weaponPivot.setEnabled(!holstered);
+      this.guardRig.holsterPivot?.setEnabled(holstered);
+    }
     (Object.keys(this.tpvWeaponMeshes) as WeaponId[]).forEach((id) => {
-      this.tpvWeaponMeshes[id]?.setEnabled(id === selected);
-      this.fpvWeaponMeshes[id]?.setEnabled(id === selected);
+      this.tpvWeaponMeshes[id]?.setEnabled(!holstered && id === selected);
+      this.fpvWeaponMeshes[id]?.setEnabled(!holstered && id === selected);
     });
   }
 
@@ -2592,7 +2627,9 @@ export class MyrenthiaEngine {
       this.kingdom.data.activeRivalId = rivalId;
     }
     this.openLandmark = 'none';
+    this.inventoryOpen = false;
     this.dialogueLine = null;
+    this.syncWeaponMesh();
     playWaveHorn();
     this.emitAmbientBark(threat === 'invasion' ? 'invasion' : 'warning', true);
     const rivalName =
@@ -2640,6 +2677,7 @@ export class MyrenthiaEngine {
     this.threatPhase = 'combat';
     this.threatType = threat;
     this.victorySummary = null;
+    this.syncWeaponMesh();
     this.pendingSpawns = [];
     this.waveElapsedSec = 0;
     this.waveBossBonusEarned = 0;
@@ -3030,6 +3068,8 @@ export class MyrenthiaEngine {
         this.waveDurationSec = 0;
         this.waveTotalEnemies = 0;
         this.openLandmark = 'none';
+        this.inventoryOpen = false;
+        this.syncWeaponMesh();
         this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
         this.handleKingdomTick(tick);
         this.placePlayerInsideInterior('home', true);
@@ -3117,7 +3157,7 @@ export class MyrenthiaEngine {
 
     if (this.gameOver) return;
 
-    // 1. Slow real-time kingdom clock (1 in-game day = 30 real-world minutes)
+    // 1. Real-time kingdom clock (1 in-game day = 10 real-world minutes / 600s)
     const tick = this.kingdom.advance(dt, this.threatPhase !== 'peace');
     this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
     this.handleKingdomTick(tick);
@@ -3166,6 +3206,8 @@ export class MyrenthiaEngine {
         }
         this.threatPhase = 'victory';
         this.threatType = 'none';
+        this.inventoryOpen = false;
+        this.syncWeaponMesh();
         this.waveElapsedSec = 0;
         this.waveDurationSec = 0;
         this.waveTotalEnemies = 0;
@@ -3346,11 +3388,13 @@ export class MyrenthiaEngine {
 
     // Hierarchical rig animation state blending (walk / idle / aim / attack / hit)
     if (this.guardRig) {
+      const holstered = this.isWeaponHolstered();
       updateCharacterRig(this.guardRig, {
         dt,
         state: speed > 0.1 ? 'walk' : this.threatPhase === 'warning' ? 'aim' : 'idle',
         speedFactor: speed / 5.2,
         isPlayer: true,
+        weaponHolstered: holstered,
         ignoreCulling: true,
       });
     }
@@ -4261,8 +4305,38 @@ export class MyrenthiaEngine {
     if (this.openLandmark !== 'none') {
       this.openLandmark = 'none';
       this.dialogueLine = null;
+      if (!this.getInventoryAccessState().allowed) {
+        this.inventoryOpen = false;
+      }
       this.emitHud();
     }
+  }
+
+  openInventory(): void {
+    const access = this.getInventoryAccessState();
+    if (!access.allowed) {
+      this.inventoryOpen = false;
+      this.setBanner(access.reason);
+      this.emitHud();
+      return;
+    }
+    this.inventoryOpen = true;
+    this.emitHud();
+  }
+
+  closeInventory(): void {
+    if (this.inventoryOpen) {
+      this.inventoryOpen = false;
+      this.emitHud();
+    }
+  }
+
+  toggleInventory(): void {
+    if (this.inventoryOpen) {
+      this.closeInventory();
+      return;
+    }
+    this.openInventory();
   }
 
   triggerJump(): void {
@@ -4316,6 +4390,8 @@ export class MyrenthiaEngine {
     }
     this.threatPhase = 'peace';
     this.victorySummary = null;
+    this.inventoryOpen = false;
+    this.syncWeaponMesh();
     if (action === 'forge') {
       this.openLandmark = 'blacksmith';
       this.dialogueLine = getNpcDialogueLine('blacksmith', {
@@ -4612,6 +4688,11 @@ export class MyrenthiaEngine {
   }
 
   selectWeapon(id: WeaponId): void {
+    if (!this.getInventoryAccessState().allowed) {
+      this.setBanner('Equip weapons during combat or at the Blacksmith.');
+      this.emitHud();
+      return;
+    }
     const d = this.kingdom.data;
     if (!d.unlockedWeapons[id]) {
       const cost = WEAPONS[id].unlockCost;
@@ -4677,10 +4758,12 @@ export class MyrenthiaEngine {
     this.waveDurationSec = 0;
     this.waveTotalEnemies = 0;
     this.openLandmark = 'none';
+    this.inventoryOpen = false;
     this.gameOver = false;
     this.guardHp = this.guardMaxHp;
     this.guardPos.set(0, 0, 14.5);
     this.guardYaw = Math.PI;
+    this.syncWeaponMesh();
     this.applyLockedCameraMode('peace');
     this.kingdom.resetAfterDefeat();
     this.setBanner('The gate is rebuilt. Peace returns to Myrenthia.');
@@ -4742,6 +4825,7 @@ export class MyrenthiaEngine {
     if (this.introPhase !== 'gameplay' || this.sleeping) return;
     this.paused = paused;
     if (paused) {
+      this.inventoryOpen = false;
       this.touchMoveX = 0;
       this.touchMoveY = 0;
       this.camLookDragging = false;
@@ -4763,6 +4847,10 @@ export class MyrenthiaEngine {
       }
     }
 
+    const invAccess = this.getInventoryAccessState();
+    if (!invAccess.allowed && this.inventoryOpen) {
+      this.inventoryOpen = false;
+    }
     const nextTier = getCastleTierSpec(d.castleTier + 1);
     const hasNextTier = nextTier.tier > d.castleTier;
     const activeRid = d.activeRivalId ?? null;
@@ -4840,6 +4928,9 @@ export class MyrenthiaEngine {
       banner: this.bannerMessage,
       webglError: this.webglError,
       paused: this.paused,
+      inventoryOpen: this.inventoryOpen,
+      inventoryAllowed: invAccess.allowed,
+      inventoryLockReason: invAccess.reason,
       introPhase: this.introPhase,
     });
   }
