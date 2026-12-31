@@ -49,7 +49,7 @@ const WORKFLOW_STEPS = [
   {
     step: '01',
     title: 'Castle Guard Combat Loop',
-    desc: 'Defining the guard's role around castle patrols, bow and crossbow combat, monster waves, kill rewards, and upgrades to the player's own weapons.',
+    desc: "Defining the guard's role around castle patrols, bow and crossbow combat, monster waves, kill rewards, and upgrades to the player's own weapons.",
   },
   {
     step: '02',
