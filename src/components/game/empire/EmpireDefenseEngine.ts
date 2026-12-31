@@ -52,6 +52,7 @@ interface KingdomNpc {
   home: Vector3;
   speed: number;
   action: string;
+  talkUntilHours: number;
 }
 
 const PLAYER_SAVE_KEY = 'empire-of-crowns-guard-v1';
@@ -123,6 +124,7 @@ export class EmpireDefenseEngine {
     this.buildCastle();
     this.scene.onBeforeRenderObservable.add(this.update);
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('keydown', this.onKeyDown);
     this.engine.runRenderLoop(() => {
       if (!this.disposed) this.scene.render();
     });
@@ -321,7 +323,7 @@ export class EmpireDefenseEngine {
         if (this.disposed) { model.dispose(); return; }
         model.root.position.copyFrom(definition.home);
         model.playAnimation('idle', true);
-        this.npcs.push({...definition, model, action: 'idle'});
+        this.npcs.push({...definition, model, action: 'idle', talkUntilHours: 0});
       } catch (error) {
         this.onNotice('A kingdom resident could not enter the scene: ' + (error instanceof Error ? error.message : 'GLB load failed'));
       }
@@ -339,13 +341,14 @@ export class EmpireDefenseEngine {
       const goal = working ? npc.route[routeIndex] : npc.home;
       const delta = goal.subtract(npc.model.root.position); delta.y = 0;
       const distance = delta.length();
-      let action = 'idle';
-      if (distance > 0.28) {
+      const speaking = totalHours < npc.talkUntilHours;
+      let action = speaking ? 'talk' : 'idle';
+      if (!speaking && distance > 0.28) {
         delta.normalize(); npc.model.root.position.addInPlace(delta.scale(npc.speed * dt));
         npc.model.root.rotation.y = Math.atan2(delta.x, delta.z);
         action = 'walk';
-      } else if (working && npc.role === 'farmer') action = 'carry';
-      else if (working && npc.role === 'quartermaster') action = 'interact';
+      } else if (!speaking && working && npc.role === 'farmer') action = 'carry';
+      else if (!speaking && working && npc.role === 'quartermaster') action = 'interact';
       if (action !== npc.action) {
         npc.action = action;
         npc.model.playAnimation(action, true, 1);
@@ -459,6 +462,34 @@ export class EmpireDefenseEngine {
     if (!this.guard.playAnimation(animationName, motion !== 'jump', motion === 'run' ? 1.08 : 1)) {
       if (motion !== 'jump') this.guard.playAnimation('idle', true);
     }
+  }
+
+  private readonly onKeyDown = (event: KeyboardEvent) => {
+    if (event.key.toLowerCase() === 'f') this.interactWithNearestNpc();
+  };
+
+  private interactWithNearestNpc(): void {
+    if (!this.guardRoot || this.gameOver) return;
+    let nearest: KingdomNpc | null = null;
+    let nearestDistance = 2.6;
+    for (const npc of this.npcs) {
+      const distance = Vector3.Distance(this.guardRoot.position, npc.model.root.position);
+      if (distance < nearestDistance) { nearest = npc; nearestDistance = distance; }
+    }
+    if (!nearest) {
+      this.message = 'No resident is close enough to hear you.';
+      this.onNotice(this.message);
+      return;
+    }
+    nearest.talkUntilHours = this.kingdom.snapshot.totalHours + 2.5;
+    nearest.action = 'talk';
+    nearest.model.playAnimation('talk', false, 1);
+    this.message = nearest.role === 'farmer'
+      ? 'The farmer reports the kitchen garden is growing; the realm harvests on its own schedule.'
+      : nearest.role === 'quartermaster'
+        ? 'The quartermaster keeps supplies moving. Use earned coins to improve your weapon or help repair the wall.'
+        : 'The castle guard reports the wall watch is active. Keep the gate clear when a wave arrives.';
+    this.onNotice(this.message);
   }
 
   private readonly onPointerDown = (event: PointerEvent) => {
@@ -719,6 +750,7 @@ export class EmpireDefenseEngine {
     this.disposed = true;
     window.removeEventListener('resize', this.onResize);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('keydown', this.onKeyDown);
     this.controller?.dispose();
     this.guard?.dispose();
     for (const npc of this.npcs) npc.model.dispose();
