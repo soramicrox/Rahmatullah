@@ -11,6 +11,7 @@ import {
   Shield,
   Swords,
   X,
+  Users,
 } from 'lucide-react';
 import {EmpireDefenseEngine, type DefenseHud} from './empire/EmpireDefenseEngine';
 
@@ -23,6 +24,7 @@ const initialHud: DefenseHud = {
   gold: 0,
   wave: 0,
   enemies: 0,
+  npcCount: 0,
   weapon: 'Longbow',
   weaponLevel: 1,
   kingdom: {totalHours: 0, population: 84, treasury: 240, food: 410, castleTier: 1, defense: 54},
@@ -155,6 +157,10 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             <div style={{display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: 12, color: 'rgba(243,231,202,.72)'}}>
               <Swords size={15} />
               <span>{hud.enemies ? `${hud.enemies} threats inside the field` : 'No enemies at the gate'}</span>
+            </div>
+            <div style={{display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 12, color: 'rgba(243,231,202,.72)'}}>
+              <Users size={15} />
+              <span>{hud.npcCount} residents on daily duties</span>
             </div>
           </div>
           <div style={{...panelStyle, borderRadius: 12, padding: 13, marginTop: 10}}>
