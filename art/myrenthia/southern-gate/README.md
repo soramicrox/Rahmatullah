@@ -1,17 +1,18 @@
 # Southern Fortress Gate
 
-A visual benchmark for the south entrance. The Blender master contains the gate façade, attached watchtower, wall facing, approach paving, rocks and shrubs. The existing cottage and alpine masters are unchanged.
+A visual benchmark with separate Blender masters for the gate and the approach. Existing cottage and alpine masters remain unchanged.
 
 ## Production
 
-The source uses Blender 3.6 with its bundled Python and NumPy. Work in a copy of this directory when rebuilding because the build script writes a new master and texture files next to itself.
+Use Blender 3.6 with bundled NumPy. Work in a copy of this directory because build scripts write new files alongside themselves.
 
-1. Run `blender -b -t 4 -P build_southern_gate.py` to rebuild the master.
-2. Run `blender -b southern-gate-master.blend -t 4 -P export_compressed.py` to export desktop and mobile Draco GLBs.
-3. Run `blender -b -t 4 -P review_southern_gate.py` to render the desktop export for review.
+1. Run `blender -b -t 4 -P build_southern_gate.py` to build the gate master.
+2. Run `blender -b -t 4 -P build_southern_approach.py` to build the approach master using the gate materials.
+3. Run `blender -b -t 4 -P export_compressed_combined.py` to export combined Draco GLBs.
+4. Run `blender -b -t 4 -P review_southern_gate.py` to render the desktop export for review.
 
-The deployed files in `public/assets/myrenthia` omit the `-draco` suffix. Both profiles share geometry. Mobile uses 256-pixel textures, so fine surface detail may be reduced. Master textures are packed in the blend file.
+Copy the desktop and mobile exports to `public/assets/myrenthia/southern-gate-desktop.glb` and `southern-gate-mobile.glb`. The mobile profile retains geometry and reduces texture resolution to 256 pixels. Fine surface detail may be reduced. Master textures are packed.
 
 ## Placement
 
-The visual set is positioned at world Z = 35.5 in Babylon.js. The source uses Blender Z-up and glTF conversion. Existing gameplay collisions and interactions remain in the game code. The set is a decorative façade and does not replace the playable gate behavior.
+The combined visual set is positioned at Babylon.js world Z = 35.5. It is decorative. Existing gameplay collision and interaction systems remain in the game code.
