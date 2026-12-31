@@ -2525,8 +2525,14 @@ export class MyrenthiaEngine {
       this.guardRightArm.rotation.x = -0.15;
     }
 
-    // Free-look orbit drag smoothly snaps back behind the guard once touchscreen/mouse is released!
-    if (!this.camLookDragging) {
+    // Free-look orbit stays where the user left it while standing still;
+    // smoothly returns behind the guard as soon as movement/steering (keyboard or joystick) begins.
+    const isPlayerMoving =
+      !blockMove &&
+      (Math.abs(fwdIn) > 0.06 ||
+        Math.abs(turnIn) > 0.06 ||
+        Math.hypot(this.touchMoveX, this.touchMoveY) > 0.06);
+    if (!this.camLookDragging && isPlayerMoving) {
       const returnRate = Math.min(1, dt * 6.5);
       this.camLookOffsetYaw = lerpAngle(this.camLookOffsetYaw, 0, returnRate);
       this.camLookOffsetPitch = mixNum(this.camLookOffsetPitch, 0, returnRate);
