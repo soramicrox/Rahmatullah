@@ -7,7 +7,7 @@
 3. Add dedicated bow aim, draw, release, and arrow recovery animations.
 4. Replace the cinder-wraith blockout with a rigged enemy asset.
 5. Give residents distinct occupation clothes, identities, and persistent daily schedules.
-6. Improve wall-walk, ramp, and courtyard collision after runtime observation.
+6. Verify the new courtyard boundary and ramp-to-wall traversal in browser play; refine collision edges if needed.
 7. Upload and integrate the locally enhanced guard GLB; the branch currently still loads EmpireGuard_Base.glb.
 
 ## Later
