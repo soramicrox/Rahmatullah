@@ -218,6 +218,7 @@ export interface MyrenthiaHudSnapshot {
   inventoryOpen: boolean;
   inventoryAllowed: boolean;
   inventoryLockReason: string;
+  autoSaveEnabled: boolean;
   introPhase: 'intro' | 'transition' | 'gameplay';
 }
 

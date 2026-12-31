@@ -49,6 +49,7 @@ export class KingdomSimulation {
   private lastSeason: Season;
   private lastFestival: string | null;
   private autosaveTimer = 0;
+  private autoSaveEnabled = true;
 
   constructor(initialSave: MyrenthiaSaveData) {
     this.state = {
@@ -74,6 +75,14 @@ export class KingdomSimulation {
 
   get data(): MyrenthiaSaveData {
     return this.state;
+  }
+
+  get isAutoSaveEnabled(): boolean {
+    return this.autoSaveEnabled;
+  }
+
+  setAutoSaveEnabled(enabled: boolean): void {
+    this.autoSaveEnabled = enabled;
   }
 
   get day(): number {
@@ -281,10 +290,86 @@ export class KingdomSimulation {
     return result;
   }
 
-  advanceHours(hours: number): void {
-    this.state.totalHours += hours;
+  advanceHours(hours: number): KingdomTickResult {
+    const result: KingdomTickResult = {
+      newDay: false,
+      newSeason: false,
+      tierExpanded: null,
+      triggerThreat: 'none',
+      triggerRivalId: null,
+      eventMessage: null,
+    };
+    this.state.totalHours = Math.max(0, this.state.totalHours + hours);
     this.state.day = this.day;
+    let steps = 0;
+    while (this.lastDay < this.day && steps < 14) {
+      this.lastDay += 1;
+      steps += 1;
+      result.newDay = true;
+      this.runDailyEconomy(result, false);
+    }
+    this.lastDay = this.day;
+    this.lastSeason = this.season;
+    this.state.season = this.season;
+    this.lastFestival = this.getActiveFestivalName();
     this.save();
+    return result;
+  }
+
+  advanceDays(days: number): KingdomTickResult {
+    const safeDays = Math.max(1, Math.floor(days));
+    return this.advanceHours(safeDays * HOURS_PER_DAY);
+  }
+
+  setHourOfDay(targetHour: number): void {
+    const clamped = ((targetHour % HOURS_PER_DAY) + HOURS_PER_DAY) % HOURS_PER_DAY;
+    const dayIndex = this.day - 1;
+    this.state.totalHours = dayIndex * HOURS_PER_DAY + clamped;
+    this.lastFestival = this.getActiveFestivalName();
+    this.save();
+  }
+
+  setSeason(targetSeason: Season): void {
+    const targetIdx = SEASONS_ORDER.indexOf(targetSeason);
+    if (targetIdx < 0) return;
+    const yearIndex = this.year - 1;
+    const dayOffset = Math.min(DAYS_PER_MONTH - 1, Math.max(0, this.dayOfMonth - 1));
+    const hour = this.hourOfDay;
+    const newDayIndex = yearIndex * DAYS_PER_YEAR + targetIdx * DAYS_PER_MONTH + dayOffset;
+    this.state.totalHours = newDayIndex * HOURS_PER_DAY + hour;
+    this.state.day = this.day;
+    this.state.season = targetSeason;
+    this.lastDay = this.day;
+    this.lastSeason = targetSeason;
+    this.lastFestival = this.getActiveFestivalName();
+    this.save();
+  }
+
+  setCastleTier(tier: number): number {
+    const clamped = Math.max(1, Math.min(CASTLE_TIERS.length, Math.floor(tier)));
+    const spec = getCastleTierSpec(clamped);
+    this.state.castleTier = clamped;
+    this.state.gateMaxHp = spec.maxGateHp;
+    this.state.gateHp = spec.maxGateHp;
+    this.state.population = Math.max(this.state.population, 32 + clamped * 14);
+    this.save();
+    return clamped;
+  }
+
+  replaceState(nextSave: MyrenthiaSaveData): void {
+    this.state = {
+      ...nextSave,
+      armorLevel: nextSave.armorLevel ?? 1,
+      quiverLevel: nextSave.quiverLevel ?? 1,
+      rivalKingdoms: nextSave.rivalKingdoms
+        ? {...nextSave.rivalKingdoms}
+        : createInitialRivalStates(),
+      activeRivalId: nextSave.activeRivalId ?? null,
+    };
+    this.lastDay = this.day;
+    this.lastSeason = this.season;
+    this.lastFestival = this.getActiveFestivalName();
+    this.autosaveTimer = 0;
   }
 
   sleepDays(mode: 'dawn' | 'week', saveAfter = true): KingdomTickResult {
@@ -432,6 +517,11 @@ export class KingdomSimulation {
   }
 
   save(): void {
+    if (!this.autoSaveEnabled) return;
+    this.forceSave();
+  }
+
+  forceSave(): void {
     this.state.lastPlayedAt = new Date().toISOString();
     saveMyrenthiaState(this.state);
   }

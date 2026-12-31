@@ -136,6 +136,7 @@ const INITIAL_HUD: MyrenthiaHudSnapshot = {
   inventoryOpen: false,
   inventoryAllowed: false,
   inventoryLockReason: 'Inventory locked during free roam — open in combat, Blacksmith, or Market.',
+  autoSaveEnabled: true,
   introPhase: 'intro',
 };
 

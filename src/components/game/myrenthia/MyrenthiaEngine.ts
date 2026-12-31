@@ -60,6 +60,7 @@ import {
   TAVERN_DRINK_COST,
   TOWN_SOLID_COLLIDERS,
   WEAPONS,
+  WEAPON_ORDER,
   getArmorUpgradeCost,
   getCastleTierSpec,
   getEnemyGoldReward,
@@ -92,6 +93,7 @@ import {
 } from './interiors';
 import {KingdomSimulation, type KingdomTickResult} from './kingdomSim';
 import {createMyrenthiaMaterials, type MyrenthiaMaterials} from './proceduralTextures';
+import {resetMyrenthiaSave} from './storage';
 import {
   addWallGroundAO,
   createMyrenthiaShowcase,
@@ -110,6 +112,7 @@ import type {
   MyrenthiaHudSnapshot,
   MyrenthiaSaveData,
   RivalKingdomId,
+  Season,
   ThreatPhase,
   ThreatType,
   VictorySummary,
@@ -447,6 +450,13 @@ export class MyrenthiaEngine {
   private readonly canvas: HTMLCanvasElement;
 
   private readonly handleKeyDown = (e: KeyboardEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+    ) {
+      return;
+    }
     const key = e.key.toLowerCase();
     if (this.introPhase === 'intro') {
       if (key === 'enter' || key === ' ') {
@@ -2125,6 +2135,16 @@ export class MyrenthiaEngine {
         phase: idx * 1.1,
       });
     }
+
+    while (this.guards.length > desired) {
+      const removed = this.guards.pop()!;
+      if (this.activeDialogueNpc?.rig === removed.rig) {
+        this.activeDialogueNpc = null;
+      }
+      this.returningNpcYaws = this.returningNpcYaws.filter((r) => r.rig !== removed.rig);
+      removed.rig.glowMeshes.forEach((m) => this.glowMeshes.delete(m));
+      removed.root.dispose(false, true);
+    }
   }
 
   /** Dynamically grows visible 3D citizens as population & castle tier expand! */
@@ -2216,6 +2236,12 @@ export class MyrenthiaEngine {
         speed: 1.45 + Math.random() * 0.65,
         phase: Math.random() * Math.PI * 2,
       });
+    }
+
+    while (this.citizens.length > desired) {
+      const removed = this.citizens.pop()!;
+      removed.rig.glowMeshes.forEach((m) => this.glowMeshes.delete(m));
+      removed.root.dispose(false, true);
     }
   }
 
@@ -5087,6 +5113,259 @@ export class MyrenthiaEngine {
     this.emitHud();
   }
 
+  // ===== Hidden Developer Cheat Drawer Actions (preserve holster & inventory gate rules) =====
+
+  devAddGold(amount: number): void {
+    const delta = Math.round(amount);
+    if (!Number.isFinite(delta)) return;
+    this.kingdom.data.gold = Math.max(0, this.kingdom.data.gold + delta);
+    this.kingdom.save();
+    this.setBanner(`[DEV] Gold ${delta >= 0 ? `+${delta}` : delta}g (${this.kingdom.data.gold}g)`);
+    this.emitHud();
+  }
+
+  devSetGold(amount: number): void {
+    if (!Number.isFinite(amount)) return;
+    this.kingdom.data.gold = Math.max(0, Math.floor(amount));
+    this.kingdom.save();
+    this.setBanner(`[DEV] Gold set to ${this.kingdom.data.gold}g`);
+    this.emitHud();
+  }
+
+  devMaxQuiver(): void {
+    this.kingdom.data.quiverLevel = QUIVER_MAX_LEVEL;
+    this.maxAmmo = getMaxAmmo(QUIVER_MAX_LEVEL);
+    this.ammo = this.maxAmmo;
+    this.reloadTimer = 0;
+    this.kingdom.save();
+    this.setBanner(`[DEV] Quiver maxed to Lv.${QUIVER_MAX_LEVEL} (${this.maxAmmo} bolts)`);
+    this.emitHud();
+  }
+
+  devUnlockAndMaxWeapons(): void {
+    const d = this.kingdom.data;
+    for (let i = 0; i < WEAPON_ORDER.length; i += 1) {
+      const id = WEAPON_ORDER[i];
+      d.unlockedWeapons[id] = true;
+      d.weaponLevels[id] = WEAPONS[id].maxLevel;
+    }
+    this.syncWeaponMesh();
+    this.kingdom.save();
+    this.setBanner('[DEV] All weapons unlocked & maxed');
+    this.emitHud();
+  }
+
+  devRefillAmmo(): void {
+    this.maxAmmo = getMaxAmmo(this.kingdom.data.quiverLevel ?? 1);
+    this.ammo = this.maxAmmo;
+    this.reloadTimer = 0;
+    this.setBanner(`[DEV] Ammo refilled (${this.ammo}/${this.maxAmmo})`);
+    this.emitHud();
+  }
+
+  devFullHeal(): void {
+    this.guardHp = this.guardMaxHp;
+    this.kingdom.data.playerHp = this.guardMaxHp;
+    this.damageFlash = 0;
+    this.kingdom.save();
+    this.setBanner(`[DEV] Full heal (${this.guardHp}/${this.guardMaxHp} HP)`);
+    this.emitHud();
+  }
+
+  devRepairGate(): void {
+    const d = this.kingdom.data;
+    d.gateHp = d.gateMaxHp;
+    this.kingdom.save();
+    this.setBanner(`[DEV] Gate repaired (${d.gateHp}/${d.gateMaxHp} HP)`);
+    this.emitHud();
+  }
+
+  devAdvanceHours(hours: number): void {
+    const tick = this.kingdom.advanceHours(hours);
+    this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+    this.handleKingdomTick(tick);
+    this.setBanner(`[DEV] Time +${hours}h · ${this.kingdom.clockText} (${this.kingdom.season} Day ${this.kingdom.dayOfMonth})`);
+    this.emitHud();
+  }
+
+  devAdvanceDays(days: number): void {
+    const tick = this.kingdom.advanceDays(days);
+    this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+    this.handleKingdomTick(tick);
+    this.setBanner(`[DEV] +${days} day · Year ${this.kingdom.year} ${this.kingdom.season} Day ${this.kingdom.dayOfMonth}`);
+    this.emitHud();
+  }
+
+  devJumpTimeOfDay(period: 'dawn' | 'dusk' | 'night'): void {
+    const target = period === 'dawn' ? 6.25 : period === 'dusk' ? 18.25 : 22.5;
+    this.kingdom.setHourOfDay(target);
+    this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+    if (this.festivalGroup) {
+      this.festivalGroup.setEnabled(Boolean(this.kingdom.getActiveFestivalName()));
+    }
+    this.setBanner(`[DEV] Jumped to ${this.kingdom.timePeriod} (${this.kingdom.clockText})`);
+    this.emitHud();
+  }
+
+  devSetSeason(season: Season): void {
+    this.kingdom.setSeason(season);
+    this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+    if (this.festivalGroup) {
+      this.festivalGroup.setEnabled(Boolean(this.kingdom.getActiveFestivalName()));
+    }
+    this.setBanner(`[DEV] Season set to ${season}`);
+    this.emitHud();
+  }
+
+  devSetCastleTier(tier: number): void {
+    const applied = this.kingdom.setCastleTier(tier);
+    this.activeTier = applied;
+    this.applyTierVisibility(applied, true);
+    this.syncAlliedGuards();
+    this.syncCitizens();
+    if (!this.activeInterior) {
+      const spec = getCastleTierSpec(applied);
+      this.guardPos.x = Math.max(-spec.boundsHalfW + 1.5, Math.min(spec.boundsHalfW - 1.5, this.guardPos.x));
+      this.guardPos.z = Math.max(spec.boundsMinZ + 1.5, Math.min(KINGDOM_LAYOUT.innerMaxZ - 0.5, this.guardPos.z));
+      this.guardPos.y = this.getFloorHeight(this.guardPos.x, this.guardPos.z);
+    }
+    this.setBanner(`[DEV] Castle Tier ${applied}: ${getCastleTierSpec(applied).name}`);
+    this.emitHud();
+  }
+
+  devTriggerWave(kind: 'monsters' | 'invasion'): void {
+    if (this.introPhase !== 'gameplay' || this.sleeping || this.respawning) return;
+    if (this.threatPhase === 'combat') {
+      this.clearAllCombatEntities();
+      this.threatPhase = 'peace';
+      this.threatType = 'none';
+      this.syncWeaponMesh();
+    } else if (this.threatPhase === 'victory') {
+      this.victorySummary = null;
+      this.threatPhase = 'peace';
+      this.threatType = 'none';
+      this.syncWeaponMesh();
+    } else if (this.threatPhase === 'warning') {
+      this.pendingThreatType = kind;
+      if (kind === 'invasion' && !this.kingdom.data.activeRivalId) {
+        this.kingdom.data.activeRivalId = RIVAL_ORDER[Math.floor(Math.random() * RIVAL_ORDER.length)];
+      }
+      this.goToPost();
+      return;
+    }
+    const rivalId =
+      kind === 'invasion'
+        ? this.kingdom.data.activeRivalId ?? RIVAL_ORDER[Math.floor(Math.random() * RIVAL_ORDER.length)]
+        : null;
+    this.gameOver = false;
+    this.triggerThreatWarning(kind, rivalId);
+  }
+
+  devClearWaveVictory(): void {
+    if (this.threatPhase !== 'combat' && this.threatPhase !== 'warning') {
+      this.setBanner('[DEV] No active wave or warning to clear');
+      this.emitHud();
+      return;
+    }
+    const finishedThreat: ThreatType = this.threatType === 'none' ? 'monsters' : this.threatType;
+    this.clearAllCombatEntities();
+    const rivalName =
+      finishedThreat === 'invasion' && this.kingdom.data.activeRivalId
+        ? RIVAL_KINGDOMS[this.kingdom.data.activeRivalId].name
+        : null;
+    const bonusGold = finishedThreat === 'invasion' ? 140 : 60;
+    const realmBonus = finishedThreat === 'invasion' ? 220 : 80;
+    const daysPassed = finishedThreat === 'invasion' ? 2 : 1;
+    this.kingdom.recordThreatCleared(finishedThreat, bonusGold, realmBonus);
+    const victoryTick = this.kingdom.advanceAfterVictory(daysPassed);
+    if (victoryTick.tierExpanded !== null && victoryTick.tierExpanded !== this.activeTier) {
+      this.activeTier = victoryTick.tierExpanded;
+      this.applyTierVisibility(this.activeTier, true);
+      this.syncAlliedGuards();
+      this.syncCitizens();
+    } else {
+      this.syncCitizens();
+    }
+    this.pendingThreatType = 'none';
+    this.threatPhase = 'victory';
+    this.threatType = 'none';
+    this.inventoryOpen = false;
+    this.gameOver = false;
+    this.syncWeaponMesh();
+    this.waveElapsedSec = 0;
+    this.waveDurationSec = 0;
+    this.waveTotalEnemies = 0;
+    this.victorySummary = {
+      threatType: finishedThreat,
+      rivalName,
+      waveNumber: this.kingdom.data.waveNumber,
+      bonusGold,
+      bossBonusGold: this.waveBossBonusEarned,
+      realmBonus,
+      dayAdvanced: daysPassed,
+      tierExpanded: victoryTick.tierExpanded,
+    };
+    playCoinReward();
+    this.guardPos.set(0, 0, 14.5);
+    this.guardYaw = Math.PI;
+    this.applyLockedCameraMode('peace');
+    this.setBanner(`[DEV] Wave cleared — Victory (+${bonusGold}g)`);
+    this.emitHud();
+  }
+
+  devToggleAutoSave(): void {
+    const next = !this.kingdom.isAutoSaveEnabled;
+    this.kingdom.setAutoSaveEnabled(next);
+    this.setBanner(`[DEV] Auto-Save ${next ? 'ON' : 'OFF'}`);
+    this.emitHud();
+  }
+
+  devForceSave(): void {
+    this.kingdom.forceSave();
+    this.setBanner('[DEV] Save written manually');
+    this.emitHud();
+  }
+
+  devResetSave(): void {
+    const fresh = resetMyrenthiaSave();
+    this.kingdom.replaceState(fresh);
+    this.kingdom.setAutoSaveEnabled(true);
+    this.clearAllCombatEntities();
+    if (this.activeInterior) {
+      this.interiors?.rooms.get(this.activeInterior)?.setEnabled(false);
+      this.activeInterior = null;
+      this.interiorLight?.setEnabled(false);
+      this.showcase?.setActiveInterior(false);
+    }
+    this.pendingThreatType = 'none';
+    this.threatPhase = 'peace';
+    this.threatType = 'none';
+    this.victorySummary = null;
+    this.openLandmark = 'none';
+    this.releaseDialogueNpc();
+    this.inventoryOpen = false;
+    this.gameOver = false;
+    this.respawning = false;
+    this.damageFlash = 0;
+    this.activeTier = fresh.castleTier;
+    this.guardMaxHp = getPlayerMaxHp(fresh.armorLevel ?? 1);
+    this.guardHp = this.guardMaxHp;
+    this.maxAmmo = getMaxAmmo(fresh.quiverLevel ?? 1);
+    this.ammo = this.maxAmmo;
+    this.reloadTimer = 0;
+    this.activeWaypoint = null;
+    this.guardPos.set(0, 0, 14.5);
+    this.guardYaw = Math.PI;
+    this.applyTierVisibility(this.activeTier, false);
+    this.syncAlliedGuards();
+    this.syncCitizens();
+    this.syncWeaponMesh();
+    this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+    this.applyLockedCameraMode('peace');
+    this.setBanner('[DEV] Save reset to Day 1 · Tier 1');
+    this.emitHud();
+  }
+
   private emitHud(): void {
     const d = this.kingdom.data;
     const tierSpec = getCastleTierSpec(d.castleTier);
@@ -5187,6 +5466,7 @@ export class MyrenthiaEngine {
       inventoryOpen: this.inventoryOpen,
       inventoryAllowed: invAccess.allowed,
       inventoryLockReason: invAccess.reason,
+      autoSaveEnabled: this.kingdom.isAutoSaveEnabled,
       introPhase: this.introPhase,
     });
   }

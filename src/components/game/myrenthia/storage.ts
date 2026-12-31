@@ -179,6 +179,15 @@ export function saveMyrenthiaState(data: MyrenthiaSaveData): void {
   }
 }
 
+export function resetMyrenthiaSave(): MyrenthiaSaveData {
+  try {
+    window.localStorage.removeItem(SAVE_STORAGE_KEY);
+  } catch {
+    // Ignore storage restrictions cleanly.
+  }
+  return createNewMyrenthiaSave();
+}
+
 export function formatSaveDate(iso: string): string {
   try {
     const date = new Date(iso);

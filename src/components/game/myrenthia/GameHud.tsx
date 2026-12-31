@@ -80,8 +80,13 @@ import type {
   MapLocationId,
   MyrenthiaHudSnapshot,
   MyrenthiaLaunchMode,
+  Season,
   WeaponId,
 } from './types';
+
+const DEV_UNLOCK_KEY = 'myrenthia-dev-unlock';
+const DEV_SEASONS: readonly Season[] = ['Spring', 'Summer', 'Autumn', 'Winter'];
+const DEV_TIERS = [1, 2, 3, 4, 5, 6, 7] as const;
 
 interface GameHudProps {
   hud: MyrenthiaHudSnapshot;
@@ -153,6 +158,74 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const firePointer = useRef<number | null>(null);
   const fireInterval = useRef<number | null>(null);
 
+  // Hidden developer drawer state (ZERO visible trigger buttons anywhere in normal HUD)
+  const [devDrawerOpen, setDevDrawerOpen] = useState(false);
+  const [devGoldInput, setDevGoldInput] = useState('2500');
+  const [devResetConfirm, setDevResetConfirm] = useState(false);
+  const [devUnlocked, setDevUnlocked] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return Boolean(import.meta.env.DEV) || window.localStorage.getItem(DEV_UNLOCK_KEY) === '1';
+    } catch {
+      return Boolean(import.meta.env.DEV);
+    }
+  });
+  const devKeyBuffer = useRef('');
+  const devTapTimes = useRef<number[]>([]);
+  const pauseLongPressTimer = useRef<number | null>(null);
+  const pauseLongPressTriggered = useRef(false);
+
+  const unlockAndOpenDevDrawer = () => {
+    setDevUnlocked(true);
+    setDevDrawerOpen(true);
+    setDevResetConfirm(false);
+    try {
+      window.localStorage.setItem(DEV_UNLOCK_KEY, '1');
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+  };
+
+  const lockDevDrawer = () => {
+    setDevDrawerOpen(false);
+    setDevResetConfirm(false);
+    setDevUnlocked(Boolean(import.meta.env.DEV));
+    try {
+      window.localStorage.removeItem(DEV_UNLOCK_KEY);
+    } catch {
+      // Ignore storage errors cleanly.
+    }
+  };
+
+  const registerDevClockTap = () => {
+    if (hud.introPhase !== 'gameplay') return;
+    const now = Date.now();
+    const recent = devTapTimes.current.filter((t) => now - t <= 2000);
+    recent.push(now);
+    devTapTimes.current = recent;
+    if (recent.length >= 5) {
+      devTapTimes.current = [];
+      unlockAndOpenDevDrawer();
+    }
+  };
+
+  const clearPauseLongPress = () => {
+    if (pauseLongPressTimer.current !== null) {
+      window.clearTimeout(pauseLongPressTimer.current);
+      pauseLongPressTimer.current = null;
+    }
+  };
+
+  const startPauseLongPress = () => {
+    clearPauseLongPress();
+    pauseLongPressTriggered.current = false;
+    pauseLongPressTimer.current = window.setTimeout(() => {
+      pauseLongPressTimer.current = null;
+      pauseLongPressTriggered.current = true;
+      unlockAndOpenDevDrawer();
+    }, 2500);
+  };
+
   const isCombat = hud.threatPhase === 'combat';
   const isWarning = hud.threatPhase === 'warning';
   const isNight = hud.timePeriod === 'Night' || hud.timePeriod === 'Dusk';
@@ -190,13 +263,55 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'm' && hud.introPhase === 'gameplay' && hud.threatPhase !== 'combat') {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+
+      if (e.key === 'Escape' && devDrawerOpen) {
+        e.preventDefault();
+        setDevDrawerOpen(false);
+        setDevResetConfirm(false);
+        return;
+      }
+
+      if (e.shiftKey && e.key === 'F9' && hud.introPhase === 'gameplay') {
+        e.preventDefault();
+        if (devDrawerOpen) {
+          setDevDrawerOpen(false);
+          setDevResetConfirm(false);
+        } else {
+          unlockAndOpenDevDrawer();
+        }
+        return;
+      }
+
+      if (!inInput && hud.introPhase === 'gameplay' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const allowTyped = hud.paused || hud.openLandmark === 'none';
+        if (allowTyped && e.key.length === 1) {
+          const next = (devKeyBuffer.current + e.key.toLowerCase()).slice(-6);
+          devKeyBuffer.current = next;
+          if (next === 'myrdev') {
+            devKeyBuffer.current = '';
+            unlockAndOpenDevDrawer();
+            return;
+          }
+        }
+      }
+
+      if (
+        !inInput &&
+        e.key.toLowerCase() === 'm' &&
+        hud.introPhase === 'gameplay' &&
+        hud.threatPhase !== 'combat' &&
+        !hud.paused
+      ) {
         setMapOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [hud.introPhase, hud.threatPhase]);
+  }, [hud.introPhase, hud.threatPhase, hud.paused, hud.openLandmark, devDrawerOpen]);
 
   useEffect(() => {
     if (hud.threatPhase === 'combat') {
@@ -229,6 +344,9 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
     return () => {
       if (fireInterval.current !== null) {
         window.clearInterval(fireInterval.current);
+      }
+      if (pauseLongPressTimer.current !== null) {
+        window.clearTimeout(pauseLongPressTimer.current);
       }
     };
   }, []);
@@ -605,7 +723,10 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
           {!isCombat ? (
             /* PEACE / WARNING: ultra-clean transparent bar (Time, Date, Realm, Gold — NO HP/Energy!) */
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-sm border border-[#E5C17A]/20 bg-[#0A0E14]/38 px-3.5 py-2 backdrop-blur-md">
-              <div className="flex items-center gap-1.5 text-[#F6E8C8]">
+              <div
+                onPointerDown={registerDevClockTap}
+                className="pointer-events-auto flex select-none items-center gap-1.5 text-[#F6E8C8]"
+              >
                 {isNight ? (
                   <Moon className="h-3.5 w-3.5 text-[#9CC0F0]" aria-hidden="true" />
                 ) : (
@@ -819,7 +940,15 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             <button
               type="button"
               aria-label={hud.paused ? 'Resume game' : 'Pause game'}
+              onPointerDown={startPauseLongPress}
+              onPointerUp={clearPauseLongPress}
+              onPointerLeave={clearPauseLongPress}
+              onPointerCancel={clearPauseLongPress}
               onClick={() => {
+                if (pauseLongPressTriggered.current) {
+                  pauseLongPressTriggered.current = false;
+                  return;
+                }
                 playMenuPress();
                 engineRef.current?.setPaused(!hud.paused);
               }}
@@ -2671,7 +2800,10 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
           >
             <div className="w-full max-w-xs border border-[#C9A052]/40 bg-[#0F151E]/95 p-6 text-center shadow-2xl">
               <h2 className="myrenthia-title-gold text-xl font-bold tracking-[0.14em]">Paused</h2>
-              <p className="mt-1 text-xs text-[#AEB8C1] tabular-nums">
+              <p
+                onPointerDown={registerDevClockTap}
+                className="mt-1 select-none text-xs text-[#AEB8C1] tabular-nums"
+              >
                 Year {hud.year} · {hud.season} Day {hud.dayOfMonth} · {hud.clockText}
               </p>
               <div className="mt-5 flex flex-col gap-2.5">
@@ -2747,6 +2879,326 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               </div>
             </div>
           </motion.div>
+        )}
+      </AnimatePresence>
+      {/* Hidden Developer Cheat Drawer (mounts ONLY when unlocked & triggered; zero normal HUD buttons) */}
+      <AnimatePresence>
+        {devUnlocked && devDrawerOpen && hud.introPhase === 'gameplay' && (
+          <motion.aside
+            key="dev-cheat-drawer"
+            initial={prefersReducedMotion ? false : {opacity: 0, x: 24}}
+            animate={{opacity: 1, x: 0}}
+            exit={prefersReducedMotion ? undefined : {opacity: 0, x: 24}}
+            transition={{duration: 0.16, ease: [0.22, 1, 0.36, 1]}}
+            aria-label="Developer tools"
+            className="pointer-events-auto fixed inset-y-2 right-2 z-50 flex w-[min(320px,calc(100%-1rem))] flex-col overflow-hidden rounded-sm border border-[#E5C17A]/48 bg-[#0B1018]/96 text-[#EAE2D0] shadow-[0_18px_48px_rgba(0,0,0,0.72)] backdrop-blur-md"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[#E5C17A]/22 px-3 py-2">
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] font-bold tracking-[0.12em] text-[#F6DFA2]">
+                  DEV CONSOLE
+                </p>
+                <p className="truncate font-mono text-[9.5px] text-[#AEB6C0]">
+                  Holster &amp; Bag gates intact · {hud.autoSaveEnabled ? 'Auto-Save ON' : 'Auto-Save OFF'}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={lockDevDrawer}
+                  className="cursor-pointer rounded-sm border border-white/15 bg-white/5 px-2 py-1 font-mono text-[9.5px] text-[#CBD2DA] hover:border-[#E5C17A]/45"
+                >
+                  Lock
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close developer console"
+                  onClick={() => {
+                    setDevDrawerOpen(false);
+                    setDevResetConfirm(false);
+                  }}
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm border border-white/15 bg-white/5 text-[#E8DEC8] hover:border-[#E5C17A]/55"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-[10.5px]">
+              {/* Gold */}
+              <section className="space-y-1.5">
+                <div className="flex items-center justify-between font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#DFBC72]">
+                  <span>Gold</span>
+                  <span className="tabular-nums text-[#F6EBD4]">{hud.gold}g</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devAddGold(500)}
+                    className="myrenthia-btn-iron min-h-[30px] cursor-pointer px-2 font-mono text-[10.5px] font-semibold"
+                  >
+                    +500g
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devAddGold(5000)}
+                    className="myrenthia-btn-gold min-h-[30px] cursor-pointer px-2 font-mono text-[10.5px] font-bold"
+                  >
+                    +5000g
+                  </button>
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    type="number"
+                    min={0}
+                    inputMode="numeric"
+                    value={devGoldInput}
+                    onChange={(e) => setDevGoldInput(e.target.value)}
+                    aria-label="Set gold amount"
+                    className="min-w-0 flex-1 rounded-sm border border-[#E5C17A]/28 bg-black/40 px-2 py-1 font-mono text-[11px] text-[#F6EBD4] tabular-nums focus:border-[#E5C17A] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = Number(devGoldInput);
+                      if (Number.isFinite(val)) engineRef.current?.devSetGold(val);
+                    }}
+                    className="myrenthia-btn-iron cursor-pointer px-3 font-mono text-[10px] font-semibold"
+                  >
+                    Set
+                  </button>
+                </div>
+              </section>
+
+              {/* Gear & Ammo */}
+              <section className="space-y-1.5 border-t border-white/10 pt-2">
+                <p className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#DFBC72]">
+                  Gear &amp; Ammo
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devMaxQuiver()}
+                    className="myrenthia-btn-iron min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px]"
+                  >
+                    Max Quiver Lv.5
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devUnlockAndMaxWeapons()}
+                    className="myrenthia-btn-iron min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px]"
+                  >
+                    Max Weapons
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devRefillAmmo()}
+                    className="myrenthia-btn-iron min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px]"
+                  >
+                    Refill Ammo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devFullHeal()}
+                    className="myrenthia-btn-iron min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px]"
+                  >
+                    Full Heal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devRepairGate()}
+                    className="myrenthia-btn-iron col-span-2 min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px]"
+                  >
+                    Repair Gate ({hud.gateHp}/{hud.gateMaxHp})
+                  </button>
+                </div>
+              </section>
+
+              {/* Time & Cycle */}
+              <section className="space-y-1.5 border-t border-white/10 pt-2">
+                <div className="flex items-center justify-between font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#DFBC72]">
+                  <span>Time &amp; Cycle</span>
+                  <span className="tabular-nums text-[#C9D0D8]">
+                    {hud.clockText} · {hud.season} D{hud.dayOfMonth}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devAdvanceHours(1)}
+                    className="myrenthia-btn-iron min-h-[28px] cursor-pointer font-mono text-[10px]"
+                  >
+                    +1h
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devAdvanceHours(6)}
+                    className="myrenthia-btn-iron min-h-[28px] cursor-pointer font-mono text-[10px]"
+                  >
+                    +6h
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devAdvanceDays(1)}
+                    className="myrenthia-btn-iron min-h-[28px] cursor-pointer font-mono text-[10px]"
+                  >
+                    +1 Day
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devJumpTimeOfDay('dawn')}
+                    className="myrenthia-btn-iron min-h-[28px] cursor-pointer font-mono text-[10px]"
+                  >
+                    Dawn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devJumpTimeOfDay('dusk')}
+                    className="myrenthia-btn-iron min-h-[28px] cursor-pointer font-mono text-[10px]"
+                  >
+                    Dusk
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devJumpTimeOfDay('night')}
+                    className="myrenthia-btn-iron min-h-[28px] cursor-pointer font-mono text-[10px]"
+                  >
+                    Night
+                  </button>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {DEV_SEASONS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => engineRef.current?.devSetSeason(s)}
+                      className={`min-h-[26px] cursor-pointer rounded-sm border font-mono text-[9.5px] font-semibold transition ${
+                        hud.season === s
+                          ? 'border-[#E5C17A] bg-[#C9A052]/32 text-[#FCE7B3]'
+                          : 'border-white/15 bg-white/5 text-[#CBD2DA] hover:border-[#E5C17A]/45'
+                      }`}
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              {/* Castle Tier & Wave */}
+              <section className="space-y-1.5 border-t border-white/10 pt-2">
+                <div className="flex items-center justify-between font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#DFBC72]">
+                  <span>Castle Tier &amp; Wave</span>
+                  <span className="tabular-nums text-[#C9D0D8]">
+                    T{hud.castleTier} · {hud.threatPhase}
+                  </span>
+                </div>
+                <div className="grid grid-cols-7 gap-1">
+                  {DEV_TIERS.map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => engineRef.current?.devSetCastleTier(tier)}
+                      className={`min-h-[28px] cursor-pointer rounded-sm border font-mono text-[10.5px] font-bold tabular-nums transition ${
+                        hud.castleTier === tier
+                          ? 'border-[#E5C17A] bg-[#C9A052]/36 text-[#FCE7B3]'
+                          : 'border-white/15 bg-white/5 text-[#CBD2DA] hover:border-[#E5C17A]/45'
+                      }`}
+                    >
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devTriggerWave('monsters')}
+                    className="myrenthia-btn-iron min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px]"
+                  >
+                    Monster Wave
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devTriggerWave('invasion')}
+                    className="myrenthia-btn-iron min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px]"
+                  >
+                    Invasion
+                  </button>
+                  {isWarning && (
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.goToPost()}
+                      className="myrenthia-btn-gold col-span-2 min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px] font-bold"
+                    >
+                      Launch Active Warning
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devClearWaveVictory()}
+                    className="myrenthia-btn-gold col-span-2 min-h-[30px] cursor-pointer px-1.5 font-mono text-[10px] font-bold"
+                  >
+                    Clear / Victory
+                  </button>
+                </div>
+              </section>
+
+              {/* Safety */}
+              <section className="space-y-1.5 border-t border-white/10 pt-2">
+                <p className="font-mono text-[9.5px] uppercase tracking-[0.09em] text-[#DFBC72]">
+                  Safety
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devToggleAutoSave()}
+                    className={`min-h-[30px] cursor-pointer rounded-sm border font-mono text-[10px] font-semibold transition ${
+                      hud.autoSaveEnabled
+                        ? 'border-[#67D9A1]/50 bg-[#1B4A37]/45 text-[#B4F0D1]'
+                        : 'border-[#E88A5F]/50 bg-[#4E2318]/45 text-[#FAD0BE]'
+                    }`}
+                  >
+                    Auto-Save: {hud.autoSaveEnabled ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.devForceSave()}
+                    className="myrenthia-btn-iron min-h-[30px] cursor-pointer font-mono text-[10px]"
+                  >
+                    Save Now
+                  </button>
+                </div>
+                {!devResetConfirm ? (
+                  <button
+                    type="button"
+                    onClick={() => setDevResetConfirm(true)}
+                    className="myrenthia-btn-exit w-full min-h-[30px] cursor-pointer font-mono text-[10px]"
+                  >
+                    Reset Save (Day 1)
+                  </button>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDevResetConfirm(false);
+                        engineRef.current?.devResetSave();
+                      }}
+                      className="min-h-[30px] cursor-pointer rounded-sm border border-[#E26A5A] bg-[#6A2018]/80 font-mono text-[10px] font-bold text-[#FFE3DE]"
+                    >
+                      Confirm Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDevResetConfirm(false)}
+                      className="myrenthia-btn-iron min-h-[30px] cursor-pointer font-mono text-[10px]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </section>
+            </div>
+          </motion.aside>
         )}
       </AnimatePresence>
     </div>
