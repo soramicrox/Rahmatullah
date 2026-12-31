@@ -27,7 +27,7 @@ const initialHud: DefenseHud = {
   npcCount: 0,
   weapon: 'Longbow',
   weaponLevel: 1,
-  kingdom: {totalHours: 0, population: 84, treasury: 240, food: 410, castleTier: 1, defense: 54},
+  kingdom: {totalHours: 0, population: 84, treasury: 240, food: 410, castleTier: 1, defense: 54, season: 'Spring'},
   day: 1,
   month: 1,
   year: 1,
