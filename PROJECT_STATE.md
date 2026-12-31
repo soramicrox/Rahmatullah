@@ -17,6 +17,10 @@ Empire of Crowns is a third-person medieval fantasy defense game. The player is 
 - Cinder-wraith waves, projectile hits, kill coins, weapon upgrades, castle defense, and repair purchases are implemented.
 - Kingdom days, months, resources, population, defense, and castle tier advance independently and persist locally.
 - The castle adds visible structures when autonomous growth increases its tier.
+- The yard now has a barracks, quartermaster workshop, market counter, well, and kitchen garden.
+- Three rigged residents (castle guard, farmer, and quartermaster) follow day/night work schedules and move between job locations.
+- Calendar seasons are derived from the autonomous month progression.
+- The player can be struck by nearby enemies and respawns in the inner yard; a visible longbow or crossbow prop follows weapon selection.
 
 ## Main modules and asset
 
@@ -30,7 +34,9 @@ Empire of Crowns is a third-person medieval fantasy defense game. The player is 
 ## Known limits
 
 - This slice has not been built or runtime-tested in this session.
-- Enemies are a gameplay blockout; replace them with rigged enemy assets.
+- Enemies remain a gameplay blockout; replace them with rigged enemy assets.
+- NPCs currently reuse the guard GLB and do not have occupation-specific clothing, unique identities, or persistence.
+- The locally enhanced guard export is not yet in the repository; the game still loads `EmpireGuard_Base.glb`.
 - Add a visible bow/crossbow and bow-specific aim and release animations.
 - Review movement and wall collision in runtime before expanding the castle.
 
