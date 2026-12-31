@@ -19,8 +19,47 @@
     radial-gradient(circle at 12% 52%, rgba(20, 33, 61, 0.045) 0%, rgba(20, 33, 61, 0) 42%);
 }
 
+@keyframes myrenthia-kenburns {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.045) translate3d(-0.6%, -0.35%, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.myrenthia-kenburns {
+  animation: myrenthia-kenburns 28s ease-in-out infinite;
+  will-change: transform;
+}
+
+.myrenthia-font-display {
+  font-family: 'Cinzel', Georgia, 'Times New Roman', serif;
+}
+
+@media (orientation: portrait) and (max-width: 900px) {
+  .myrenthia-landscape-shell {
+    width: 100vh !important;
+    width: 100dvh !important;
+    height: 100vw !important;
+    height: 100dvw !important;
+    left: 50% !important;
+    top: 50% !important;
+    right: auto !important;
+    bottom: auto !important;
+    transform: translate(-50%, -50%) rotate(90deg) !important;
+    transform-origin: center center !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .projects-page-root * {
     scroll-behavior: auto;
+  }
+  .myrenthia-kenburns {
+    animation: none;
   }
 }

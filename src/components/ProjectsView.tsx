@@ -11,26 +11,26 @@ interface ProjectsViewProps {
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
-const NEXT_STEPS = [
+const BUILD_STAGES = [
   {
     index: '01',
-    title: 'Fresh Concept',
+    title: 'Boot & Menu Shell',
     description:
-      'Previous prototype, 3D engine, and assets have been completely cleared to make room for a new direction.',
+      'Fullscreen landscape experience with real asset preloading, twilight citadel backdrop, and live atmospheric canvas.',
     icon: Compass,
   },
   {
     index: '02',
-    title: 'Lightweight Build',
+    title: 'World Asset Pipeline',
     description:
-      'Starting from a clean foundation so the next game stays focused, responsive, and easy to iterate on.',
+      'Dedicated second loading screen that decodes textures, audio context, and chronicle saves before gameplay starts.',
     icon: Layers3,
   },
   {
     index: '03',
-    title: 'More Live Experiments',
+    title: 'Gameplay Coming Next',
     description:
-      'While the new project takes shape, the interactive web utilities remain live inside the Playground.',
+      'Core survival and kingdom mechanics are next in line, while web utilities stay live inside the Playground.',
     icon: SlidersHorizontal,
   },
 ] as const;
@@ -39,30 +39,64 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
   const prefersReducedMotion = useReducedMotion();
   const [isGameOpen, setIsGameOpen] = useState(false);
   const [GameModal, setGameModal] = useState<
-    typeof import('./game/GamePortalModal').GamePortalModal | null
+    typeof import('./game/myrenthia/MyrenthiaModal').MyrenthiaModal | null
   >(null);
 
   const handleEnterGame = async () => {
     flushSync(() => setIsGameOpen(true));
+
     try {
-      if (!GameModal) {
-        const mod = await import('./game/GamePortalModal');
-        setGameModal(() => mod.GamePortalModal);
+      if (
+        !document.fullscreenElement &&
+        typeof document.documentElement.requestFullscreen === 'function'
+      ) {
+        await document.documentElement.requestFullscreen();
       }
     } catch {
+      // Fixed fullscreen shell still covers the viewport if browser blocks fullscreen.
+    }
+
+    try {
+      const orientation = screen.orientation as unknown as {
+        lock?: (type: string) => Promise<void>;
+      };
+      if (orientation?.lock) {
+        await orientation.lock('landscape');
+      }
+    } catch {
+      // CSS 90deg landscape shell handles mobile portrait browsers without orientation lock.
+    }
+
+    try {
+      if (!GameModal) {
+        const mod = await import('./game/myrenthia/MyrenthiaModal');
+        flushSync(() => setGameModal(() => mod.MyrenthiaModal));
+      }
+    } catch {
+      if (document.fullscreenElement === document.documentElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
       setIsGameOpen(false);
     }
   };
 
   const handleCloseGame = () => {
     setIsGameOpen(false);
+    try {
+      screen.orientation?.unlock?.();
+    } catch {
+      // Ignore browsers without orientation unlock.
+    }
     if (document.fullscreenElement === document.documentElement) {
       void document.exitFullscreen().catch(() => undefined);
     }
   };
 
   return (
-    <div className="projects-page-root bg-[var(--color-linen)]">
+    <div
+      className="projects-page-root bg-[var(--color-linen)]"
+      style={isGameOpen ? {visibility: 'hidden'} : undefined}
+    >
       {/* Subtle architectural atmosphere */}
       <div
         aria-hidden="true"
@@ -88,34 +122,35 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
             </span>
           </div>
           <span className="font-medium text-[var(--color-text-secondary)]">
-            Clean Slate &amp; Upcoming Builds
+            Kingdom Survival Game · In Progress
           </span>
         </motion.div>
 
-        {/* Clean Slate Header */}
+        {/* Project Hero */}
         <motion.header
-          aria-label="Projects overview"
+          aria-label="Myrenthia project overview"
           initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
           animate={{opacity: 1, y: 0}}
           transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
           className="py-12 sm:py-16 lg:py-20"
         >
           <div className="max-w-3xl">
-            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
-              <span className="inline-flex items-center gap-2 border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] font-semibold tracking-[0.04em] text-[var(--color-navy)] uppercase">
-                <span aria-hidden="true" className="h-1.5 w-1.5 bg-[var(--color-amber)]" />
-                Planning Next Build
-              </span>
+            <div className="flex flex-wrap items-center gap-2.5 text-xs font-medium text-[var(--color-text-secondary)]">
+              <span className="font-semibold text-[#8F630E]">In Development</span>
+              <span aria-hidden="true">·</span>
+              <span>Kingdom Survival</span>
+              <span aria-hidden="true">·</span>
+              <span>Browser Fullscreen</span>
             </div>
 
-            <h1 className="mt-5 font-[var(--font-display)] text-[clamp(2.25rem,4.5vw,3.65rem)] font-bold leading-[1.06] tracking-[-0.032em] text-[var(--color-navy)] text-balance">
-              Starting fresh<span className="text-[var(--color-amber)]">.</span>
+            <h1 className="mt-4 font-[var(--font-display)] text-[clamp(2.35rem,4.7vw,3.8rem)] font-bold leading-[1.05] tracking-[-0.032em] text-[var(--color-navy)] text-balance">
+              Myrenthia<span className="text-[var(--color-amber)]">.</span>
             </h1>
 
             <p className="mt-5 max-w-[58ch] text-[15.5px] leading-[1.78] text-[var(--color-text-secondary)] sm:text-[17px]">
-              The previous game prototype, heavy engine dependencies, and assets have been removed
-              from this page. This space is now clear and ready for a brand-new interactive game
-              concept built from the ground up.
+              A new kingdom survival browser game built from the ground up. The fullscreen
+              landscape shell, two-stage real asset preloaders, and animated main menu are now
+              live — gameplay and core systems are coming next.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">
@@ -151,7 +186,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
 
         {/* Simple Open Status Ledger */}
         <motion.section
-          aria-label="Current status"
+          aria-label="Current progress"
           initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
           whileInView={{opacity: 1, y: 0}}
           viewport={{once: true, amount: 0.05}}
@@ -159,17 +194,13 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
           className="border-y border-[var(--color-border)]"
         >
           <div className="grid grid-cols-1 divide-y divide-[var(--color-border)] md:grid-cols-3 md:divide-x md:divide-y-0">
-            {NEXT_STEPS.map((item, idx) => {
+            {BUILD_STAGES.map((item, idx) => {
               const Icon = item.icon;
               return (
                 <article
                   key={item.index}
                   className={`py-7 sm:py-8 ${
-                    idx === 0
-                      ? 'md:pr-8'
-                      : idx === 1
-                        ? 'md:px-8'
-                        : 'md:pl-8'
+                    idx === 0 ? 'md:pr-8' : idx === 1 ? 'md:px-8' : 'md:pl-8'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3">
@@ -243,9 +274,15 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
           <div
             role="status"
             aria-live="polite"
-            className="fixed inset-0 z-[10000] grid place-items-center bg-[#0F172A] text-sm font-medium text-[#F7F4EE]"
+            className="myrenthia-landscape-shell fixed inset-0 z-[10000] grid place-items-center bg-[#0A0E13] text-[#F3EEE2]"
+            style={{visibility: 'visible'}}
           >
-            Opening game viewport…
+            <div className="text-center">
+              <p className="myrenthia-font-display text-sm font-semibold tracking-[0.2em] text-[#E5C17A]">
+                MYRENTHIA
+              </p>
+              <p className="mt-2.5 text-xs text-[#C6CFD7]">Opening fullscreen view…</p>
+            </div>
           </div>
         ))}
     </div>

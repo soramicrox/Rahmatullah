@@ -6,10 +6,10 @@ const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 const CURRENT_WORKS = [
   {
     index: '01',
-    title: 'Next Game Project',
-    description: 'Clean slate — a brand-new browser game concept is currently being planned.',
+    title: 'Myrenthia',
+    description: 'Kingdom survival browser game — animated menu & dual preloader live.',
     href: '#projects',
-    ctaLabel: 'View Projects',
+    ctaLabel: 'View Project',
     icon: Gamepad2,
   },
   {
