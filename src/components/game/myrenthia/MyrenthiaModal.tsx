@@ -55,13 +55,13 @@ const INITIAL_PROGRESS: LoadProgress = {
 };
 
 const INITIAL_HUD: MyrenthiaHudSnapshot = {
-  totalHours: 14,
+  totalHours: 6.5,
   day: 1,
   week: 1,
   month: 1,
   year: 1,
   season: 'Spring',
-  hourOfDay: 14,
+  hourOfDay: 6.5,
   guardHp: 100,
   guardMaxHp: 100,
   gateHp: 140,
@@ -83,7 +83,7 @@ const INITIAL_HUD: MyrenthiaHudSnapshot = {
   totalKills: 0,
   waveActive: false,
   enemiesRemaining: 0,
-  nextWaveDays: 2,
+  nextWaveDays: 3,
   onWall: true,
   gameOver: false,
   banner: null,
@@ -172,7 +172,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
 
   const bootAbortRef = useRef<AbortController | null>(null);
   const worldAbortRef = useRef<AbortController | null>(null);
-  const gameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [gameCanvas, setGameCanvas] = useState<HTMLCanvasElement | null>(null);
   const engineRef = useRef<MyrenthiaEngine | null>(null);
 
   const handleExit = useCallback(() => {
@@ -182,10 +182,22 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
     onClose();
   }, [onClose]);
 
+  // Lock body scroll and clean up active preloaders / 3D engine strictly on modal unmount
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      bootAbortRef.current?.abort();
+      worldAbortRef.current?.abort();
+      engineRef.current?.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Escape key behavior follows the active screen without aborting loaders or disposing the engine
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (screen === 'playing' && engineRef.current) {
@@ -198,22 +210,15 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
     window.addEventListener('keydown', onKeyDown);
 
     return () => {
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
-      bootAbortRef.current?.abort();
-      worldAbortRef.current?.abort();
-      engineRef.current?.dispose();
-      engineRef.current = null;
     };
   }, [hud.paused, onClose, screen]);
 
-  // Mount & cleanly dispose Babylon.js engine while playing
+  // Mount & cleanly dispose Babylon.js engine once AnimatePresence mounts the canvas
   useEffect(() => {
-    if (screen !== 'playing' || !worldAssets) return;
-    const canvas = gameCanvasRef.current;
-    if (!canvas) return;
+    if (screen !== 'playing' || !worldAssets || !gameCanvas) return;
 
-    const engine = new MyrenthiaEngine(canvas, worldAssets.saveData, setHud);
+    const engine = new MyrenthiaEngine(gameCanvas, worldAssets.saveData, setHud);
     engineRef.current = engine;
 
     return () => {
@@ -222,7 +227,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
         engineRef.current = null;
       }
     };
-  }, [screen, worldAssets]);
+  }, [gameCanvas, screen, worldAssets]);
 
   // Loading Screen 1: Real boot preloader
   const runBootLoader = useCallback(async () => {
@@ -268,6 +273,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
     setWorldError(null);
     setWorldAssets(null);
     setWorldProgress(INITIAL_PROGRESS);
+    setHud(INITIAL_HUD);
     setScreen('world_loading');
 
     try {
@@ -612,7 +618,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
             className="relative h-full w-full overflow-hidden bg-[#18212C]"
           >
             <canvas
-              ref={gameCanvasRef}
+              ref={setGameCanvas}
               aria-label="Myrenthia 3D castle defense canvas"
               className="block h-full w-full touch-none outline-none"
             />

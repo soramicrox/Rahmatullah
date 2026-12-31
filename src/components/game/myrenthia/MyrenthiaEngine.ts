@@ -970,7 +970,8 @@ export class MyrenthiaEngine {
       return s / 0xffffffff;
     };
 
-    const count = 68;
+    const isTouch = window.matchMedia('(pointer: coarse), (max-width: 820px)').matches;
+    const count = isTouch ? 36 : 68;
     for (let i = 0; i < count; i += 1) {
       const mesh = MeshBuilder.CreateSphere(`dust-${i}`, {diameter: 0.11, segments: 4}, scene);
       mesh.position.set(

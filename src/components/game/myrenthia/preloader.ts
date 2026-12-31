@@ -36,15 +36,27 @@ async function decodeImageAsset(src: string, signal: AbortSignal): Promise<HTMLI
   assertNotAborted(signal);
   const img = new Image();
   img.decoding = 'async';
-  img.src = src;
 
-  if (typeof img.decode === 'function') {
-    await img.decode();
-  } else {
-    await new Promise<void>((resolve, reject) => {
+  const waitLoad = () =>
+    new Promise<void>((resolve, reject) => {
+      if (img.complete && img.naturalWidth > 0) {
+        resolve();
+        return;
+      }
       img.onload = () => resolve();
       img.onerror = () => reject(new Error(`Failed to load image: ${src}`));
     });
+
+  img.src = src;
+
+  if (typeof img.decode === 'function') {
+    try {
+      await img.decode();
+    } catch {
+      await waitLoad();
+    }
+  } else {
+    await waitLoad();
   }
 
   assertNotAborted(signal);
@@ -311,7 +323,10 @@ export async function preloadWorldAssets(
           if (AudioCtx) {
             const ctx = new AudioCtx();
             audioReady = true;
-            await ctx.close().catch(() => undefined);
+            await Promise.race([
+              ctx.close().catch(() => undefined),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 180)),
+            ]);
           }
         } catch {
           audioReady = false;
