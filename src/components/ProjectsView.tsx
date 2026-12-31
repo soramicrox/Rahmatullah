@@ -1,8 +1,10 @@
 import {useState} from 'react';
 import {flushSync} from 'react-dom';
 import {motion, useReducedMotion} from 'motion/react';
-import {ArrowRight, Compass, Layers3, Play, SlidersHorizontal} from 'lucide-react';
+import {ArrowRight, Play} from 'lucide-react';
 import type {NavSection} from '../types/navigation';
+import {CastleDefenseSchematic} from './projects/CastleDefenseSchematic';
+import {CastleProgressionShowcase} from './projects/CastleProgressionShowcase';
 import '../styles/projects/projects.css';
 
 interface ProjectsViewProps {
@@ -11,27 +13,66 @@ interface ProjectsViewProps {
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
-const BUILD_STAGES = [
+const GAMEPLAY_SYSTEMS = [
   {
     index: '01',
-    title: 'Boot & Menu Shell',
+    title: 'Autonomous Defense',
     description:
-      'Fullscreen landscape experience with real asset preloading, twilight citadel backdrop, and live atmospheric canvas.',
-    icon: Compass,
+      'Wall defenses operate with low micromanagement to match the player’s role as an ordinary guard. Paired auto-ballistas acquire approaching threats on their own, the overhead gate oil cauldron triggers against climbing or breaching raiders on a cooldown, and allied garrison guards hold the perimeter alongside you.',
   },
   {
     index: '02',
-    title: 'World Asset Pipeline',
+    title: 'Combat & Survival',
     description:
-      'Dedicated second loading screen that decodes textures, audio context, and chronicle saves before gameplay starts.',
-    icon: Layers3,
+      'Frontline ranged combat centers on upgradable archery and siege bolts across escalating enemy waves. Heavy enemies expose weakpoints with build-up stagger gauges that briefly interrupt telegraphed attacks while you balance ammo, reloads, gate integrity, and your own survival.',
   },
   {
     index: '03',
-    title: 'Babylon.js Defense Slice',
+    title: 'Living Kingdom',
     description:
-      'Playable castle guard defense with ranged weapons, upgrades, enemy waves, and a 5-tier AI kingdom that grows over seasons.',
-    icon: SlidersHorizontal,
+      'Outside combat, time moves through a continuous day/night cycle, dynamic weather states, and seasonal progression. Behind the south wall, the settlement, townsfolk, and castle fortifications advance autonomously through seven tiers of growth.',
+  },
+] as const;
+
+const TECH_STACK = [
+  {
+    name: 'Babylon.js',
+    purpose: '3D game engine and rendering.',
+  },
+  {
+    name: 'React',
+    purpose: 'HUD and interface.',
+  },
+  {
+    name: 'TypeScript',
+    purpose: 'Game systems and application logic.',
+  },
+  {
+    name: 'localStorage',
+    purpose: 'Local persistence.',
+  },
+  {
+    name: 'Blender',
+    purpose: '3D asset development pipeline.',
+  },
+] as const;
+
+const TECHNICAL_HIGHLIGHTS = [
+  {
+    label: 'Shared projectile pooling',
+    detail: 'Player bolts and wall turrets reuse fixed mesh pools to avoid per-frame allocations.',
+  },
+  {
+    label: 'Hierarchical pivot rigging',
+    detail: 'Characters and weapons animate through nested transform pivots rather than heavy skinning.',
+  },
+  {
+    label: 'Obstacle collision resolution',
+    detail: 'Push-out and tangent-slide checks keep guards, citizens, and raiders clear of solid landmarks.',
+  },
+  {
+    label: 'Mobile-focused performance considerations',
+    detail: 'Hardware scaling, reduced entity caps, and lightweight shaders target responsive mobile browsers.',
   },
 ] as const;
 
@@ -107,7 +148,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
         className="projects-page-glow pointer-events-none absolute inset-0"
       />
 
-      <div className="relative z-10 mx-auto max-w-6xl px-6 sm:px-10 lg:px-12">
+      <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-10 lg:px-12">
         {/* Quiet Editorial Index Bar */}
         <motion.div
           initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
@@ -122,104 +163,189 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
             </span>
           </div>
           <span className="font-medium text-[var(--color-text-secondary)]">
-            Kingdom Survival Game · In Progress
+            Kingdom Survival Game · In Development
           </span>
         </motion.div>
 
-        {/* Project Hero */}
+        {/* Hero Section: Two-column editorial intro + Interactive Castle Defense Schematic */}
         <motion.header
           aria-label="Myrenthia project overview"
           initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
           animate={{opacity: 1, y: 0}}
           transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
-          className="py-12 sm:py-16 lg:py-20"
+          className="py-10 sm:py-14 lg:py-18"
         >
-          <div className="max-w-3xl">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs font-medium text-[var(--color-text-secondary)]">
-              <span className="font-semibold text-[#8F630E]">In Development</span>
-              <span aria-hidden="true">·</span>
-              <span>Kingdom Survival</span>
-              <span aria-hidden="true">·</span>
-              <span>Browser Fullscreen</span>
-            </div>
+          <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-12">
+            {/* Left Column: Title, description, metadata, CTAs */}
+            <div className="min-w-0 lg:pt-2">
+              <div className="flex flex-wrap items-center gap-2.5 text-xs font-medium text-[var(--color-text-secondary)]">
+                <span className="font-semibold text-[#8F630E]">In Development</span>
+                <span aria-hidden="true">·</span>
+                <span>Kingdom Survival</span>
+                <span aria-hidden="true">·</span>
+                <span>Babylon.js &amp; React</span>
+              </div>
 
-            <h1 className="mt-4 font-[var(--font-display)] text-[clamp(2.35rem,4.7vw,3.8rem)] font-bold leading-[1.05] tracking-[-0.032em] text-[var(--color-navy)] text-balance">
-              Myrenthia<span className="text-[var(--color-amber)]">.</span>
-            </h1>
+              <h1 className="mt-4 font-[var(--font-display)] text-[clamp(2.5rem,5vw,3.95rem)] font-bold leading-[1.03] tracking-[-0.032em] text-[var(--color-navy)] uppercase text-balance">
+                Myrenthia<span className="text-[var(--color-amber)]">.</span>
+              </h1>
 
-            <p className="mt-5 max-w-[58ch] text-[15.5px] leading-[1.78] text-[var(--color-text-secondary)] sm:text-[17px]">
-              A single-player Babylon.js kingdom survival game. Play as an ordinary castle guard
-              defending the front wall with upgradable ranged weapons while the AI kingdom advances
-              through days, seasons, years, and five stages of castle growth on its own.
-            </p>
+              <p className="mt-5 max-w-[48ch] text-[15.5px] leading-[1.78] text-[var(--color-text-secondary)] sm:text-[16.5px]">
+                A single-player 3D kingdom survival game where you play as an ordinary castle
+                guard. Defend your fortress, master ranged combat, and survive increasingly
+                dangerous raids while an autonomous kingdom grows around you.
+              </p>
 
-            <div className="mt-8 flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => void handleEnterGame()}
-                className="group inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2.5 whitespace-nowrap rounded-[11px] bg-[var(--color-navy)] px-6 py-3 text-sm font-semibold text-[var(--color-linen)] shadow-[0_8px_22px_rgba(20,33,61,0.16)] transition-[background-color,transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:bg-[var(--color-navy-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-amber)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-linen)] sm:text-[15px]"
-              >
-                <Play
-                  className="h-4 w-4 fill-[var(--color-amber)] text-[var(--color-amber)] transition-transform duration-150 group-hover:scale-105"
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                />
-                <span>Enter Game</span>
-              </button>
-              {onSelectSection && (
+              <div className="mt-8 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => onSelectSection('Playground')}
-                  className="group inline-flex min-h-[48px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[11px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-5 py-2.5 text-sm font-semibold text-[var(--color-navy)] transition-colors duration-150 hover:border-[var(--color-navy)] hover:bg-[var(--color-navy)] hover:text-[var(--color-linen)]"
+                  onClick={() => void handleEnterGame()}
+                  className="group inline-flex min-h-[48px] cursor-pointer items-center justify-center gap-2.5 whitespace-nowrap rounded-[11px] bg-[var(--color-navy)] px-6 py-3 text-sm font-semibold text-[var(--color-linen)] shadow-[0_8px_22px_rgba(20,33,61,0.16)] transition-[background-color,transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:bg-[var(--color-navy-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-amber)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-linen)] sm:text-[15px]"
                 >
-                  <span>Open Playground</span>
-                  <ArrowRight
-                    className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
-                    strokeWidth={1.85}
+                  <Play
+                    className="h-4 w-4 fill-[var(--color-amber)] text-[var(--color-amber)] transition-transform duration-150 group-hover:scale-105"
+                    strokeWidth={1.75}
                     aria-hidden="true"
                   />
+                  <span>Enter Game</span>
                 </button>
-              )}
+                {onSelectSection && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSection('Playground')}
+                    className="group inline-flex min-h-[48px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[11px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-5 py-2.5 text-sm font-semibold text-[var(--color-navy)] transition-colors duration-150 hover:border-[var(--color-navy)] hover:bg-[var(--color-navy)] hover:text-[var(--color-linen)]"
+                  >
+                    <span>Open Playground</span>
+                    <ArrowRight
+                      className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5"
+                      strokeWidth={1.85}
+                      aria-hidden="true"
+                    />
+                  </button>
+                )}
+              </div>
+
+              <p className="mt-6 max-w-[46ch] text-xs leading-[1.6] text-[var(--color-text-muted)]">
+                Single-player · Mobile-optimized browser WebGL · Select any element on the
+                schematic to inspect its role along the south wall.
+              </p>
+            </div>
+
+            {/* Right Column: Interactive Castle Defense Schematic */}
+            <div className="min-w-0">
+              <CastleDefenseSchematic />
             </div>
           </div>
         </motion.header>
 
-        {/* Simple Open Status Ledger */}
+        {/* Core Gameplay Systems — Three Editorial Columns */}
         <motion.section
-          aria-label="Current progress"
+          aria-label="Core gameplay systems"
           initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
           whileInView={{opacity: 1, y: 0}}
-          viewport={{once: true, amount: 0.05}}
+          viewport={{once: true, amount: 0.08}}
           transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
-          className="border-y border-[var(--color-border)]"
+          className="border-t border-[var(--color-border)]"
         >
           <div className="grid grid-cols-1 divide-y divide-[var(--color-border)] md:grid-cols-3 md:divide-x md:divide-y-0">
-            {BUILD_STAGES.map((item, idx) => {
-              const Icon = item.icon;
-              return (
-                <article
-                  key={item.index}
-                  className={`py-7 sm:py-8 ${
-                    idx === 0 ? 'md:pr-8' : idx === 1 ? 'md:px-8' : 'md:pl-8'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-mono text-xs font-semibold tracking-[0.04em] text-[#9A6B12] tabular-nums">
-                      {item.index}
-                    </span>
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-[9px] border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-navy)]">
-                      <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                    </span>
+            {GAMEPLAY_SYSTEMS.map((item, idx) => (
+              <article
+                key={item.index}
+                className={`py-8 sm:py-10 ${
+                  idx === 0 ? 'md:pr-8' : idx === 1 ? 'md:px-8' : 'md:pl-8'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs font-semibold tracking-[0.06em] text-[#9A6B12] tabular-nums">
+                    {item.index}
+                  </span>
+                  <span aria-hidden="true" className="h-px flex-1 bg-[var(--color-border)]" />
+                </div>
+                <h2 className="mt-4 font-[var(--font-display)] text-[1.08rem] font-bold leading-snug tracking-[-0.018em] text-[var(--color-navy)]">
+                  {item.title}
+                </h2>
+                <p className="mt-2.5 max-w-[38ch] text-[14.5px] leading-[1.72] text-[var(--color-text-secondary)]">
+                  {item.description}
+                </p>
+              </article>
+            ))}
+          </div>
+        </motion.section>
+
+        {/* Interactive Castle Progression (Tiers 01–07) */}
+        <motion.section
+          aria-label="Castle progression across seven tiers"
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
+          whileInView={{opacity: 1, y: 0}}
+          viewport={{once: true, amount: 0.06}}
+          transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
+        >
+          <CastleProgressionShowcase />
+        </motion.section>
+
+        {/* Technical Overview — Built Under the Hood */}
+        <motion.section
+          aria-label="Technical architecture and stack"
+          initial={prefersReducedMotion ? false : {opacity: 0, y: 10}}
+          whileInView={{opacity: 1, y: 0}}
+          viewport={{once: true, amount: 0.06}}
+          transition={{duration: prefersReducedMotion ? 0 : 0.28, ease: EASE_OUT}}
+          className="border-b border-[var(--color-border)] py-12 sm:py-16"
+        >
+          <div className="grid grid-cols-1 gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:gap-14">
+            {/* Left: Heading + Technical Stack Ledger */}
+            <div className="min-w-0">
+              <p className="font-mono text-[11px] font-semibold tracking-[0.1em] text-[#9A6B12] uppercase">
+                Technical Overview
+              </p>
+              <h2 className="mt-2 font-[var(--font-display)] text-[clamp(1.6rem,2.8vw,2.1rem)] font-bold leading-[1.12] tracking-[-0.025em] text-[var(--color-navy)] text-balance">
+                Built Under the Hood
+              </h2>
+              <p className="mt-2.5 max-w-[44ch] text-[14.5px] leading-[1.68] text-[var(--color-text-secondary)]">
+                A lean browser-first stack focused on keeping 3D rendering, interface state, and
+                simulation loops predictable on both desktop and mobile hardware.
+              </p>
+
+              <dl className="mt-7 divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+                {TECH_STACK.map((tech) => (
+                  <div
+                    key={tech.name}
+                    className="flex flex-col gap-0.5 py-3.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-6"
+                  >
+                    <dt className="font-[var(--font-display)] text-[14.5px] font-bold text-[var(--color-navy)]">
+                      {tech.name}
+                    </dt>
+                    <dd className="text-[13.5px] text-[var(--color-text-secondary)] sm:text-right">
+                      {tech.purpose}
+                    </dd>
                   </div>
-                  <h2 className="mt-4 font-[var(--font-display)] text-[1.0625rem] font-bold leading-snug tracking-[-0.015em] text-[var(--color-navy)]">
-                    {item.title}
-                  </h2>
-                  <p className="mt-2 max-w-[38ch] text-[14.5px] leading-[1.7] text-[var(--color-text-secondary)]">
-                    {item.description}
-                  </p>
-                </article>
-              );
-            })}
+                ))}
+              </dl>
+            </div>
+
+            {/* Right: Engineering Highlights Ledger */}
+            <div className="min-w-0 lg:pt-8">
+              <p className="font-mono text-[10.5px] font-semibold tracking-[0.09em] text-[var(--color-text-muted)] uppercase">
+                Implementation Highlights
+              </p>
+              <div className="mt-4 grid grid-cols-1 gap-x-8 gap-y-6 border-t border-[var(--color-border)] pt-6 sm:grid-cols-2">
+                {TECHNICAL_HIGHLIGHTS.map((item) => (
+                  <div key={item.label} className="min-w-0">
+                    <h3 className="font-[var(--font-display)] text-[14.5px] font-bold leading-snug text-[var(--color-navy)]">
+                      {item.label}
+                    </h3>
+                    <p className="mt-1.5 text-[13.5px] leading-[1.65] text-[var(--color-text-secondary)]">
+                      {item.detail}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-7 border-t border-[var(--color-border)] pt-4 text-xs leading-[1.65] text-[var(--color-text-muted)]">
+                Note: Myrenthia remains in active development. The interactive wall schematic and
+                tier elevation above are explanatory architectural diagrams rather than rendered
+                gameplay captures.
+              </p>
+            </div>
           </div>
         </motion.section>
 
