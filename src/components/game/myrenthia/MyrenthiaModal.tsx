@@ -247,20 +247,44 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
     };
   }, [hud.paused, onClose, screen]);
 
-  // Mount & cleanly dispose Babylon.js engine once AnimatePresence mounts the canvas
+  // Mount & cleanly dispose Babylon.js engine while Loading Screen 2 stays visible until shaders & first frame render
   useEffect(() => {
-    if (screen !== 'playing' || !worldAssets || !gameCanvas) return;
+    if (!worldAssets || !gameCanvas) {
+      return;
+    }
 
-    const engine = new MyrenthiaEngine(gameCanvas, worldAssets.saveData, setHud);
+    let revealTimer: number | null = null;
+    const engine = new MyrenthiaEngine(
+      gameCanvas,
+      worldAssets.saveData,
+      setHud,
+      (engProg) => {
+        // Real 3D engine milestones occupy 20% -> 100% of Loading Screen 2
+        const mappedPct = Math.round(20 + (engProg.percent / 100) * 80);
+        setWorldProgress({
+          percent: Math.min(100, mappedPct),
+          completed: 3 + engProg.completed,
+          total: 3 + engProg.total,
+          label: engProg.label,
+          done: engProg.percent >= 100,
+        });
+      },
+      () => {
+        revealTimer = window.setTimeout(() => {
+          setScreen((prev) => (prev === 'world_loading' ? 'playing' : prev));
+        }, 200);
+      },
+    );
     engineRef.current = engine;
 
     return () => {
+      if (revealTimer !== null) window.clearTimeout(revealTimer);
       engine.dispose();
       if (engineRef.current === engine) {
         engineRef.current = null;
       }
     };
-  }, [gameCanvas, screen, worldAssets]);
+  }, [gameCanvas, worldAssets]);
 
   // Loading Screen 1: Real boot preloader
   const runBootLoader = useCallback(async () => {
@@ -313,15 +337,24 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
       const loaded = await preloadWorldAssets(
         mode,
         (progress) => {
-          if (!controller.signal.aborted) setWorldProgress(progress);
+          // Preloader (backdrop, audio, save) occupies 0% -> 20% before real 3D build takes over
+          if (!controller.signal.aborted) {
+            setWorldProgress({
+              percent: Math.round((progress.percent / 100) * 20),
+              completed: progress.completed,
+              total: progress.total + 8,
+              label: progress.label,
+              done: false,
+            });
+          }
         },
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      setWorldAssets(loaded);
       setSaveData(loaded.saveData);
-      await settleDelay(320, controller.signal);
-      if (!controller.signal.aborted) setScreen('playing');
+      // Mounting worldAssets spins up the real Babylon.js canvas behind Loading Screen 2;
+      // onReady() transitions to 'playing' only after the first real 3D frame is rendered!
+      setWorldAssets(loaded);
     } catch (error) {
       if (controller.signal.aborted) return;
       setWorldError(
@@ -335,6 +368,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
     worldAbortRef.current?.abort();
     engineRef.current?.dispose();
     engineRef.current = null;
+    setWorldAssets(null);
     setSaveData(readMyrenthiaSave());
     setWorldError(null);
     setScreen('main_menu');
@@ -363,6 +397,29 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
       onPointerMove={handlePointerMove}
       className="myrenthia-landscape-shell fixed inset-0 z-[10000] overflow-hidden bg-[#080B0F] text-[#F3EEE2] select-none"
     >
+      {/* PERSISTENT 3D CANVAS: mounted behind Loading Screen 2 so real shaders & meshes compile before reveal! */}
+      {(screen === 'world_loading' || screen === 'playing') && worldAssets && (
+        <section
+          aria-label="Myrenthia castle wall defense"
+          className="absolute inset-0 z-0 h-full w-full overflow-hidden bg-[#18212C]"
+        >
+          <canvas
+            ref={setGameCanvas}
+            aria-label="Myrenthia 3D castle defense canvas"
+            className="block h-full w-full touch-none outline-none"
+          />
+          {screen === 'playing' && (
+            <GameHud
+              hud={hud}
+              launchMode={launchMode}
+              engineRef={engineRef}
+              onReturnToMenu={handleReturnToMenu}
+              onExit={handleExit}
+            />
+          )}
+        </section>
+      )}
+
       <AnimatePresence mode="wait">
         {/* SCREEN 1: AAA BOOT LOADING SCREEN */}
         {screen === 'boot_loading' && (
@@ -558,7 +615,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
           </motion.section>
         )}
 
-        {/* SCREEN 3: AAA WORLD ASSET LOADING SCREEN */}
+        {/* SCREEN 3: AAA WORLD ASSET LOADING SCREEN (floats above real 3D canvas while assets build!) */}
         {screen === 'world_loading' && (
           <motion.section
             key="world_loading"
@@ -566,8 +623,8 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
             initial={prefersReducedMotion ? false : {opacity: 0}}
             animate={{opacity: 1}}
             exit={prefersReducedMotion ? undefined : {opacity: 0}}
-            transition={{duration: prefersReducedMotion ? 0 : 0.38, ease: EASE_OUT}}
-            className="relative flex h-full w-full flex-col justify-between overflow-hidden bg-[#080B0F]"
+            transition={{duration: prefersReducedMotion ? 0 : 0.42, ease: EASE_OUT}}
+            className="relative z-40 flex h-full w-full flex-col justify-between overflow-hidden bg-[#080B0F]"
           >
             <img
               src={worldLoadingBgUrl}
@@ -613,7 +670,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
               <OrnateProgressBar
                 progress={worldProgress}
                 label={worldError ?? worldProgress.label}
-                metaRight="Building 3D castle & textures"
+                metaRight="Building 3D castle, PBR textures & shaders"
                 ariaLabel="World asset loading progress"
               />
               {worldError && (
@@ -636,32 +693,6 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
                 </div>
               )}
             </div>
-          </motion.section>
-        )}
-
-        {/* SCREEN 4: LIVE BABYLON.JS 3D CASTLE DEFENSE GAMEPLAY */}
-        {screen === 'playing' && (
-          <motion.section
-            key="playing"
-            aria-label="Myrenthia castle wall defense"
-            initial={prefersReducedMotion ? false : {opacity: 0}}
-            animate={{opacity: 1}}
-            exit={prefersReducedMotion ? undefined : {opacity: 0}}
-            transition={{duration: prefersReducedMotion ? 0 : 0.35, ease: EASE_OUT}}
-            className="relative h-full w-full overflow-hidden bg-[#18212C]"
-          >
-            <canvas
-              ref={setGameCanvas}
-              aria-label="Myrenthia 3D castle defense canvas"
-              className="block h-full w-full touch-none outline-none"
-            />
-            <GameHud
-              hud={hud}
-              launchMode={launchMode}
-              engineRef={engineRef}
-              onReturnToMenu={handleReturnToMenu}
-              onExit={handleExit}
-            />
           </motion.section>
         )}
       </AnimatePresence>

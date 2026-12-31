@@ -18,7 +18,6 @@ import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {VertexBuffer} from '@babylonjs/core/Buffers/buffer';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
-import {ParticleSystem} from '@babylonjs/core/Particles/particleSystem';
 import {Scene} from '@babylonjs/core/scene';
 import {
   playBowRelease,
@@ -63,6 +62,14 @@ import {
 } from './interiors';
 import {KingdomSimulation, type KingdomTickResult} from './kingdomSim';
 import {createMyrenthiaMaterials, type MyrenthiaMaterials} from './proceduralTextures';
+import {
+  addWallGroundAO,
+  createMyrenthiaShowcase,
+  createOneShotDustBurst,
+  createTorchParticleSystem,
+  type AnyParticleSystem,
+  type MyrenthiaShowcaseRig,
+} from './visualShowcase';
 import type {
   ActiveLandmark,
   InteriorId,
@@ -215,7 +222,14 @@ export class MyrenthiaEngine {
   private glowMeshes = new Set<Mesh>();
   private mats: MyrenthiaMaterials | null = null;
   private kingdom: KingdomSimulation;
-  private particleSystems: ParticleSystem[] = [];
+  private showcase: MyrenthiaShowcaseRig | null = null;
+  private aoMat: StandardMaterial | null = null;
+  private dustBurst: {trigger: (pos: Vector3, count?: number) => void; dispose: () => void} | null = null;
+  private lastDayFactor = 0.5;
+  private lastGoldenFactor = 0.5;
+  private lastSkyColor = new Color3(0.68, 0.72, 0.78);
+  private lastSunDir = new Vector3(-0.45, -0.78, 0.42);
+  private particleSystems: AnyParticleSystem[] = [];
   private fpsAccum = 0;
   private fpsFrames = 0;
   private hwScale = 1;
@@ -459,6 +473,8 @@ export class MyrenthiaEngine {
     canvas: HTMLCanvasElement,
     initialSave: MyrenthiaSaveData,
     onHud: (snapshot: MyrenthiaHudSnapshot) => void,
+    onLoadProgress?: (progress: {percent: number; completed: number; total: number; label: string}) => void,
+    onReady?: () => void,
   ) {
     this.canvas = canvas;
     this.onHud = onHud;
@@ -468,11 +484,27 @@ export class MyrenthiaEngine {
     this.activeTier = this.kingdom.data.castleTier;
     this.isTouch = window.matchMedia('(pointer: coarse), (max-width: 820px)').matches;
 
-    this.initBabylon();
+    void this.initBabylon(onLoadProgress, onReady);
   }
 
-  private initBabylon(): void {
+  private yieldFrame(): Promise<void> {
+    return new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+  }
+
+  private async initBabylon(
+    onLoadProgress?: (progress: {percent: number; completed: number; total: number; label: string}) => void,
+    onReady?: () => void,
+  ): Promise<void> {
+    const TOTAL_STEPS = 8;
+    const report = async (step: number, percent: number, label: string) => {
+      if (this.disposed) return false;
+      onLoadProgress?.({percent, completed: step, total: TOTAL_STEPS, label});
+      await this.yieldFrame();
+      return !this.disposed;
+    };
+
     try {
+      if (!(await report(0, 12, 'Initializing WebGL & ACES lighting'))) return;
       const engine = new Engine(this.canvas, !this.isTouch, {
         preserveDrawingBuffer: false,
         stencil: false,
@@ -492,8 +524,6 @@ export class MyrenthiaEngine {
       scene.imageProcessingConfiguration.exposure = 1.08;
       scene.imageProcessingConfiguration.contrast = 1.08;
       this.scene = scene;
-
-      this.mats = createMyrenthiaMaterials(scene);
 
       // Selective GlowLayer (intensity: 0.3) ONLY for flames, glowing eyes, projectiles & coins
       const glow = new GlowLayer('selective-glow', scene, {
@@ -527,10 +557,12 @@ export class MyrenthiaEngine {
       const shadowGen = new ShadowGenerator(this.isTouch ? 512 : 1024, sun);
       shadowGen.usePercentageCloserFiltering = true;
       shadowGen.filteringQuality = this.isTouch
-        ? ShadowGenerator.QUALITY_LOW
-        : ShadowGenerator.QUALITY_MEDIUM;
-      shadowGen.bias = 0.0025;
-      shadowGen.normalBias = 0.025;
+        ? ShadowGenerator.QUALITY_MEDIUM
+        : ShadowGenerator.QUALITY_HIGH;
+      shadowGen.bias = 0.0022;
+      shadowGen.normalBias = 0.024;
+      sun.shadowMinZ = 1;
+      sun.shadowMaxZ = 180;
       this.shadowGen = shadowGen;
 
       // Two warm shared PointLights (town square lanterns + south gate braziers) — super fast on mobile!
@@ -565,13 +597,36 @@ export class MyrenthiaEngine {
       camera.panningSensibility = 0;
       this.camera = camera;
 
+      if (!(await report(1, 26, 'Generating PBR stone, timber & normal maps'))) return;
+      this.mats = createMyrenthiaMaterials(scene);
+
+      // Shared baked ambient occlusion material for wall-ground corner darkening
+      const aoMat = new StandardMaterial('mat-wall-ao', scene);
+      aoMat.diffuseTexture = this.mats.aoDecalTex;
+      aoMat.opacityTexture = this.mats.aoDecalTex;
+      aoMat.diffuseColor = new Color3(0, 0, 0);
+      aoMat.specularColor = new Color3(0, 0, 0);
+      aoMat.alpha = 0.85;
+      aoMat.backFaceCulling = false;
+      aoMat.freeze();
+      this.aoMat = aoMat;
+
+      if (!(await report(2, 40, 'Compiling sky, cloud, moat & god ray shaders'))) return;
+      this.showcase = createMyrenthiaShowcase(scene, this.mats.flowMapTex, this.isTouch);
+      this.dustBurst = createOneShotDustBurst(scene, 'ps-impact-dust', this.mats.smokeTex, this.isTouch);
+
+      if (!(await report(3, 55, 'Building valley, fractal trees & castle walls'))) return;
       this.buildOuterValley(scene);
       this.buildKingdomWalls(scene);
       this.buildExpandingPerimeters(scene);
+
+      if (!(await report(4, 70, 'Building town districts & merging static meshes'))) return;
       this.buildTownAndLandmarks(scene);
       this.buildGrowthTiers(scene);
       this.mergeStaticTierMeshes();
       this.buildRivalMaterials(scene);
+
+      if (!(await report(5, 82, 'Constructing 7 interiors, guards & citizens'))) return;
       this.buildPlayerGuard(scene);
       this.buildWaypointGuides(scene);
       this.interiors = buildAllInteriors(scene, this.mats, this.glowMeshes);
@@ -589,6 +644,7 @@ export class MyrenthiaEngine {
       eMat.freeze();
       this.enemyAttackMat = eMat;
 
+      if (!(await report(6, 92, 'Initializing GPU particles & object pools'))) return;
       this.buildFpvViewmodel(scene);
       this.buildDawnDustParticles(scene);
       this.initObjectPools(scene);
@@ -596,6 +652,25 @@ export class MyrenthiaEngine {
       this.syncAlliedGuards();
       this.syncCitizens();
       this.applyTimeAndSeasonLighting(6.5);
+
+      if (!(await report(7, 97, 'Pre-warming WebGL shaders & first frame'))) return;
+      if (this.showcase && this.camera) {
+        this.showcase.update(
+          0,
+          this.lastSunDir,
+          this.lastDayFactor,
+          this.lastGoldenFactor,
+          this.lastSkyColor,
+          this.camera.globalPosition,
+        );
+      }
+      // Actually compile shaders and warm the GPU cache before revealing gameplay
+      await Promise.race([
+        scene.whenReadyAsync(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+      ]);
+      if (this.disposed) return;
+      scene.render();
 
       window.addEventListener('keydown', this.handleKeyDown);
       window.addEventListener('keyup', this.handleKeyUp);
@@ -615,12 +690,15 @@ export class MyrenthiaEngine {
       });
 
       this.emitHud();
+      onLoadProgress?.({percent: 100, completed: TOTAL_STEPS, total: TOTAL_STEPS, label: 'Ready'});
+      onReady?.();
     } catch (error) {
       this.webglError =
         error instanceof Error
           ? `3D renderer unavailable: ${error.message}`
           : 'WebGL is unavailable in this browser.';
       this.emitHud();
+      onReady?.();
     }
   }
 
@@ -637,25 +715,15 @@ export class MyrenthiaEngine {
     f.parent = parent;
     this.glowMeshes.add(f);
 
-    // Lightweight ParticleSystem embers & flame lick on gate braziers
-    if (this.flames.length < (this.isTouch ? 4 : 8)) {
-      const ps = new ParticleSystem(`ps-torch-${this.flames.length}`, this.isTouch ? 18 : 28, scene);
-      ps.particleTexture = mats.particleTex;
-      ps.emitter = new Vector3(x, y + scale * 0.7, z);
-      ps.minEmitBox = new Vector3(-0.18, 0, -0.18);
-      ps.maxEmitBox = new Vector3(0.18, 0.08, 0.18);
-      ps.color1 = new Color4(1.0, 0.85, 0.35, 0.9);
-      ps.color2 = new Color4(1.0, 0.42, 0.1, 0.8);
-      ps.colorDead = new Color4(0.35, 0.1, 0.02, 0);
-      ps.minSize = 0.22;
-      ps.maxSize = 0.48;
-      ps.minLifeTime = 0.3;
-      ps.maxLifeTime = 0.65;
-      ps.emitRate = this.isTouch ? 14 : 24;
-      ps.gravity = new Vector3(0, 2.2, 0);
-      ps.direction1 = new Vector3(-0.35, 1.4, -0.35);
-      ps.direction2 = new Vector3(0.35, 2.2, 0.35);
-      ps.start();
+    // GPU-accelerated ember & flame particles (WebGL2 GPUParticleSystem with CPU fallback)
+    if (this.flames.length < (this.isTouch ? 5 : 8)) {
+      const ps = createTorchParticleSystem(
+        scene,
+        `ps-torch-${this.flames.length}`,
+        new Vector3(x, y + scale * 0.72, z),
+        mats.particleTex,
+        this.isTouch,
+      );
       this.particleSystems.push(ps);
     }
 
@@ -763,26 +831,84 @@ export class MyrenthiaEngine {
     door.parent = group;
   }
 
+  /** Procedural fractal branching tree with crossed alpha-masked leaf cluster cards */
   private addTree(scene: Scene, parent: TransformNode, id: string, x: number, z: number, scale: number): void {
     const mats = this.mats!;
     const tree = new TransformNode(`tree-${id}`, scene);
     tree.position.set(x, 0, z);
     tree.parent = parent;
 
-    const t = MeshBuilder.CreateCylinder(`tr-${id}`, {diameter: 0.48 * scale, height: 2.3 * scale, tessellation: 6}, scene);
-    t.position.y = 1.15 * scale;
-    t.material = mats.trunk;
-    t.parent = tree;
+    const hashSeed = id.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 17) >>> 0;
+    const rand = (step: number) => {
+      const n = ((hashSeed + step * 1664525) ^ 1013904223) >>> 0;
+      return (n % 1000) / 1000;
+    };
 
-    const c1 = MeshBuilder.CreateCylinder(`c1-${id}`, {diameterTop: 0, diameterBottom: 3.1 * scale, height: 3.7 * scale, tessellation: 6}, scene);
-    c1.position.y = 3.2 * scale;
-    c1.material = mats.pineLeaf;
-    c1.parent = tree;
+    const trunkH = (2.6 + rand(1) * 0.9) * scale;
+    const trunk = MeshBuilder.CreateCylinder(
+      `tr-${id}`,
+      {diameterTop: 0.28 * scale, diameterBottom: 0.56 * scale, height: trunkH, tessellation: 6},
+      scene,
+    );
+    trunk.position.y = trunkH * 0.5;
+    trunk.material = mats.trunk;
+    trunk.parent = tree;
 
-    const c2 = MeshBuilder.CreateCylinder(`c2-${id}`, {diameterTop: 0, diameterBottom: 2.3 * scale, height: 3.0 * scale, tessellation: 6}, scene);
-    c2.position.y = 5.2 * scale;
-    c2.material = mats.pineLeaf;
-    c2.parent = tree;
+    const woodParts: Mesh[] = [trunk];
+    const leafCards: Mesh[] = [];
+
+    const addLeafCrown = (cx: number, cy: number, cz: number, size: number, tag: string) => {
+      const cardCount = this.isTouch ? 2 : 3;
+      for (let c = 0; c < cardCount; c += 1) {
+        const card = MeshBuilder.CreatePlane(`lc-${id}-${tag}-${c}`, {size}, scene);
+        card.position.set(cx, cy, cz);
+        card.rotation.y = (c * Math.PI) / cardCount + rand(c + 5) * 0.55;
+        card.rotation.x = (c === 2 ? 0.58 : -0.18) + (rand(c + 9) - 0.5) * 0.25;
+        card.material = mats.leafCard;
+        card.parent = tree;
+        leafCards.push(card);
+      }
+    };
+
+    // Level-1 fractal branches radiating outward with level-2 twigs + alpha-masked leaf clusters
+    const branches = this.isTouch ? 3 : 4;
+    for (let b = 0; b < branches; b += 1) {
+      const yaw = (b / branches) * Math.PI * 2 + rand(b + 2) * 0.65;
+      const tilt = 0.52 + rand(b + 11) * 0.34;
+      const bLen = (1.65 + rand(b + 17) * 0.65) * scale;
+      const bx = Math.sin(yaw) * Math.sin(tilt) * bLen;
+      const by = trunkH * 0.78 + Math.cos(tilt) * bLen * 0.85;
+      const bz = Math.cos(yaw) * Math.sin(tilt) * bLen;
+
+      const limb = MeshBuilder.CreateCylinder(
+        `br-${id}-${b}`,
+        {diameterTop: 0.12 * scale, diameterBottom: 0.22 * scale, height: bLen, tessellation: 5},
+        scene,
+      );
+      limb.position.set(bx * 0.5, trunkH * 0.78 + (by - trunkH * 0.78) * 0.5, bz * 0.5);
+      limb.rotation.x = Math.cos(yaw) * tilt;
+      limb.rotation.z = -Math.sin(yaw) * tilt;
+      limb.material = mats.trunk;
+      limb.parent = tree;
+      woodParts.push(limb);
+
+      addLeafCrown(bx, by + 0.35 * scale, bz, (2.75 + rand(b + 23) * 0.8) * scale, `b${b}`);
+    }
+
+    // Apex canopy cluster completing the silhouette
+    addLeafCrown(0, trunkH + 1.45 * scale, 0, (3.4 + rand(31) * 0.75) * scale, 'top');
+
+    // Merge branches & leaf cards per tree to slash draw calls on mobile!
+    const mergedWood = Mesh.MergeMeshes(woodParts, true, true, undefined, false, false);
+    if (mergedWood) {
+      mergedWood.name = `tree-wood-${id}`;
+      mergedWood.parent = tree;
+    }
+    const mergedLeaves = Mesh.MergeMeshes(leafCards, true, true, undefined, false, false);
+    if (mergedLeaves) {
+      mergedLeaves.name = `tree-leaves-${id}`;
+      mergedLeaves.parent = tree;
+    }
   }
 
   private buildOuterValley(scene: Scene): void {
@@ -869,32 +995,147 @@ export class MyrenthiaEngine {
     southWall.parent = walls;
     this.shadowGen?.addShadowCaster(southWall);
 
-    // Gatehouse stone frame & heavy oak double gate
-    const gateFrame = MeshBuilder.CreateBox('gate-frame', {width: 9.2, height: 5.2, depth: 1.8}, scene);
-    gateFrame.position.set(0, 2.6, 35.1);
-    gateFrame.material = mats.stoneDark;
-    gateFrame.parent = walls;
-    this.shadowGen?.addShadowCaster(gateFrame);
+    // Procedural Arched Gatehouse: stone piers + voussoir arch + iron portcullis grate + heavy oak double doors
+    const gateParts: Mesh[] = [];
+    [-3.7, 3.7].forEach((px, i) => {
+      const pier = MeshBuilder.CreateBox(`gate-pier-${i}`, {width: 2.2, height: 5.8, depth: 2.2}, scene);
+      pier.position.set(px, 2.9, 35.15);
+      pier.material = mats.stoneDark;
+      pier.parent = walls;
+      gateParts.push(pier);
+    });
+    const lintel = MeshBuilder.CreateBox('gate-lintel', {width: 9.8, height: 1.55, depth: 2.35}, scene);
+    lintel.position.set(0, 5.4, 35.15);
+    lintel.material = mats.stoneDark;
+    lintel.parent = walls;
+    gateParts.push(lintel);
+    // Procedural semicircular arch voussoir stones framing the gateway opening
+    const archSegs = 9;
+    for (let i = 0; i < archSegs; i += 1) {
+      const ang = (i / (archSegs - 1)) * Math.PI;
+      const vx = Math.cos(ang) * 2.85;
+      const vy = 2.75 + Math.sin(ang) * 2.05;
+      const vStone = MeshBuilder.CreateBox(`gate-arch-${i}`, {width: 0.92, height: 0.68, depth: 2.42}, scene);
+      vStone.position.set(vx, vy, 35.18);
+      vStone.rotation.z = ang - Math.PI / 2;
+      vStone.material = mats.stoneDark;
+      vStone.parent = walls;
+      gateParts.push(vStone);
+    }
+    const mergedGate = Mesh.MergeMeshes(gateParts, true, true, undefined, false, false);
+    if (mergedGate) {
+      mergedGate.name = 'gate-arch-merged';
+      mergedGate.parent = walls;
+      mergedGate.receiveShadows = true;
+      this.shadowGen?.addShadowCaster(mergedGate);
+    }
 
-    const gateDoor = MeshBuilder.CreateBox('gate-door', {width: 6.2, height: 4.1, depth: 0.45}, scene);
-    gateDoor.position.set(0, 2.05, 35.82);
+    // Iron portcullis grate bars hanging inside the arch
+    const portParts: Mesh[] = [];
+    for (let bx = -2.1; bx <= 2.1; bx += 0.7) {
+      const bar = MeshBuilder.CreateBox(`port-v-${bx}`, {width: 0.12, height: 2.15, depth: 0.12}, scene);
+      bar.position.set(bx, 3.85, 35.98);
+      bar.material = mats.ironMetal;
+      bar.parent = walls;
+      portParts.push(bar);
+    }
+    [3.1, 3.9, 4.6].forEach((by) => {
+      const hBar = MeshBuilder.CreateBox(`port-h-${by}`, {width: 4.8, height: 0.11, depth: 0.12}, scene);
+      hBar.position.set(0, by, 35.98);
+      hBar.material = mats.ironMetal;
+      hBar.parent = walls;
+      portParts.push(hBar);
+    });
+    const mergedPort = Mesh.MergeMeshes(portParts, true, true, undefined, false, false);
+    if (mergedPort) {
+      mergedPort.name = 'portcullis-merged';
+      mergedPort.parent = walls;
+    }
+
+    const gateDoor = MeshBuilder.CreateBox('gate-door', {width: 5.5, height: 4.15, depth: 0.45}, scene);
+    gateDoor.position.set(0, 2.08, 35.62);
     gateDoor.material = mats.timberDark;
     gateDoor.parent = walls;
 
-    // Front battlements merlons (merged into single draw call!)
+    // Stone-and-timber arched bridge spanning the flowing moat outside the south gate
+    const bridge = MeshBuilder.CreateBox('moat-bridge', {width: 9.8, height: 0.42, depth: 12.2}, scene);
+    bridge.position.set(0, -0.17, 41.2);
+    bridge.material = mats.cobble;
+    bridge.receiveShadows = true;
+    bridge.parent = walls;
+    [-4.65, 4.65].forEach((px, i) => {
+      const parapet = MeshBuilder.CreateBox(`bridge-par-${i}`, {width: 0.58, height: 0.92, depth: 12.0}, scene);
+      parapet.position.set(px, 0.46, 41.2);
+      parapet.material = mats.stoneDark;
+      parapet.parent = walls;
+    });
+
+    // Procedural Crenellations: merlons + sloped capstones + machicolation corbels (merged!)
     const merlons: Mesh[] = [];
     for (let x = -38; x <= 38; x += 2.6) {
-      const m = MeshBuilder.CreateBox(`merlon-s-${x}`, {width: 1.35, height: 1.05, depth: 0.65}, scene);
+      const m = MeshBuilder.CreateBox(`merlon-s-${x}`, {width: 1.35, height: 1.05, depth: 0.68}, scene);
       m.position.set(x, KINGDOM_LAYOUT.wallY + 0.52, 35.05);
       m.material = mats.stoneDark;
       m.parent = walls;
       merlons.push(m);
+
+      // Sloped stone capstone overhanging merlon
+      const cap = MeshBuilder.CreateBox(`merlon-cap-${x}`, {width: 1.56, height: 0.22, depth: 0.86}, scene);
+      cap.position.set(x, KINGDOM_LAYOUT.wallY + 1.12, 35.05);
+      cap.material = mats.stoneDark;
+      cap.parent = walls;
+      merlons.push(cap);
+
+      // Machicolation corbel bracket projecting beneath the battlements
+      const corbel = MeshBuilder.CreateBox(`corbel-s-${x}`, {width: 0.55, height: 0.55, depth: 0.58}, scene);
+      corbel.position.set(x, KINGDOM_LAYOUT.wallY - 0.34, 35.42);
+      corbel.material = mats.stoneDark;
+      corbel.parent = walls;
+      merlons.push(corbel);
     }
     const mergedMerlons = Mesh.MergeMeshes(merlons, true, true, undefined, false, false);
     if (mergedMerlons) {
       mergedMerlons.name = 'merlons-merged';
       mergedMerlons.parent = walls;
       mergedMerlons.receiveShadows = true;
+    }
+
+    // Wooden Hoardings: cantilevered medieval timber defense galleries on south wall flanks
+    const hoardParts: Mesh[] = [];
+    [-23, 23].forEach((hx) => {
+      const gallery = MeshBuilder.CreateBox(`hoard-g-${hx}`, {width: 11.4, height: 2.15, depth: 1.35}, scene);
+      gallery.position.set(hx, KINGDOM_LAYOUT.wallY + 1.25, 35.95);
+      gallery.material = mats.timberDark;
+      gallery.parent = walls;
+      hoardParts.push(gallery);
+
+      const hRoof = MeshBuilder.CreateBox(`hoard-r-${hx}`, {width: 12.1, height: 0.24, depth: 2.1}, scene);
+      hRoof.position.set(hx, KINGDOM_LAYOUT.wallY + 2.52, 35.85);
+      hRoof.rotation.x = 0.32;
+      hRoof.material = mats.timber;
+      hRoof.parent = walls;
+      hoardParts.push(hRoof);
+
+      for (let s = -4.5; s <= 4.5; s += 2.25) {
+        const strut = MeshBuilder.CreateBox(`hoard-s-${hx}-${s}`, {width: 0.26, height: 1.5, depth: 0.26}, scene);
+        strut.position.set(hx + s, KINGDOM_LAYOUT.wallY - 0.22, 35.72);
+        strut.rotation.x = 0.52;
+        strut.material = mats.timberDark;
+        strut.parent = walls;
+        hoardParts.push(strut);
+      }
+    });
+    const mergedHoards = Mesh.MergeMeshes(hoardParts, true, true, undefined, false, false);
+    if (mergedHoards) {
+      mergedHoards.name = 'hoardings-merged';
+      mergedHoards.parent = walls;
+      this.shadowGen?.addShadowCaster(mergedHoards);
+    }
+
+    // Baked wall-ground Ambient Occlusion strips grounding the South Wall & Gatehouse
+    if (this.aoMat) {
+      addWallGroundAO(scene, walls, this.aoMat, 'ao-south-inner', 0, 29.1, 82, 2.4, Math.PI);
+      addWallGroundAO(scene, walls, this.aoMat, 'ao-south-outer', 0, 36.2, 82, 1.8, 0);
     }
 
     // Dual stone access ramps up to the front south wall battlements
@@ -992,7 +1233,20 @@ export class MyrenthiaEngine {
         cap.rotation.y = Math.PI / 4;
         cap.material = st.key >= 7 ? mats.goldMetal : mats.roofSlate;
         cap.parent = grp;
+
+        // Timber hoarding collar beneath each corner tower roof
+        const collar = MeshBuilder.CreateBox(`p-hoard-${st.key}-${idx}`, {width: 8.3, height: 1.45, depth: 8.3}, scene);
+        collar.position.set(tx, st.towerH - 0.55, tz);
+        collar.material = mats.timberDark;
+        collar.parent = grp;
       });
+
+      // Baked wall-ground corner AO darkening strips for expanded outer wards
+      if (this.aoMat) {
+        addWallGroundAO(scene, grp, this.aoMat, `ao-w-${st.key}`, -wallX + 2.5, midZ, depth, 2.2, -Math.PI / 2);
+        addWallGroundAO(scene, grp, this.aoMat, `ao-e-${st.key}`, wallX - 2.5, midZ, depth, 2.2, Math.PI / 2);
+        addWallGroundAO(scene, grp, this.aoMat, `ao-n-${st.key}`, 0, wallMinZ + 2.5, widthN, 2.2, 0);
+      }
 
       this.perimeterNodes.set(st.key, grp);
     }
@@ -1095,6 +1349,9 @@ export class MyrenthiaEngine {
     keepDoor.position.set(0, 2.1, -24.6);
     keepDoor.material = mats.timberDark;
     keepDoor.parent = town;
+    if (this.aoMat) {
+      addWallGroundAO(scene, town, this.aoMat, 'ao-keep-front', 0, -23.7, 23.0, 2.4, 0);
+    }
     this.addBanner(scene, town, -5.8, 5.5, -24.4, 4.2);
     this.addBanner(scene, town, 5.8, 5.5, -24.4, 4.2);
     this.addFlame(scene, town, -3.2, 0.6, -23.5, 0.45);
@@ -1891,6 +2148,11 @@ export class MyrenthiaEngine {
     if (this.wallGlowLight) {
       this.wallGlowLight.intensity = mixNum(0.35, 1.3, nightF);
     }
+
+    this.lastDayFactor = dayF;
+    this.lastGoldenFactor = goldenF;
+    this.lastSkyColor = new Color3(Math.min(1, skyR), Math.min(1, skyG), Math.min(1, skyB));
+    this.lastSunDir = this.sun.direction.clone();
   }
 
   private getFloorHeight(x: number, z: number): number {
@@ -2251,6 +2513,7 @@ export class MyrenthiaEngine {
       this.interiors?.rooms.get(this.activeInterior)?.setEnabled(false);
       this.activeInterior = null;
       this.interiorLight?.setEnabled(false);
+      this.showcase?.setActiveInterior(false);
     }
 
     // Station player firmly on the south battlements in locked stationary FPV
@@ -2500,6 +2763,16 @@ export class MyrenthiaEngine {
       f.mesh.scaling.set(s, 0.9 + Math.sin(this.elapsed * 11.2 + f.phase) * 0.18, s);
     });
     this.updateDustMotes(dt);
+    if (this.showcase && this.camera) {
+      this.showcase.update(
+        this.elapsed,
+        this.lastSunDir,
+        this.lastDayFactor,
+        this.lastGoldenFactor,
+        this.lastSkyColor,
+        this.camera.globalPosition,
+      );
+    }
 
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.6);
 
@@ -3079,9 +3352,11 @@ export class MyrenthiaEngine {
             e.hpBarFill.scaling.x = Math.max(0.01, e.hp / e.maxHp);
             playEnemyHit();
             this.spawnBurst(p.mesh.position.clone(), new Color3(1.0, 0.72, 0.3), 6);
+            this.dustBurst?.trigger(p.mesh.position, this.isTouch ? 5 : 9);
 
             if (e.hp <= 0) {
               this.spawnBurst(center, new Color3(1.0, 0.45, 0.16), 12);
+              this.dustBurst?.trigger(center, this.isTouch ? 9 : 16);
               this.spawnCoinDrop(center);
               this.kingdom.recordEnemyKill(p.fromAlly ? Math.ceil(e.gold * 0.6) : e.gold);
               if (!p.fromAlly) playCoinReward();
@@ -3151,6 +3426,7 @@ export class MyrenthiaEngine {
     this.interiors?.rooms.get(id)?.setEnabled(true);
     this.interiorLight?.position.set(spec.centerX, 4.0, spec.centerZ);
     this.interiorLight?.setEnabled(true);
+    this.showcase?.setActiveInterior(true);
     this.waypointArrow?.setEnabled(false);
     this.waypointBeacon?.setEnabled(false);
 
@@ -3192,6 +3468,7 @@ export class MyrenthiaEngine {
     this.interiors?.rooms.get(this.activeInterior)?.setEnabled(false);
     this.activeInterior = null;
     this.interiorLight?.setEnabled(false);
+    this.showcase?.setActiveInterior(false);
     this.openLandmark = 'none';
     this.touchMoveX = 0;
     this.touchMoveY = 0;
@@ -3713,6 +3990,12 @@ export class MyrenthiaEngine {
     this.enemyAttacks = [];
     this.enemyAttackMat?.dispose();
     this.interiors?.dispose();
+    this.showcase?.dispose();
+    this.showcase = null;
+    this.dustBurst?.dispose();
+    this.dustBurst = null;
+    this.aoMat?.dispose();
+    this.aoMat = null;
     for (const ps of this.particleSystems) ps.dispose();
     this.particleSystems = [];
     this.glowLayer?.dispose();

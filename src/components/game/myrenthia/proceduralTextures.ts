@@ -12,6 +12,100 @@ function makeRand(seed: number): () => number {
   };
 }
 
+/** Deterministic tileable hash for procedural value noise */
+function hash2(ix: number, iy: number, period: number, seed: number): number {
+  const x = ((ix % period) + period) % period;
+  const y = ((iy % period) + period) % period;
+  let n = (x * 374761393 + y * 668265263 + seed * 1442695041) | 0;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 0xffffffff;
+}
+
+/** Tileable smooth fBM noise in [0, 1] */
+function tileableFbm(u: number, v: number, basePeriod: number, octaves: number, seed: number): number {
+  let sum = 0;
+  let amp = 0.5;
+  let norm = 0;
+  let period = basePeriod;
+  for (let o = 0; o < octaves; o += 1) {
+    const x = u * period;
+    const y = v * period;
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx);
+    const sy = fy * fy * (3 - 2 * fy);
+    const n00 = hash2(ix, iy, period, seed + o * 31);
+    const n10 = hash2(ix + 1, iy, period, seed + o * 31);
+    const n01 = hash2(ix, iy + 1, period, seed + o * 31);
+    const n11 = hash2(ix + 1, iy + 1, period, seed + o * 31);
+    const nx0 = n00 + (n10 - n00) * sx;
+    const nx1 = n01 + (n11 - n01) * sx;
+    sum += (nx0 + (nx1 - nx0) * sy) * amp;
+    norm += amp;
+    amp *= 0.5;
+    period *= 2;
+  }
+  return sum / Math.max(0.0001, norm);
+}
+
+/** Converts a grayscale height canvas into a crisp tileable tangent-space normal map texture */
+function createNormalTextureFromHeight(
+  scene: Scene,
+  name: string,
+  heightCanvas: HTMLCanvasElement,
+  strength: number,
+  uScale: number,
+  vScale: number,
+): DynamicTexture {
+  const size = heightCanvas.width;
+  const hCtx = heightCanvas.getContext('2d')!;
+  const src = hCtx.getImageData(0, 0, size, size).data;
+
+  const normalTex = new DynamicTexture(name, {width: size, height: size}, scene, false);
+  const nCtx = normalTex.getContext() as CanvasRenderingContext2D;
+  const dst = nCtx.createImageData(size, size);
+  const out = dst.data;
+
+  const sample = (x: number, y: number): number => {
+    const wx = ((x % size) + size) % size;
+    const wy = ((y % size) + size) % size;
+    return src[(wy * size + wx) * 4] / 255;
+  };
+
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      // Sobel filter for smooth, artifact-free normal edges
+      const tl = sample(x - 1, y - 1);
+      const t = sample(x, y - 1);
+      const tr = sample(x + 1, y - 1);
+      const l = sample(x - 1, y);
+      const r = sample(x + 1, y);
+      const bl = sample(x - 1, y + 1);
+      const b = sample(x, y + 1);
+      const br = sample(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+
+      const idx = (y * size + x) * 4;
+      out[idx] = Math.round(((-dx * invLen) * 0.5 + 0.5) * 255);
+      out[idx + 1] = Math.round(((-dy * invLen) * 0.5 + 0.5) * 255);
+      out[idx + 2] = Math.round(((dz * invLen) * 0.5 + 0.5) * 255);
+      out[idx + 3] = 255;
+    }
+  }
+
+  nCtx.putImageData(dst, 0, 0);
+  normalTex.uScale = uScale;
+  normalTex.vScale = vScale;
+  normalTex.update(false);
+  return normalTex;
+}
+
 export interface MyrenthiaMaterials {
   stoneWall: PBRMaterial;
   stoneDark: PBRMaterial;
@@ -38,6 +132,7 @@ export interface MyrenthiaMaterials {
   windowGlow: StandardMaterial;
   flame: StandardMaterial;
   pineLeaf: PBRMaterial;
+  leafCard: PBRMaterial;
   trunk: PBRMaterial;
   hay: StandardMaterial;
   enemyBody: StandardMaterial;
@@ -46,18 +141,21 @@ export interface MyrenthiaMaterials {
   enemyEye: StandardMaterial;
   coinGold: PBRMaterial;
   particleTex: DynamicTexture;
+  smokeTex: DynamicTexture;
+  flowMapTex: DynamicTexture;
+  aoDecalTex: DynamicTexture;
   dispose: () => void;
 }
 
 interface PbrTextureSet {
   albedo: DynamicTexture;
-  bump: DynamicTexture;
+  normal: DynamicTexture;
   roughness: DynamicTexture;
 }
 
 /**
- * Generates weathered medieval stone PBR textures (albedo + bump + metallicRoughness)
- * with mortar depth, chipped bevels, fine noise grit, and vertical rain/dirt streaks.
+ * Generates weathered medieval stone PBR textures (albedo + Sobel normal map + metallicRoughness)
+ * with mortar depth, chipped bevels, fBM moss/grime patches, and vertical rain streaks.
  */
 function createWeatheredStoneSet(
   scene: Scene,
@@ -72,20 +170,23 @@ function createWeatheredStoneSet(
 ): PbrTextureSet {
   const size = 256;
   const albedo = new DynamicTexture(`${name}-albedo`, {width: size, height: size}, scene, false);
-  const bump = new DynamicTexture(`${name}-bump`, {width: size, height: size}, scene, false);
   const roughness = new DynamicTexture(`${name}-rough`, {width: size, height: size}, scene, false);
 
+  const heightCanvas = document.createElement('canvas');
+  heightCanvas.width = size;
+  heightCanvas.height = size;
+
   const aCtx = albedo.getContext() as CanvasRenderingContext2D;
-  const bCtx = bump.getContext() as CanvasRenderingContext2D;
+  const bCtx = heightCanvas.getContext('2d')!;
   const rCtx = roughness.getContext() as CanvasRenderingContext2D;
   const rand = makeRand(seed);
 
   aCtx.fillStyle = mortarHex;
   aCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#383838';
+  bCtx.fillStyle = '#282828';
   bCtx.fillRect(0, 0, size, size);
   // Babylon metallicRoughness: green = roughness (0..255), blue = metallic (0..255)
-  rCtx.fillStyle = 'rgb(0,235,6)';
+  rCtx.fillStyle = 'rgb(0,240,6)';
   rCtx.fillRect(0, 0, size, size);
 
   const cellH = size / rows;
@@ -99,8 +200,9 @@ function createWeatheredStoneSet(
       const y = r * cellH + 2.5;
       const w = cellW - 5;
       const h = cellH - 5;
-      const shade = Math.round((rand() - 0.5) * 40);
-      const moss = rand() > 0.78 ? 10 : 0;
+      const fbm = tileableFbm((c + 1) / (cols + 1), r / rows, 4, 3, seed);
+      const shade = Math.round((rand() - 0.5) * 34 + (fbm - 0.5) * 26);
+      const moss = rand() > 0.72 ? 12 : 0;
       const br = Math.max(0, Math.min(255, ((base >> 16) & 255) + shade - moss));
       const bg = Math.max(0, Math.min(255, ((base >> 8) & 255) + shade + moss));
       const bb = Math.max(0, Math.min(255, (base & 255) + shade - moss));
@@ -108,155 +210,298 @@ function createWeatheredStoneSet(
       aCtx.fillStyle = `rgb(${br},${bg},${bb})`;
       aCtx.fillRect(x, y, w, h);
 
-      // Subtle bevel highlights & bottom occlusion
-      aCtx.fillStyle = 'rgba(255,248,230,0.09)';
-      aCtx.fillRect(x, y, w, 2);
-      aCtx.fillStyle = 'rgba(0,0,0,0.22)';
-      aCtx.fillRect(x, y + h - 2.5, w, 2.5);
+      // Chiseled top highlight & bottom cavity AO
+      aCtx.fillStyle = 'rgba(255,248,230,0.12)';
+      aCtx.fillRect(x, y, w, 2.2);
+      aCtx.fillStyle = 'rgba(255,248,230,0.06)';
+      aCtx.fillRect(x, y, 2, h);
+      aCtx.fillStyle = 'rgba(0,0,0,0.28)';
+      aCtx.fillRect(x, y + h - 2.6, w, 2.6);
 
-      const bumpVal = 175 + Math.round((rand() - 0.5) * 44);
+      const bumpVal = 165 + Math.round((rand() - 0.5) * 48 + (fbm - 0.5) * 28);
       bCtx.fillStyle = `rgb(${bumpVal},${bumpVal},${bumpVal})`;
       bCtx.fillRect(x, y, w, h);
+      // Slight bevel taper around mortar seams
+      bCtx.strokeStyle = 'rgba(70,70,70,0.55)';
+      bCtx.lineWidth = 2;
+      bCtx.strokeRect(x + 1, y + 1, w - 2, h - 2);
 
-      const roughVal = 178 + Math.round((rand() - 0.5) * 42);
+      const roughVal = 172 + Math.round((rand() - 0.5) * 42);
       rCtx.fillStyle = `rgb(0,${roughVal},8)`;
       rCtx.fillRect(x, y, w, h);
     }
   }
 
   // Vertical dirt & rain streaks for aged fortress masonry
-  for (let i = 0; i < 42; i += 1) {
+  for (let i = 0; i < 48; i += 1) {
     const sx = rand() * size;
     const sw = 2 + rand() * 8;
-    const sh = 45 + rand() * 140;
+    const sh = 45 + rand() * 145;
     const sy = rand() * (size * 0.45);
     const alpha = 0.06 + rand() * 0.14;
     const grad = aCtx.createLinearGradient(sx, sy, sx, sy + sh);
-    grad.addColorStop(0, `rgba(24,20,16,${alpha})`);
-    grad.addColorStop(0.55, `rgba(38,34,26,${alpha * 0.55})`);
-    grad.addColorStop(1, 'rgba(24,20,16,0)');
+    grad.addColorStop(0, `rgba(22,18,14,${alpha})`);
+    grad.addColorStop(0.55, `rgba(36,38,24,${alpha * 0.55})`);
+    grad.addColorStop(1, 'rgba(22,18,14,0)');
     aCtx.fillStyle = grad;
     aCtx.fillRect(sx, sy, sw, sh);
 
-    rCtx.fillStyle = 'rgba(0,245,0,0.22)';
+    rCtx.fillStyle = 'rgba(0,245,0,0.24)';
     rCtx.fillRect(sx, sy, sw, sh * 0.7);
   }
 
   // Fine stone grit speckle
-  for (let i = 0; i < 800; i += 1) {
+  for (let i = 0; i < 950; i += 1) {
     const gx = rand() * size;
     const gy = rand() * size;
     const dark = rand() > 0.45;
-    aCtx.fillStyle = dark ? 'rgba(0,0,0,0.14)' : 'rgba(255,248,230,0.07)';
+    aCtx.fillStyle = dark ? 'rgba(0,0,0,0.16)' : 'rgba(255,248,230,0.08)';
     aCtx.fillRect(gx, gy, 2, 2);
-    bCtx.fillStyle = dark ? 'rgba(80,80,80,0.4)' : 'rgba(235,235,235,0.4)';
+    bCtx.fillStyle = dark ? 'rgba(70,70,70,0.45)' : 'rgba(240,240,240,0.45)';
     bCtx.fillRect(gx, gy, 2, 2);
   }
 
-  [albedo, bump, roughness].forEach((t) => {
+  const normal = createNormalTextureFromHeight(scene, `${name}-normal`, heightCanvas, 2.35, uScale, vScale);
+  [albedo, roughness].forEach((t) => {
     t.uScale = uScale;
     t.vScale = vScale;
     t.update(false);
   });
 
-  return {albedo, bump, roughness};
+  return {albedo, normal, roughness};
 }
 
 /**
- * Generates dark weathered timber plank PBR textures (albedo + bump + metallicRoughness).
+ * Generates dark weathered timber plank PBR textures (albedo + Sobel normal map + metallicRoughness).
  */
 function createWeatheredTimberSet(scene: Scene, name: string, seed: number, hex: string): PbrTextureSet {
   const size = 256;
   const albedo = new DynamicTexture(`${name}-albedo`, {width: size, height: size}, scene, false);
-  const bump = new DynamicTexture(`${name}-bump`, {width: size, height: size}, scene, false);
   const roughness = new DynamicTexture(`${name}-rough`, {width: size, height: size}, scene, false);
 
+  const heightCanvas = document.createElement('canvas');
+  heightCanvas.width = size;
+  heightCanvas.height = size;
+
   const aCtx = albedo.getContext() as CanvasRenderingContext2D;
-  const bCtx = bump.getContext() as CanvasRenderingContext2D;
+  const bCtx = heightCanvas.getContext('2d')!;
   const rCtx = roughness.getContext() as CanvasRenderingContext2D;
   const rand = makeRand(seed);
 
   aCtx.fillStyle = hex;
   aCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#a6a6a6';
+  bCtx.fillStyle = '#a8a8a8';
   bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = 'rgb(0,208,6)';
+  rCtx.fillStyle = 'rgb(0,210,6)';
   rCtx.fillRect(0, 0, size, size);
 
   const planks = 6;
   const pw = size / planks;
   for (let i = 0; i < planks; i += 1) {
-    aCtx.fillStyle = rand() > 0.5 ? 'rgba(255,220,175,0.06)' : 'rgba(0,0,0,0.12)';
+    aCtx.fillStyle = rand() > 0.5 ? 'rgba(255,220,175,0.08)' : 'rgba(0,0,0,0.14)';
     aCtx.fillRect(i * pw, 0, pw - 2, size);
-    aCtx.fillStyle = 'rgba(0,0,0,0.42)';
-    aCtx.fillRect(i * pw + pw - 2, 0, 2, size);
-    bCtx.fillStyle = '#2c2c2c';
-    bCtx.fillRect(i * pw + pw - 2, 0, 2, size);
+    aCtx.fillStyle = 'rgba(0,0,0,0.48)';
+    aCtx.fillRect(i * pw + pw - 2.5, 0, 2.5, size);
+    bCtx.fillStyle = '#242424';
+    bCtx.fillRect(i * pw + pw - 2.5, 0, 2.5, size);
+    // Iron bolt studs near plank ends
+    [16, size - 16].forEach((by) => {
+      aCtx.fillStyle = 'rgba(38,34,30,0.7)';
+      aCtx.beginPath();
+      aCtx.arc(i * pw + pw * 0.5, by, 2.2, 0, Math.PI * 2);
+      aCtx.fill();
+      bCtx.fillStyle = '#f0f0f0';
+      bCtx.beginPath();
+      bCtx.arc(i * pw + pw * 0.5, by, 2.2, 0, Math.PI * 2);
+      bCtx.fill();
+    });
   }
 
-  // Wood grain fibers & grime streaks
-  for (let i = 0; i < 320; i += 1) {
+  // Wood grain fibers & knots
+  for (let i = 0; i < 380; i += 1) {
     const x = rand() * size;
     const y = rand() * size;
-    const h = 18 + rand() * 44;
+    const h = 18 + rand() * 48;
     const dark = rand() > 0.4;
-    aCtx.fillStyle = dark ? 'rgba(0,0,0,0.15)' : 'rgba(255,222,175,0.06)';
-    aCtx.fillRect(x, y, 1.5, h);
-    bCtx.fillStyle = dark ? 'rgba(110,110,110,0.45)' : 'rgba(210,210,210,0.35)';
-    bCtx.fillRect(x, y, 1.5, h);
-    rCtx.fillStyle = dark ? 'rgba(0,235,0,0.28)' : 'rgba(0,165,0,0.2)';
-    rCtx.fillRect(x, y, 1.5, h);
+    aCtx.fillStyle = dark ? 'rgba(0,0,0,0.17)' : 'rgba(255,222,175,0.07)';
+    aCtx.fillRect(x, y, 1.6, h);
+    bCtx.fillStyle = dark ? 'rgba(98,98,98,0.5)' : 'rgba(220,220,220,0.4)';
+    bCtx.fillRect(x, y, 1.6, h);
+    rCtx.fillStyle = dark ? 'rgba(0,240,0,0.28)' : 'rgba(0,160,0,0.22)';
+    rCtx.fillRect(x, y, 1.6, h);
   }
 
-  [albedo, bump, roughness].forEach((t) => t.update(false));
-  return {albedo, bump, roughness};
+  const normal = createNormalTextureFromHeight(scene, `${name}-normal`, heightCanvas, 2.2, 1, 1);
+  [albedo, roughness].forEach((t) => t.update(false));
+  return {albedo, normal, roughness};
 }
 
 /**
- * Generates organic grass/soil valley ground PBR textures with dirt patches and grain.
+ * Generates organic grass/dirt valley ground PBR textures using tileable fBM noise.
  */
 function createTerrainGroundSet(scene: Scene, name: string, seed: number): PbrTextureSet {
   const size = 256;
   const albedo = new DynamicTexture(`${name}-albedo`, {width: size, height: size}, scene, false);
-  const bump = new DynamicTexture(`${name}-bump`, {width: size, height: size}, scene, false);
   const roughness = new DynamicTexture(`${name}-rough`, {width: size, height: size}, scene, false);
 
+  const heightCanvas = document.createElement('canvas');
+  heightCanvas.width = size;
+  heightCanvas.height = size;
+
   const aCtx = albedo.getContext() as CanvasRenderingContext2D;
-  const bCtx = bump.getContext() as CanvasRenderingContext2D;
+  const bCtx = heightCanvas.getContext('2d')!;
   const rCtx = roughness.getContext() as CanvasRenderingContext2D;
-  const rand = makeRand(seed);
 
-  aCtx.fillStyle = '#404c33';
-  aCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = 'rgb(0,240,2)';
-  rCtx.fillRect(0, 0, size, size);
+  const aImg = aCtx.createImageData(size, size);
+  const bImg = bCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
 
-  for (let i = 0; i < 1100; i += 1) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 2 + rand() * 7;
-    const pick = rand();
-    aCtx.fillStyle =
-      pick < 0.36
-        ? 'rgba(34,46,26,0.45)'
-        : pick < 0.72
-          ? 'rgba(78,90,52,0.34)'
-          : 'rgba(98,84,60,0.28)';
-    aCtx.fillRect(x, y, r, r);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const v = y / size;
+      const n1 = tileableFbm(u, v, 5, 4, seed);
+      const n2 = tileableFbm(u, v, 14, 2, seed + 97);
+      const dirtMask = Math.max(0, Math.min(1, (n1 - 0.56) * 4.2));
+      // Blend lush moss-grass with warm sunlit highland dirt
+      const gr = 54 + n1 * 34 + n2 * 14;
+      const gg = 72 + n1 * 38 + n2 * 14;
+      const gb = 40 + n1 * 18;
+      const dr = 104 + n2 * 24;
+      const dg = 86 + n2 * 20;
+      const db = 58 + n2 * 14;
+      const idx = (y * size + x) * 4;
+      aImg.data[idx] = Math.round(gr + (dr - gr) * dirtMask);
+      aImg.data[idx + 1] = Math.round(gg + (dg - gg) * dirtMask);
+      aImg.data[idx + 2] = Math.round(gb + (db - gb) * dirtMask);
+      aImg.data[idx + 3] = 255;
 
-    const bv = pick < 0.5 ? 105 : 165;
-    bCtx.fillStyle = `rgba(${bv},${bv},${bv},0.35)`;
-    bCtx.fillRect(x, y, r * 0.7, r * 0.7);
+      const h = Math.round((n1 * 0.55 + n2 * 0.45) * 255);
+      bImg.data[idx] = h;
+      bImg.data[idx + 1] = h;
+      bImg.data[idx + 2] = h;
+      bImg.data[idx + 3] = 255;
+
+      const rv = Math.round(215 + n2 * 34);
+      rImg.data[idx] = 0;
+      rImg.data[idx + 1] = rv;
+      rImg.data[idx + 2] = 4;
+      rImg.data[idx + 3] = 255;
+    }
   }
 
-  [albedo, bump, roughness].forEach((t) => {
+  aCtx.putImageData(aImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const normal = createNormalTextureFromHeight(scene, `${name}-normal`, heightCanvas, 1.5, 24, 24);
+  [albedo, roughness].forEach((t) => {
     t.uScale = 24;
     t.vScale = 24;
     t.update(false);
   });
-  return {albedo, bump, roughness};
+  return {albedo, normal, roughness};
+}
+
+/** Alpha-masked painted leaf cluster texture for procedural fractal trees */
+function createLeafClusterTexture(scene: Scene): DynamicTexture {
+  const size = 256;
+  const tex = new DynamicTexture('tex-leaf-cluster', {width: size, height: size}, scene, false);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const rand = makeRand(7717);
+  ctx.clearRect(0, 0, size, size);
+
+  // Subtle branching twig skeleton inside the cluster
+  ctx.strokeStyle = 'rgba(54,38,24,0.92)';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(size * 0.5, size * 0.92);
+  ctx.quadraticCurveTo(size * 0.48, size * 0.54, size * 0.5, size * 0.22);
+  ctx.stroke();
+
+  // Overlapping stylized-realistic leaves with rich shadow-to-sunlit gradient
+  const leafCount = 92;
+  for (let i = 0; i < leafCount; i += 1) {
+    const ang = rand() * Math.PI * 2;
+    const rad = Math.pow(rand(), 0.62) * (size * 0.36);
+    const lx = size * 0.5 + Math.cos(ang) * rad;
+    const ly = size * 0.46 + Math.sin(ang) * rad * 0.92;
+    const lw = 18 + rand() * 24;
+    const lh = 9 + rand() * 13;
+    const lRot = Math.atan2(ly - size * 0.52, lx - size * 0.5) + (rand() - 0.5) * 0.7;
+    const shade = 0.48 + ((size - ly) / size) * 0.55 + (rand() - 0.5) * 0.22;
+
+    const r = Math.min(255, Math.round(44 * shade + 12));
+    const g = Math.min(255, Math.round(96 * shade + 18));
+    const b = Math.min(255, Math.round(42 * shade + 8));
+
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(lRot);
+    ctx.fillStyle = `rgba(${r},${g},${b},1)`;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, lw * 0.5, lh * 0.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Leaf midrib specular hint
+    ctx.strokeStyle = `rgba(${Math.min(255, r + 28)},${Math.min(255, g + 36)},${Math.min(255, b + 16)},0.45)`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-lw * 0.36, 0);
+    ctx.lineTo(lw * 0.36, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  tex.hasAlpha = true;
+  tex.update(false);
+  return tex;
+}
+
+/** Procedural flow map RG texture driving swirling moat currents */
+function createFlowMapTexture(scene: Scene): DynamicTexture {
+  const size = 128;
+  const tex = new DynamicTexture('tex-flow-map', {width: size, height: size}, scene, false);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const img = ctx.createImageData(size, size);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const v = y / size;
+      const swirlX = tileableFbm(u, v, 3, 2, 551) - 0.5;
+      const swirlY = tileableFbm(u + 0.37, v + 0.19, 3, 2, 887) - 0.5;
+      // Predominantly gentle West->East current + turbulent swirls
+      const fx = Math.max(-1, Math.min(1, 0.55 + swirlX * 0.9));
+      const fy = Math.max(-1, Math.min(1, swirlY * 0.85));
+      const idx = (y * size + x) * 4;
+      img.data[idx] = Math.round((fx * 0.5 + 0.5) * 255);
+      img.data[idx + 1] = Math.round((fy * 0.5 + 0.5) * 255);
+      img.data[idx + 2] = Math.round(tileableFbm(u, v, 5, 2, 991) * 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  tex.update(false);
+  return tex;
+}
+
+/** Soft baked ambient occlusion gradient decal for wall-ground & corner darkening */
+function createAoDecalTexture(scene: Scene): DynamicTexture {
+  const size = 64;
+  const tex = new DynamicTexture('tex-wall-ao', {width: size, height: size}, scene, false);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  ctx.clearRect(0, 0, size, size);
+  // Dark along y=0 (against wall base) fading smoothly to transparent at y=size
+  const grad = ctx.createLinearGradient(0, 0, 0, size);
+  grad.addColorStop(0, 'rgba(6,8,10,0.62)');
+  grad.addColorStop(0.35, 'rgba(8,10,12,0.34)');
+  grad.addColorStop(0.75, 'rgba(10,12,14,0.1)');
+  grad.addColorStop(1, 'rgba(10,12,14,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  tex.hasAlpha = true;
+  tex.update(false);
+  return tex;
 }
 
 function createSoftParticleTexture(scene: Scene): DynamicTexture {
@@ -265,9 +510,24 @@ function createSoftParticleTexture(scene: Scene): DynamicTexture {
   const ctx = tex.getContext() as CanvasRenderingContext2D;
   const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
   grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.35, 'rgba(255,232,175,0.8)');
-  grad.addColorStop(0.75, 'rgba(255,165,70,0.2)');
+  grad.addColorStop(0.35, 'rgba(255,232,175,0.85)');
+  grad.addColorStop(0.75, 'rgba(255,165,70,0.22)');
   grad.addColorStop(1, 'rgba(255,120,20,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  tex.hasAlpha = true;
+  tex.update(false);
+  return tex;
+}
+
+function createSmokeDustTexture(scene: Scene): DynamicTexture {
+  const size = 64;
+  const tex = new DynamicTexture('tex-particle-dust', {width: size, height: size}, scene, false);
+  const ctx = tex.getContext() as CanvasRenderingContext2D;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(235,222,198,0.85)');
+  grad.addColorStop(0.5, 'rgba(195,180,156,0.42)');
+  grad.addColorStop(1, 'rgba(160,145,125,0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   tex.hasAlpha = true;
@@ -283,99 +543,105 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   };
   const trackSet = (set: PbrTextureSet): PbrTextureSet => {
     track(set.albedo);
-    track(set.bump);
+    track(set.normal);
     track(set.roughness);
     return set;
   };
 
-  const stoneSet = trackSet(createWeatheredStoneSet(scene, 'pbr-stone', 101, '#757a80', '#2b2f35', 6, 4, 2.5, 1.5));
-  const cobbleSet = trackSet(createWeatheredStoneSet(scene, 'pbr-cobble', 202, '#646668', '#2c2e30', 8, 8, 7, 7));
-  const timberSet = trackSet(createWeatheredTimberSet(scene, 'pbr-timber', 303, '#583f28'));
+  const stoneSet = trackSet(createWeatheredStoneSet(scene, 'pbr-stone', 101, '#797d82', '#26292e', 6, 4, 2.5, 1.5));
+  const cobbleSet = trackSet(createWeatheredStoneSet(scene, 'pbr-cobble', 202, '#646668', '#282a2c', 8, 8, 7, 7));
+  const timberSet = trackSet(createWeatheredTimberSet(scene, 'pbr-timber', 303, '#5a4028'));
   const groundSet = trackSet(createTerrainGroundSet(scene, 'pbr-ground', 404));
+  const leafClusterTex = track(createLeafClusterTexture(scene));
+  const flowMapTex = track(createFlowMapTexture(scene));
+  const aoDecalTex = track(createAoDecalTexture(scene));
   const particleTex = track(createSoftParticleTexture(scene));
+  const smokeTex = track(createSmokeDustTexture(scene));
 
   const stoneWall = track(new PBRMaterial('mat-stone', scene));
   stoneWall.albedoTexture = stoneSet.albedo;
-  stoneWall.bumpTexture = stoneSet.bump;
-  stoneWall.bumpTexture.level = 0.85;
+  stoneWall.bumpTexture = stoneSet.normal;
+  stoneWall.bumpTexture.level = 0.95;
+  stoneWall.invertNormalMapX = false;
+  stoneWall.invertNormalMapY = false;
   stoneWall.metallicTexture = stoneSet.roughness;
   stoneWall.useRoughnessFromMetallicTextureGreen = true;
   stoneWall.useMetallnessFromMetallicTextureBlue = true;
   stoneWall.metallic = 0.04;
-  stoneWall.roughness = 0.92;
+  stoneWall.roughness = 0.9;
   stoneWall.freeze();
 
   const stoneDark = track(new PBRMaterial('mat-stone-dark', scene));
   stoneDark.albedoTexture = stoneSet.albedo;
   stoneDark.albedoColor = new Color3(0.68, 0.71, 0.75);
-  stoneDark.bumpTexture = stoneSet.bump;
-  stoneDark.bumpTexture.level = 0.9;
+  stoneDark.bumpTexture = stoneSet.normal;
+  stoneDark.bumpTexture.level = 1.0;
   stoneDark.metallicTexture = stoneSet.roughness;
   stoneDark.useRoughnessFromMetallicTextureGreen = true;
   stoneDark.metallic = 0.05;
-  stoneDark.roughness = 0.94;
+  stoneDark.roughness = 0.92;
   stoneDark.freeze();
 
   const cobble = track(new PBRMaterial('mat-cobble', scene));
   cobble.albedoTexture = cobbleSet.albedo;
-  cobble.bumpTexture = cobbleSet.bump;
-  cobble.bumpTexture.level = 0.75;
+  cobble.bumpTexture = cobbleSet.normal;
+  cobble.bumpTexture.level = 0.85;
   cobble.metallicTexture = cobbleSet.roughness;
   cobble.useRoughnessFromMetallicTextureGreen = true;
-  cobble.metallic = 0.05;
-  cobble.roughness = 0.88;
+  cobble.metallic = 0.06;
+  cobble.roughness = 0.86;
   cobble.freeze();
 
   const plaster = track(new PBRMaterial('mat-plaster', scene));
   plaster.albedoColor = new Color3(0.76, 0.71, 0.61);
-  plaster.bumpTexture = stoneSet.bump;
-  plaster.bumpTexture.level = 0.18;
+  plaster.bumpTexture = stoneSet.normal;
+  plaster.bumpTexture.level = 0.2;
   plaster.metallic = 0;
   plaster.roughness = 0.96;
   plaster.freeze();
 
   const timber = track(new PBRMaterial('mat-timber', scene));
   timber.albedoTexture = timberSet.albedo;
-  timber.bumpTexture = timberSet.bump;
-  timber.bumpTexture.level = 0.8;
+  timber.bumpTexture = timberSet.normal;
+  timber.bumpTexture.level = 0.92;
   timber.metallicTexture = timberSet.roughness;
   timber.useRoughnessFromMetallicTextureGreen = true;
   timber.metallic = 0.02;
-  timber.roughness = 0.84;
+  timber.roughness = 0.82;
   timber.freeze();
 
   const timberDark = track(new PBRMaterial('mat-timber-dark', scene));
   timberDark.albedoTexture = timberSet.albedo;
   timberDark.albedoColor = new Color3(0.58, 0.52, 0.45);
-  timberDark.bumpTexture = timberSet.bump;
-  timberDark.bumpTexture.level = 0.85;
+  timberDark.bumpTexture = timberSet.normal;
+  timberDark.bumpTexture.level = 0.95;
   timberDark.metallicTexture = timberSet.roughness;
   timberDark.useRoughnessFromMetallicTextureGreen = true;
   timberDark.metallic = 0.02;
-  timberDark.roughness = 0.88;
+  timberDark.roughness = 0.86;
   timberDark.freeze();
 
   const roofSlate = track(new PBRMaterial('mat-roof', scene));
   roofSlate.albedoColor = new Color3(0.18, 0.23, 0.3);
-  roofSlate.bumpTexture = cobbleSet.bump;
-  roofSlate.bumpTexture.level = 0.45;
-  roofSlate.metallic = 0.12;
-  roofSlate.roughness = 0.68;
+  roofSlate.bumpTexture = cobbleSet.normal;
+  roofSlate.bumpTexture.level = 0.52;
+  roofSlate.metallic = 0.14;
+  roofSlate.roughness = 0.64;
   roofSlate.freeze();
 
   const roofWarm = track(new PBRMaterial('mat-roof-warm', scene));
   roofWarm.albedoColor = new Color3(0.48, 0.24, 0.17);
-  roofWarm.bumpTexture = cobbleSet.bump;
-  roofWarm.bumpTexture.level = 0.45;
+  roofWarm.bumpTexture = cobbleSet.normal;
+  roofWarm.bumpTexture.level = 0.52;
   roofWarm.metallic = 0.04;
-  roofWarm.roughness = 0.82;
+  roofWarm.roughness = 0.8;
   roofWarm.freeze();
 
   // Ground stays unfrozen so seasonal/day-night ground tint shifts smoothly
   const ground = track(new PBRMaterial('mat-ground', scene));
   ground.albedoTexture = groundSet.albedo;
-  ground.bumpTexture = groundSet.bump;
-  ground.bumpTexture.level = 0.55;
+  ground.bumpTexture = groundSet.normal;
+  ground.bumpTexture.level = 0.65;
   ground.metallicTexture = groundSet.roughness;
   ground.useRoughnessFromMetallicTextureGreen = true;
   ground.metallic = 0;
@@ -383,18 +649,18 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
 
   const road = track(new PBRMaterial('mat-road', scene));
   road.albedoTexture = groundSet.albedo;
-  road.albedoColor = new Color3(0.68, 0.58, 0.44);
-  road.bumpTexture = groundSet.bump;
-  road.bumpTexture.level = 0.4;
+  road.albedoColor = new Color3(0.72, 0.61, 0.45);
+  road.bumpTexture = groundSet.normal;
+  road.bumpTexture.level = 0.5;
   road.metallic = 0;
-  road.roughness = 0.95;
+  road.roughness = 0.94;
   road.freeze();
 
   const water = track(new PBRMaterial('mat-water', scene));
-  water.albedoColor = new Color3(0.22, 0.48, 0.62);
+  water.albedoColor = new Color3(0.18, 0.42, 0.56);
   water.emissiveColor = new Color3(0.03, 0.09, 0.12);
-  water.metallic = 0.15;
-  water.roughness = 0.12;
+  water.metallic = 0.22;
+  water.roughness = 0.1;
   water.freeze();
 
   const bannerCloth = track(new StandardMaterial('mat-banner', scene));
@@ -423,9 +689,9 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   goldMetal.freeze();
 
   const ironMetal = track(new PBRMaterial('mat-iron', scene));
-  ironMetal.albedoColor = new Color3(0.4, 0.43, 0.48);
-  ironMetal.metallic = 0.78;
-  ironMetal.roughness = 0.42;
+  ironMetal.albedoColor = new Color3(0.38, 0.41, 0.46);
+  ironMetal.metallic = 0.82;
+  ironMetal.roughness = 0.38;
   ironMetal.freeze();
 
   const guardTunic = track(new PBRMaterial('mat-guard-tunic', scene));
@@ -481,8 +747,23 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   pineLeaf.roughness = 0.92;
   pineLeaf.freeze();
 
+  // Alpha-masked foliage cluster material for procedural fractal trees!
+  const leafCard = track(new PBRMaterial('mat-leaf-card', scene));
+  leafCard.albedoTexture = leafClusterTex;
+  leafCard.opacityTexture = leafClusterTex;
+  leafCard.useAlphaFromAlbedoTexture = true;
+  leafCard.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
+  leafCard.alphaCutOff = 0.42;
+  leafCard.backFaceCulling = false;
+  leafCard.twoSidedLighting = true;
+  leafCard.metallic = 0;
+  leafCard.roughness = 0.86;
+  leafCard.freeze();
+
   const trunk = track(new PBRMaterial('mat-trunk', scene));
   trunk.albedoTexture = timberSet.albedo;
+  trunk.bumpTexture = timberSet.normal;
+  trunk.bumpTexture.level = 0.75;
   trunk.albedoColor = new Color3(0.48, 0.35, 0.25);
   trunk.metallic = 0;
   trunk.roughness = 0.95;
@@ -546,6 +827,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
     windowGlow,
     flame,
     pineLeaf,
+    leafCard,
     trunk,
     hay,
     enemyBody,
@@ -554,6 +836,9 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
     enemyEye,
     coinGold,
     particleTex,
+    smokeTex,
+    flowMapTex,
+    aoDecalTex,
     dispose: () => {
       for (const d of disposables) {
         try {

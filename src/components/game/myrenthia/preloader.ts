@@ -116,37 +116,6 @@ function createFogSprite(width: number, height: number, seed: number): HTMLCanva
   return canvas;
 }
 
-function createNoiseTexture(
-  size: number,
-  seed: number,
-  baseRgb: [number, number, number],
-  variance: number,
-): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-
-  const image = ctx.createImageData(size, size);
-  const data = image.data;
-  let s = seed >>> 0;
-  const rand = () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 0xffffffff;
-  };
-
-  for (let i = 0; i < data.length; i += 4) {
-    const n = (rand() - 0.5) * 2 * variance;
-    data[i] = Math.max(0, Math.min(255, baseRgb[0] + n));
-    data[i + 1] = Math.max(0, Math.min(255, baseRgb[1] + n));
-    data[i + 2] = Math.max(0, Math.min(255, baseRgb[2] + n));
-    data[i + 3] = 255;
-  }
-  ctx.putImageData(image, 0, 0);
-  return canvas;
-}
-
 async function runPipeline(
   tasks: PipelineTask[],
   onProgress: (progress: LoadProgress) => void,
@@ -276,44 +245,20 @@ export async function preloadWorldAssets(
   onProgress: (progress: LoadProgress) => void,
   signal: AbortSignal,
 ): Promise<WorldAssets> {
-  let stoneGrain: HTMLCanvasElement | null = null;
-  let fogVeil: HTMLCanvasElement | null = null;
-  let soilNoise: HTMLCanvasElement | null = null;
   let audioReady = false;
   let saveData = readMyrenthiaSave();
 
   const tasks: PipelineTask[] = [
     {
       label: 'Decoding frontier outpost panorama',
-      weight: 26,
+      weight: 45,
       run: async (sig) => {
         await decodeImageAsset(worldLoadingBgUrl, sig);
       },
     },
     {
-      label: 'Synthesizing stone surface grain',
-      weight: 16,
-      run: async () => {
-        stoneGrain = createNoiseTexture(256, 3021, [94, 98, 102], 24);
-      },
-    },
-    {
-      label: 'Synthesizing terrain soil texture',
-      weight: 16,
-      run: async () => {
-        soilNoise = createNoiseTexture(256, 8817, [68, 72, 60], 20);
-      },
-    },
-    {
-      label: 'Building drifting fog buffers',
-      weight: 16,
-      run: async () => {
-        fogVeil = createFogSprite(768, 300, 7741);
-      },
-    },
-    {
       label: 'Preparing ambient audio context',
-      weight: 12,
+      weight: 25,
       run: async () => {
         try {
           const AudioCtx =
@@ -325,7 +270,7 @@ export async function preloadWorldAssets(
             audioReady = true;
             await Promise.race([
               ctx.close().catch(() => undefined),
-              new Promise<void>((resolve) => window.setTimeout(resolve, 180)),
+              new Promise<void>((resolve) => window.setTimeout(resolve, 140)),
             ]);
           }
         } catch {
@@ -335,7 +280,7 @@ export async function preloadWorldAssets(
     },
     {
       label: mode === 'new' ? 'Initializing new chronicle' : 'Restoring saved chronicle',
-      weight: 14,
+      weight: 30,
       run: async () => {
         if (mode === 'new' || !saveData) {
           saveData = createNewMyrenthiaSave();
@@ -352,9 +297,9 @@ export async function preloadWorldAssets(
     mode,
     worldBgUrl: worldLoadingBgUrl,
     textures: {
-      stoneGrain: stoneGrain ?? document.createElement('canvas'),
-      fogVeil: fogVeil ?? document.createElement('canvas'),
-      soilNoise: soilNoise ?? document.createElement('canvas'),
+      stoneGrain: document.createElement('canvas'),
+      fogVeil: document.createElement('canvas'),
+      soilNoise: document.createElement('canvas'),
     },
     audioReady,
     saveData: saveData ?? createNewMyrenthiaSave(),
