@@ -403,10 +403,17 @@ export class MyrenthiaEngine {
       }
     }
     if (this.dragLookActive && !this.paused) {
-      const dx = e.clientX - this.lastPointerX;
-      const dy = e.clientY - this.lastPointerY;
+      let dx = e.clientX - this.lastPointerX;
+      let dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
+      // Match CSS rotate(90deg) applied by .myrenthia-landscape-shell in portrait phones
+      if (window.matchMedia('(orientation: portrait) and (max-width: 900px)').matches) {
+        const rx = dy;
+        const ry = -dx;
+        dx = rx;
+        dy = ry;
+      }
       this.fpvYaw += dx * 0.0046;
       this.fpvPitch = Math.max(-0.55, Math.min(0.62, this.fpvPitch - dy * 0.0038));
     }
@@ -1729,7 +1736,7 @@ export class MyrenthiaEngine {
     for (const id of INTERIOR_ORDER) {
       const s = INTERIOR_SPECS[id];
       const d = Math.hypot(this.guardPos.x - s.doorX, this.guardPos.z - s.doorZ);
-      if (d <= 3.1 && d < bestDist) {
+      if (d <= 3.6 && d < bestDist) {
         bestDist = d;
         best = id;
       }
@@ -1742,7 +1749,7 @@ export class MyrenthiaEngine {
     const s = INTERIOR_SPECS[this.activeInterior];
     const lx = this.guardPos.x - s.centerX;
     const lz = this.guardPos.z - s.centerZ;
-    return Math.hypot(lx - s.exitDoorLocalX, lz - s.exitDoorLocalZ) <= 2.1;
+    return Math.hypot(lx - s.exitDoorLocalX, lz - s.exitDoorLocalZ) <= 2.7;
   }
 
   private getNearbyLandmark(): ActiveLandmark {
@@ -1751,7 +1758,7 @@ export class MyrenthiaEngine {
       const s = INTERIOR_SPECS[this.activeInterior];
       const lx = this.guardPos.x - s.centerX;
       const lz = this.guardPos.z - s.centerZ;
-      if (Math.hypot(lx - s.interactLocalX, lz - s.interactLocalZ) <= 2.85) {
+      if (Math.hypot(lx - s.interactLocalX, lz - s.interactLocalZ) <= 3.2) {
         return s.interactLandmark;
       }
       return 'none';
@@ -2466,8 +2473,10 @@ export class MyrenthiaEngine {
 
     let speed = 0;
     if (Math.abs(fwdIn) > 0.06) {
-      const sprinting = fwdIn > 0 && this.keys.has('shift');
-      speed = (sprinting ? 8.6 : 5.4) * Math.abs(fwdIn);
+      const touchSprint =
+        this.touchMoveY > 0.72 && Math.hypot(this.touchMoveX, this.touchMoveY) > 0.85;
+      const sprinting = fwdIn > 0 && (this.keys.has('shift') || touchSprint);
+      speed = (sprinting ? 8.4 : 5.4) * Math.abs(fwdIn);
       const dirSign = fwdIn >= 0 ? 1 : -1;
       const moveX = Math.sin(this.guardYaw) * dirSign;
       const moveZ = Math.cos(this.guardYaw) * dirSign;
@@ -2894,6 +2903,9 @@ export class MyrenthiaEngine {
   enterBuilding(id: InteriorId): void {
     if (this.introPhase !== 'gameplay' || this.threatPhase === 'combat' || this.sleeping || this.respawning) return;
     this.openLandmark = 'none';
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.camLookDragging = false;
     this.placePlayerInsideInterior(id, false);
     if (this.camera) {
       this.camera.radius = TPV_INTERIOR_RADIUS;
@@ -2918,6 +2930,8 @@ export class MyrenthiaEngine {
     this.activeInterior = null;
     this.interiorLight?.setEnabled(false);
     this.openLandmark = 'none';
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
 
     this.guardPos.set(spec.doorX, 0, spec.doorZ);
     this.guardYaw = spec.exitYaw;
@@ -3124,7 +3138,7 @@ export class MyrenthiaEngine {
     const origin = this.camera.position.add(lookDir.scale(0.85)).add(new Vector3(0, -0.1, 0));
 
     let bestDir = lookDir.clone();
-    let bestDot = 0.96;
+    let bestDot = this.isTouch ? 0.94 : 0.96;
     for (const e of this.enemies) {
       const target = e.root.position.add(new Vector3(0, e.kind === 'hulker' ? 1.4 : 1.0, 0));
       const toEnemy = target.subtract(origin).normalize();
@@ -3251,6 +3265,16 @@ export class MyrenthiaEngine {
     this.emitHud();
   }
 
+  skipIntro(): void {
+    if (this.introPhase === 'intro') {
+      this.beginIntroTransition();
+    }
+  }
+
+  setTouchDevice(active: boolean): void {
+    this.isTouch = active;
+  }
+
   lookTouch(dx: number, dy: number): void {
     if (this.threatPhase !== 'combat') return;
     this.fpvYaw += dx * 0.0052;
@@ -3260,6 +3284,13 @@ export class MyrenthiaEngine {
   setPaused(paused: boolean): void {
     if (this.introPhase !== 'gameplay' || this.sleeping) return;
     this.paused = paused;
+    if (paused) {
+      this.touchMoveX = 0;
+      this.touchMoveY = 0;
+      this.camLookDragging = false;
+      this.dragLookActive = false;
+      this.pointerDown = null;
+    }
     this.emitHud();
   }
 

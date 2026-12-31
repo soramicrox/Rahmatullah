@@ -11,6 +11,7 @@ import {
   Crosshair,
   Crown,
   DoorOpen,
+  Footprints,
   Hammer,
   Heart,
   Home,
@@ -79,6 +80,31 @@ const LANDMARK_META: Record<Exclude<ActiveLandmark, 'none'>, {label: string; sub
   noticeboard: {label: 'Noticeboard', sub: 'Scheduled festivals'},
 };
 
+const SHELL_ROTATED_QUERY = '(orientation: portrait) and (max-width: 900px)';
+
+function isShellRotated(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia(SHELL_ROTATED_QUERY).matches;
+}
+
+/** Converts viewport clientX/clientY deltas into .myrenthia-landscape-shell local axes. */
+function toShellDelta(dx: number, dy: number): {x: number; y: number} {
+  if (isShellRotated()) {
+    return {x: dy, y: -dx};
+  }
+  return {x: dx, y: dy};
+}
+
+const MOBILE_SHORT_LABEL: Record<Exclude<ActiveLandmark, 'none'>, string> = {
+  blacksmith: 'Forge',
+  tavern: 'Tavern',
+  inn: 'Inn',
+  home: 'Bed',
+  hospital: 'Doctor',
+  market: 'Shop',
+  keep: 'Steward',
+  noticeboard: 'Board',
+};
+
 function formatWaveTimer(sec: number): string {
   const safe = Math.max(0, Math.floor(sec));
   const mm = Math.floor(safe / 60);
@@ -91,17 +117,48 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const [touchMode, setTouchMode] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [stick, setStick] = useState({x: 0, y: 0});
+  const [joySprinting, setJoySprinting] = useState(false);
+  const [firingHeld, setFiringHeld] = useState(false);
   const joyPointer = useRef<number | null>(null);
-  const lookPointer = useRef<{id: number; x: number; y: number} | null>(null);
+  const lookPointer = useRef<{id: number; x: number; y: number; startX: number; startY: number; moved: boolean} | null>(null);
   const camDragPointer = useRef<{id: number; x: number; y: number} | null>(null);
+  const firePointer = useRef<number | null>(null);
+  const fireInterval = useRef<number | null>(null);
+
+  const isCombat = hud.threatPhase === 'combat';
+  const isWarning = hud.threatPhase === 'warning';
+  const isNight = hud.timePeriod === 'Night' || hud.timePeriod === 'Dusk';
+
+  const stopAutoFire = () => {
+    firePointer.current = null;
+    if (fireInterval.current !== null) {
+      window.clearInterval(fireInterval.current);
+      fireInterval.current = null;
+    }
+    setFiringHeld(false);
+  };
 
   useEffect(() => {
-    const media = window.matchMedia('(pointer: coarse), (max-width: 820px)');
-    const sync = () => setTouchMode(media.matches);
+    const media = window.matchMedia('(pointer: coarse), (max-width: 960px)');
+    const sync = () => {
+      const coarse = media.matches || navigator.maxTouchPoints > 0;
+      setTouchMode(coarse);
+      engineRef.current?.setTouchDevice(coarse);
+    };
     sync();
     media.addEventListener('change', sync);
-    return () => media.removeEventListener('change', sync);
-  }, []);
+    const onTouchPointer = (ev: PointerEvent) => {
+      if (ev.pointerType === 'touch') {
+        setTouchMode(true);
+        engineRef.current?.setTouchDevice(true);
+      }
+    };
+    window.addEventListener('pointerdown', onTouchPointer, {passive: true});
+    return () => {
+      media.removeEventListener('change', sync);
+      window.removeEventListener('pointerdown', onTouchPointer);
+    };
+  }, [engineRef]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -119,9 +176,33 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
     }
   }, [hud.threatPhase]);
 
-  const isCombat = hud.threatPhase === 'combat';
-  const isWarning = hud.threatPhase === 'warning';
-  const isNight = hud.timePeriod === 'Night' || hud.timePeriod === 'Dusk';
+  // Reset active touch gestures whenever overlays open or mode switches so controls never get stuck
+  useEffect(() => {
+    joyPointer.current = null;
+    camDragPointer.current = null;
+    lookPointer.current = null;
+    setStick({x: 0, y: 0});
+    setJoySprinting(false);
+    stopAutoFire();
+    engineRef.current?.setTouchMove(0, 0);
+    engineRef.current?.endCameraOrbit();
+  }, [
+    engineRef,
+    hud.threatPhase,
+    hud.openLandmark,
+    hud.paused,
+    hud.sleeping,
+    hud.respawning,
+    hud.gameOver,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (fireInterval.current !== null) {
+        window.clearInterval(fireInterval.current);
+      }
+    };
+  }, []);
 
   const selId: WeaponId = hud.selectedWeapon;
   const selSpec = WEAPONS[selId];
@@ -143,17 +224,20 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const moveJoystick = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const radius = rect.width * 0.36;
-    let x = (event.clientX - (rect.left + rect.width / 2)) / radius;
-    let y = (event.clientY - (rect.top + rect.height / 2)) / radius;
+    const rawDx = (event.clientX - (rect.left + rect.width / 2)) / radius;
+    const rawDy = (event.clientY - (rect.top + rect.height / 2)) / radius;
+    const mapped = toShellDelta(rawDx, rawDy);
+    let x = mapped.x;
+    let y = mapped.y;
     const len = Math.hypot(x, y);
     if (len > 1) {
       x /= len;
       y /= len;
     }
-    const portraitFallback = touchMode && window.innerHeight > window.innerWidth;
-    if (portraitFallback) [x, y] = [y, -x];
-    setStick({x: x * 24, y: y * 24});
-    // X steers left/right; Y walks forward/backward
+    setStick({x: x * 28, y: y * 28});
+    const sprintActive = -y > 0.72 && Math.hypot(x, -y) > 0.85;
+    setJoySprinting(sprintActive);
+    // X steers left/right; -Y walks forward (up on stick)
     engineRef.current?.setTouchMove(x, -y);
   };
 
@@ -172,11 +256,20 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
     if (joyPointer.current !== event.pointerId) return;
     joyPointer.current = null;
     setStick({x: 0, y: 0});
+    setJoySprinting(false);
     engineRef.current?.setTouchMove(0, 0);
   };
 
   const startAimDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    lookPointer.current = {id: event.pointerId, x: event.clientX, y: event.clientY};
+    if (event.pointerId === firePointer.current) return;
+    lookPointer.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -186,14 +279,30 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
 
   const moveAimDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!lookPointer.current || lookPointer.current.id !== event.pointerId) return;
-    const dx = event.clientX - lookPointer.current.x;
-    const dy = event.clientY - lookPointer.current.y;
-    lookPointer.current = {id: event.pointerId, x: event.clientX, y: event.clientY};
-    engineRef.current?.lookTouch(dx, dy);
+    const totalMove = Math.hypot(
+      event.clientX - lookPointer.current.startX,
+      event.clientY - lookPointer.current.startY,
+    );
+    const delta = toShellDelta(
+      event.clientX - lookPointer.current.x,
+      event.clientY - lookPointer.current.y,
+    );
+    lookPointer.current = {
+      ...lookPointer.current,
+      x: event.clientX,
+      y: event.clientY,
+      moved: lookPointer.current.moved || totalMove > 9,
+    };
+    engineRef.current?.lookTouch(delta.x, delta.y);
   };
 
   const endAimDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (lookPointer.current?.id === event.pointerId) lookPointer.current = null;
+    if (!lookPointer.current || lookPointer.current.id !== event.pointerId) return;
+    const wasTap = !lookPointer.current.moved && event.type === 'pointerup';
+    lookPointer.current = null;
+    if (wasTap && !hud.paused && !hud.gameOver) {
+      engineRef.current?.fireWeapon();
+    }
   };
 
   // Dedicated Peace Mode camera orbit drag (completely separate from joystick!)
@@ -215,16 +324,41 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
       engineRef.current?.endCameraOrbit();
       return;
     }
-    const dx = event.clientX - camDragPointer.current.x;
-    const dy = event.clientY - camDragPointer.current.y;
+    const delta = toShellDelta(
+      event.clientX - camDragPointer.current.x,
+      event.clientY - camDragPointer.current.y,
+    );
     camDragPointer.current = {id: event.pointerId, x: event.clientX, y: event.clientY};
-    engineRef.current?.orbitCameraTouch(dx, dy);
+    engineRef.current?.orbitCameraTouch(delta.x, delta.y);
   };
 
   const endCamDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (camDragPointer.current?.id === event.pointerId) {
       camDragPointer.current = null;
       engineRef.current?.endCameraOrbit();
+    }
+  };
+
+  const startAutoFire = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    stopAutoFire();
+    firePointer.current = event.pointerId;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Fallback when pointer capture unavailable.
+    }
+    setFiringHeld(true);
+    engineRef.current?.fireWeapon();
+    fireInterval.current = window.setInterval(() => {
+      engineRef.current?.fireWeapon();
+    }, 95);
+  };
+
+  const endAutoFire = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (firePointer.current === event.pointerId) {
+      stopAutoFire();
     }
   };
 
@@ -273,7 +407,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         </div>
       )}
 
-      {/* AUTOMATIC REAL-TIME DAWN INTRO TITLE (no button!) */}
+      {/* AUTOMATIC REAL-TIME DAWN INTRO TITLE (no button; tap screen to skip ahead) */}
       <AnimatePresence>
         {hud.introPhase !== 'gameplay' && !hud.webglError && (
           <motion.div
@@ -282,7 +416,12 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             animate={{opacity: hud.introPhase === 'intro' ? 1 : 0}}
             exit={prefersReducedMotion ? undefined : {opacity: 0}}
             transition={{duration: 0.75, ease: [0.22, 1, 0.36, 1]}}
-            className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-center bg-gradient-to-b from-[#06090D]/42 via-transparent to-[#06090D]/62 px-6 text-center"
+            onPointerDown={() => {
+              if (hud.introPhase === 'intro') {
+                engineRef.current?.skipIntro();
+              }
+            }}
+            className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-center bg-gradient-to-b from-[#06090D]/42 via-transparent to-[#06090D]/62 px-6 text-center"
           >
             <div className="flex flex-col items-center">
               <MyrenthiaCrest className="h-14 w-14 drop-shadow-[0_10px_28px_rgba(0,0,0,0.8)] sm:h-20 sm:w-20" />
@@ -378,15 +517,16 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
           />
         )}
 
-      {/* Stationary Combat FPV Touch Aim Surface (no walk!) */}
+      {/* Stationary Combat FPV Touch Aim Surface (no walk; drag to aim, tap to shoot!) */}
       {hud.introPhase === 'gameplay' && isCombat && touchMode && !hud.paused && !hud.gameOver && (
         <div
           onPointerDown={startAimDrag}
           onPointerMove={moveAimDrag}
           onPointerUp={endAimDrag}
           onPointerCancel={endAimDrag}
-          className="pointer-events-auto absolute inset-x-0 top-16 bottom-24 z-10 touch-none"
-          aria-label="Drag to aim"
+          onLostPointerCapture={endAimDrag}
+          className="pointer-events-auto absolute inset-x-0 top-14 bottom-24 z-10 touch-none"
+          aria-label="Drag to aim, tap to fire"
         />
       )}
 
@@ -455,10 +595,20 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               {hud.activeInterior && (
                 <>
                   <span className="h-3.5 w-px bg-[#E5C17A]/22" aria-hidden="true" />
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#EBD6A7]">
+                  <div className="pointer-events-auto inline-flex items-center gap-1.5 text-[11px] font-medium text-[#EBD6A7]">
                     <DoorOpen className="h-3 w-3 text-[#DFBC72]" aria-hidden="true" />
-                    Inside {INTERIOR_SPECS[hud.activeInterior].label}
-                  </span>
+                    <span>Inside {INTERIOR_SPECS[hud.activeInterior].label}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.exitBuilding();
+                      }}
+                      className="ml-0.5 cursor-pointer rounded-sm border border-[#E5C17A]/45 bg-[#C9A052]/18 px-1.5 py-0.5 text-[10px] font-semibold text-[#FCE7B3] active:scale-95"
+                    >
+                      Exit
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -572,13 +722,13 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                   playMenuPress();
                   setMapOpen((prev) => !prev);
                 }}
-                className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 text-[11px] font-semibold backdrop-blur-md transition ${
+                className={`flex h-10 cursor-pointer items-center gap-1.5 rounded-sm border px-3 text-[11px] font-semibold backdrop-blur-md transition active:scale-95 ${
                   mapOpen
                     ? 'border-[#E5C17A]/70 bg-[#C9A052]/28 text-[#FCE7B3]'
                     : 'border-[#E5C17A]/25 bg-[#0A0E14]/38 text-[#E8DEC8] hover:border-[#E5C17A]/55'
                 }`}
               >
-                <MapIcon className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                <MapIcon className="h-4 w-4 text-[#E5C17A]" aria-hidden="true" />
                 <span className="hidden sm:inline">Map</span>
               </button>
             )}
@@ -590,7 +740,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 playMenuPress();
                 engineRef.current?.setPaused(!hud.paused);
               }}
-              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/38 text-[#E8DEC8] backdrop-blur-md transition hover:border-[#E5C17A]/55"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/38 text-[#E8DEC8] backdrop-blur-md transition hover:border-[#E5C17A]/55 active:scale-95"
             >
               {hud.paused ? (
                 <Play className="h-4 w-4 text-[#E5C17A]" aria-hidden="true" />
@@ -624,53 +774,60 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         </div>
       )}
 
-      {/* ===== TOGGLEABLE INTERACTIVE TOWN MINIMAP ===== */}
+      {/* ===== TOGGLEABLE INTERACTIVE TOWN MINIMAP (tap outside or X to close; compact side-by-side on mobile landscape!) ===== */}
       <AnimatePresence>
         {hud.introPhase === 'gameplay' && !isCombat && mapOpen && !hud.paused && !hud.gameOver && (
-          <motion.aside
-            key="town-minimap"
-            initial={prefersReducedMotion ? false : {opacity: 0, scale: 0.94, y: -6}}
-            animate={{opacity: 1, scale: 1, y: 0}}
-            exit={prefersReducedMotion ? undefined : {opacity: 0, scale: 0.94, y: -6}}
-            transition={{duration: 0.18}}
-            className="pointer-events-auto fixed top-14 right-3 z-40 w-[238px] rounded-sm border border-[#C9A052]/45 bg-[#0C1118]/92 p-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.62)] backdrop-blur-md sm:right-5 sm:w-[266px]"
-            aria-label="Myrenthia town map"
-          >
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <MapIcon className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
-                <span className="text-[11px] font-bold tracking-[0.06em] text-[#F1D593]">
-                  Town Map
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {activeWaypointSpec && (
+          <>
+            <div
+              onPointerDown={() => setMapOpen(false)}
+              className="pointer-events-auto fixed inset-0 z-35"
+              aria-hidden="true"
+            />
+            <motion.aside
+              key="town-minimap"
+              initial={prefersReducedMotion ? false : {opacity: 0, scale: 0.94, y: -6}}
+              animate={{opacity: 1, scale: 1, y: 0}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0, scale: 0.94, y: -6}}
+              transition={{duration: 0.18}}
+              className="pointer-events-auto fixed top-14 right-3 z-40 max-h-[calc(100%-4.5rem)] w-[min(440px,calc(100%-1.5rem))] overflow-y-auto rounded-sm border border-[#C9A052]/45 bg-[#0C1118]/94 p-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.62)] backdrop-blur-md sm:right-5"
+              aria-label="Myrenthia town map"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <MapIcon className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                  <span className="text-[11px] font-bold tracking-[0.06em] text-[#F1D593]">
+                    Town Map
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {activeWaypointSpec && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.clearWaypoint();
+                      }}
+                      className="min-h-[28px] cursor-pointer rounded-sm border border-white/15 px-2 py-0.5 text-[10px] text-[#D7CFC0] hover:border-[#E5C17A]/55"
+                    >
+                      Clear
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => {
-                      playMenuPress();
-                      engineRef.current?.clearWaypoint();
-                    }}
-                    className="cursor-pointer rounded-sm border border-white/15 px-1.5 py-0.5 text-[10px] text-[#D7CFC0] hover:border-[#E5C17A]/55"
+                    aria-label="Close map"
+                    onClick={() => setMapOpen(false)}
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-sm border border-white/15 text-[#C6BEB0] hover:border-[#E5C17A]/55 hover:text-[#F6EBD4]"
                   >
-                    Clear
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="Close map"
-                  onClick={() => setMapOpen(false)}
-                  className="cursor-pointer text-[#C6BEB0] hover:text-[#F6EBD4]"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                </div>
               </div>
-            </div>
 
-            {/* Interactive SVG Map (Keep/North on top, Gate/South on bottom) */}
-            <svg
-              viewBox="-43 -42 86 80"
-              className="aspect-square w-full rounded-sm border border-[#C9A052]/25 bg-[#151D23]"
+              <div className="flex items-start gap-2.5">
+                {/* Interactive SVG Map (Keep/North on top, Gate/South on bottom) */}
+                <svg
+                  viewBox="-43 -42 86 80"
+                  className="aspect-square w-[190px] shrink-0 rounded-sm border border-[#C9A052]/25 bg-[#151D23] sm:w-[220px]"
               role="img"
               aria-label="Interactive map of Myrenthia town landmarks"
             >
@@ -823,31 +980,34 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               </g>
             </svg>
 
-            <p className="mt-1.5 text-[9.5px] text-[#B8C0C8]">
-              Tap a pin or place below to show the 3D arrow guide.
-            </p>
-
-            {/* Quick-tap destination buttons for mobile */}
-            <div className="mt-1.5 grid grid-cols-3 gap-1">
-              {MAP_LOCATIONS.map((loc) => {
-                const isActive = hud.activeWaypoint === loc.id;
-                return (
-                  <button
-                    key={`chip-${loc.id}`}
-                    type="button"
-                    onClick={() => handleSelectWaypoint(loc.id)}
-                    className={`cursor-pointer truncate rounded-sm border px-1.5 py-1 text-[10px] font-medium transition ${
-                      isActive
-                        ? 'border-[#E5C17A] bg-[#C9A052]/28 text-[#FCE7B3]'
-                        : 'border-white/10 bg-white/[0.04] text-[#DAD3C4] hover:border-[#E5C17A]/45'
-                    }`}
-                  >
-                    {loc.short}
-                  </button>
-                );
-              })}
-            </div>
-          </motion.aside>
+                {/* Quick-tap destination buttons for mobile */}
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <p className="text-[10px] leading-tight text-[#B8C0C8]">
+                    Tap a pin or place for the 3D arrow guide.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1 sm:grid-cols-2">
+                    {MAP_LOCATIONS.map((loc) => {
+                      const isActive = hud.activeWaypoint === loc.id;
+                      return (
+                        <button
+                          key={`chip-${loc.id}`}
+                          type="button"
+                          onClick={() => handleSelectWaypoint(loc.id)}
+                          className={`min-h-[34px] cursor-pointer truncate rounded-sm border px-2 py-1 text-[10px] font-medium transition active:scale-95 ${
+                            isActive
+                              ? 'border-[#E5C17A] bg-[#C9A052]/28 text-[#FCE7B3]'
+                              : 'border-white/10 bg-white/[0.04] text-[#DAD3C4] hover:border-[#E5C17A]/45'
+                          }`}
+                        >
+                          {loc.short}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </motion.aside>
+          </>
         )}
       </AnimatePresence>
 
@@ -903,8 +1063,9 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         )}
       </AnimatePresence>
 
-      {/* ===== CONTEXTUAL INTERACT PROMPT (Exit Door / Indoor NPC or Bed / Enter Door / Noticeboard) ===== */}
-      {hud.introPhase === 'gameplay' &&
+      {/* ===== DESKTOP CONTEXTUAL INTERACT PROMPT (mobile uses big bottom-right thumb button!) ===== */}
+      {!touchMode &&
+        hud.introPhase === 'gameplay' &&
         !isCombat &&
         hud.openLandmark === 'none' &&
         !hud.paused &&
@@ -969,27 +1130,118 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
 
       {/* ===== BOTTOM AREA ===== */}
       {hud.introPhase === 'gameplay' && (
-        <div className="pointer-events-none relative z-30 flex items-end justify-between gap-3 px-3 pb-3 sm:px-5 sm:pb-4">
-          {/* PEACE / WARNING MODE: ONLY mobile movement joystick (NO jump, NO fire, NO POV toggle!) */}
+        <div className="pointer-events-none relative z-30 flex items-end justify-between gap-3 px-4 pb-3.5 sm:px-6 sm:pb-4">
+          {/* PEACE / WARNING MODE: Left joystick (auto-sprint on edge) + Right thumb contextual action button */}
           {!isCombat && (
             <>
-              {touchMode && !hud.paused && !hud.gameOver && hud.openLandmark === 'none' ? (
+              {touchMode && !hud.paused && !hud.respawning && !hud.gameOver && hud.openLandmark === 'none' ? (
                 <div
                   onPointerDown={startJoy}
                   onPointerMove={moveJoystick}
                   onPointerUp={endJoy}
                   onPointerCancel={endJoy}
+                  onLostPointerCapture={endJoy}
                   aria-label="Movement joystick"
-                  className="pointer-events-auto relative flex h-24 w-24 shrink-0 touch-none items-center justify-center rounded-full border border-[#E5C17A]/35 bg-[#0A0E14]/40 backdrop-blur-sm"
+                  className={`pointer-events-auto relative flex h-28 w-28 shrink-0 touch-none items-center justify-center rounded-full border backdrop-blur-sm transition-colors ${
+                    joySprinting
+                      ? 'border-[#F5CF76]/85 bg-[#C9A052]/22 shadow-[0_0_22px_rgba(229,193,122,0.4)]'
+                      : 'border-[#E5C17A]/38 bg-[#0A0E14]/42'
+                  }`}
                 >
+                  <span className="pointer-events-none absolute top-2 text-[9px] text-[#E5C17A]/55" aria-hidden="true">▲</span>
+                  <span className="pointer-events-none absolute bottom-2 text-[9px] text-[#E5C17A]/55" aria-hidden="true">▼</span>
+                  <span className="pointer-events-none absolute left-2 text-[9px] text-[#E5C17A]/55" aria-hidden="true">◀</span>
+                  <span className="pointer-events-none absolute right-2 text-[9px] text-[#E5C17A]/55" aria-hidden="true">▶</span>
+                  {joySprinting && (
+                    <Footprints
+                      className="pointer-events-none absolute -top-5 h-3.5 w-3.5 text-[#F5D68F]"
+                      aria-hidden="true"
+                    />
+                  )}
                   <div
-                    className="h-9 w-9 rounded-full border border-[#E5C17A]/65 bg-[#E5C17A]/28 shadow-[0_2px_10px_rgba(0,0,0,0.4)]"
+                    className={`h-11 w-11 rounded-full border shadow-[0_2px_10px_rgba(0,0,0,0.45)] ${
+                      joySprinting
+                        ? 'border-[#FCE7B3] bg-[#E5C17A]/55'
+                        : 'border-[#E5C17A]/70 bg-[#E5C17A]/30'
+                    }`}
                     style={{transform: `translate(${stick.x}px, ${stick.y}px)`}}
                   />
                 </div>
               ) : (
                 <div />
               )}
+
+              {/* Mobile Right-Thumb Contextual Action Button (NO keyboard E key!) */}
+              {touchMode &&
+              !hud.paused &&
+              !hud.respawning &&
+              !hud.gameOver &&
+              hud.openLandmark === 'none' ? (
+                hud.nearExitDoor && hud.activeInterior ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.exitBuilding();
+                    }}
+                    className="pointer-events-auto myrenthia-btn-gold flex h-[78px] w-[78px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-full text-[10px] font-bold tracking-[0.04em] active:scale-95"
+                  >
+                    <DoorOpen className="h-5 w-5" aria-hidden="true" />
+                    <span className="mt-0.5">Exit</span>
+                  </button>
+                ) : nearbyMeta && hud.nearbyLandmark !== 'none' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.interactNearby();
+                    }}
+                    className="pointer-events-auto myrenthia-btn-gold flex h-[78px] w-[78px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-full text-[10px] font-bold tracking-[0.04em] active:scale-95"
+                  >
+                    {hud.nearbyLandmark === 'blacksmith' && <Hammer className="h-5 w-5" aria-hidden="true" />}
+                    {hud.nearbyLandmark === 'tavern' && <Beer className="h-5 w-5" aria-hidden="true" />}
+                    {hud.nearbyLandmark === 'inn' && <BedDouble className="h-5 w-5" aria-hidden="true" />}
+                    {hud.nearbyLandmark === 'home' && <BedDouble className="h-5 w-5" aria-hidden="true" />}
+                    {hud.nearbyLandmark === 'hospital' && <Plus className="h-5 w-5" aria-hidden="true" />}
+                    {hud.nearbyLandmark === 'market' && <Store className="h-5 w-5" aria-hidden="true" />}
+                    {hud.nearbyLandmark === 'keep' && <Crown className="h-5 w-5" aria-hidden="true" />}
+                    {hud.nearbyLandmark === 'noticeboard' && <Calendar className="h-5 w-5" aria-hidden="true" />}
+                    <span className="mt-0.5">{MOBILE_SHORT_LABEL[hud.nearbyLandmark]}</span>
+                  </button>
+                ) : hud.nearDoorBuilding ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      if (hud.nearDoorBuilding) {
+                        engineRef.current?.enterBuilding(hud.nearDoorBuilding);
+                      }
+                    }}
+                    className="pointer-events-auto myrenthia-btn-gold flex h-[78px] w-[78px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-full text-[10px] font-bold tracking-[0.04em] active:scale-95"
+                  >
+                    <DoorOpen className="h-5 w-5" aria-hidden="true" />
+                    <span className="mt-0.5">Enter</span>
+                  </button>
+                ) : hud.activeInterior ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.exitBuilding();
+                    }}
+                    className="pointer-events-auto flex h-[62px] w-[62px] shrink-0 cursor-pointer flex-col items-center justify-center rounded-full border border-[#E5C17A]/45 bg-[#0A0E14]/55 text-[10px] font-semibold text-[#F4E4BE] backdrop-blur-sm active:scale-95"
+                  >
+                    <DoorOpen className="h-4 w-4 text-[#E5C17A]" aria-hidden="true" />
+                    <span className="mt-0.5">Exit</span>
+                  </button>
+                ) : (
+                  <div className="pointer-events-none flex flex-col items-end gap-0.5 rounded-sm bg-[#0A0E14]/28 px-2 py-1 text-[9.5px] text-[#E6DEC9]/65 backdrop-blur-sm">
+                    <span>Drag screen to look</span>
+                    <span>Push edge to sprint</span>
+                  </div>
+                )
+              ) : null}
+
               {!touchMode && !isWarning && hud.openLandmark === 'none' && (
                 <p className="rounded-sm bg-[#0A0E14]/32 px-2.5 py-1 text-[10px] tracking-[0.04em] text-[#E6DEC9]/72 backdrop-blur-sm">
                   W/S walk · A/D turn · Drag look · M map · E interact
@@ -998,10 +1250,10 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             </>
           )}
 
-          {/* COMBAT FPV MODE: Weapon selector pills + mobile FIRE button ONLY (no walk, no jump, no POV!) */}
+          {/* COMBAT FPV MODE: Weapon selector pills + mobile hold-to-auto-fire button ONLY */}
           {isCombat && (
             <>
-              <div className="pointer-events-auto mx-auto flex items-center gap-1.5 rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/48 p-1 backdrop-blur-md">
+              <div className="pointer-events-auto flex min-w-0 max-w-full items-center gap-1.5 overflow-x-auto rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/52 p-1 backdrop-blur-md">
                 {WEAPON_ORDER.map((id) => {
                   const spec = WEAPONS[id];
                   const unlocked = hud.unlockedWeapons[id];
@@ -1014,7 +1266,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                         playMenuPress();
                         engineRef.current?.selectWeapon(id);
                       }}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold transition ${
+                      className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold transition active:scale-95 ${
                         selected
                           ? 'bg-[#D7AE5A] text-[#1A1307]'
                           : unlocked
@@ -1022,7 +1274,9 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                             : 'text-[#B5AEA0]/75 hover:bg-white/5'
                       }`}
                     >
-                      <span className="font-mono text-[10px] opacity-75">{spec.hotkey}</span>
+                      {!touchMode && (
+                        <span className="font-mono text-[10px] opacity-75">{spec.hotkey}</span>
+                      )}
                       <span>{spec.name}</span>
                       {unlocked ? (
                         <span className="font-mono text-[10px] opacity-80">
@@ -1039,14 +1293,16 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               {touchMode && !hud.paused && !hud.gameOver && (
                 <button
                   type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    engineRef.current?.fireWeapon();
-                  }}
-                  className="pointer-events-auto myrenthia-btn-gold flex h-20 w-20 shrink-0 cursor-pointer flex-col items-center justify-center rounded-full text-xs font-bold tracking-[0.08em]"
+                  onPointerDown={startAutoFire}
+                  onPointerUp={endAutoFire}
+                  onPointerCancel={endAutoFire}
+                  onLostPointerCapture={endAutoFire}
+                  className={`pointer-events-auto myrenthia-btn-gold flex h-24 w-24 shrink-0 cursor-pointer touch-none flex-col items-center justify-center rounded-full text-xs font-bold tracking-[0.08em] transition-transform ${
+                    firingHeld ? 'scale-95 ring-4 ring-[#F5CF76]/45' : ''
+                  }`}
                 >
-                  <Crosshair className="h-5 w-5" aria-hidden="true" />
-                  <span className="mt-0.5 text-[10px]">FIRE</span>
+                  <Crosshair className="h-6 w-6" aria-hidden="true" />
+                  <span className="mt-0.5 text-[10px]">{firingHeld ? 'FIRING' : 'FIRE'}</span>
                 </button>
               )}
             </>
@@ -1054,7 +1310,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         </div>
       )}
 
-      {/* ===== LANDMARK DIALOG MODAL (Blacksmith / Tavern / Inn / Home / Noticeboard) ===== */}
+      {/* ===== LANDMARK DIALOG MODAL (tap backdrop or X to close; scrollable on short mobile screens) ===== */}
       <AnimatePresence>
         {hud.introPhase === 'gameplay' && openLandmarkMeta && !hud.paused && !hud.gameOver && (
           <motion.div
@@ -1062,13 +1318,19 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             initial={prefersReducedMotion ? false : {opacity: 0}}
             animate={{opacity: 1}}
             exit={prefersReducedMotion ? undefined : {opacity: 0}}
-            className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/52 p-4 backdrop-blur-[2px]"
+            onPointerDown={(e) => {
+              if (e.target === e.currentTarget) {
+                playMenuPress();
+                engineRef.current?.closeLandmark();
+              }
+            }}
+            className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-black/52 p-3 backdrop-blur-[2px] sm:p-4"
           >
             <motion.div
               initial={prefersReducedMotion ? false : {scale: 0.96, y: 8}}
               animate={{scale: 1, y: 0}}
               exit={prefersReducedMotion ? undefined : {scale: 0.96, y: 8}}
-              className="w-full max-w-md border border-[#C9A052]/40 bg-[#10161F]/96 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.65)]"
+              className="max-h-[88%] w-full max-w-md overflow-y-auto border border-[#C9A052]/40 bg-[#10161F]/96 p-4 shadow-[0_20px_60px_rgba(0,0,0,0.65)] sm:p-5"
             >
               <div className="flex items-start justify-between gap-3 border-b border-[#C9A052]/20 pb-3">
                 <div className="flex items-center gap-2.5">
@@ -1107,7 +1369,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                   type="button"
                   onClick={() => engineRef.current?.closeLandmark()}
                   aria-label="Close"
-                  className="flex h-8 w-8 cursor-pointer items-center justify-center border border-white/15 text-[#D8D1C2] hover:border-[#C9A052]/50"
+                  className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center border border-white/15 text-[#D8D1C2] hover:border-[#C9A052]/50 active:scale-95"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
