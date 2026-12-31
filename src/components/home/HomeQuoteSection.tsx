@@ -7,7 +7,7 @@ const CURRENT_WORKS = [
   {
     index: '01',
     title: 'Myrenthia',
-    description: 'Kingdom survival browser game — animated menu & dual preloader live.',
+    description: 'Babylon.js 3D castle guard defense with an autonomous AI kingdom.',
     href: '#projects',
     ctaLabel: 'View Project',
     icon: Gamepad2,

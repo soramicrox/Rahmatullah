@@ -28,9 +28,9 @@ const BUILD_STAGES = [
   },
   {
     index: '03',
-    title: 'Gameplay Coming Next',
+    title: 'Babylon.js Defense Slice',
     description:
-      'Core survival and kingdom mechanics are next in line, while web utilities stay live inside the Playground.',
+      'Playable castle guard defense with ranged weapons, upgrades, enemy waves, and a 5-tier AI kingdom that grows over seasons.',
     icon: SlidersHorizontal,
   },
 ] as const;
@@ -148,9 +148,9 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
             </h1>
 
             <p className="mt-5 max-w-[58ch] text-[15.5px] leading-[1.78] text-[var(--color-text-secondary)] sm:text-[17px]">
-              A new kingdom survival browser game built from the ground up. The fullscreen
-              landscape shell, two-stage real asset preloaders, and animated main menu are now
-              live — gameplay and core systems are coming next.
+              A single-player Babylon.js kingdom survival game. Play as an ordinary castle guard
+              defending the front wall with upgradable ranged weapons while the AI kingdom advances
+              through days, seasons, years, and five stages of castle growth on its own.
             </p>
 
             <div className="mt-8 flex flex-wrap items-center gap-3">

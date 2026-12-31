@@ -2,29 +2,80 @@ export type MyrenthiaScreen =
   | 'boot_loading'
   | 'main_menu'
   | 'world_loading'
-  | 'world_ready';
+  | 'playing';
 
 export type MyrenthiaLaunchMode = 'new' | 'load';
 
+export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
+
+export type WeaponId = 'longbow' | 'crossbow' | 'arbalest';
+
 export interface LoadProgress {
-  /** Normalized 0..100 overall weighted completion */
   percent: number;
-  /** Number of completed pipeline steps/assets */
   completed: number;
-  /** Total pipeline steps/assets */
   total: number;
-  /** Human-readable description of the active task */
   label: string;
-  /** True when the final step finished without error */
   done: boolean;
 }
 
 export interface MyrenthiaSaveData {
   version: number;
+  /** Elapsed in-game hours (24h = 1 day, 7d = 1 week, 28d = 1 month, 112d = 1 year / 4 seasons) */
+  totalHours: number;
   day: number;
-  season: 'Spring' | 'Summer' | 'Autumn' | 'Winter';
+  season: Season;
+  gold: number;
+  selectedWeapon: WeaponId;
+  weaponLevels: Record<WeaponId, number>;
+  unlockedWeapons: Record<WeaponId, boolean>;
+  castleTier: number;
+  population: number;
+  treasury: number;
+  food: number;
+  gateHp: number;
+  gateMaxHp: number;
+  waveNumber: number;
+  wavesWon: number;
+  totalKills: number;
   startedAt: string;
   lastPlayedAt: string;
+}
+
+export interface MyrenthiaHudSnapshot {
+  totalHours: number;
+  day: number;
+  week: number;
+  month: number;
+  year: number;
+  season: Season;
+  hourOfDay: number;
+  guardHp: number;
+  guardMaxHp: number;
+  gateHp: number;
+  gateMaxHp: number;
+  gold: number;
+  selectedWeapon: WeaponId;
+  weaponLevels: Record<WeaponId, number>;
+  unlockedWeapons: Record<WeaponId, boolean>;
+  weaponCooldownRatio: number;
+  castleTier: number;
+  castleName: string;
+  nextTierCost: number | null;
+  population: number;
+  treasury: number;
+  food: number;
+  garrisonArchers: number;
+  waveNumber: number;
+  wavesWon: number;
+  totalKills: number;
+  waveActive: boolean;
+  enemiesRemaining: number;
+  nextWaveDays: number;
+  onWall: boolean;
+  gameOver: boolean;
+  banner: string | null;
+  webglError: string | null;
+  paused: boolean;
 }
 
 export interface MenuAssets {

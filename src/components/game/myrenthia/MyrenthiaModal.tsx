@@ -1,14 +1,10 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {AnimatePresence, motion, useReducedMotion} from 'motion/react';
-import {
-  ArrowLeft,
-  Check,
-  ChevronRight,
-  LogOut,
-  RotateCcw,
-} from 'lucide-react';
+import {ChevronRight, LogOut, RotateCcw} from 'lucide-react';
 import {AmbientCanvas} from './AmbientCanvas';
+import {GameHud} from './GameHud';
+import {MyrenthiaEngine} from './MyrenthiaEngine';
 import {MyrenthiaCrest} from './MyrenthiaCrest';
 import {
   bootBgUrl,
@@ -22,6 +18,7 @@ import {playMenuConfirm, playMenuHover, playMenuPress} from './uiAudio';
 import type {
   LoadProgress,
   MenuAssets,
+  MyrenthiaHudSnapshot,
   MyrenthiaLaunchMode,
   MyrenthiaSaveData,
   MyrenthiaScreen,
@@ -34,7 +31,6 @@ interface MyrenthiaModalProps {
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
-// Firelight anchors mapped directly to the painted flame positions in each 16:9 canvas
 const BOOT_FIRES = [
   {x: 0.289, y: 0.435, radius: 0.115, intensity: 0.52},
   {x: 0.362, y: 0.642, radius: 0.068, intensity: 0.44},
@@ -56,6 +52,43 @@ const INITIAL_PROGRESS: LoadProgress = {
   total: 1,
   label: 'Preparing assets',
   done: false,
+};
+
+const INITIAL_HUD: MyrenthiaHudSnapshot = {
+  totalHours: 14,
+  day: 1,
+  week: 1,
+  month: 1,
+  year: 1,
+  season: 'Spring',
+  hourOfDay: 14,
+  guardHp: 100,
+  guardMaxHp: 100,
+  gateHp: 140,
+  gateMaxHp: 140,
+  gold: 40,
+  selectedWeapon: 'longbow',
+  weaponLevels: {longbow: 1, crossbow: 1, arbalest: 1},
+  unlockedWeapons: {longbow: true, crossbow: true, arbalest: false},
+  weaponCooldownRatio: 0,
+  castleTier: 1,
+  castleName: 'Timber Outpost',
+  nextTierCost: 150,
+  population: 26,
+  treasury: 65,
+  food: 120,
+  garrisonArchers: 0,
+  waveNumber: 0,
+  wavesWon: 0,
+  totalKills: 0,
+  waveActive: false,
+  enemiesRemaining: 0,
+  nextWaveDays: 2,
+  onWall: true,
+  gameOver: false,
+  banner: null,
+  webglError: null,
+  paused: false,
 };
 
 function settleDelay(ms: number, signal: AbortSignal): Promise<void> {
@@ -96,7 +129,6 @@ function OrnateProgressBar({
         </span>
       </div>
 
-      {/* Ornate double-ended diamond rail */}
       <div className="mt-2.5 flex items-center gap-2.5">
         <span className="myrenthia-diamond" aria-hidden="true" />
         <div
@@ -135,11 +167,17 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
   const [bootError, setBootError] = useState<string | null>(null);
   const [worldError, setWorldError] = useState<string | null>(null);
   const [parallax, setParallax] = useState({x: 0, y: 0});
+  const [hud, setHud] = useState<MyrenthiaHudSnapshot>(INITIAL_HUD);
+
   const bootAbortRef = useRef<AbortController | null>(null);
   const worldAbortRef = useRef<AbortController | null>(null);
+  const gameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<MyrenthiaEngine | null>(null);
 
   const handleExit = useCallback(() => {
     playMenuPress();
+    engineRef.current?.dispose();
+    engineRef.current = null;
     onClose();
   }, [onClose]);
 
@@ -148,7 +186,13 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
     document.body.style.overflow = 'hidden';
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        if (screen === 'playing' && engineRef.current) {
+          engineRef.current.setPaused(!hud.paused);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
 
@@ -157,10 +201,29 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
       window.removeEventListener('keydown', onKeyDown);
       bootAbortRef.current?.abort();
       worldAbortRef.current?.abort();
+      engineRef.current?.dispose();
+      engineRef.current = null;
     };
-  }, [onClose]);
+  }, [hud.paused, onClose, screen]);
 
-  // Loading Screen 1: Real boot preloader (artwork, typography, mist/light sprites, save)
+  // Mount & cleanly dispose Babylon.js engine while playing
+  useEffect(() => {
+    if (screen !== 'playing' || !worldAssets) return;
+    const canvas = gameCanvasRef.current;
+    if (!canvas) return;
+
+    const engine = new MyrenthiaEngine(canvas, worldAssets.saveData, setHud);
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      if (engineRef.current === engine) {
+        engineRef.current = null;
+      }
+    };
+  }, [screen, worldAssets]);
+
+  // Loading Screen 1: Real boot preloader
   const runBootLoader = useCallback(async () => {
     bootAbortRef.current?.abort();
     const controller = new AbortController();
@@ -176,7 +239,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
       if (signal.aborted) return;
       setMenuAssets(assets);
       setSaveData(assets.saveData);
-      await settleDelay(320, signal);
+      await settleDelay(300, signal);
       if (!signal.aborted) setScreen('main_menu');
     } catch (error) {
       if (signal.aborted) return;
@@ -217,8 +280,8 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
       if (controller.signal.aborted) return;
       setWorldAssets(loaded);
       setSaveData(loaded.saveData);
-      await settleDelay(340, controller.signal);
-      if (!controller.signal.aborted) setScreen('world_ready');
+      await settleDelay(320, controller.signal);
+      if (!controller.signal.aborted) setScreen('playing');
     } catch (error) {
       if (controller.signal.aborted) return;
       setWorldError(
@@ -230,6 +293,8 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
   const handleReturnToMenu = () => {
     playMenuPress();
     worldAbortRef.current?.abort();
+    engineRef.current?.dispose();
+    engineRef.current = null;
     setSaveData(readMyrenthiaSave());
     setWorldError(null);
     setScreen('main_menu');
@@ -245,7 +310,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
   };
 
   const savedLabel = saveData
-    ? `Day ${saveData.day} · ${saveData.season}${
+    ? `Year ${Math.floor((saveData.day - 1) / 112) + 1} · Day ${saveData.day} · Tier ${saveData.castleTier}${
         formatSaveDate(saveData.lastPlayedAt) ? ` · ${formatSaveDate(saveData.lastPlayedAt)}` : ''
       }`
     : '';
@@ -259,9 +324,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
       className="myrenthia-landscape-shell fixed inset-0 z-[10000] overflow-hidden bg-[#080B0F] text-[#F3EEE2] select-none"
     >
       <AnimatePresence mode="wait">
-        {/* ================================================================
-            SCREEN 1: AAA BOOT LOADING SCREEN (Full-bleed key art + bottom bar)
-            ================================================================ */}
+        {/* SCREEN 1: AAA BOOT LOADING SCREEN */}
         {screen === 'boot_loading' && (
           <motion.section
             key="boot_loading"
@@ -269,10 +332,9 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
             initial={prefersReducedMotion ? false : {opacity: 0}}
             animate={{opacity: 1}}
             exit={prefersReducedMotion ? undefined : {opacity: 0}}
-            transition={{duration: prefersReducedMotion ? 0 : 0.42, ease: EASE_OUT}}
+            transition={{duration: prefersReducedMotion ? 0 : 0.4, ease: EASE_OUT}}
             className="relative flex h-full w-full flex-col justify-between overflow-hidden bg-[#080B0F]"
           >
-            {/* Full-bleed highland beacon key art */}
             <img
               src={bootBgUrl}
               alt="Ancient beacon tower burning above misty mountain highlands at twilight"
@@ -281,8 +343,6 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
                 prefersReducedMotion ? '' : 'myrenthia-kenburns'
               }`}
             />
-
-            {/* Cinema edge vignette & measured bottom scrim */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
@@ -291,8 +351,6 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
                   'radial-gradient(ellipse 88% 72% at 52% 40%, rgba(0, 0, 0, 0) 28%, rgba(6, 9, 13, 0.56) 100%), linear-gradient(180deg, rgba(6, 9, 13, 0.52) 0%, rgba(6, 9, 13, 0.04) 26%, rgba(6, 9, 13, 0.14) 58%, rgba(6, 9, 13, 0.88) 84%, rgba(6, 9, 13, 0.97) 100%)',
               }}
             />
-
-            {/* Live embers, fog & beacon glow */}
             <AmbientCanvas
               fogCanvas={menuAssets?.fogCanvas}
               glowCanvas={menuAssets?.glowCanvas}
@@ -302,29 +360,23 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
               reducedMotion={Boolean(prefersReducedMotion)}
             />
 
-            {/* Understated top-left brand lockup */}
             <div className="relative z-10 flex items-center gap-3 px-6 pt-5 sm:px-10 sm:pt-8">
               <MyrenthiaCrest className="h-9 w-9 shrink-0 sm:h-11 sm:w-11" />
-              <div>
-                <h1 className="myrenthia-title-gold text-xl font-bold leading-none tracking-[0.18em] sm:text-2xl">
-                  Myrenthia
-                </h1>
-              </div>
+              <h1 className="myrenthia-title-gold text-xl font-bold leading-none tracking-[0.18em] sm:text-2xl">
+                Myrenthia
+              </h1>
             </div>
 
-            {/* AAA bottom-anchored ornate loading dock */}
             <div className="relative z-10 mx-auto w-full max-w-5xl px-6 pb-6 sm:px-12 sm:pb-10">
               <p className="mb-3.5 text-center text-xs italic tracking-[0.03em] text-[#D7D0C2]/80 sm:mb-4 sm:text-[13.5px]">
                 “When the last beacon fades, only stone and resolve remain.”
               </p>
-
               <OrnateProgressBar
                 progress={bootProgress}
                 label={bootError ?? bootProgress.label}
                 metaRight="Preparing title realm"
                 ariaLabel="Menu loading progress"
               />
-
               {bootError && (
                 <div className="mt-4 flex items-center justify-center gap-3">
                   <button
@@ -348,9 +400,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
           </motion.section>
         )}
 
-        {/* ================================================================
-            SCREEN 2: AAA MAIN MENU (Seamless panorama + forged tactile buttons)
-            ================================================================ */}
+        {/* SCREEN 2: AAA MAIN MENU */}
         {screen === 'main_menu' && (
           <motion.section
             key="main_menu"
@@ -358,15 +408,12 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
             initial={prefersReducedMotion ? false : {opacity: 0}}
             animate={{opacity: 1}}
             exit={prefersReducedMotion ? undefined : {opacity: 0}}
-            transition={{duration: prefersReducedMotion ? 0 : 0.45, ease: EASE_OUT}}
+            transition={{duration: prefersReducedMotion ? 0 : 0.42, ease: EASE_OUT}}
             className="relative flex h-full w-full items-center overflow-hidden bg-[#080B0F]"
           >
-            {/* Seamless edge-to-edge painted citadel & golden valley */}
             <div
               className="pointer-events-none absolute -inset-5 transition-transform duration-300 ease-out"
-              style={{
-                transform: `translate3d(${parallax.x}px, ${parallax.y}px, 0)`,
-              }}
+              style={{transform: `translate3d(${parallax.x}px, ${parallax.y}px, 0)`}}
             >
               <img
                 src={menuAssets?.menuBgUrl ?? menuBgUrl}
@@ -378,7 +425,6 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
               />
             </div>
 
-            {/* Feathered atmospheric scrim — zero hard edges, lets valley & citadel breathe */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
@@ -388,17 +434,6 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
               }}
             />
 
-            {/* Subtle warm dusk horizon haze */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0"
-              style={{
-                background:
-                  'radial-gradient(ellipse 42% 32% at 22% 40%, rgba(226, 174, 84, 0.09) 0%, rgba(226, 174, 84, 0) 70%)',
-              }}
-            />
-
-            {/* Living watchfire glow halos, mist bands & rising golden embers */}
             <AmbientCanvas
               fogCanvas={menuAssets?.fogCanvas}
               glowCanvas={menuAssets?.glowCanvas}
@@ -408,11 +443,10 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
               reducedMotion={Boolean(prefersReducedMotion)}
             />
 
-            {/* Left-anchored regal command column */}
             <motion.div
               initial={prefersReducedMotion ? false : {opacity: 0, x: -18}}
               animate={{opacity: 1, x: 0}}
-              transition={{duration: prefersReducedMotion ? 0 : 0.48, ease: EASE_OUT}}
+              transition={{duration: prefersReducedMotion ? 0 : 0.45, ease: EASE_OUT}}
               className="relative z-10 flex w-full max-w-[470px] flex-col justify-center px-7 py-6 sm:px-14 lg:ml-10 lg:px-12"
             >
               <div className="flex items-center gap-3.5 sm:gap-4">
@@ -427,27 +461,19 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
               </div>
 
               <p className="mt-2.5 max-w-[34ch] text-[13px] leading-[1.5] text-[#DCD5C7] drop-shadow-[0_2px_8px_rgba(0,0,0,0.8)] sm:mt-3 sm:text-[15px]">
-                A kingdom forged from ash, stone, and resolve.
+                Hold the south wall. Let the realm endure.
               </p>
 
-              {/* 3 heavy forged-metal physical buttons */}
-              <nav
-                aria-label="Main menu actions"
-                className="mt-5 flex w-full max-w-[285px] flex-col gap-3 sm:mt-8 sm:gap-3.5"
-              >
+              <nav aria-label="Main menu actions" className="mt-5 flex w-full max-w-[285px] flex-col gap-3 sm:mt-8 sm:gap-3.5">
                 <button
                   type="button"
                   onMouseEnter={playMenuHover}
                   onMouseDown={playMenuPress}
                   onClick={() => void startWorldLoad('new')}
-                  className="myrenthia-btn-gold group inline-flex min-h-[46px] w-full cursor-pointer items-center justify-between whitespace-nowrap px-5 py-2.5 text-sm font-bold tracking-[0.06em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F9EBBF] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A0E13] sm:min-h-[54px] sm:px-6 sm:text-[15px]"
+                  className="myrenthia-btn-gold group inline-flex min-h-[46px] w-full cursor-pointer items-center justify-between whitespace-nowrap px-5 py-2.5 text-sm font-bold tracking-[0.06em] sm:min-h-[54px] sm:px-6 sm:text-[15px]"
                 >
                   <span>New Game</span>
-                  <ChevronRight
-                    className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-1"
-                    strokeWidth={2.5}
-                    aria-hidden="true"
-                  />
+                  <ChevronRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-1" strokeWidth={2.5} aria-hidden="true" />
                 </button>
 
                 <button
@@ -460,15 +486,11 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
                     if (saveData) playMenuPress();
                   }}
                   onClick={() => void startWorldLoad('load')}
-                  className="myrenthia-btn-iron group inline-flex min-h-[46px] w-full items-center justify-between whitespace-nowrap px-5 py-2.5 text-sm font-semibold tracking-[0.05em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E8C980] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A0E13] sm:min-h-[52px] sm:px-6 sm:text-[15px]"
+                  className="myrenthia-btn-iron group inline-flex min-h-[46px] w-full items-center justify-between whitespace-nowrap px-5 py-2.5 text-sm font-semibold tracking-[0.05em] sm:min-h-[52px] sm:px-6 sm:text-[15px]"
                 >
                   <span>Load Game</span>
                   {saveData ? (
-                    <ChevronRight
-                      className="h-4 w-4 text-[#DFBC72] transition-transform duration-150 group-hover:translate-x-1"
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                    />
+                    <ChevronRight className="h-4 w-4 text-[#DFBC72] transition-transform duration-150 group-hover:translate-x-1" strokeWidth={2.2} aria-hidden="true" />
                   ) : (
                     <span className="text-[11px] font-normal tracking-normal text-[#8E98A2]">
                       No save yet
@@ -480,7 +502,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
                   type="button"
                   onMouseEnter={playMenuHover}
                   onClick={handleExit}
-                  className="myrenthia-btn-exit inline-flex min-h-[42px] w-full cursor-pointer items-center justify-between whitespace-nowrap px-5 py-2 text-sm font-medium tracking-[0.04em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E8C980] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A0E13] sm:min-h-[46px] sm:px-6"
+                  className="myrenthia-btn-exit inline-flex min-h-[42px] w-full cursor-pointer items-center justify-between whitespace-nowrap px-5 py-2 text-sm font-medium tracking-[0.04em] sm:min-h-[46px] sm:px-6"
                 >
                   <span>Exit</span>
                   <LogOut className="h-4 w-4 opacity-75" strokeWidth={1.75} aria-hidden="true" />
@@ -496,9 +518,7 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
           </motion.section>
         )}
 
-        {/* ================================================================
-            SCREEN 3: AAA WORLD ASSET LOADING SCREEN (Heavy asset preloader)
-            ================================================================ */}
+        {/* SCREEN 3: AAA WORLD ASSET LOADING SCREEN */}
         {screen === 'world_loading' && (
           <motion.section
             key="world_loading"
@@ -506,10 +526,9 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
             initial={prefersReducedMotion ? false : {opacity: 0}}
             animate={{opacity: 1}}
             exit={prefersReducedMotion ? undefined : {opacity: 0}}
-            transition={{duration: prefersReducedMotion ? 0 : 0.4, ease: EASE_OUT}}
+            transition={{duration: prefersReducedMotion ? 0 : 0.38, ease: EASE_OUT}}
             className="relative flex h-full w-full flex-col justify-between overflow-hidden bg-[#080B0F]"
           >
-            {/* Full-bleed painterly frontier dawn backdrop */}
             <img
               src={worldLoadingBgUrl}
               alt="Misty frontier outpost gate and cobblestone road leading into Myrenthia at dawn"
@@ -518,8 +537,6 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
                 prefersReducedMotion ? '' : 'myrenthia-kenburns'
               }`}
             />
-
-            {/* Measured bottom contrast scrim */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
@@ -528,7 +545,6 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
                   'radial-gradient(ellipse 90% 72% at 50% 42%, rgba(0, 0, 0, 0) 30%, rgba(6, 9, 13, 0.5) 100%), linear-gradient(180deg, rgba(6, 9, 13, 0.46) 0%, rgba(6, 9, 13, 0.05) 32%, rgba(6, 9, 13, 0.58) 70%, rgba(6, 9, 13, 0.96) 100%)',
               }}
             />
-
             <AmbientCanvas
               fogCanvas={menuAssets?.fogCanvas}
               glowCanvas={menuAssets?.glowCanvas}
@@ -538,7 +554,6 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
               reducedMotion={Boolean(prefersReducedMotion)}
             />
 
-            {/* Quiet upper-left mode label */}
             <div className="relative z-10 flex items-center gap-3 px-6 pt-5 sm:px-10 sm:pt-8">
               <MyrenthiaCrest className="h-9 w-9 shrink-0 sm:h-10 sm:w-10" />
               <div>
@@ -551,19 +566,16 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
               </div>
             </div>
 
-            {/* Bottom-anchored ornate AAA loading dock */}
             <div className="relative z-10 mx-auto w-full max-w-5xl px-6 pb-6 sm:px-12 sm:pb-10">
               <p className="mb-3.5 text-center text-xs italic tracking-[0.03em] text-[#D7D0C2]/80 sm:mb-4 sm:text-[13.5px]">
-                “Store timber before the frost settles. A dark hearth breaks a stronghold faster than steel.”
+                “You are not the king. Hold the gate long enough for the kingdom to grow.”
               </p>
-
               <OrnateProgressBar
                 progress={worldProgress}
                 label={worldError ?? worldProgress.label}
-                metaRight="Loading world textures & audio"
+                metaRight="Building 3D castle & textures"
                 ariaLabel="World asset loading progress"
               />
-
               {worldError && (
                 <div className="mt-4 flex items-center justify-center gap-3">
                   <button
@@ -587,75 +599,28 @@ export function MyrenthiaModal({onClose}: MyrenthiaModalProps) {
           </motion.section>
         )}
 
-        {/* ================================================================
-            SCREEN 4: WORLD READY HANDOFF (Clean stage for future gameplay)
-            ================================================================ */}
-        {screen === 'world_ready' && (
+        {/* SCREEN 4: LIVE BABYLON.JS 3D CASTLE DEFENSE GAMEPLAY */}
+        {screen === 'playing' && (
           <motion.section
-            key="world_ready"
-            aria-label="Myrenthia world ready"
+            key="playing"
+            aria-label="Myrenthia castle wall defense"
             initial={prefersReducedMotion ? false : {opacity: 0}}
             animate={{opacity: 1}}
             exit={prefersReducedMotion ? undefined : {opacity: 0}}
             transition={{duration: prefersReducedMotion ? 0 : 0.35, ease: EASE_OUT}}
-            className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-[#080B0F] px-6 text-center"
+            className="relative h-full w-full overflow-hidden bg-[#18212C]"
           >
-            <img
-              src={worldAssets?.worldBgUrl ?? worldLoadingBgUrl}
-              alt="Frontier outpost ready for Myrenthia gameplay"
-              referrerPolicy="no-referrer"
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-40"
+            <canvas
+              ref={gameCanvasRef}
+              aria-label="Myrenthia 3D castle defense canvas"
+              className="block h-full w-full touch-none outline-none"
             />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080B0F]/94 via-[#080B0F]/58 to-[#080B0F]/82"
+            <GameHud
+              hud={hud}
+              engineRef={engineRef}
+              onReturnToMenu={handleReturnToMenu}
+              onExit={handleExit}
             />
-
-            <AmbientCanvas
-              fogCanvas={worldAssets?.textures.fogVeil ?? menuAssets?.fogCanvas}
-              glowCanvas={menuAssets?.glowCanvas}
-              fires={WORLD_FIRES}
-              emberCount={24}
-              fogOpacity={0.32}
-              reducedMotion={Boolean(prefersReducedMotion)}
-            />
-
-            <div className="relative z-10 flex max-w-md flex-col items-center">
-              <span className="inline-flex h-12 w-12 items-center justify-center rounded-full border border-[#D8B063]/65 bg-[#C89B49]/15 text-[#F1D593] shadow-[0_0_24px_rgba(216,176,99,0.22)]">
-                <Check className="h-5 w-5" strokeWidth={2.2} aria-hidden="true" />
-              </span>
-
-              <h2 className="myrenthia-title-gold mt-5 text-2xl font-bold tracking-[0.14em] sm:text-3xl">
-                World Ready
-              </h2>
-
-              <p className="mt-2.5 text-sm leading-[1.7] text-[#D0D6DC]">
-                {worldAssets
-                  ? `${worldAssets.loadedAssetCount} core asset bundles are decoded and cached (${worldAssets.saveData.season}, Day ${worldAssets.saveData.day}). Ready to build gameplay next.`
-                  : 'All initial assets are ready for gameplay.'}
-              </p>
-
-              <div className="mt-7 flex flex-wrap items-center justify-center gap-3.5">
-                <button
-                  type="button"
-                  onMouseEnter={playMenuHover}
-                  onClick={handleReturnToMenu}
-                  className="myrenthia-btn-iron inline-flex min-h-[46px] cursor-pointer items-center gap-2 whitespace-nowrap px-5 py-2.5 text-sm font-semibold"
-                >
-                  <ArrowLeft className="h-4 w-4 text-[#DFBC72]" strokeWidth={1.9} aria-hidden="true" />
-                  <span>Main Menu</span>
-                </button>
-                <button
-                  type="button"
-                  onMouseEnter={playMenuHover}
-                  onClick={handleExit}
-                  className="myrenthia-btn-exit inline-flex min-h-[46px] cursor-pointer items-center gap-2 whitespace-nowrap px-5 py-2.5 text-sm font-medium"
-                >
-                  <LogOut className="h-4 w-4 opacity-80" strokeWidth={1.8} aria-hidden="true" />
-                  <span>Exit</span>
-                </button>
-              </div>
-            </div>
           </motion.section>
         )}
       </AnimatePresence>
