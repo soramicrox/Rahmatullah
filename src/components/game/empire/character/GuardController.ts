@@ -16,6 +16,7 @@ export interface GuardControllerOptions {
   gravity?: number;
   /** Height of the walkable courtyard, ramp, and wall-walk at a world position. */
   groundHeight?: (x: number, z: number, currentY: number) => number;
+  canMoveTo?: (x: number, z: number, currentY: number) => boolean;
   bounds?: {minX: number; maxX: number; minZ: number; maxZ: number};
   onMotion?: (motion: 'idle' | 'walk' | 'run' | 'jump') => void;
 }
@@ -92,17 +93,28 @@ export class GuardController {
       characterRoot.position.x = Math.max(bounds.minX, Math.min(bounds.maxX, characterRoot.position.x));
       characterRoot.position.z = Math.max(bounds.minZ, Math.min(bounds.maxZ, characterRoot.position.z));
     }
-
-    const getFloor = () =>
-      Math.max(0, this.options.groundHeight?.(
-        characterRoot.position.x,
-        characterRoot.position.z,
-        characterRoot.position.y,
-      ) ?? 0);
-    const floor = getFloor();
-    if (this.grounded && floor - characterRoot.position.y > 1.25) {
+    if (this.options.canMoveTo && !this.options.canMoveTo(
+      characterRoot.position.x,
+      characterRoot.position.z,
+      characterRoot.position.y,
+    )) {
       characterRoot.position.x = previousX;
       characterRoot.position.z = previousZ;
+    }
+
+    const floorAt = (x: number, z: number) =>
+      Math.max(0, this.options.groundHeight?.(x, z, characterRoot.position.y) ?? 0);
+    const floor = floorAt(characterRoot.position.x, characterRoot.position.z);
+    if (this.grounded) {
+      const previousFloor = floorAt(previousX, previousZ);
+      if (Math.abs(floor - previousFloor) > 0.75) {
+        characterRoot.position.x = previousX;
+        characterRoot.position.z = previousZ;
+        characterRoot.position.y = previousFloor;
+      } else {
+        // Follow shallow surfaces so the guard can walk up and down the ramp.
+        characterRoot.position.y = floor;
+      }
     }
 
     if (this.keys.has(' ') && this.grounded) {
