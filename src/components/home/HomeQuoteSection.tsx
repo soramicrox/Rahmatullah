@@ -1,16 +1,16 @@
 import {motion} from 'motion/react';
-import {ArrowRight, Castle, SlidersHorizontal} from 'lucide-react';
+import {ArrowRight, Gamepad2, SlidersHorizontal} from 'lucide-react';
 
 const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 
 const CURRENT_WORKS = [
   {
     index: '01',
-    title: 'Empire of Crowns',
-    description: '2D Isometric Desert Siege RTS game in the browser.',
+    title: 'Next Game Project',
+    description: 'Clean slate — a brand-new browser game concept is currently being planned.',
     href: '#projects',
-    ctaLabel: 'View Project',
-    icon: Castle,
+    ctaLabel: 'View Projects',
+    icon: Gamepad2,
   },
   {
     index: '02',
