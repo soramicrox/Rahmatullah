@@ -51,6 +51,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
     const [hud, setHud] = useState(initialHud);
     const [notice, setNotice] = useState(initialHud.message);
     const [touchMode, setTouchMode] = useState(false);
+    const [landscapeTouch, setLandscapeTouch] = useState(false);
     const [stickOffset, setStickOffset] = useState({x: 0, y: 0});
     const joystickPointer = useRef<number | null>(null);
     const joystickRef = useRef<HTMLDivElement | null>(null);
@@ -72,6 +73,14 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
       updateTouchMode();
       media.addEventListener('change', updateTouchMode);
       return () => media.removeEventListener('change', updateTouchMode);
+    }, []);
+
+    useEffect(() => {
+      const media = window.matchMedia('(max-height: 460px) and (orientation: landscape)');
+      const update = () => setLandscapeTouch(media.matches);
+      update();
+      media.addEventListener('change', update);
+      return () => media.removeEventListener('change', update);
     }, []);
 
     useEffect(() => {
@@ -199,7 +208,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
               <span>{hud.npcCount} residents on daily duties</span>
             </div>
           </div>
-          <div style={{...panelStyle, borderRadius: 12, padding: 13, marginTop: 10}}>
+          <div style={{...panelStyle, borderRadius: 12, padding: 13, marginTop: 10, display: touchMode ? 'none' : undefined}}>
             <div style={{fontSize: 10, color: '#d4ad69', letterSpacing: '.15em', fontWeight: 800}}>KINGDOM REPORT</div>
             <div style={reportRow}><span>Population</span><b>{hud.kingdom.population}</b></div>
             <div style={reportRow}><span>Realm treasury</span><b>{hud.kingdom.treasury} g</b></div>
@@ -260,11 +269,11 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
               onPointerMove={(event) => { if (joystickPointer.current === event.pointerId) moveJoystick(event); }}
               onPointerUp={stopJoystick}
               onPointerCancel={stopJoystick}
-              style={{position: 'absolute', left: 16, bottom: 18, width: 112, height: 112, borderRadius: '50%', border: '1px solid rgba(243,231,202,.42)', background: 'rgba(12,17,15,.48)', boxShadow: '0 8px 26px rgba(0,0,0,.28)', pointerEvents: 'auto', touchAction: 'none', display: 'grid', placeItems: 'center'}}
+              style={{position: 'absolute', left: landscapeTouch ? 12 : 16, bottom: landscapeTouch ? 12 : 18, width: landscapeTouch ? 92 : 112, height: landscapeTouch ? 92 : 112, borderRadius: '50%', border: '1px solid rgba(243,231,202,.42)', background: 'rgba(12,17,15,.48)', boxShadow: '0 8px 26px rgba(0,0,0,.28)', pointerEvents: 'auto', touchAction: 'none', display: 'grid', placeItems: 'center'}}
             >
               <div style={{width: 48, height: 48, borderRadius: '50%', border: '1px solid rgba(243,231,202,.55)', background: 'rgba(212,173,105,.42)', transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`, transition: joystickPointer.current === null ? 'transform .12s ease' : 'none'}} />
             </div>
-            <div style={{position: 'absolute', right: 16, bottom: 20, display: 'flex', flexDirection: 'column', gap: 10, pointerEvents: 'auto'}}>
+            <div style={{position: 'absolute', right: landscapeTouch ? 12 : 16, bottom: landscapeTouch ? 12 : 20, display: 'flex', flexDirection: landscapeTouch ? 'row' : 'column', gap: landscapeTouch ? 6 : 10, pointerEvents: 'auto'}}>
               <button aria-label="Jump" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.jump(); }} style={{...actionButton, width: 68, height: 58, fontSize: 11, touchAction: 'none', background: 'rgba(20,24,22,.82)'}}>
                 <ChevronUp size={18} /> JUMP
               </button>
@@ -275,7 +284,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
                 <Users size={16} /> TALK
               </button>
             </div>
-            <div style={{position: 'absolute', right: 92, bottom: 25, maxWidth: 118, padding: '7px 9px', borderRadius: 8, color: 'rgba(243,231,202,.78)', background: 'rgba(12,17,15,.52)', fontSize: 9, lineHeight: 1.35, textAlign: 'right'}}>
+            <div style={{position: 'absolute', right: landscapeTouch ? 230 : 92, bottom: landscapeTouch ? 15 : 25, maxWidth: landscapeTouch ? 140 : 118, display: landscapeTouch ? 'none' : undefined, padding: '7px 9px', borderRadius: 8, color: 'rgba(243,231,202,.78)', background: 'rgba(12,17,15,.52)', fontSize: 9, lineHeight: 1.35, textAlign: 'right'}}>
               Drag open screen to aim. Tap TALK beside a resident.
             </div>
           </div>
@@ -302,7 +311,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             ...panelStyle,
             position: 'absolute',
             left: '50%',
-            bottom: touchMode ? 210 : 22,
+            bottom: touchMode ? (landscapeTouch ? 74 : 210) : 22,
             transform: 'translateX(-50%)',
             maxWidth: 'min(660px, calc(100% - 32px))',
             padding: '11px 17px',
