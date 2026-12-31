@@ -1,4 +1,4 @@
-import {useRef, useState} from 'react';
+import {useState} from 'react';
 import {flushSync} from 'react-dom';
 import {motion} from 'motion/react';
 import {
@@ -117,7 +117,6 @@ const TECH_STACK = [
 export function ProjectsView({onSelectSection}: ProjectsViewProps) {
   const [isGameOpen, setIsGameOpen] = useState(false);
   const [GameModal, setGameModal] = useState<typeof import('./game/EmpireGameModal').EmpireGameModal | null>(null);
-  const modalRef = useRef<HTMLDivElement | null>(null);
 
   const scrollToTarget = (targetId: string) => {
     const target = document.getElementById(targetId);
