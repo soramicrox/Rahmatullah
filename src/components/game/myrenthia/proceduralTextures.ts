@@ -274,7 +274,14 @@ function createWeatheredStoneSet(
 /**
  * Generates dark weathered timber plank PBR textures (albedo + Sobel normal map + metallicRoughness).
  */
-function createWeatheredTimberSet(scene: Scene, name: string, seed: number, hex: string): PbrTextureSet {
+function createWeatheredTimberSet(
+  scene: Scene,
+  name: string,
+  seed: number,
+  hex: string,
+  uScale = 2,
+  vScale = 2,
+): PbrTextureSet {
   const size = 256;
   const albedo = new DynamicTexture(`${name}-albedo`, {width: size, height: size}, scene, false);
   const roughness = new DynamicTexture(`${name}-rough`, {width: size, height: size}, scene, false);
@@ -331,8 +338,12 @@ function createWeatheredTimberSet(scene: Scene, name: string, seed: number, hex:
     rCtx.fillRect(x, y, 1.6, h);
   }
 
-  const normal = createNormalTextureFromHeight(scene, `${name}-normal`, heightCanvas, 2.2, 1, 1);
-  [albedo, roughness].forEach((t) => t.update(false));
+  const normal = createNormalTextureFromHeight(scene, `${name}-normal`, heightCanvas, 2.2, uScale, vScale);
+  [albedo, roughness].forEach((t) => {
+    t.uScale = uScale;
+    t.vScale = vScale;
+    t.update(false);
+  });
   return {albedo, normal, roughness};
 }
 
@@ -591,6 +602,91 @@ function createWeatheredPlasterSet(scene: Scene, name: string, seed: number, uSc
   return {albedo, normal, roughness};
 }
 
+function createWovenSurfaceSet(
+  scene: Scene,
+  name: string,
+  seed: number,
+  baseHex: string,
+  accentHex: string,
+  cellPx: number,
+  uScale: number,
+  vScale: number,
+  roughMin: number,
+  roughMax: number,
+): PbrTextureSet {
+  const size = 128;
+  const albedo = new DynamicTexture(`${name}-albedo`, {width: size, height: size}, scene, false);
+  const roughness = new DynamicTexture(`${name}-rough`, {width: size, height: size}, scene, false);
+  const heightCanvas = document.createElement('canvas');
+  heightCanvas.width = size;
+  heightCanvas.height = size;
+
+  const aCtx = albedo.getContext() as CanvasRenderingContext2D;
+  const bCtx = heightCanvas.getContext('2d')!;
+  const rCtx = roughness.getContext() as CanvasRenderingContext2D;
+  const aImg = aCtx.createImageData(size, size);
+  const bImg = bCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+
+  const c0 = parseInt(baseHex.slice(1), 16);
+  const c1 = parseInt(accentHex.slice(1), 16);
+  const br0 = (c0 >> 16) & 255;
+  const bg0 = (c0 >> 8) & 255;
+  const bb0 = c0 & 255;
+  const br1 = (c1 >> 16) & 255;
+  const bg1 = (c1 >> 8) & 255;
+  const bb1 = c1 & 255;
+
+  for (let y = 0; y < size; y += 1) {
+    const v = y / size;
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const gx = Math.floor(x / cellPx);
+      const gy = Math.floor(y / cellPx);
+      const fx = (x % cellPx) / cellPx;
+      const fy = (y % cellPx) / cellPx;
+      const isWarp = (gx + gy) % 2 === 0;
+      const threadProfile = isWarp
+        ? Math.sin(fx * Math.PI) * (0.72 + 0.28 * Math.sin(fy * Math.PI))
+        : Math.sin(fy * Math.PI) * (0.72 + 0.28 * Math.sin(fx * Math.PI));
+      const wear = tileableFbm(u, v, 4, 2, seed);
+      const hemWear = Math.max(0, 0.22 - v) * 0.6;
+      const blend = Math.max(0, Math.min(1, threadProfile * 0.55 + (wear - 0.5) * 0.55 + hemWear));
+
+      const r = Math.max(0, Math.min(255, Math.round(br0 + (br1 - br0) * blend)));
+      const g = Math.max(0, Math.min(255, Math.round(bg0 + (bg1 - bg0) * blend)));
+      const b = Math.max(0, Math.min(255, Math.round(bb0 + (bb1 - bb0) * blend)));
+      const hv = Math.round(70 + threadProfile * 125 + (wear - 0.5) * 35);
+      const rv = Math.round(roughMin + (roughMax - roughMin) * (1 - threadProfile * 0.45 + (wear - 0.5) * 0.35));
+
+      const idx = (y * size + x) * 4;
+      aImg.data[idx] = r;
+      aImg.data[idx + 1] = g;
+      aImg.data[idx + 2] = b;
+      aImg.data[idx + 3] = 255;
+      bImg.data[idx] = Math.max(0, Math.min(255, hv));
+      bImg.data[idx + 1] = Math.max(0, Math.min(255, hv));
+      bImg.data[idx + 2] = Math.max(0, Math.min(255, hv));
+      bImg.data[idx + 3] = 255;
+      rImg.data[idx] = 0;
+      rImg.data[idx + 1] = Math.max(0, Math.min(255, rv));
+      rImg.data[idx + 2] = 0;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+  aCtx.putImageData(aImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+
+  const normal = createNormalTextureFromHeight(scene, `${name}-normal`, heightCanvas, 1.45, uScale, vScale);
+  [albedo, roughness].forEach((t) => {
+    t.uScale = uScale;
+    t.vScale = vScale;
+    t.update(false);
+  });
+  return {albedo, normal, roughness};
+}
+
 export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   const disposables: Array<{dispose: () => void}> = [];
   const track = <T extends {dispose: () => void}>(item: T): T => {
@@ -609,7 +705,10 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   const plasterSet = trackSet(createWeatheredPlasterSet(scene, 'pbr-plaster', 257, 2, 2));
   const roofSlateSet = trackSet(createWeatheredStoneSet(scene, 'pbr-roof-slate', 353, '#334257', '#141a24', 10, 8, 5, 5));
   const roofWarmSet = trackSet(createWeatheredStoneSet(scene, 'pbr-roof-warm', 389, '#85432f', '#341a13', 10, 8, 5, 5));
-  const timberSet = trackSet(createWeatheredTimberSet(scene, 'pbr-timber', 303, '#5a4028'));
+  const timberSet = trackSet(createWeatheredTimberSet(scene, 'pbr-timber', 303, '#5a4028', 2, 2));
+  const guardTunicSet = trackSet(createWovenSurfaceSet(scene, 'pbr-guard-tunic', 607, '#273854', '#405678', 4, 2, 2, 168, 224));
+  const guardCloakSet = trackSet(createWovenSurfaceSet(scene, 'pbr-guard-cloak', 641, '#6d1c1b', '#983029', 4, 2, 2, 195, 240));
+  const enemyBodySet = trackSet(createWovenSurfaceSet(scene, 'pbr-enemy-body', 683, '#221c20', '#4a312c', 6, 2, 2, 140, 218));
   const groundSet = trackSet(createTerrainGroundSet(scene, 'pbr-ground', 404));
   const leafClusterTex = track(createLeafClusterTexture(scene));
   const flowMapTex = track(createFlowMapTexture(scene));
@@ -760,14 +859,22 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   ironMetal.freeze();
 
   const guardTunic = track(new PBRMaterial('mat-guard-tunic', scene));
-  guardTunic.albedoColor = new Color3(0.17, 0.24, 0.36);
-  guardTunic.metallic = 0.08;
-  guardTunic.roughness = 0.78;
+  guardTunic.albedoTexture = guardTunicSet.albedo;
+  guardTunic.bumpTexture = guardTunicSet.normal;
+  guardTunic.bumpTexture.level = 0.55;
+  guardTunic.metallicTexture = guardTunicSet.roughness;
+  guardTunic.useRoughnessFromMetallicTextureGreen = true;
+  guardTunic.metallic = 0.14;
+  guardTunic.roughness = 0.8;
   guardTunic.freeze();
 
   const guardCloak = track(new StandardMaterial('mat-guard-cloak', scene));
-  guardCloak.diffuseColor = new Color3(0.48, 0.14, 0.13);
-  guardCloak.specularColor = new Color3(0.04, 0.04, 0.04);
+  guardCloak.diffuseTexture = guardCloakSet.albedo;
+  guardCloak.bumpTexture = guardCloakSet.normal;
+  guardCloak.bumpTexture.level = 0.48;
+  guardCloak.specularColor = new Color3(0.06, 0.05, 0.05);
+  guardCloak.specularPower = 20;
+  guardCloak.backFaceCulling = false;
   guardCloak.freeze();
 
   const skin = track(new StandardMaterial('mat-skin', scene));
@@ -839,9 +946,13 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   hay.freeze();
 
   const enemyBody = track(new StandardMaterial('mat-enemy-body', scene));
-  enemyBody.diffuseColor = new Color3(0.16, 0.13, 0.15);
-  enemyBody.emissiveColor = new Color3(0.08, 0.03, 0.02);
-  enemyBody.specularColor = new Color3(0.15, 0.12, 0.1);
+  enemyBody.diffuseTexture = enemyBodySet.albedo;
+  enemyBody.bumpTexture = enemyBodySet.normal;
+  enemyBody.bumpTexture.level = 0.62;
+  enemyBody.emissiveColor = new Color3(0.07, 0.025, 0.02);
+  enemyBody.specularColor = new Color3(0.22, 0.16, 0.14);
+  enemyBody.specularPower = 18;
+  enemyBody.freeze();
 
   const rivalBody = track(new PBRMaterial('mat-rival-body', scene));
   rivalBody.albedoColor = new Color3(0.46, 0.12, 0.13);
