@@ -10,6 +10,6 @@
 
 ## Later
 
-- Add patrol NPCs with jobs and schedules.
+- Expand patrol NPCs into persistent identities, social routines, and population simulation.
 - Expand autonomous economy and long-term political simulation after the character/combat slice is stable.
 - Add broader castle growth visuals and more encounter types.
