@@ -128,11 +128,14 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
 
   // Mount portal synchronously inside click gesture, then requestFullscreen on the modal container
   const handleLaunchGame = async () => {
-    const gameModule = await import('./game/EmpireGameModal');
-    flushSync(() => {
-      setGameModal(() => gameModule.EmpireGameModal);
-      setIsGameOpen(true);
-    });
+    flushSync(() => setIsGameOpen(true));
+    try {
+      const gameModule = await import('./game/EmpireGameModal');
+      flushSync(() => setGameModal(() => gameModule.EmpireGameModal));
+    } catch {
+      setIsGameOpen(false);
+      return;
+    }
 
     try {
       const el = modalRef.current ?? document.documentElement;
@@ -588,12 +591,13 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
       </div>
 
       {/* Fullscreen Empire of Crowns game portal */}
-      {isGameOpen && GameModal && (
-        <GameModal
-          ref={modalRef}
-          onClose={() => setIsGameOpen(false)}
-        />
-      )}
+      {isGameOpen && (GameModal ? (
+        <GameModal ref={modalRef} onClose={() => setIsGameOpen(false)} />
+      ) : (
+        <div ref={modalRef} role="status" aria-live="polite" style={{position:'fixed',inset:0,zIndex:10000,display:'grid',placeItems:'center',background:'#111713',color:'#f3e7ca',fontFamily:'Inter,system-ui,sans-serif'}}>
+          <div style={{textAlign:'center',padding:24}}><div style={{color:'#d4ad69',fontSize:12,letterSpacing:'.22em',fontWeight:800}}>EMPIRE OF CROWNS</div><div style={{marginTop:14,fontSize:14}}>Preparing the watch menu…</div><div style={{margin:'18px auto 0',width:180,height:3,background:'rgba(243,231,202,.15)',overflow:'hidden'}}><div style={{width:'45%',height:'100%',background:'#d4ad69',animation:'empire-loading 1s ease-in-out infinite alternate'}} /></div></div>
+        </div>
+      ))}
     </div>
   );
 }
