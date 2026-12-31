@@ -16,12 +16,16 @@ This folder contains the active third-person game slice. The Projects page launc
 - A rigged GLB guard with idle, walk, run, and jump animation clips.
 - Longbow and crossbow selection, projectile hits, cinder-wraith waves, and coin rewards.
 - Weapon upgrades and optional castle repairs bought with the guard's reward coins.
-- Kingdom time advances from days through months and years. Food, treasury, population, defense, and castle tier change without player construction controls.
+- Kingdom time advances through days, months, years, and seasons. Food, treasury, population, defense, and castle tier change without player construction controls.
+- A barracks, quartermaster workshop, market counter, well, and kitchen garden establish the first working courtyard.
+- Three rigged residents (guard, farmer, and quartermaster) move between job locations and return home outside working hours.
+- Nearby enemies can injure the player; death returns the guard to the inner yard.
+- Longbow and crossbow props appear beside the player and follow weapon selection.
 - Guard coins and kingdom state persist in browser local storage.
 
 ## Character asset
 
-The guard model is stored at:
+The runtime still loads the original guard model stored at:
 
 `public/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb`
 
