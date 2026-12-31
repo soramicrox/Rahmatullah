@@ -159,7 +159,7 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
   };
 
   return (
-    <div className="projects-page-root bg-[var(--color-linen)]">
+    <div className="projects-page-root bg-[var(--color-linen)]" style={isGameOpen ? {visibility: 'hidden'} : undefined}>
       {/* Subtle architectural atmosphere */}
       <div
         aria-hidden="true"
