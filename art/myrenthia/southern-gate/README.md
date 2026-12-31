@@ -16,3 +16,9 @@ Copy the desktop and mobile exports to `public/assets/myrenthia/southern-gate-de
 ## Placement
 
 The combined visual set is positioned at Babylon.js world Z = 35.5. It is decorative. Existing gameplay collision and interaction systems remain in the game code.
+
+## Meadow and art direction
+
+The approach uses muted limestone, slate, indigo cloth and olive turf to keep the gate distinct from the surrounding valley. The separate meadow master includes a gently sculpted surface and tapered grass blades. Its mobile profile retains the surface while reducing grass density and texture resolution. The original ground remains visible outside the benchmark area.
+
+Run `build_southern_meadow.py` and then `export_southern_meadow.py` in Blender 3.6. `review_southern_benchmark.py` renders the meadow with the gate export for inspection. The game loads the meadow with the gate and falls back to the original ground if it is unavailable. Physical mobile performance has not been measured.

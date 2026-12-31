@@ -18,7 +18,7 @@ import {PointLight} from '@babylonjs/core/Lights/pointLight';
 import {ShadowGenerator} from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import {ColorCurves} from '@babylonjs/core/Materials/colorCurves';
 import {ImageProcessingConfiguration} from '@babylonjs/core/Materials/imageProcessingConfiguration';
-import type {Material} from '@babylonjs/core/Materials/material';
+import {Material} from '@babylonjs/core/Materials/material';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
@@ -299,6 +299,7 @@ export class MyrenthiaEngine {
   private cottageAssets: AssetContainer | null = null;
   private alpineAssets: AssetContainer | null = null;
   private fortressAssets: AssetContainer | null = null;
+  private meadowAssets: AssetContainer | null = null;
   private kingdom: KingdomSimulation;
   private showcase: MyrenthiaShowcaseRig | null = null;
   private aoMat: StandardMaterial | null = null;
@@ -837,6 +838,33 @@ export class MyrenthiaEngine {
           console.warn('Myrenthia southern gate profile could not be loaded:', profile, error);
         }
       }
+      if (this.fortressAssets) {
+        try {
+          const meadow = await SceneLoader.LoadAssetContainerAsync('', artRoot + 'southern-meadow-' + artProfile + '.glb', scene);
+          if (this.disposed) { meadow.dispose(); return; }
+          // Fade the sculpted surface into the existing valley at its boundaries.
+          for (const mesh of meadow.meshes) {
+            if (!(mesh instanceof Mesh) || mesh.material?.name !== 'Meadow soil and turf') continue;
+            const positions = mesh.getVerticesData(VertexBuffer.PositionKind);
+            if (!positions) continue;
+            const colors: number[] = [];
+            for (let i = 0; i < positions.length; i += 3) {
+              const x = Math.abs(positions[i]);
+              const z = positions[i + 2];
+              const edge = Math.min(x - 5.8, 24 - x, z - 1.8, 40 - z);
+              const t = Math.max(0, Math.min(1, (edge - 0.65) / 4.2));
+              colors.push(1, 1, 1, t * t * (3 - 2 * t));
+            }
+            mesh.setVerticesData(VertexBuffer.ColorKind, colors, false, 4);
+            mesh.useVertexColors = true;
+            mesh.hasVertexAlpha = true;
+            mesh.material.transparencyMode = Material.MATERIAL_ALPHABLEND;
+          }
+          this.meadowAssets = meadow;
+        } catch (error) {
+          console.warn('Myrenthia southern meadow could not be loaded:', error);
+        }
+      }
       // Safety fallback: if any PBR shader ever fails to compile with dynamic shadows, disable shadows immediately
       const allMats = [
         this.mats.stoneWall,
@@ -1286,6 +1314,16 @@ export class MyrenthiaEngine {
             mesh.isPickable = false;
             mesh.receiveShadows = Boolean(this.shadowGen);
             this.shadowGen?.addShadowCaster(mesh);
+          }
+        }
+        if (this.meadowAssets) {
+          const meadow = this.meadowAssets.instantiateModelsToScene(source => 'southern-meadow-' + source, false, {doNotInstantiate: false});
+          for (const root of meadow.rootNodes) {
+            root.parent = visual;
+            for (const mesh of root.getChildMeshes(false)) {
+              mesh.isPickable = false;
+              mesh.receiveShadows = Boolean(this.shadowGen);
+            }
           }
         }
         fortressVisualReady = true;
@@ -6182,6 +6220,8 @@ export class MyrenthiaEngine {
     this.shadowGen?.dispose();
     this.fortressAssets?.dispose();
     this.fortressAssets = null;
+    this.meadowAssets?.dispose();
+    this.meadowAssets = null;
     this.alpineAssets?.dispose();
     this.alpineAssets = null;
     this.cottageAssets?.dispose();
