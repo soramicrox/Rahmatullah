@@ -31,6 +31,9 @@ export interface GuardControllerOptions {
  */
 export class GuardController {
   private readonly keys = new Set<string>();
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private jumpRequested = false;
   private readonly walkSpeed: number;
   private readonly runSpeed: number;
   private readonly jumpSpeed: number;
@@ -63,12 +66,14 @@ export class GuardController {
     const dt = Math.min(engine.getDeltaTime() / 1000, 0.05);
     if (dt <= 0) return;
 
-    const forwardInput =
+    const keyboardForward =
       Number(this.keys.has('w') || this.keys.has('arrowup')) -
       Number(this.keys.has('s') || this.keys.has('arrowdown'));
-    const rightInput =
+    const keyboardRight =
       Number(this.keys.has('d') || this.keys.has('arrowright')) -
       Number(this.keys.has('a') || this.keys.has('arrowleft'));
+    const forwardInput = Math.max(-1, Math.min(1, keyboardForward + this.touchMoveY));
+    const rightInput = Math.max(-1, Math.min(1, keyboardRight + this.touchMoveX));
 
     const inputLength = Math.hypot(forwardInput, rightInput);
     const previousX = characterRoot.position.x;
@@ -117,9 +122,10 @@ export class GuardController {
       }
     }
 
-    if (this.keys.has(' ') && this.grounded) {
+    if ((this.keys.has(' ') || this.jumpRequested) && this.grounded) {
       this.verticalVelocity = this.jumpSpeed;
       this.grounded = false;
+      this.jumpRequested = false;
     }
 
     if (!this.grounded) {
@@ -147,6 +153,15 @@ export class GuardController {
     camera.setTarget(characterRoot.position.add(new Vector3(0, 1.35, 0)));
   };
 
+  setTouchMove(x: number, y: number): void {
+    this.touchMoveX = Math.max(-1, Math.min(1, x));
+    this.touchMoveY = Math.max(-1, Math.min(1, y));
+  }
+
+  jump(): void {
+    this.jumpRequested = true;
+  }
+
   /** Call this from the scene's collision/ground system when the guard lands. */
   setGrounded(grounded: boolean): void {
     this.grounded = grounded;
@@ -159,5 +174,8 @@ export class GuardController {
     this.options.scene.onKeyboardObservable.removeCallback(this.onKeyboard);
     this.options.scene.onBeforeRenderObservable.removeCallback(this.update);
     this.keys.clear();
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.jumpRequested = false;
   }
 }
