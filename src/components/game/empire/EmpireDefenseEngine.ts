@@ -138,7 +138,7 @@ export class EmpireDefenseEngine {
     this.camera.lowerBetaLimit = 0.45;
     this.camera.upperBetaLimit = 1.45;
     this.camera.wheelPrecision = 40;
-    this.camera.attachControl(canvas, true);
+    if (!this.mobile) this.camera.attachControl(canvas, true);
 
     new HemisphericLight('castle-ambient', new Vector3(0.1, 1, 0), this.scene).intensity = 0.78;
     const sun = new DirectionalLight('late-sun', new Vector3(-0.45, -1, 0.36), this.scene);
@@ -532,6 +532,12 @@ export class EmpireDefenseEngine {
 
   jump(): void {
     this.controller?.jump();
+  }
+
+  lookTouch(deltaX: number, deltaY: number): void {
+    if (this.disposed) return;
+    this.camera.alpha -= deltaX * 0.006;
+    this.camera.beta = Math.max(this.camera.lowerBetaLimit ?? 0.45, Math.min(this.camera.upperBetaLimit ?? 1.45, this.camera.beta + deltaY * 0.006));
   }
 
   fire(): void {
