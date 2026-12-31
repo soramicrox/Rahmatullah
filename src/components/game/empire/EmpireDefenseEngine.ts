@@ -480,7 +480,7 @@ export class EmpireDefenseEngine {
     if (event.key.toLowerCase() === 'f') this.interactWithNearestNpc();
   };
 
-  private interactWithNearestNpc(): void {
+  interactWithNearestNpc(): void {
     if (!this.guardRoot || this.gameOver) return;
     let nearest: KingdomNpc | null = null;
     let nearestDistance = 2.6;
