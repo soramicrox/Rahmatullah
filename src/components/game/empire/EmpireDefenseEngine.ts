@@ -426,7 +426,17 @@ export class EmpireDefenseEngine {
       (Math.abs(x) >= 7.0 && Math.abs(x) <= 9.1 && Math.abs(z) <= 9.1) ||
       (Math.abs(z) >= 7.0 && Math.abs(z) <= 9.1 && Math.abs(x) <= 9.1)
     );
-    return inCourtyard || onRamp || onWallWalk;
+    const insideRect = (cx: number, cz: number, halfX: number, halfZ: number) =>
+      Math.abs(x - cx) < halfX && Math.abs(z - cz) < halfZ;
+    const blockedByYardProps = currentY < 1.25 && (
+      insideRect(-4.2, 4.7, 1.95, 1.5) ||
+      insideRect(4.0, -3.7, 1.55, 1.3) ||
+      insideRect(4.0, -2.15, 1.25, 0.38) ||
+      Math.hypot(x - 0.7, z + 2.3) < 0.88 ||
+      insideRect(3.8, 4.5, 1.55, 1.4) ||
+      insideRect(-1.35, 5.15, 0.75, 0.75)
+    );
+    return !blockedByYardProps && (inCourtyard || onRamp || onWallWalk);
   }
 
   private groundHeight(x: number, z: number, currentY: number): number {
