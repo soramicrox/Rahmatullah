@@ -146,9 +146,11 @@ export const INTERIOR_SPECS: Record<InteriorId, InteriorSpec> = {
     exitDoorLocalX: 0,
     exitDoorLocalZ: 4.1,
   },
+  // Retired interior: open-air Market Stall opens the Shop UI directly outdoors.
+  // Retained solely as the safe outdoor fallback coordinate (doorX/doorZ) for legacy exits.
   market: {
     id: 'market',
-    label: 'Market Hall',
+    label: 'Market Stall',
     centerX: 5 * ROOM_SPACING,
     centerZ: INTERIOR_Z,
     halfW: 5.6,
@@ -188,13 +190,14 @@ export const INTERIOR_SPECS: Record<InteriorId, InteriorSpec> = {
   },
 };
 
+// Only enclosed buildings with proper interiors allow "Enter".
+// Outdoor market stalls ('market') trigger direct in-place "Shop" interactions.
 export const INTERIOR_ORDER: readonly InteriorId[] = [
   'home',
   'blacksmith',
   'tavern',
   'inn',
   'hospital',
-  'market',
   'keep',
 ] as const;
 

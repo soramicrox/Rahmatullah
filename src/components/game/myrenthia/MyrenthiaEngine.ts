@@ -396,7 +396,7 @@ export class MyrenthiaEngine {
   private dialogueIndex = 0;
   private dialogueLine: string | null = null;
   private activeDialogueNpc: {
-    kind: 'guard' | 'interior';
+    kind: 'guard' | 'interior' | 'landmark';
     rig: CharacterRig;
     guardIndex?: number;
     originalYaw: number;
@@ -1657,6 +1657,7 @@ export class MyrenthiaEngine {
     this.addLandmarkNpc(scene, town, 'npc-inn', -12.0, 16.4, Math.PI, mats.awningBlue);
     this.addLandmarkNpc(scene, town, 'npc-home', -18.8, 5.4, Math.PI / 2, mats.citizenColors[0]);
     this.addLandmarkNpc(scene, town, 'npc-hospital', 16.4, -11.4, 0, hospCrossMat);
+    this.addLandmarkNpc(scene, town, 'npc-market', -10.5, -2.15, 0, mats.awningBlue);
 
     // Scheduled Festival decorations around the fountain square (hidden except on festival calendar dates!)
     const fest = new TransformNode('festival-decor', scene);
@@ -2414,6 +2415,7 @@ export class MyrenthiaEngine {
     let best: InteriorId | null = null;
     let bestDist = Infinity;
     for (const id of INTERIOR_ORDER) {
+      if (id === 'market') continue;
       const s = INTERIOR_SPECS[id];
       const d = Math.hypot(this.guardPos.x - s.doorX, this.guardPos.z - s.doorZ);
       if (d <= 3.6 && d < bestDist) {
@@ -2432,6 +2434,32 @@ export class MyrenthiaEngine {
     return Math.hypot(lx - s.exitDoorLocalX, lz - s.exitDoorLocalZ) <= 2.7;
   }
 
+  private isNearOutdoorMarketStall(): boolean {
+    // Primary blue-canopy market stall front (KINGDOM_LAYOUT.marketDoor)
+    if (
+      Math.hypot(
+        this.guardPos.x - KINGDOM_LAYOUT.marketDoor.x,
+        this.guardPos.z - KINGDOM_LAYOUT.marketDoor.z,
+      ) <= 3.6
+    ) {
+      return true;
+    }
+    // Primary east gold-canopy market stall front
+    if (Math.hypot(this.guardPos.x - 10.5, this.guardPos.z - 1.4) <= 3.3) {
+      return true;
+    }
+    // Active Tier 2+ expansion stalls from GROWTH_BUILDINGS
+    for (let i = 0; i < GROWTH_BUILDINGS.length; i += 1) {
+      const b = GROWTH_BUILDINGS[i];
+      if (b.kind !== 'stall' || b.minTier > this.activeTier) continue;
+      const frontZ = b.z + b.d / 2 + 1.0;
+      if (Math.hypot(this.guardPos.x - b.x, this.guardPos.z - frontZ) <= 3.2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private getNearbyLandmark(): ActiveLandmark {
     if (this.threatPhase === 'combat' || this.threatPhase === 'victory') return 'none';
     if (this.activeInterior) {
@@ -2442,6 +2470,9 @@ export class MyrenthiaEngine {
         return s.interactLandmark;
       }
       return 'none';
+    }
+    if (this.isNearOutdoorMarketStall()) {
+      return 'market';
     }
     if (
       Math.hypot(
@@ -3554,6 +3585,25 @@ export class MyrenthiaEngine {
           originalYaw: g.root.rotation.y,
         };
       }
+    } else if (landmark === 'market' && !this.activeInterior) {
+      let bestRig: CharacterRig | null = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < this.landmarkRigs.length; i += 1) {
+        const r = this.landmarkRigs[i];
+        const d = Math.hypot(r.root.position.x - this.guardPos.x, r.root.position.z - this.guardPos.z);
+        if (d < bestDist && d <= 5.2) {
+          bestDist = d;
+          bestRig = r;
+        }
+      }
+      if (bestRig) {
+        this.returningNpcYaws = this.returningNpcYaws.filter((r) => r.rig !== bestRig);
+        this.activeDialogueNpc = {
+          kind: 'landmark',
+          rig: bestRig,
+          originalYaw: bestRig.root.rotation.y,
+        };
+      }
     } else if (this.activeInterior && this.interiors) {
       const rigs = this.interiors.npcRigs.get(this.activeInterior);
       if (rigs && rigs.length > 0) {
@@ -3582,7 +3632,7 @@ export class MyrenthiaEngine {
     const camPos = this.camera?.position;
     const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
 
-    // Smoothly turn active interior NPC toward player (no snapping)
+    // Smoothly turn active interior or outdoor stall NPC toward player (no snapping)
     if (this.activeDialogueNpc?.kind === 'interior' && this.activeInterior) {
       const spec = INTERIOR_SPECS[this.activeInterior];
       const npcRig = this.activeDialogueNpc.rig;
@@ -3590,6 +3640,14 @@ export class MyrenthiaEngine {
       const plz = this.guardPos.z - spec.centerZ;
       const dx = plx - npcRig.root.position.x;
       const dz = plz - npcRig.root.position.z;
+      if (dx * dx + dz * dz > 0.04) {
+        const targetYaw = Math.atan2(dx, dz);
+        npcRig.root.rotation.y = this.stepYawToward(npcRig.root.rotation.y, targetYaw, 5.2, dt);
+      }
+    } else if (this.activeDialogueNpc?.kind === 'landmark' && !this.activeInterior) {
+      const npcRig = this.activeDialogueNpc.rig;
+      const dx = this.guardPos.x - npcRig.root.position.x;
+      const dz = this.guardPos.z - npcRig.root.position.z;
       if (dx * dx + dz * dz > 0.04) {
         const targetYaw = Math.atan2(dx, dz);
         npcRig.root.rotation.y = this.stepYawToward(npcRig.root.rotation.y, targetYaw, 5.2, dt);
@@ -4356,6 +4414,22 @@ export class MyrenthiaEngine {
   // ===== Public HUD, Interior & Landmark Controls =====
 
   private placePlayerInsideInterior(id: InteriorId, atWakeSpot = false): void {
+    if (id === 'market') {
+      // Open-air market stalls have no interior: safely return player outdoors to the stall front.
+      if (this.activeInterior) {
+        this.interiors?.rooms.get(this.activeInterior)?.setEnabled(false);
+        this.activeInterior = null;
+      }
+      this.interiorLight?.setEnabled(false);
+      this.showcase?.setActiveInterior(false);
+      const spec = INTERIOR_SPECS.market;
+      this.guardPos.set(spec.doorX, 0, spec.doorZ);
+      this.guardYaw = spec.exitYaw;
+      this.camLookDragging = false;
+      this.camLookOffsetYaw = 0;
+      this.camLookOffsetPitch = 0;
+      return;
+    }
     if (this.activeInterior) {
       this.interiors?.rooms.get(this.activeInterior)?.setEnabled(false);
     }
@@ -4379,6 +4453,15 @@ export class MyrenthiaEngine {
 
   enterBuilding(id: InteriorId): void {
     if (this.introPhase !== 'gameplay' || this.threatPhase === 'combat' || this.sleeping || this.respawning) return;
+    if (id === 'market') {
+      // Open-air market stalls never teleport into an interior; open Shop UI directly in place.
+      if (this.activeInterior === 'market') {
+        this.exitBuilding();
+      }
+      this.openLandmarkDialogue('market');
+      this.emitHud();
+      return;
+    }
     this.openLandmark = 'none';
     this.touchMoveX = 0;
     this.touchMoveY = 0;

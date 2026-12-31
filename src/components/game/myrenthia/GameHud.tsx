@@ -91,13 +91,16 @@ interface GameHudProps {
   onExit: () => void;
 }
 
-const LANDMARK_META: Record<Exclude<ActiveLandmark, 'none'>, {label: string; sub: string}> = {
+const LANDMARK_META: Record<
+  Exclude<ActiveLandmark, 'none'>,
+  {label: string; actionLabel?: string; sub: string}
+> = {
   blacksmith: {label: 'Blacksmith', sub: 'Buy, upgrade weapons & repair gate'},
   tavern: {label: 'Tavern & Bar', sub: 'Warm ale & supper (+15 HP)'},
   inn: {label: "Traveler's Inn", sub: 'Private room until dawn (+35 HP)'},
   home: {label: 'Guard House Bed', sub: 'Sleep, save progress, or checkpoint'},
   hospital: {label: 'Royal Infirmary', sub: 'Doctor & full healing medicine'},
-  market: {label: 'Market Hall', sub: 'Travel tonics & repair timber'},
+  market: {label: 'Market Stall', actionLabel: 'Shop', sub: 'Travel tonics & repair timber'},
   keep: {label: "Lord's Keep", sub: 'Realm overview & garrison status'},
   noticeboard: {label: 'Noticeboard', sub: 'Scheduled festivals'},
   guard: {label: 'Watch Guard', sub: 'Gate report & patrol briefing'},
@@ -1232,7 +1235,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               <span className="border border-[#1A1308]/40 bg-[#1A1308]/15 px-1.5 py-0.5 font-mono text-[10px]">
                 E
               </span>
-              <span>{nearbyMeta.label}</span>
+              <span>{nearbyMeta.actionLabel ?? nearbyMeta.label}</span>
             </button>
           </div>
         ) : hud.nearDoorBuilding ? (

@@ -252,13 +252,13 @@ export function getInventoryAccess(ctx: InventoryGateContext): InventoryAccessRe
     return {allowed: true, reason: 'Blacksmith / Weapon Shop'};
   }
   if (ctx.openLandmark === 'market') {
-    return {allowed: true, reason: 'Market Hall / Stalls'};
+    return {allowed: true, reason: 'Market Stall'};
   }
   if (ctx.activeInterior === 'blacksmith') {
     return {allowed: true, reason: 'Inside Blacksmith'};
   }
   if (ctx.activeInterior === 'market') {
-    return {allowed: true, reason: 'Inside Market Hall'};
+    return {allowed: true, reason: 'Market Stall'};
   }
   return {
     allowed: false,
@@ -382,7 +382,7 @@ export const KINGDOM_LAYOUT = {
   tavernDoor: {x: 13.8, z: 16.0}, // Tavern & Ale Bar
   innDoor: {x: -13.5, z: 16.2}, // Traveler's Inn
   hospitalDoor: {x: 18.0, z: -11.2}, // Infirmary / Hospital (Full Heal Medicine!)
-  marketDoor: {x: -10.5, z: 1.4}, // Market Hall & Supplies
+  marketDoor: {x: -10.5, z: 1.4}, // Outdoor Market Stall & Supplies (direct Shop, no interior)
   noticeboardSpot: {x: -6.5, z: 10.5}, // Town Festival Calendar Board
   squareCenter: {x: 0, z: 4.0},
   keepEntry: {x: 0, z: -22.8},
@@ -490,7 +490,7 @@ export const MAP_LOCATIONS: readonly MapLocationSpec[] = [
   {id: 'home', name: 'Guard House', short: 'Home', x: KINGDOM_LAYOUT.homeDoor.x, z: KINGDOM_LAYOUT.homeDoor.z, color: '#6DD39C', desc: 'Bed, sleep & save'},
   {id: 'blacksmith', name: 'Blacksmith', short: 'Forge', x: KINGDOM_LAYOUT.forgeSpot.x, z: KINGDOM_LAYOUT.forgeSpot.z, color: '#F08E57', desc: 'Weapons & repairs'},
   {id: 'hospital', name: 'Hospital', short: 'Hospital', x: KINGDOM_LAYOUT.hospitalDoor.x, z: KINGDOM_LAYOUT.hospitalDoor.z, color: '#58D68D', desc: 'Medicine & full heal'},
-  {id: 'market', name: 'Market Hall', short: 'Market', x: KINGDOM_LAYOUT.marketDoor.x, z: KINGDOM_LAYOUT.marketDoor.z, color: '#E9C362', desc: 'Tonics & supplies'},
+  {id: 'market', name: 'Market Stall', short: 'Market', x: KINGDOM_LAYOUT.marketDoor.x, z: KINGDOM_LAYOUT.marketDoor.z, color: '#E9C362', desc: 'Tonics & supplies'},
   {id: 'tavern', name: 'Tavern & Bar', short: 'Tavern', x: KINGDOM_LAYOUT.tavernDoor.x, z: KINGDOM_LAYOUT.tavernDoor.z, color: '#E5B05C', desc: 'Ale & supper'},
   {id: 'inn', name: "Traveler's Inn", short: 'Inn', x: KINGDOM_LAYOUT.innDoor.x, z: KINGDOM_LAYOUT.innDoor.z, color: '#A594F5', desc: 'Rest until dawn'},
   {id: 'noticeboard', name: 'Festival Board', short: 'Fest', x: KINGDOM_LAYOUT.noticeboardSpot.x, z: KINGDOM_LAYOUT.noticeboardSpot.z, color: '#F4D57A', desc: 'Event dates'},
