@@ -2,14 +2,16 @@
 
 ## Next
 
-1. Build and launch the affected portfolio/game flow; fix integration errors.
-2. Verify guard scale, animation playback, aiming, projectile hits, wave timing, and upgrade purchases in the browser.
-3. Improve wall-walk, ramp, and courtyard collision after runtime observation.
-4. Add a visible ranged weapon and bow-specific aim/release animation support.
-5. Replace cinder-wraith blockout visuals with rigged enemies.
+1. Build and play the affected portfolio/game flow in a browser; fix integration errors.
+2. Verify guard, three resident NPCs, visible weapons, ranged hits, player respawn, wave timing, and autonomous castle growth.
+3. Add dedicated bow aim, draw, release, and arrow recovery animations.
+4. Replace the cinder-wraith blockout with a rigged enemy asset.
+5. Give residents distinct occupation clothes, identities, and persistent daily schedules.
+6. Improve wall-walk, ramp, and courtyard collision after runtime observation.
+7. Upload and integrate the locally enhanced guard GLB; the branch currently still loads EmpireGuard_Base.glb.
 
 ## Later
 
-- Expand patrol NPCs into persistent identities, social routines, and population simulation.
-- Expand autonomous economy and long-term political simulation after the character/combat slice is stable.
-- Add broader castle growth visuals and more encounter types.
+- Add persistent social routines and population life stages.
+- Expand economy, construction, diplomacy, wars, and world history.
+- Add additional villages and defensive encounters.
