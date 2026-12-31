@@ -29,20 +29,28 @@ import {
   playWaveHorn,
 } from './audio';
 import {
+  ARMOR_MAX_LEVEL,
+  DIPLOMACY_GIFT_COST,
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
+  GROWTH_BUILDINGS,
   HOSPITAL_MEDICINE_COST,
   INN_STAY_COST,
   KINGDOM_LAYOUT,
   MAP_LOCATIONS,
+  MARKET_ELIXIR_COST,
+  MARKET_STONE_COST,
   MARKET_TIMBER_COST,
   MARKET_TONIC_COST,
-  PLAYER_MAX_HP,
+  RIVAL_KINGDOMS,
+  RIVAL_ORDER,
   SEASON_VISUALS,
   TAVERN_DRINK_COST,
   TOWN_OBSTACLES,
   WEAPONS,
+  getArmorUpgradeCost,
   getCastleTierSpec,
+  getPlayerMaxHp,
   getUpgradeCost,
   getWeaponCooldown,
   getWeaponDamage,
@@ -61,6 +69,7 @@ import type {
   MapLocationId,
   MyrenthiaHudSnapshot,
   MyrenthiaSaveData,
+  RivalKingdomId,
   ThreatPhase,
   ThreatType,
   WeaponId,
@@ -223,18 +232,20 @@ export class MyrenthiaEngine {
     longbow: null,
     crossbow: null,
     arbalest: null,
+    ballista: null,
   };
   private fpvRoot: TransformNode | null = null;
   private fpvWeaponMeshes: Record<WeaponId, TransformNode | null> = {
     longbow: null,
     crossbow: null,
     arbalest: null,
+    ballista: null,
   };
 
   private guardPos = new Vector3(0, 0, 14.5);
   private guardYaw = Math.PI; // Facing -Z north toward fountain & castle keep
-  private guardHp = PLAYER_MAX_HP;
-  private readonly guardMaxHp = PLAYER_MAX_HP;
+  private guardHp = 100;
+  private guardMaxHp = 100;
   private damageFlash = 0;
   private walkAnim = 0;
   private shootRecoil = 0;
@@ -253,6 +264,10 @@ export class MyrenthiaEngine {
 
   // World entities
   private tierNodes: Map<number, TransformNode> = new Map();
+  private perimeterNodes: Map<number, TransformNode> = new Map();
+  private windmillSails: TransformNode[] = [];
+  private rivalBodyMats: Partial<Record<RivalKingdomId, StandardMaterial>> = {};
+  private rivalBannerMats: Partial<Record<RivalKingdomId, StandardMaterial>> = {};
   private banners: Array<{mesh: Mesh; basePositions: Float32Array; phase: number}> = [];
   private flames: Array<{mesh: Mesh; phase: number}> = [];
   private guards: AlliedGuard[] = [];
@@ -364,6 +379,7 @@ export class MyrenthiaEngine {
       if (key === '1') this.selectWeapon('longbow');
       if (key === '2') this.selectWeapon('crossbow');
       if (key === '3') this.selectWeapon('arbalest');
+      if (key === '4') this.selectWeapon('ballista');
       if ((key === 'f' || key === ' ') && !this.paused && !this.gameOver) {
         if (key === ' ') e.preventDefault();
         this.fireWeapon();
@@ -447,7 +463,8 @@ export class MyrenthiaEngine {
     this.canvas = canvas;
     this.onHud = onHud;
     this.kingdom = new KingdomSimulation(initialSave);
-    this.guardHp = Math.max(10, Math.min(PLAYER_MAX_HP, initialSave.playerHp ?? PLAYER_MAX_HP));
+    this.guardMaxHp = getPlayerMaxHp(this.kingdom.data.armorLevel ?? 1);
+    this.guardHp = Math.max(10, Math.min(this.guardMaxHp, initialSave.playerHp ?? this.guardMaxHp));
     this.activeTier = this.kingdom.data.castleTier;
     this.isTouch = window.matchMedia('(pointer: coarse), (max-width: 820px)').matches;
 
@@ -550,9 +567,11 @@ export class MyrenthiaEngine {
 
       this.buildOuterValley(scene);
       this.buildKingdomWalls(scene);
+      this.buildExpandingPerimeters(scene);
       this.buildTownAndLandmarks(scene);
       this.buildGrowthTiers(scene);
       this.mergeStaticTierMeshes();
+      this.buildRivalMaterials(scene);
       this.buildPlayerGuard(scene);
       this.buildWaypointGuides(scene);
       this.interiors = buildAllInteriors(scene, this.mats, this.glowMeshes);
@@ -575,7 +594,7 @@ export class MyrenthiaEngine {
       this.initObjectPools(scene);
       this.applyTierVisibility(this.activeTier, false);
       this.syncAlliedGuards();
-      this.buildCitizens(scene);
+      this.syncCitizens();
       this.applyTimeAndSeasonLighting(6.5);
 
       window.addEventListener('keydown', this.handleKeyDown);
@@ -812,12 +831,12 @@ export class MyrenthiaEngine {
     const count = this.isTouch ? 36 : 58;
     for (let i = 0; i < count; i += 1) {
       const angle = rand() * Math.PI * 2;
-      const dist = 58 + rand() * 52;
+      const dist = 86 + rand() * 52;
       const tx = Math.cos(angle) * dist;
       const tz = Math.sin(angle) * dist;
-      if (Math.abs(tx) < 10 && tz > 30 && tz < 120) continue;
-      if (Math.abs(tx) < 46 && tz > -46 && tz < 44) continue;
-      this.addTree(scene, env, `out-${i}`, tx, tz, 0.85 + rand() * 0.85);
+      if (Math.abs(tx) < 12 && tz > 30 && tz < 130) continue;
+      if (Math.abs(tx) < 80 && tz > -78 && tz < 42) continue;
+      this.addTree(scene, env, `out-${i}`, tx, tz, 0.9 + rand() * 0.95);
     }
   }
 
@@ -878,41 +897,6 @@ export class MyrenthiaEngine {
       mergedMerlons.receiveShadows = true;
     }
 
-    // West, East, and North perimeter curtain walls
-    const westWall = MeshBuilder.CreateBox('west-wall', {width: 3.2, height: 4.5, depth: 78}, scene);
-    westWall.position.set(-41.2, 2.25, -2.5);
-    westWall.material = mats.stoneWall;
-    westWall.parent = walls;
-
-    const eastWall = MeshBuilder.CreateBox('east-wall', {width: 3.2, height: 4.5, depth: 78}, scene);
-    eastWall.position.set(41.2, 2.25, -2.5);
-    eastWall.material = mats.stoneWall;
-    eastWall.parent = walls;
-
-    const northWall = MeshBuilder.CreateBox('north-wall', {width: 85, height: 4.8, depth: 3.2}, scene);
-    northWall.position.set(0, 2.4, -41.2);
-    northWall.material = mats.stoneWall;
-    northWall.parent = walls;
-
-    // Four stout corner watchtowers
-    [
-      [-41.2, 33.4],
-      [41.2, 33.4],
-      [-41.2, -41.2],
-      [41.2, -41.2],
-    ].forEach(([tx, tz], i) => {
-      const tower = MeshBuilder.CreateBox(`corner-tower-${i}`, {width: 7.4, height: 8.8, depth: 7.4}, scene);
-      tower.position.set(tx, 4.4, tz);
-      tower.material = mats.stoneDark;
-      tower.parent = walls;
-
-      const cap = MeshBuilder.CreateCylinder(`corner-cap-${i}`, {diameterTop: 0.3, diameterBottom: 9.8, height: 3.8, tessellation: 4}, scene);
-      cap.position.set(tx, 10.7, tz);
-      cap.rotation.y = Math.PI / 4;
-      cap.material = mats.roofSlate;
-      cap.parent = walls;
-    });
-
     // Dual stone access ramps up to the front south wall battlements
     [KINGDOM_LAYOUT.eastRamp, KINGDOM_LAYOUT.westRamp].forEach((r, idx) => {
       const len = Math.hypot(r.endZ - r.startZ, KINGDOM_LAYOUT.wallY);
@@ -934,6 +918,145 @@ export class MyrenthiaEngine {
     });
     this.addBanner(scene, walls, -4.6, KINGDOM_LAYOUT.wallY + 0.4, 34.6, 3.2);
     this.addBanner(scene, walls, 4.6, KINGDOM_LAYOUT.wallY + 0.4, 34.6, 3.2);
+
+    // Static inner South-side ramp anchors stay inside South wall;
+    // West/East/North perimeter walls & corner towers are swapped per Tier in buildExpandingPerimeters()!
+  }
+
+  private buildExpandingPerimeters(scene: Scene): void {
+    const mats = this.mats!;
+    const stages = [
+      {key: 1, hw: 39.5, minZ: -39.5, wallH: 4.5, towerH: 8.8},
+      {key: 3, hw: 51.5, minZ: -49.5, wallH: 5.1, towerH: 10.6},
+      {key: 5, hw: 63.5, minZ: -60.5, wallH: 5.6, towerH: 12.2},
+      {key: 7, hw: 74.5, minZ: -70.5, wallH: 6.2, towerH: 14.2},
+    ];
+    for (const st of stages) {
+      const grp = new TransformNode(`perim-${st.key}`, scene);
+      const wallX = st.hw + 1.7;
+      const wallMinZ = st.minZ - 1.7;
+      const wallMaxZ = 33.4;
+      const depth = wallMaxZ - wallMinZ;
+      const midZ = (wallMinZ + wallMaxZ) * 0.5;
+      const widthN = (wallX + 1.6) * 2;
+
+      // Expanded cobblestone ground deck for outer wards (tiers 3, 5, 7)
+      if (st.key > 1) {
+        const groundW = st.hw * 2 + 4;
+        const groundD = 34.5 - st.minZ + 3;
+        const gMidZ = (34.5 + st.minZ) * 0.5;
+        const deck = MeshBuilder.CreateBox(`perim-deck-${st.key}`, {width: groundW, height: 0.14, depth: groundD}, scene);
+        deck.position.set(0, -0.09, gMidZ);
+        deck.material = mats.cobble;
+        deck.parent = grp;
+
+        // Flanking extensions connecting South Wall seamlessly to the wider West/East walls
+        [-1, 1].forEach((side) => {
+          const extW = st.hw - 39.5 + 3.6;
+          const extX = side * (39.5 + extW * 0.5 - 0.3);
+          const sExt = MeshBuilder.CreateBox(`perim-sext-${st.key}-${side}`, {width: extW, height: KINGDOM_LAYOUT.wallY, depth: 5.2}, scene);
+          sExt.position.set(extX, KINGDOM_LAYOUT.wallY * 0.5, 32.8);
+          sExt.material = mats.stoneWall;
+          sExt.parent = grp;
+        });
+      }
+
+      const west = MeshBuilder.CreateBox(`p-w-${st.key}`, {width: 3.2, height: st.wallH, depth}, scene);
+      west.position.set(-wallX, st.wallH * 0.5, midZ);
+      west.material = mats.stoneWall;
+      west.parent = grp;
+
+      const east = MeshBuilder.CreateBox(`p-e-${st.key}`, {width: 3.2, height: st.wallH, depth}, scene);
+      east.position.set(wallX, st.wallH * 0.5, midZ);
+      east.material = mats.stoneWall;
+      east.parent = grp;
+
+      const north = MeshBuilder.CreateBox(`p-n-${st.key}`, {width: widthN, height: st.wallH + 0.3, depth: 3.2}, scene);
+      north.position.set(0, (st.wallH + 0.3) * 0.5, wallMinZ);
+      north.material = mats.stoneWall;
+      north.parent = grp;
+
+      [
+        [-wallX, wallMaxZ],
+        [wallX, wallMaxZ],
+        [-wallX, wallMinZ],
+        [wallX, wallMinZ],
+      ].forEach(([tx, tz], idx) => {
+        const tw = MeshBuilder.CreateBox(`p-tw-${st.key}-${idx}`, {width: 7.4, height: st.towerH, depth: 7.4}, scene);
+        tw.position.set(tx, st.towerH * 0.5, tz);
+        tw.material = mats.stoneDark;
+        tw.parent = grp;
+
+        const cap = MeshBuilder.CreateCylinder(`p-cap-${st.key}-${idx}`, {diameterTop: 0.3, diameterBottom: 9.8, height: 3.8, tessellation: 4}, scene);
+        cap.position.set(tx, st.towerH + 1.9, tz);
+        cap.rotation.y = Math.PI / 4;
+        cap.material = st.key >= 7 ? mats.goldMetal : mats.roofSlate;
+        cap.parent = grp;
+      });
+
+      this.perimeterNodes.set(st.key, grp);
+    }
+  }
+
+  private buildRivalMaterials(scene: Scene): void {
+    for (const rid of RIVAL_ORDER) {
+      const spec = RIVAL_KINGDOMS[rid];
+      const bodyMat = new StandardMaterial(`mat-rival-body-${rid}`, scene);
+      bodyMat.diffuseColor = new Color3(spec.bodyColor[0], spec.bodyColor[1], spec.bodyColor[2]);
+      bodyMat.specularColor = new Color3(0.28, 0.28, 0.32);
+      bodyMat.emissiveColor = new Color3(0.05, 0.02, 0.02);
+      this.rivalBodyMats[rid] = bodyMat;
+
+      const banMat = new StandardMaterial(`mat-rival-banner-${rid}`, scene);
+      banMat.diffuseColor = new Color3(spec.bannerColor[0], spec.bannerColor[1], spec.bannerColor[2]);
+      banMat.emissiveColor = new Color3(spec.bannerColor[0] * 0.65, spec.bannerColor[1] * 0.65, spec.bannerColor[2] * 0.65);
+      banMat.freeze();
+      this.rivalBannerMats[rid] = banMat;
+    }
+  }
+
+  private getPerimeterStageForTier(tier: number): number {
+    if (tier >= 7) return 7;
+    if (tier >= 5) return 5;
+    if (tier >= 3) return 3;
+    return 1;
+  }
+
+  private addWindmill(scene: Scene, parent: TransformNode, name: string, x: number, z: number, h: number): void {
+    const mats = this.mats!;
+    const body = MeshBuilder.CreateCylinder(`${name}-body`, {diameterTop: 3.4, diameterBottom: 5.4, height: h, tessellation: 8}, scene);
+    body.position.set(x, h * 0.5, z);
+    body.material = mats.stoneWall;
+    body.parent = parent;
+    const cap = MeshBuilder.CreateCylinder(`${name}-cap`, {diameterTop: 0.4, diameterBottom: 4.2, height: 2.2, tessellation: 8}, scene);
+    cap.position.set(x, h + 1.1, z);
+    cap.material = mats.roofSlate;
+    cap.parent = parent;
+    const hub = new TransformNode(`${name}-hub`, scene);
+    hub.position.set(x, h - 1.2, z + 2.0);
+    hub.parent = parent;
+    for (let i = 0; i < 4; i += 1) {
+      const blade = MeshBuilder.CreateBox(`${name}-bl-${i}`, {width: 0.72, height: 3.8, depth: 0.1}, scene);
+      blade.rotation.z = (i * Math.PI) / 2;
+      blade.position.set(Math.sin((i * Math.PI) / 2) * 1.9, Math.cos((i * Math.PI) / 2) * 1.9, 0);
+      blade.material = mats.awningGold;
+      blade.parent = hub;
+    }
+    this.windmillSails.push(hub);
+  }
+
+  private addExtraStall(scene: Scene, parent: TransformNode, name: string, x: number, z: number, isBlue: boolean): void {
+    const mats = this.mats!;
+    const counter = MeshBuilder.CreateBox(`${name}-c`, {width: 3.6, height: 1.0, depth: 1.4}, scene);
+    counter.position.set(x, 0.5, z);
+    counter.material = mats.timber;
+    counter.parent = parent;
+    const awning = MeshBuilder.CreateBox(`${name}-a`, {width: 4.0, height: 0.25, depth: 2.6}, scene);
+    awning.position.set(x, 2.55, z);
+    awning.rotation.x = 0.22;
+    awning.material = isBlue ? mats.awningBlue : mats.awningGold;
+    awning.parent = parent;
+    this.addLandmarkNpc(scene, parent, `${name}-vendor`, x, z + 1.35, 0, isBlue ? mats.awningBlue : mats.awningGold);
   }
 
   private buildTownAndLandmarks(scene: Scene): void {
@@ -1151,8 +1274,13 @@ export class MyrenthiaEngine {
   private buildGrowthTiers(scene: Scene): void {
     const mats = this.mats!;
 
-    // Tier 2: Stone Watch — Gatehouse twin turrets & royal banner expansion
-    const t2 = new TransformNode('tier-2', scene);
+    // Create real TransformNodes for all growth Tiers 2 → 7!
+    for (let tier = 2; tier <= 7; tier += 1) {
+      this.tierNodes.set(tier, new TransformNode(`tier-${tier}`, scene));
+    }
+
+    // Castle architecture upgrades
+    const t2 = this.tierNodes.get(2)!;
     [-6.2, 6.2].forEach((tx, i) => {
       const t = MeshBuilder.CreateBox(`t2-turret-${i}`, {width: 4.2, height: 9.2, depth: 4.2}, scene);
       t.position.set(tx, 4.6, 33.8);
@@ -1164,10 +1292,8 @@ export class MyrenthiaEngine {
       spire.material = mats.roofSlate;
       spire.parent = t2;
     });
-    this.tierNodes.set(2, t2);
 
-    // Tier 3: Fortified Keep — tall keep wing & chapel belltower
-    const t3 = new TransformNode('tier-3', scene);
+    const t3 = this.tierNodes.get(3)!;
     const keepWing = MeshBuilder.CreateBox('t3-wing', {width: 7.5, height: 15.5, depth: 7.5}, scene);
     keepWing.position.set(-10.5, 7.75, -33.2);
     keepWing.material = mats.stoneWall;
@@ -1181,10 +1307,10 @@ export class MyrenthiaEngine {
     bell.position.set(18.0, 5.6, -21.0);
     bell.material = mats.stoneDark;
     bell.parent = t3;
-    this.tierNodes.set(3, t3);
+    this.addLampPost(scene, t3, -40.5, 4.5);
+    this.addLampPost(scene, t3, 40.5, 4.5);
 
-    // Tier 4: Twin Bastion — flanking gate bastions & extra houses
-    const t4 = new TransformNode('tier-4', scene);
+    const t4 = this.tierNodes.get(4)!;
     [-19, 19].forEach((bx, i) => {
       const b = MeshBuilder.CreateBox(`t4-bast-${i}`, {width: 5.2, height: 10.4, depth: 5.2}, scene);
       b.position.set(bx, 5.2, 33.6);
@@ -1192,10 +1318,8 @@ export class MyrenthiaEngine {
       b.parent = t4;
       this.addFlame(scene, t4, bx, 10.7, 35.0, 0.52);
     });
-    this.tierNodes.set(4, t4);
 
-    // Tier 5: Grand Citadel — towering central golden royal spire
-    const t5 = new TransformNode('tier-5', scene);
+    const t5 = this.tierNodes.get(5)!;
     const spireBase = MeshBuilder.CreateBox('t5-base', {width: 9.2, height: 22.0, depth: 8.6}, scene);
     spireBase.position.set(10.5, 11.0, -33.5);
     spireBase.material = mats.stoneWall;
@@ -1210,7 +1334,42 @@ export class MyrenthiaEngine {
     orb.material = mats.goldMetal;
     orb.parent = t5;
     this.addBanner(scene, t5, 10.5, 21.0, -29.0, 4.4);
-    this.tierNodes.set(5, t5);
+    this.addLampPost(scene, t5, -52.5, -2.0);
+    this.addLampPost(scene, t5, 52.5, -2.0);
+
+    const t7 = this.tierNodes.get(7)!;
+    [-31, 31].forEach((tx, i) => {
+      const imp = MeshBuilder.CreateBox(`t7-imp-${i}`, {width: 5.6, height: 14.5, depth: 5.6}, scene);
+      imp.position.set(tx, 7.25, 33.4);
+      imp.material = mats.stoneDark;
+      imp.parent = t7;
+      const cap = MeshBuilder.CreateCylinder(`t7-cap-${i}`, {diameterTop: 0.25, diameterBottom: 7.4, height: 4.5, tessellation: 4}, scene);
+      cap.position.set(tx, 16.7, 33.4);
+      cap.rotation.y = Math.PI / 4;
+      cap.material = mats.goldMetal;
+      cap.parent = t7;
+    });
+
+    // Populate EVERY real cottage, guild hall, market stall + vendor, windmill, and obelisk from GROWTH_BUILDINGS!
+    for (let i = 0; i < GROWTH_BUILDINGS.length; i += 1) {
+      const b = GROWTH_BUILDINGS[i];
+      const node = this.tierNodes.get(b.minTier);
+      if (!node) continue;
+      if (b.kind === 'stall') {
+        this.addExtraStall(scene, node, b.id, b.x, b.z, i % 2 === 0);
+      } else if (b.kind === 'windmill') {
+        this.addWindmill(scene, node, b.id, b.x, b.z, b.h);
+      } else if (b.kind === 'obelisk') {
+        const ob = MeshBuilder.CreateCylinder(b.id, {diameterTop: 0.4, diameterBottom: 2.6, height: b.h, tessellation: 4}, scene);
+        ob.position.set(b.x, b.h * 0.5, b.z);
+        ob.rotation.y = Math.PI / 4;
+        ob.material = mats.goldMetal;
+        ob.parent = node;
+        this.glowMeshes.add(ob);
+      } else {
+        this.addHouse(scene, node, b.id, b.x, b.z, b.w, b.d, b.h, Boolean(b.chimney));
+      }
+    }
   }
 
   /** Merges static meshes sharing the same material inside each castle evolution stage to cut draw calls */
@@ -1219,7 +1378,13 @@ export class MyrenthiaEngine {
       const groups = new Map<string, Mesh[]>();
       const children = tierNode.getChildMeshes(false) as Mesh[];
       for (const m of children) {
-        if (this.banners.some((b) => b.mesh === m) || this.flames.some((f) => f.mesh === m)) continue;
+        if (
+          this.banners.some((b) => b.mesh === m) ||
+          this.flames.some((f) => f.mesh === m) ||
+          this.windmillSails.some((h) => m.parent === h)
+        ) {
+          continue;
+        }
         const matName = m.material?.name;
         if (!matName) continue;
         const list = groups.get(matName) ?? [];
@@ -1336,7 +1501,23 @@ export class MyrenthiaEngine {
     aLimbs.material = mats.goldMetal;
     aLimbs.parent = arb;
 
-    return {longbow: bow, crossbow: xbow, arbalest: arb};
+    const bal = new TransformNode(`${namePrefix}-ballista`, scene);
+    bal.position.set(0, -0.08, 0.64);
+    bal.parent = parent;
+    const bStock = MeshBuilder.CreateBox(`${namePrefix}-bal-s`, {width: 0.22, height: 0.18, depth: 1.15}, scene);
+    bStock.material = mats.timberDark;
+    bStock.parent = bal;
+    const bLimbs = MeshBuilder.CreateBox(`${namePrefix}-bal-l`, {width: 1.24, height: 0.12, depth: 0.14}, scene);
+    bLimbs.position.z = 0.42;
+    bLimbs.material = mats.goldMetal;
+    bLimbs.parent = bal;
+    const bTip = MeshBuilder.CreateSphere(`${namePrefix}-bal-tip`, {diameter: 0.18, segments: 6}, scene);
+    bTip.position.z = 0.64;
+    bTip.material = mats.flame;
+    bTip.parent = bal;
+    this.glowMeshes.add(bTip);
+
+    return {longbow: bow, crossbow: xbow, arbalest: arb, ballista: bal};
   }
 
   private buildPlayerGuard(scene: Scene): void {
@@ -1450,6 +1631,10 @@ export class MyrenthiaEngine {
     this.tierNodes.forEach((node, nodeTier) => {
       node.setEnabled(nodeTier <= tier);
     });
+    const activePerim = this.getPerimeterStageForTier(tier);
+    this.perimeterNodes.forEach((node, key) => {
+      node.setEnabled(key === activePerim);
+    });
     if (announce && this.scene) {
       playCastleExpand();
       this.spawnBurst(new Vector3(0, 12, -26), new Color3(0.95, 0.82, 0.5), 14);
@@ -1514,35 +1699,59 @@ export class MyrenthiaEngine {
     }
   }
 
-  /** Wandering town citizens attending daily life & town events */
-  private buildCitizens(scene: Scene): void {
-    const mats = this.mats!;
-    const count = this.isTouch ? 12 : 16;
+  /** Dynamically grows visible 3D citizens as population & castle tier expand! */
+  private syncCitizens(): void {
+    if (!this.scene || !this.mats) return;
+    const mats = this.mats;
+    const tierSpec = getCastleTierSpec(this.kingdom.data.castleTier);
+    const cap = this.isTouch ? tierSpec.citizenCapTouch : tierSpec.citizenCapDesktop;
+    const targetFromPop = Math.floor(this.kingdom.data.population / 3);
+    const desired = Math.max(this.isTouch ? 12 : 16, Math.min(cap, Math.max(targetFromPop, cap - 3)));
 
-    for (let i = 0; i < count; i += 1) {
-      const start = TOWN_WAYPOINTS[i % TOWN_WAYPOINTS.length].clone();
+    const districtWaypoints: Vector3[] = [...TOWN_WAYPOINTS];
+    if (tierSpec.tier >= 3) {
+      districtWaypoints.push(
+        new Vector3(-40.5, 0, 2.0),
+        new Vector3(40.5, 0, 2.0),
+        new Vector3(-39.0, 0, -14.0),
+        new Vector3(39.0, 0, -14.0),
+        new Vector3(0, 0, -39.5),
+      );
+    }
+    if (tierSpec.tier >= 5) {
+      districtWaypoints.push(
+        new Vector3(-51.0, 0, -8.0),
+        new Vector3(51.0, 0, -8.0),
+        new Vector3(-26.0, 0, -49.5),
+        new Vector3(26.0, 0, -49.5),
+      );
+    }
+
+    while (this.citizens.length < desired) {
+      const i = this.citizens.length;
+      const start = districtWaypoints[i % districtWaypoints.length].clone();
       start.x += (Math.random() - 0.5) * 3;
       start.z += (Math.random() - 0.5) * 3;
 
-      const root = new TransformNode(`citizen-${i}`, scene);
+      const root = new TransformNode(`citizen-${i}`, this.scene);
       root.position.copyFrom(start);
 
-      const legL = MeshBuilder.CreateBox(`cz-ll-${i}`, {width: 0.18, height: 0.62, depth: 0.18}, scene);
+      const legL = MeshBuilder.CreateBox(`cz-ll-${i}`, {width: 0.18, height: 0.62, depth: 0.18}, this.scene);
       legL.position.set(-0.12, 0.31, 0);
       legL.material = mats.timberDark;
       legL.parent = root;
 
-      const legR = MeshBuilder.CreateBox(`cz-lr-${i}`, {width: 0.18, height: 0.62, depth: 0.18}, scene);
+      const legR = MeshBuilder.CreateBox(`cz-lr-${i}`, {width: 0.18, height: 0.62, depth: 0.18}, this.scene);
       legR.position.set(0.12, 0.31, 0);
       legR.material = mats.timberDark;
       legR.parent = root;
 
-      const tunic = MeshBuilder.CreateCylinder(`cz-t-${i}`, {diameterTop: 0.44, diameterBottom: 0.56, height: 0.85, tessellation: 6}, scene);
+      const tunic = MeshBuilder.CreateCylinder(`cz-t-${i}`, {diameterTop: 0.44, diameterBottom: 0.56, height: 0.85, tessellation: 6}, this.scene);
       tunic.position.y = 0.96;
       tunic.material = mats.citizenColors[i % mats.citizenColors.length];
       tunic.parent = root;
 
-      const head = MeshBuilder.CreateSphere(`cz-h-${i}`, {diameter: 0.34, segments: 6}, scene);
+      const head = MeshBuilder.CreateSphere(`cz-h-${i}`, {diameter: 0.34, segments: 6}, this.scene);
       head.position.y = 1.54;
       head.material = mats.skin;
       head.parent = root;
@@ -1552,7 +1761,7 @@ export class MyrenthiaEngine {
         legL,
         legR,
         homePos: start.clone(),
-        target: TOWN_WAYPOINTS[(i + 3) % TOWN_WAYPOINTS.length].clone(),
+        target: districtWaypoints[(i + 3) % districtWaypoints.length].clone(),
         waitTimer: Math.random() * 2,
         speed: 1.45 + Math.random() * 0.65,
         phase: Math.random() * Math.PI * 2,
@@ -1718,11 +1927,24 @@ export class MyrenthiaEngine {
       return true;
     }
 
-    if (Math.abs(x) > KINGDOM_LAYOUT.innerHalfW) return false;
-    if (z < KINGDOM_LAYOUT.innerMinZ || z > KINGDOM_LAYOUT.innerMaxZ) return false;
+    const tierSpec = getCastleTierSpec(this.activeTier);
+    if (Math.abs(x) > tierSpec.boundsHalfW) return false;
+    if (z < tierSpec.boundsMinZ || z > KINGDOM_LAYOUT.innerMaxZ) return false;
     for (let i = 0; i < TOWN_OBSTACLES.length; i += 1) {
       const b = TOWN_OBSTACLES[i];
       if (x > b.minX - 0.5 && x < b.maxX + 0.5 && z > b.minZ - 0.5 && z < b.maxZ + 0.5) {
+        return false;
+      }
+    }
+    for (let i = 0; i < GROWTH_BUILDINGS.length; i += 1) {
+      const b = GROWTH_BUILDINGS[i];
+      if (b.minTier > this.activeTier) continue;
+      if (
+        x > b.x - b.w * 0.5 - 0.45 &&
+        x < b.x + b.w * 0.5 + 0.45 &&
+        z > b.z - b.d * 0.5 - 0.45 &&
+        z < b.z + b.d * 0.5 + 0.45
+      ) {
         return false;
       }
     }
@@ -1940,6 +2162,9 @@ export class MyrenthiaEngine {
       this.activeTier = tick.tierExpanded;
       this.applyTierVisibility(this.activeTier, true);
       this.syncAlliedGuards();
+      this.syncCitizens();
+    } else if (tick.newDay) {
+      this.syncCitizens();
     }
     if (this.festivalGroup) {
       this.festivalGroup.setEnabled(Boolean(this.kingdom.getActiveFestivalName()));
@@ -1948,20 +2173,27 @@ export class MyrenthiaEngine {
       this.setBanner(tick.eventMessage);
     }
     if (tick.triggerThreat !== 'none' && this.threatPhase === 'peace') {
-      this.triggerThreatWarning(tick.triggerThreat);
+      this.triggerThreatWarning(tick.triggerThreat, tick.triggerRivalId);
     }
   }
 
-  private triggerThreatWarning(threat: ThreatType): void {
+  private triggerThreatWarning(threat: ThreatType, rivalId: RivalKingdomId | null = null): void {
     if (threat === 'none' || this.threatPhase !== 'peace') return;
     this.threatPhase = 'warning';
     this.pendingThreatType = threat;
     this.threatType = threat;
+    if (threat === 'invasion' && rivalId) {
+      this.kingdom.data.activeRivalId = rivalId;
+    }
     this.openLandmark = 'none';
     playWaveHorn();
+    const rivalName =
+      threat === 'invasion' && this.kingdom.data.activeRivalId
+        ? RIVAL_KINGDOMS[this.kingdom.data.activeRivalId].name
+        : 'Rival army';
     this.setBanner(
       threat === 'invasion'
-        ? 'Warning: Rival army sighted south! Head to your post on the battlements.'
+        ? `Warning: ${rivalName} marching on the south gate!`
         : 'Warning: Monsters approaching the south gate! Report to your post.',
     );
     this.emitHud();
@@ -2027,9 +2259,13 @@ export class MyrenthiaEngine {
     this.applyLockedCameraMode('combat');
 
     playWaveHorn();
+    const rivalName =
+      isWar && this.kingdom.data.activeRivalId
+        ? RIVAL_KINGDOMS[this.kingdom.data.activeRivalId].name
+        : 'Rival Kingdom';
     this.setBanner(
       isWar
-        ? `Invasion Wave ${waveNum} — hold the south gate!`
+        ? `${rivalName} Invasion — hold the south gate!`
         : `Wave ${waveNum} — ${count} hostiles incoming!`,
     );
     this.emitHud();
@@ -2038,6 +2274,7 @@ export class MyrenthiaEngine {
   private spawnEnemy(kind: EnemyEntity['kind']): void {
     if (!this.scene || !this.mats) return;
     const isWar = kind === 'rival_soldier' || kind === 'rival_knight';
+    const activeRid = isWar ? this.kingdom.data.activeRivalId ?? 'ironvale' : null;
     const waveScale = 1 + (this.kingdom.data.waveNumber - 1) * 0.2;
     const root = new TransformNode(`enemy-${this.nextEnemyId}`, this.scene);
     const sx = (Math.random() - 0.5) * 20;
@@ -2056,14 +2293,16 @@ export class MyrenthiaEngine {
       kind === 'hulker'
         ? 190
         : kind === 'rival_knight'
-          ? 110
+          ? activeRid === 'ironvale'
+            ? 128
+            : 110
           : kind === 'brute'
             ? 70
             : kind === 'rival_soldier'
               ? 60
               : 36;
     const maxHp = Math.round(baseHp * waveScale);
-    const speed =
+    const baseSpeed =
       kind === 'scout'
         ? 4.8
         : kind === 'rival_soldier'
@@ -2073,12 +2312,17 @@ export class MyrenthiaEngine {
             : kind === 'rival_knight'
               ? 2.8
               : 2.1;
+    const speed = activeRid === 'frostpeak' ? baseSpeed * 1.15 : baseSpeed;
     const damage = kind === 'hulker' ? 24 : kind === 'rival_knight' ? 16 : kind === 'brute' ? 11 : 7;
     const gold = kind === 'hulker' ? 50 : kind === 'rival_knight' ? 32 : kind === 'brute' ? 18 : 12;
-
     const body = MeshBuilder.CreateBox(`eb-${this.nextEnemyId}`, {width: 0.9 * scale, height: 1.55 * scale, depth: 0.72 * scale}, this.scene);
     body.position.y = 0.8 * scale;
-    const baseMat = isWar ? this.mats.rivalBody : this.mats.enemyBody;
+    const baseMat =
+      activeRid && this.rivalBodyMats[activeRid]
+        ? this.rivalBodyMats[activeRid]!
+        : isWar
+          ? this.mats.rivalBody
+          : this.mats.enemyBody;
     body.material = baseMat.clone(`emat-${this.nextEnemyId}`);
     body.parent = root;
 
@@ -2089,7 +2333,10 @@ export class MyrenthiaEngine {
       helm.parent = root;
       const pennant = MeshBuilder.CreateBox(`ep-${this.nextEnemyId}`, {width: 0.14, height: 0.85 * scale, depth: 0.45 * scale}, this.scene);
       pennant.position.set(0.32 * scale, 1.95 * scale, -0.1);
-      pennant.material = this.mats.rivalBanner;
+      pennant.material =
+        activeRid && this.rivalBannerMats[activeRid]
+          ? this.rivalBannerMats[activeRid]!
+          : this.mats.rivalBanner;
       pennant.parent = root;
       this.glowMeshes.add(pennant);
     } else {
@@ -2369,7 +2616,10 @@ export class MyrenthiaEngine {
     // 2. Player movement / locked chase TPV (Peace/Warning) or stationary aim FPV (Combat)
     this.updatePlayer(dt);
 
-    // 3. Living town citizens & 6+ allied patrolling/wall guards
+    // 3. Living town citizens, spinning windmills & allied patrolling/wall guards
+    for (let i = 0; i < this.windmillSails.length; i += 1) {
+      this.windmillSails[i].rotation.z += dt * 0.55;
+    }
     this.updateCitizens(dt);
     this.updateAlliedGuards(dt);
 
@@ -2781,8 +3031,15 @@ export class MyrenthiaEngine {
     this.emitHud();
   }
 
+  private disposeEnemy(e: EnemyEntity): void {
+    e.body.material?.dispose();
+    e.hpBarBg.material?.dispose();
+    e.hpBarFill.material?.dispose();
+    e.root.dispose(false, true);
+  }
+
   private clearAllCombatEntities(): void {
-    for (const e of this.enemies) e.root.dispose(false, true);
+    for (const e of this.enemies) this.disposeEnemy(e);
     this.enemies = [];
     for (const p of this.projectiles) {
       p.mesh.setEnabled(false);
@@ -2828,7 +3085,7 @@ export class MyrenthiaEngine {
               this.spawnCoinDrop(center);
               this.kingdom.recordEnemyKill(p.fromAlly ? Math.ceil(e.gold * 0.6) : e.gold);
               if (!p.fromAlly) playCoinReward();
-              e.root.dispose(false, true);
+              this.disposeEnemy(e);
               this.enemies.splice(j, 1);
             }
             remove = true;
@@ -3093,6 +3350,58 @@ export class MyrenthiaEngine {
     this.emitHud();
   }
 
+  buyMarketElixir(): void {
+    const d = this.kingdom.data;
+    if (d.gold < MARKET_ELIXIR_COST || this.guardHp >= this.guardMaxHp) return;
+    d.gold -= MARKET_ELIXIR_COST;
+    this.guardHp = this.guardMaxHp;
+    d.playerHp = this.guardMaxHp;
+    this.kingdom.save();
+    playCoinReward();
+    this.setBanner('Drank Elixir of Vitality — Full HP restored!');
+    this.openLandmark = 'none';
+    this.emitHud();
+  }
+
+  buyMarketStone(): void {
+    const d = this.kingdom.data;
+    if (d.gold < MARKET_STONE_COST || d.gateHp >= d.gateMaxHp) return;
+    d.gold -= MARKET_STONE_COST;
+    this.kingdom.repairGate(110);
+    playCoinReward();
+    this.setBanner('Fortress Stone laid — South Gate reinforced (+110 HP).');
+    this.openLandmark = 'none';
+    this.emitHud();
+  }
+
+  upgradeArmor(): void {
+    const d = this.kingdom.data;
+    const cur = d.armorLevel ?? 1;
+    if (cur >= ARMOR_MAX_LEVEL) return;
+    const cost = getArmorUpgradeCost(cur);
+    if (d.gold < cost) {
+      this.setBanner(`Need ${cost}g to forge stronger armor.`);
+      this.emitHud();
+      return;
+    }
+    d.gold -= cost;
+    d.armorLevel = cur + 1;
+    this.guardMaxHp = getPlayerMaxHp(d.armorLevel);
+    this.guardHp = this.guardMaxHp;
+    d.playerHp = this.guardMaxHp;
+    this.kingdom.save();
+    playCastleExpand();
+    this.setBanner(`Armor upgraded to Lv.${d.armorLevel} (Max HP ${this.guardMaxHp})!`);
+    this.emitHud();
+  }
+
+  sendDiplomaticGift(id: RivalKingdomId): void {
+    const res = this.kingdom.sendDiplomaticGift(id, DIPLOMACY_GIFT_COST);
+    if (res.ok) playCoinReward();
+    this.setBanner(res.message);
+    this.emitHud();
+  }
+
   buyTavernDrink(): void {
     const d = this.kingdom.data;
     if (d.gold < TAVERN_DRINK_COST) {
@@ -3312,6 +3621,9 @@ export class MyrenthiaEngine {
       }
     }
 
+    const nextTier = getCastleTierSpec(d.castleTier + 1);
+    const hasNextTier = nextTier.tier > d.castleTier;
+    const activeRid = d.activeRivalId ?? null;
     this.onHud({
       totalHours: d.totalHours,
       day: this.kingdom.day,
@@ -3325,6 +3637,7 @@ export class MyrenthiaEngine {
       clockText: this.kingdom.clockText,
       playerHp: Math.round(this.guardHp),
       playerMaxHp: this.guardMaxHp,
+      armorLevel: d.armorLevel ?? 1,
       damageFlash: this.damageFlash,
       gateHp: Math.round(d.gateHp),
       gateMaxHp: d.gateMaxHp,
@@ -3335,7 +3648,13 @@ export class MyrenthiaEngine {
       weaponCooldownRatio: Math.max(0, Math.min(1, this.fireCooldown / maxCd)),
       castleTier: d.castleTier,
       castleName: tierSpec.name,
+      nextTierName: hasNextTier ? nextTier.name : null,
+      nextTierTreasuryCost: hasNextTier ? nextTier.treasuryCost : null,
+      nextTierFoodReq: hasNextTier ? nextTier.foodReq : null,
+      boundsHalfW: tierSpec.boundsHalfW,
+      boundsMinZ: tierSpec.boundsMinZ,
       population: d.population,
+      citizensVisible: this.citizens.length,
       treasury: d.treasury,
       food: d.food,
       garrisonGuards: this.guards.length,
@@ -3347,6 +3666,9 @@ export class MyrenthiaEngine {
       totalKills: d.totalKills,
       threatPhase: this.threatPhase,
       threatType: this.threatType,
+      activeRivalId: activeRid,
+      activeRivalName: activeRid ? RIVAL_KINGDOMS[activeRid].name : null,
+      rivalKingdoms: {...this.kingdom.rivalStates},
       waveElapsedSec: Math.round(this.waveElapsedSec),
       waveDurationSec: this.waveDurationSec,
       waveTotalEnemies: this.waveTotalEnemies,
@@ -3384,6 +3706,9 @@ export class MyrenthiaEngine {
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    this.clearAllCombatEntities();
+    Object.values(this.rivalBodyMats).forEach((m) => m?.dispose());
+    Object.values(this.rivalBannerMats).forEach((m) => m?.dispose());
     for (const a of this.enemyAttacks) a.mesh.dispose();
     this.enemyAttacks = [];
     this.enemyAttackMat?.dispose();

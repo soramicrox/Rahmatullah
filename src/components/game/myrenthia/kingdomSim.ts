@@ -2,19 +2,38 @@ import {
   CASTLE_TIERS,
   FESTIVAL_SCHEDULE,
   GAME_HOURS_PER_REAL_SECOND,
+  RIVAL_KINGDOMS,
+  RIVAL_ORDER,
+  createInitialRivalStates,
   formatClock,
   getCastleTierSpec,
   getTimePeriod,
 } from './constants';
 import {saveMyrenthiaState} from './storage';
-import type {MyrenthiaSaveData, Season, ThreatType, TimePeriod} from './types';
+import type {
+  MyrenthiaSaveData,
+  RivalKingdomId,
+  RivalKingdomState,
+  RivalRelationStatus,
+  Season,
+  ThreatType,
+  TimePeriod,
+} from './types';
 
 export interface KingdomTickResult {
   newDay: boolean;
   newSeason: boolean;
   tierExpanded: number | null;
   triggerThreat: ThreatType;
+  triggerRivalId: RivalKingdomId | null;
   eventMessage: string | null;
+}
+
+function relationToStatus(relation: number): RivalRelationStatus {
+  if (relation <= -60) return 'war';
+  if (relation <= -25) return 'hostile';
+  if (relation <= 0) return 'tense';
+  return 'truce';
 }
 
 const HOURS_PER_DAY = 24;
@@ -32,10 +51,24 @@ export class KingdomSimulation {
   private autosaveTimer = 0;
 
   constructor(initialSave: MyrenthiaSaveData) {
-    this.state = {...initialSave};
+    this.state = {
+      ...initialSave,
+      armorLevel: initialSave.armorLevel ?? 1,
+      rivalKingdoms: initialSave.rivalKingdoms
+        ? {...initialSave.rivalKingdoms}
+        : createInitialRivalStates(),
+      activeRivalId: initialSave.activeRivalId ?? null,
+    };
     this.lastDay = this.day;
     this.lastSeason = this.season;
     this.lastFestival = this.getActiveFestivalName();
+  }
+
+  get rivalStates(): Record<RivalKingdomId, RivalKingdomState> {
+    if (!this.state.rivalKingdoms) {
+      this.state.rivalKingdoms = createInitialRivalStates();
+    }
+    return this.state.rivalKingdoms;
   }
 
   get data(): MyrenthiaSaveData {
@@ -164,17 +197,48 @@ export class KingdomSimulation {
       result.eventMessage = `The realm grew into ${nextSpec.name} (Tier ${nextSpec.tier})`;
     }
 
+    // Daily diplomatic drift & rival military growth as Myrenthia prospers
+    const rivals = this.rivalStates;
+    const wealthJealousy = tier >= 4 ? -1 : 0;
+    for (const rid of RIVAL_ORDER) {
+      const r = rivals[rid];
+      if (Math.random() < 0.25) {
+        r.strength = Math.min(260, r.strength + 1);
+      }
+      if (Math.random() < 0.14) {
+        const drift = (Math.random() < 0.62 ? -2 : 2) + wealthJealousy;
+        r.relation = Math.max(-100, Math.min(100, r.relation + drift));
+        r.status = relationToStatus(r.relation);
+      }
+    }
+
     if (!allowThreats) return;
 
     if (currentYear >= this.state.nextWarYear && this.dayOfMonth >= 12) {
+      // Pick the most hostile rival kingdom to launch this year's war!
+      let aggressor: RivalKingdomId = RIVAL_ORDER[0];
+      let lowestRel = Infinity;
+      for (const rid of RIVAL_ORDER) {
+        if (rivals[rid].relation < lowestRel) {
+          lowestRel = rivals[rid].relation;
+          aggressor = rid;
+        }
+      }
+      rivals[aggressor].relation = Math.min(rivals[aggressor].relation, -70);
+      rivals[aggressor].status = 'war';
+      rivals[aggressor].warsFought += 1;
+      this.state.activeRivalId = aggressor;
       result.triggerThreat = 'invasion';
+      result.triggerRivalId = aggressor;
       this.state.nextWarYear = currentYear + 2;
       this.state.nextMonsterDay = currentDay + 26;
       return;
     }
 
     if (currentDay >= this.state.nextMonsterDay) {
+      this.state.activeRivalId = null;
       result.triggerThreat = 'monsters';
+      result.triggerRivalId = null;
       this.state.nextMonsterDay = currentDay + 18 + Math.floor(Math.random() * 14);
     }
   }
@@ -187,6 +251,7 @@ export class KingdomSimulation {
       newSeason: false,
       tierExpanded: null,
       triggerThreat: 'none',
+      triggerRivalId: null,
       eventMessage: null,
     };
 
@@ -227,6 +292,7 @@ export class KingdomSimulation {
       newSeason: false,
       tierExpanded: null,
       triggerThreat: 'none',
+      triggerRivalId: null,
       eventMessage: null,
     };
 
@@ -289,12 +355,39 @@ export class KingdomSimulation {
   }
 
   recordThreatCleared(threat: ThreatType, waveBonusGold: number, realmTreasuryBonus: number): void {
-    if (threat === 'invasion') this.state.warsWon += 1;
-    else this.state.wavesWon += 1;
+    if (threat === 'invasion') {
+      this.state.warsWon += 1;
+      const rid = this.state.activeRivalId;
+      if (rid) {
+        const r = this.rivalStates[rid];
+        r.winsAgainst += 1;
+        r.relation = Math.min(20, r.relation + 38);
+        r.status = relationToStatus(r.relation);
+        r.strength = Math.max(45, r.strength - 8);
+      }
+      this.state.activeRivalId = null;
+    } else {
+      this.state.wavesWon += 1;
+    }
     this.state.gold += waveBonusGold;
     this.state.treasury += realmTreasuryBonus;
     this.state.population += threat === 'invasion' ? 14 : 6;
     this.save();
+  }
+
+  sendDiplomaticGift(id: RivalKingdomId, goldCost: number): {ok: boolean; message: string} {
+    if (this.state.gold < goldCost) {
+      return {ok: false, message: 'Not enough gold for diplomatic gift.'};
+    }
+    this.state.gold -= goldCost;
+    const r = this.rivalStates[id];
+    r.relation = Math.min(100, r.relation + 28);
+    r.status = relationToStatus(r.relation);
+    this.save();
+    return {
+      ok: true,
+      message: `${RIVAL_KINGDOMS[id].name} welcomed your gift (${r.status.toUpperCase()}).`,
+    };
   }
 
   damageGate(amount: number): number {

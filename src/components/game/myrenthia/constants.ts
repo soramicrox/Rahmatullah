@@ -1,4 +1,4 @@
-import type {Season, TimePeriod, WeaponId} from './types';
+import type {RivalKingdomId, RivalKingdomState, Season, TimePeriod, WeaponId} from './types';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -19,6 +19,7 @@ export const WEAPON_ORDER: readonly WeaponId[] = [
   'longbow',
   'crossbow',
   'arbalest',
+  'ballista',
 ] as const;
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
@@ -64,6 +65,20 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     boltColor: [0.68, 0.9, 1.0],
     hotkey: '3',
   },
+  ballista: {
+    id: 'ballista',
+    name: 'Flame Ballista',
+    shortLabel: 'Siege bolt',
+    damage: 115,
+    cooldownSec: 1.05,
+    projectileSpeed: 84,
+    gravityScale: 0.06,
+    unlockCost: 280,
+    upgradeBaseCost: 150,
+    maxLevel: 5,
+    boltColor: [1.0, 0.42, 0.22],
+    hotkey: '4',
+  },
 };
 
 export interface CastleTierSpec {
@@ -73,14 +88,21 @@ export interface CastleTierSpec {
   foodReq: number;
   garrisonGuards: number;
   maxGateHp: number;
+  boundsHalfW: number;
+  boundsMinZ: number;
+  /** Number of 3D citizens rendered on desktop (scaled slightly on touch devices) */
+  citizenCapDesktop: number;
+  citizenCapTouch: number;
 }
 
 export const CASTLE_TIERS: readonly CastleTierSpec[] = [
-  {tier: 1, name: 'Timber Outpost', treasuryCost: null, foodReq: 0, garrisonGuards: 6, maxGateHp: 220},
-  {tier: 2, name: 'Stone Watch', treasuryCost: 180, foodReq: 110, garrisonGuards: 7, maxGateHp: 310},
-  {tier: 3, name: 'Fortified Keep', treasuryCost: 360, foodReq: 160, garrisonGuards: 8, maxGateHp: 420},
-  {tier: 4, name: 'Twin Bastion', treasuryCost: 620, foodReq: 220, garrisonGuards: 9, maxGateHp: 560},
-  {tier: 5, name: 'Grand Citadel', treasuryCost: 960, foodReq: 300, garrisonGuards: 11, maxGateHp: 740},
+  {tier: 1, name: 'Timber Outpost', treasuryCost: null, foodReq: 0, garrisonGuards: 6, maxGateHp: 220, boundsHalfW: 39.5, boundsMinZ: -39.5, citizenCapDesktop: 16, citizenCapTouch: 12},
+  {tier: 2, name: 'Stone Watch', treasuryCost: 180, foodReq: 110, garrisonGuards: 7, maxGateHp: 310, boundsHalfW: 39.5, boundsMinZ: -39.5, citizenCapDesktop: 20, citizenCapTouch: 15},
+  {tier: 3, name: 'Fortified Keep', treasuryCost: 360, foodReq: 160, garrisonGuards: 9, maxGateHp: 430, boundsHalfW: 51.5, boundsMinZ: -49.5, citizenCapDesktop: 25, citizenCapTouch: 18},
+  {tier: 4, name: 'Twin Bastion', treasuryCost: 620, foodReq: 220, garrisonGuards: 11, maxGateHp: 580, boundsHalfW: 51.5, boundsMinZ: -49.5, citizenCapDesktop: 30, citizenCapTouch: 21},
+  {tier: 5, name: 'Grand Citadel', treasuryCost: 960, foodReq: 300, garrisonGuards: 13, maxGateHp: 760, boundsHalfW: 63.5, boundsMinZ: -60.5, citizenCapDesktop: 35, citizenCapTouch: 24},
+  {tier: 6, name: 'Royal Metropolis', treasuryCost: 1420, foodReq: 400, garrisonGuards: 16, maxGateHp: 980, boundsHalfW: 63.5, boundsMinZ: -60.5, citizenCapDesktop: 40, citizenCapTouch: 27},
+  {tier: 7, name: 'Imperial Capital', treasuryCost: 2050, foodReq: 520, garrisonGuards: 20, maxGateHp: 1280, boundsHalfW: 74.5, boundsMinZ: -70.5, citizenCapDesktop: 46, citizenCapTouch: 30},
 ] as const;
 
 export const GATE_REPAIR_COST = 45;
@@ -90,7 +112,96 @@ export const INN_STAY_COST = 15;
 export const HOSPITAL_MEDICINE_COST = 20;
 export const MARKET_TONIC_COST = 12;
 export const MARKET_TIMBER_COST = 35;
+export const MARKET_STONE_COST = 60;
+export const MARKET_ELIXIR_COST = 35;
+export const DIPLOMACY_GIFT_COST = 45;
 export const PLAYER_MAX_HP = 100;
+export const ARMOR_MAX_LEVEL = 5;
+
+export function getPlayerMaxHp(armorLevel: number): number {
+  const clamped = Math.max(1, Math.min(ARMOR_MAX_LEVEL, Math.floor(armorLevel)));
+  const table = [100, 125, 150, 180, 220];
+  return table[clamped - 1] ?? 100;
+}
+
+export function getArmorUpgradeCost(currentLevel: number): number {
+  return Math.round(95 * Math.pow(1.6, Math.max(0, currentLevel - 1)));
+}
+
+export interface RivalKingdomSpec {
+  id: RivalKingdomId;
+  name: string;
+  short: string;
+  specialty: string;
+  bannerColor: [number, number, number];
+  bodyColor: [number, number, number];
+  hex: string;
+  baseRelation: number;
+  baseStrength: number;
+}
+
+export const RIVAL_ORDER: readonly RivalKingdomId[] = [
+  'ironvale',
+  'frostpeak',
+  'sunspire',
+  'blackthorn',
+] as const;
+
+export const RIVAL_KINGDOMS: Record<RivalKingdomId, RivalKingdomSpec> = {
+  ironvale: {
+    id: 'ironvale',
+    name: 'Ironvale Dominion',
+    short: 'Ironvale',
+    specialty: 'Heavy Knights',
+    bannerColor: [0.84, 0.2, 0.2],
+    bodyColor: [0.36, 0.14, 0.14],
+    hex: '#D64545',
+    baseRelation: -10,
+    baseStrength: 62,
+  },
+  frostpeak: {
+    id: 'frostpeak',
+    name: 'Frostpeak Clans',
+    short: 'Frostpeak',
+    specialty: 'Swift Raiders',
+    bannerColor: [0.28, 0.68, 0.92],
+    bodyColor: [0.16, 0.28, 0.38],
+    hex: '#4AA8E8',
+    baseRelation: 5,
+    baseStrength: 54,
+  },
+  sunspire: {
+    id: 'sunspire',
+    name: 'Sunspire Sultanate',
+    short: 'Sunspire',
+    specialty: 'Siege Hulkers',
+    bannerColor: [0.92, 0.68, 0.22],
+    bodyColor: [0.38, 0.28, 0.12],
+    hex: '#E5A93B',
+    baseRelation: 15,
+    baseStrength: 70,
+  },
+  blackthorn: {
+    id: 'blackthorn',
+    name: 'Blackthorn Order',
+    short: 'Blackthorn',
+    specialty: 'Dark Vanguard',
+    bannerColor: [0.58, 0.36, 0.84],
+    bodyColor: [0.18, 0.12, 0.24],
+    hex: '#8D5FD3',
+    baseRelation: -20,
+    baseStrength: 76,
+  },
+};
+
+export function createInitialRivalStates(): Record<RivalKingdomId, RivalKingdomState> {
+  return {
+    ironvale: {id: 'ironvale', relation: RIVAL_KINGDOMS.ironvale.baseRelation, status: 'tense', strength: RIVAL_KINGDOMS.ironvale.baseStrength, warsFought: 0, winsAgainst: 0},
+    frostpeak: {id: 'frostpeak', relation: RIVAL_KINGDOMS.frostpeak.baseRelation, status: 'truce', strength: RIVAL_KINGDOMS.frostpeak.baseStrength, warsFought: 0, winsAgainst: 0},
+    sunspire: {id: 'sunspire', relation: RIVAL_KINGDOMS.sunspire.baseRelation, status: 'truce', strength: RIVAL_KINGDOMS.sunspire.baseStrength, warsFought: 0, winsAgainst: 0},
+    blackthorn: {id: 'blackthorn', relation: RIVAL_KINGDOMS.blackthorn.baseRelation, status: 'hostile', strength: RIVAL_KINGDOMS.blackthorn.baseStrength, warsFought: 0, winsAgainst: 0},
+  };
+}
 
 /** 1 in-game day (24 hours) = 30 real-world minutes (1800 seconds). */
 export const REAL_SECONDS_PER_GAME_DAY = 30 * 60;
@@ -232,6 +343,68 @@ export const TOWN_OBSTACLES: readonly RectObstacle[] = [
   {minX: 14.5, maxX: 21.5, minZ: -20.5, maxZ: -12.0, label: 'chapel'},
   {minX: -12.5, maxX: -8.5, minZ: -2.5, maxZ: 0.5, label: 'stall'},
   {minX: 8.5, maxX: 12.5, minZ: -2.5, maxZ: 0.5, label: 'stall'},
+] as const;
+
+export interface GrowthBuildingSpec {
+  id: string;
+  minTier: number;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  h: number;
+  kind: 'cottage' | 'guild' | 'stall' | 'windmill' | 'obelisk';
+  chimney?: boolean;
+  label: string;
+}
+
+/** Single source of truth for Tier 2–7 town expansion buildings, collisions, and Town Map! */
+export const GROWTH_BUILDINGS: readonly GrowthBuildingSpec[] = [
+  // Tier 2 — denser inner village + bustling market stalls
+  {id: 't2-cot-w', minTier: 2, x: -31.0, z: 21.0, w: 8.4, d: 6.8, h: 3.5, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't2-cot-e', minTier: 2, x: 31.0, z: 20.5, w: 8.4, d: 6.8, h: 3.5, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't2-stall-w', minTier: 2, x: -10.5, z: -7.5, w: 3.8, d: 2.2, h: 2.6, kind: 'stall', label: 'stall'},
+  {id: 't2-stall-e', minTier: 2, x: 10.5, z: -7.5, w: 3.8, d: 2.2, h: 2.6, kind: 'stall', label: 'stall'},
+
+  // Tier 3 — FIRST WALL EXPANSION (+12m W/E, +10m N): new residential wards!
+  {id: 't3-w1', minTier: 3, x: -45.5, z: 4.5, w: 7.8, d: 9.2, h: 3.9, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't3-w2', minTier: 3, x: -45.5, z: -14.0, w: 7.8, d: 8.6, h: 3.7, kind: 'cottage', label: 'cottage'},
+  {id: 't3-e1', minTier: 3, x: 45.5, z: 4.5, w: 7.8, d: 9.2, h: 3.9, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't3-e2', minTier: 3, x: 45.5, z: -14.0, w: 7.8, d: 8.6, h: 3.7, kind: 'cottage', label: 'cottage'},
+  {id: 't3-n1', minTier: 3, x: -18.5, z: -43.5, w: 9.6, d: 7.2, h: 3.8, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't3-n2', minTier: 3, x: 18.5, z: -43.5, w: 9.6, d: 7.2, h: 3.8, kind: 'cottage', label: 'cottage'},
+
+  // Tier 4 — Guild halls & expanded market plaza
+  {id: 't4-guild-w', minTier: 4, x: -45.5, z: 20.5, w: 8.6, d: 8.2, h: 5.0, kind: 'guild', chimney: true, label: 'guild'},
+  {id: 't4-guild-e', minTier: 4, x: 45.5, z: 20.5, w: 8.6, d: 8.2, h: 5.0, kind: 'guild', chimney: true, label: 'guild'},
+  {id: 't4-stall-w', minTier: 4, x: -10.5, z: -13.5, w: 3.8, d: 2.2, h: 2.6, kind: 'stall', label: 'stall'},
+  {id: 't4-stall-e', minTier: 4, x: 10.5, z: -13.5, w: 3.8, d: 2.2, h: 2.6, kind: 'stall', label: 'stall'},
+  {id: 't4-n-guild', minTier: 4, x: 0, z: -44.2, w: 8.4, d: 6.4, h: 4.8, kind: 'guild', label: 'guild'},
+
+  // Tier 5 — SECOND WALL EXPANSION (+24m W/E, +21m N): farms, windmills & outer villas!
+  {id: 't5-w-villa', minTier: 5, x: -57.5, z: -2.0, w: 8.8, d: 9.6, h: 4.5, kind: 'guild', chimney: true, label: 'guild'},
+  {id: 't5-e-villa', minTier: 5, x: 57.5, z: -2.0, w: 8.8, d: 9.6, h: 4.5, kind: 'guild', chimney: true, label: 'guild'},
+  {id: 't5-mill-w', minTier: 5, x: -57.0, z: -26.0, w: 6.2, d: 6.2, h: 8.2, kind: 'windmill', label: 'windmill'},
+  {id: 't5-mill-e', minTier: 5, x: 57.0, z: -26.0, w: 6.2, d: 6.2, h: 8.2, kind: 'windmill', label: 'windmill'},
+  {id: 't5-cot-nw', minTier: 5, x: -34.0, z: -53.5, w: 9.4, d: 7.4, h: 3.8, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't5-cot-ne', minTier: 5, x: 34.0, z: -53.5, w: 9.4, d: 7.4, h: 3.8, kind: 'cottage', chimney: true, label: 'cottage'},
+
+  // Tier 6 — Royal Metropolis bazaar & villas
+  {id: 't6-obelisk', minTier: 6, x: 0, z: -53.8, w: 4.0, d: 4.0, h: 11.2, kind: 'obelisk', label: 'obelisk'},
+  {id: 't6-w-cot', minTier: 6, x: -57.5, z: 18.0, w: 8.4, d: 8.4, h: 4.2, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't6-e-cot', minTier: 6, x: 57.5, z: 18.0, w: 8.4, d: 8.4, h: 4.2, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't6-stall-1', minTier: 6, x: -16.5, z: -13.5, w: 3.8, d: 2.2, h: 2.6, kind: 'stall', label: 'stall'},
+  {id: 't6-stall-2', minTier: 6, x: 16.5, z: -13.5, w: 3.8, d: 2.2, h: 2.6, kind: 'stall', label: 'stall'},
+
+  // Tier 7 — THIRD WALL EXPANSION (+35m W/E, +31m N): Imperial Capital outer wards!
+  {id: 't7-w1', minTier: 7, x: -68.5, z: 12.0, w: 8.6, d: 9.6, h: 5.2, kind: 'guild', chimney: true, label: 'guild'},
+  {id: 't7-w2', minTier: 7, x: -68.5, z: -12.0, w: 8.6, d: 9.6, h: 4.8, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't7-e1', minTier: 7, x: 68.5, z: 12.0, w: 8.6, d: 9.6, h: 5.2, kind: 'guild', chimney: true, label: 'guild'},
+  {id: 't7-e2', minTier: 7, x: 68.5, z: -12.0, w: 8.6, d: 9.6, h: 4.8, kind: 'cottage', chimney: true, label: 'cottage'},
+  {id: 't7-n1', minTier: 7, x: -20.5, z: -64.0, w: 10.2, d: 7.8, h: 5.2, kind: 'guild', chimney: true, label: 'guild'},
+  {id: 't7-n2', minTier: 7, x: 20.5, z: -64.0, w: 10.2, d: 7.8, h: 5.2, kind: 'guild', chimney: true, label: 'guild'},
+  {id: 't7-mill-n', minTier: 7, x: -46.0, z: -64.0, w: 6.4, d: 6.4, h: 8.6, kind: 'windmill', label: 'windmill'},
+  {id: 't7-mill-ne', minTier: 7, x: 46.0, z: -64.0, w: 6.4, d: 6.4, h: 8.6, kind: 'windmill', label: 'windmill'},
 ] as const;
 
 export interface MapLocationSpec {

@@ -46,7 +46,21 @@ export type MapLocationId =
   | 'fountain'
   | 'gate';
 
-export type WeaponId = 'longbow' | 'crossbow' | 'arbalest';
+export type WeaponId = 'longbow' | 'crossbow' | 'arbalest' | 'ballista';
+
+export type RivalKingdomId = 'ironvale' | 'frostpeak' | 'sunspire' | 'blackthorn';
+
+export type RivalRelationStatus = 'truce' | 'tense' | 'hostile' | 'war';
+
+export interface RivalKingdomState {
+  id: RivalKingdomId;
+  /** -100 (all-out war) to +100 (friendly truce) */
+  relation: number;
+  status: RivalRelationStatus;
+  strength: number;
+  warsFought: number;
+  winsAgainst: number;
+}
 
 export interface LoadProgress {
   percent: number;
@@ -64,6 +78,7 @@ export interface MyrenthiaSaveData {
   season: Season;
   gold: number;
   playerHp?: number;
+  armorLevel?: number;
   selectedWeapon: WeaponId;
   weaponLevels: Record<WeaponId, number>;
   unlockedWeapons: Record<WeaponId, boolean>;
@@ -80,6 +95,8 @@ export interface MyrenthiaSaveData {
   totalKills: number;
   nextMonsterDay: number;
   nextWarYear: number;
+  rivalKingdoms?: Record<RivalKingdomId, RivalKingdomState>;
+  activeRivalId?: RivalKingdomId | null;
   startedAt: string;
   lastPlayedAt: string;
 }
@@ -97,6 +114,7 @@ export interface MyrenthiaHudSnapshot {
   clockText: string;
   playerHp: number;
   playerMaxHp: number;
+  armorLevel: number;
   damageFlash: number;
   gateHp: number;
   gateMaxHp: number;
@@ -107,7 +125,13 @@ export interface MyrenthiaHudSnapshot {
   weaponCooldownRatio: number;
   castleTier: number;
   castleName: string;
+  nextTierName: string | null;
+  nextTierTreasuryCost: number | null;
+  nextTierFoodReq: number | null;
+  boundsHalfW: number;
+  boundsMinZ: number;
   population: number;
+  citizensVisible: number;
   treasury: number;
   food: number;
   garrisonGuards: number;
@@ -119,6 +143,9 @@ export interface MyrenthiaHudSnapshot {
   totalKills: number;
   threatPhase: ThreatPhase;
   threatType: ThreatType;
+  activeRivalId: RivalKingdomId | null;
+  activeRivalName: string | null;
+  rivalKingdoms: Record<RivalKingdomId, RivalKingdomState>;
   waveElapsedSec: number;
   waveDurationSec: number;
   waveTotalEnemies: number;

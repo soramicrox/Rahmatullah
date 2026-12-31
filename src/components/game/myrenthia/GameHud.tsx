@@ -11,7 +11,9 @@ import {
   Crosshair,
   Crown,
   DoorOpen,
+  Flag,
   Footprints,
+  Gift,
   Hammer,
   Heart,
   Home,
@@ -34,18 +36,27 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ARMOR_MAX_LEVEL,
+  DIPLOMACY_GIFT_COST,
   FESTIVAL_SCHEDULE,
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
+  GROWTH_BUILDINGS,
   HOSPITAL_MEDICINE_COST,
   INN_STAY_COST,
   MAP_LOCATIONS,
+  MARKET_ELIXIR_COST,
+  MARKET_STONE_COST,
   MARKET_TIMBER_COST,
   MARKET_TONIC_COST,
+  RIVAL_KINGDOMS,
+  RIVAL_ORDER,
   TAVERN_DRINK_COST,
   TOWN_OBSTACLES,
   WEAPONS,
   WEAPON_ORDER,
+  getArmorUpgradeCost,
+  getPlayerMaxHp,
   getUpgradeCost,
   getWeaponDamage,
 } from './constants';
@@ -116,6 +127,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const prefersReducedMotion = useReducedMotion();
   const [touchMode, setTouchMode] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [keepTab, setKeepTab] = useState<'ledger' | 'kingdoms'>('ledger');
   const [stick, setStick] = useState({x: 0, y: 0});
   const [joySprinting, setJoySprinting] = useState(false);
   const [firingHeld, setFiringHeld] = useState(false);
@@ -214,6 +226,10 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const gatePct = Math.max(0, Math.min(100, (hud.gateHp / Math.max(1, hud.gateMaxHp)) * 100));
   const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
   const isHurt = hud.playerHp < hud.playerMaxHp;
+  const armorMaxed = hud.armorLevel >= ARMOR_MAX_LEVEL;
+  const armorCost = getArmorUpgradeCost(hud.armorLevel);
+  const canUpgradeArmor = !armorMaxed && hud.gold >= armorCost;
+  const activeRivalSpec = hud.activeRivalId ? RIVAL_KINGDOMS[hud.activeRivalId] : null;
 
   const waveRemainingSec = Math.max(0, hud.waveDurationSec - hud.waveElapsedSec);
   const waveTimePct =
@@ -381,6 +397,11 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const mapPlayerY = hud.playerZ;
   const playerDeg =
     (Math.atan2(-Math.sin(hud.playerYaw), -Math.cos(hud.playerYaw)) * 180) / Math.PI;
+  const mapMinX = -hud.boundsHalfW - 4;
+  const mapMinY = hud.boundsMinZ - 3.5;
+  const mapViewW = hud.boundsHalfW * 2 + 8;
+  const mapViewH = 38.5 - hud.boundsMinZ;
+  const activeGrowthBuildings = GROWTH_BUILDINGS.filter((b) => b.minTier <= hud.castleTier);
 
   const openLandmarkMeta = hud.openLandmark !== 'none' ? LANDMARK_META[hud.openLandmark] : null;
   const nearbyMeta = hud.nearbyLandmark !== 'none' ? LANDMARK_META[hud.nearbyLandmark] : null;
@@ -638,9 +659,15 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             /* COMBAT FPV: transparent bar with Wave #, Wave Timer, Enemies Left, Gate HP & Gold */
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/42 px-3.5 py-2 backdrop-blur-md">
               <div className="flex items-center gap-1.5 text-[#F6E2B3]">
-                <Swords className="h-3.5 w-3.5 text-[#E88A5F]" aria-hidden="true" />
+                <Swords
+                  className="h-3.5 w-3.5"
+                  style={{color: activeRivalSpec && hud.threatType === 'invasion' ? activeRivalSpec.hex : '#E88A5F'}}
+                  aria-hidden="true"
+                />
                 <span className="font-mono text-xs font-bold tracking-[0.04em] tabular-nums sm:text-[13px]">
-                  {hud.threatType === 'invasion' ? 'WAR' : 'WAVE'} {hud.waveNumber}
+                  {hud.threatType === 'invasion'
+                    ? `${activeRivalSpec ? activeRivalSpec.short.toUpperCase() : 'WAR'} ${hud.waveNumber}`
+                    : `WAVE ${hud.waveNumber}`}
                 </span>
               </div>
 
@@ -824,33 +851,78 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               </div>
 
               <div className="flex items-start gap-2.5">
-                {/* Interactive SVG Map (Keep/North on top, Gate/South on bottom) */}
+                {/* Interactive SVG Map (Keep/North on top, Gate/South on bottom; grows dynamically with Castle Tier!) */}
                 <svg
-                  viewBox="-43 -42 86 80"
+                  viewBox={`${mapMinX} ${mapMinY} ${mapViewW} ${mapViewH}`}
                   className="aspect-square w-[190px] shrink-0 rounded-sm border border-[#C9A052]/25 bg-[#151D23] sm:w-[220px]"
-              role="img"
-              aria-label="Interactive map of Myrenthia town landmarks"
-            >
-              {/* Walled inner grass ground */}
-              <rect x="-40" y="-40" width="80" height="75" fill="#1F2C24" />
+                  role="img"
+                  aria-label="Interactive map of Myrenthia town landmarks"
+                >
+                  {/* Dynamically expanded outer grass ground */}
+                  <rect
+                    x={-hud.boundsHalfW}
+                    y={hud.boundsMinZ}
+                    width={hud.boundsHalfW * 2}
+                    height={34.5 - hud.boundsMinZ}
+                    fill="#1F2C24"
+                  />
 
-              {/* Stone roads */}
-              <rect x="-3.4" y="-24" width="6.8" height="59" fill="#3C3B37" />
-              <rect x="-22" y="1" width="44" height="6" fill="#3C3B37" />
-              <rect x="-15" y="13" width="30" height="4.2" fill="#353430" />
+                  {/* Stone roads */}
+                  <rect x="-3.4" y={Math.min(-24, hud.boundsMinZ + 4)} width="6.8" height={35 - Math.min(-24, hud.boundsMinZ + 4)} fill="#3C3B37" />
+                  <rect x={-Math.max(22, hud.boundsHalfW - 6)} y="1" width={Math.max(22, hud.boundsHalfW - 6) * 2} height="6" fill="#3C3B37" />
+                  <rect x="-15" y="13" width="30" height="4.2" fill="#353430" />
 
-              {/* Outer castle walls */}
-              <rect
-                x="-40"
-                y="-40"
-                width="80"
-                height="75"
-                fill="none"
-                stroke="#8B8D8F"
-                strokeWidth="2.2"
-              />
-              {/* South Gate opening */}
-              <rect x="-5.5" y="33.5" width="11" height="3.2" fill="#D28E56" />
+                  {/* Outer expanding castle walls */}
+                  <rect
+                    x={-hud.boundsHalfW}
+                    y={hud.boundsMinZ}
+                    width={hud.boundsHalfW * 2}
+                    height={34.5 - hud.boundsMinZ}
+                    fill="none"
+                    stroke="#8B8D8F"
+                    strokeWidth={hud.boundsHalfW > 55 ? '3.0' : '2.2'}
+                  />
+                  {/* South Gate opening */}
+                  <rect x="-5.5" y="33.5" width="11" height="3.2" fill="#D28E56" />
+
+                  {/* Growth buildings unlocked across Tiers 2-7 */}
+                  {activeGrowthBuildings.map((b) => {
+                    const left = -b.x - b.w * 0.5;
+                    const top = b.z - b.d * 0.5;
+                    const fill =
+                      b.kind === 'guild'
+                        ? '#56647B'
+                        : b.kind === 'windmill'
+                          ? '#9E8E6E'
+                          : b.kind === 'stall'
+                            ? '#B8954B'
+                            : b.kind === 'obelisk'
+                              ? '#E5C17A'
+                              : '#4E5D4A';
+                    return b.kind === 'windmill' ? (
+                      <circle
+                        key={b.id}
+                        cx={-b.x}
+                        cy={b.z}
+                        r={b.w * 0.45}
+                        fill={fill}
+                        stroke="#24272D"
+                        strokeWidth="0.6"
+                      />
+                    ) : (
+                      <rect
+                        key={b.id}
+                        x={left}
+                        y={top}
+                        width={b.w}
+                        height={b.d}
+                        rx="0.6"
+                        fill={fill}
+                        stroke="#24272D"
+                        strokeWidth="0.5"
+                      />
+                    );
+                  })}
 
               {/* Real buildings mapped via svgX = -worldX, svgY = worldZ */}
               {TOWN_OBSTACLES.map((b, i) => {
@@ -916,9 +988,9 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               {/* Compass N marker */}
               <text
                 x="0"
-                y="-34.8"
+                y={hud.boundsMinZ + 5.6}
                 textAnchor="middle"
-                fontSize="4.2"
+                fontSize={hud.boundsHalfW > 55 ? '5.4' : '4.2'}
                 fill="#E5C17A"
                 fontWeight="700"
               >
@@ -1022,15 +1094,21 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             className="pointer-events-auto mx-auto mt-2.5 flex w-[calc(100%-1.5rem)] max-w-lg items-center justify-between gap-3 rounded-sm border border-[#D46B48]/70 bg-[#23100E]/88 px-4 py-3 shadow-[0_12px_36px_rgba(0,0,0,0.55)] backdrop-blur-md"
           >
             <div className="flex min-w-0 items-center gap-2.5">
-              <AlertTriangle className="h-5 w-5 shrink-0 text-[#F49D78]" aria-hidden="true" />
+              <AlertTriangle
+                className="h-5 w-5 shrink-0"
+                style={{color: activeRivalSpec && hud.threatType === 'invasion' ? activeRivalSpec.hex : '#F49D78'}}
+                aria-hidden="true"
+              />
               <div className="min-w-0">
                 <p className="text-xs font-bold tracking-[0.06em] text-[#FAD2C2] sm:text-[13px]">
                   {hud.threatType === 'invasion'
-                    ? 'RIVAL KINGDOM INVASION'
+                    ? `${(hud.activeRivalName ?? 'Rival Kingdom').toUpperCase()} INVASION`
                     : 'MONSTERS APPROACHING'}
                 </p>
                 <p className="truncate text-[11px] text-[#E3C1B3]">
-                  Report to the south wall battlements to defend the gate.
+                  {activeRivalSpec && hud.threatType === 'invasion'
+                    ? `${activeRivalSpec.specialty} marching on the south gate.`
+                    : 'Report to the south wall battlements to defend the gate.'}
                 </p>
               </div>
             </div>
@@ -1441,6 +1519,32 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                         <span>Repair +{GATE_REPAIR_AMOUNT} ({GATE_REPAIR_COST}g)</span>
                       </button>
                     </div>
+
+                    <div className="border border-white/10 bg-white/[0.03] p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-[11px] font-semibold text-[#F4ECDA]">
+                            Guard Armor{' '}
+                            <span className="font-mono text-[10px] text-[#E5C17A]">
+                              Lv.{hud.armorLevel}/{ARMOR_MAX_LEVEL}
+                            </span>
+                          </p>
+                          <p className="text-[10px] text-[#A9B3BC]">
+                            Max HP: {hud.playerMaxHp}
+                            {!armorMaxed ? ` → ${getPlayerMaxHp(hud.armorLevel + 1)}` : ' (Maxed)'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!canUpgradeArmor}
+                          onClick={() => engineRef.current?.upgradeArmor()}
+                          className="myrenthia-btn-iron inline-flex shrink-0 cursor-pointer items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          <Shield className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                          <span>{armorMaxed ? 'Maxed' : `Forge (${armorCost}g)`}</span>
+                        </button>
+                      </div>
+                    </div>
                   </>
                 )}
 
@@ -1583,25 +1687,38 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
 
                 {/* MARKET HALL */}
                 {hud.openLandmark === 'market' && (
-                  <div className="space-y-2.5">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between text-[11px] text-[#F1D593]">
                       <span>Your Gold</span>
                       <span className="font-mono font-bold">{hud.gold}g</span>
                     </div>
                     <p className="text-[#C7CFD7]">
-                      Merchants sell traveling remedies and sturdy oak timber for the south gate.
+                      Merchants sell traveling remedies, vitality elixirs, and masonry for the south gate.
                     </p>
                     <button
                       type="button"
                       disabled={!isHurt || hud.gold < MARKET_TONIC_COST}
                       onClick={() => engineRef.current?.buyMarketTonic()}
-                      className="myrenthia-btn-gold inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                      className="myrenthia-btn-gold inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <Heart className="h-4 w-4" aria-hidden="true" />
                       <span>
                         {!isHurt
                           ? 'Travel Tonic (Health Full)'
                           : `Travel Tonic (${MARKET_TONIC_COST}g · +40 HP)`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isHurt || hud.gold < MARKET_ELIXIR_COST}
+                      onClick={() => engineRef.current?.buyMarketElixir()}
+                      className="myrenthia-btn-iron inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[#67D9A1]" aria-hidden="true" />
+                      <span>
+                        {!isHurt
+                          ? 'Elixir of Vitality (Health Full)'
+                          : `Elixir of Vitality (${MARKET_ELIXIR_COST}g · Full HP)`}
                       </span>
                     </button>
                     <button
@@ -1617,57 +1734,222 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                           : `Timber Crate (${MARKET_TIMBER_COST}g · +50 Gate HP)`}
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      disabled={hud.gateHp >= hud.gateMaxHp || hud.gold < MARKET_STONE_COST}
+                      onClick={() => engineRef.current?.buyMarketStone()}
+                      className="myrenthia-btn-iron inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Shield className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                      <span>
+                        {hud.gateHp >= hud.gateMaxHp
+                          ? 'Fortress Stone (Gate Full)'
+                          : `Fortress Stone (${MARKET_STONE_COST}g · +110 Gate HP)`}
+                      </span>
+                    </button>
                   </div>
                 )}
 
-                {/* LORD'S KEEP / GREAT HALL */}
+                {/* LORD'S KEEP / GREAT HALL (2 tabs: Ledger & Rival Kingdoms Diplomacy) */}
                 {hud.openLandmark === 'keep' && (
                   <div className="space-y-2.5">
-                    <p className="text-[#C7CFD7]">
-                      The steward shares the current ledger of {hud.castleName}.
-                    </p>
-                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
-                        <p className="text-[10px] text-[#9EA8B3]">Realm Tier</p>
-                        <p className="font-semibold text-[#F4E6C3]">
-                          Tier {hud.castleTier} · {hud.castleName}
-                        </p>
-                      </div>
-                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
-                        <p className="text-[10px] text-[#9EA8B3]">Population</p>
-                        <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
-                          {hud.population}
-                        </p>
-                      </div>
-                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
-                        <p className="text-[10px] text-[#9EA8B3]">Treasury</p>
-                        <p className="font-mono font-semibold text-[#F1D593] tabular-nums">
-                          {hud.treasury}g
-                        </p>
-                      </div>
-                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
-                        <p className="text-[10px] text-[#9EA8B3]">Food Stock</p>
-                        <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
-                          {hud.food}
-                        </p>
-                      </div>
-                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
-                        <p className="text-[10px] text-[#9EA8B3]">Garrison Guards</p>
-                        <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
-                          {hud.garrisonGuards}
-                        </p>
-                      </div>
-                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
-                        <p className="text-[10px] text-[#9EA8B3]">Waves / Wars Won</p>
-                        <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
-                          {hud.wavesWon} / {hud.warsWon}
-                        </p>
-                      </div>
+                    <div className="grid grid-cols-2 gap-1.5 border border-white/10 bg-black/25 p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playMenuPress();
+                          setKeepTab('ledger');
+                        }}
+                        className={`cursor-pointer py-1.5 text-[11px] font-semibold transition ${
+                          keepTab === 'ledger'
+                            ? 'bg-[#D7AE5A] text-[#1A1307]'
+                            : 'text-[#C8C0B2] hover:bg-white/5'
+                        }`}
+                      >
+                        Ledger
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playMenuPress();
+                          setKeepTab('kingdoms');
+                        }}
+                        className={`inline-flex cursor-pointer items-center justify-center gap-1 py-1.5 text-[11px] font-semibold transition ${
+                          keepTab === 'kingdoms'
+                            ? 'bg-[#D7AE5A] text-[#1A1307]'
+                            : 'text-[#C8C0B2] hover:bg-white/5'
+                        }`}
+                      >
+                        <Flag className="h-3 w-3" aria-hidden="true" />
+                        <span>Kingdoms</span>
+                      </button>
                     </div>
-                    <div className="border border-[#E5C17A]/25 bg-[#C9A052]/10 px-3 py-2 text-[11px]">
-                      <span className="text-[#E5C17A]">Next Festival: </span>
-                      <span className="text-[#F6EBD4]">{hud.nextFestivalText}</span>
-                    </div>
+
+                    {keepTab === 'ledger' ? (
+                      <>
+                        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                          <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                            <p className="text-[10px] text-[#9EA8B3]">Realm Tier</p>
+                            <p className="font-semibold text-[#F4E6C3]">
+                              Tier {hud.castleTier}/7 · {hud.castleName}
+                            </p>
+                          </div>
+                          <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                            <p className="text-[10px] text-[#9EA8B3]">Territory</p>
+                            <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                              {Math.round(hud.boundsHalfW * 2)}×{Math.round(34.5 - hud.boundsMinZ)}m
+                            </p>
+                          </div>
+                          <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                            <p className="text-[10px] text-[#9EA8B3]">Population</p>
+                            <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                              {hud.population}{' '}
+                              <span className="text-[9.5px] font-normal text-[#A9B3BC]">
+                                ({hud.citizensVisible} live)
+                              </span>
+                            </p>
+                          </div>
+                          <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                            <p className="text-[10px] text-[#9EA8B3]">Garrison Guards</p>
+                            <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                              {hud.garrisonGuards}
+                            </p>
+                          </div>
+                          <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                            <p className="text-[10px] text-[#9EA8B3]">Treasury</p>
+                            <p className="font-mono font-semibold text-[#F1D593] tabular-nums">
+                              {hud.treasury}g
+                            </p>
+                          </div>
+                          <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                            <p className="text-[10px] text-[#9EA8B3]">Food Stock</p>
+                            <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                              {hud.food}
+                            </p>
+                          </div>
+                        </div>
+
+                        {hud.nextTierName && hud.nextTierTreasuryCost !== null && hud.nextTierFoodReq !== null && (
+                          <div className="space-y-1.5 border border-[#E5C17A]/25 bg-white/[0.03] px-3 py-2 text-[10.5px]">
+                            <p className="font-semibold text-[#F1D593]">
+                              Next Expansion: {hud.nextTierName}
+                            </p>
+                            <div>
+                              <div className="flex justify-between text-[#C9C1B0] tabular-nums">
+                                <span>Treasury</span>
+                                <span>{hud.treasury} / {hud.nextTierTreasuryCost}g</span>
+                              </div>
+                              <div className="mt-0.5 h-1.5 overflow-hidden bg-black/50">
+                                <div
+                                  className="h-full bg-[#DFBC72]"
+                                  style={{width: `${Math.min(100, (hud.treasury / Math.max(1, hud.nextTierTreasuryCost)) * 100)}%`}}
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <div className="flex justify-between text-[#C9C1B0] tabular-nums">
+                                <span>Food Stock</span>
+                                <span>{hud.food} / {hud.nextTierFoodReq}</span>
+                              </div>
+                              <div className="mt-0.5 h-1.5 overflow-hidden bg-black/50">
+                                <div
+                                  className="h-full bg-[#69C78F]"
+                                  style={{width: `${Math.min(100, (hud.food / Math.max(1, hud.nextTierFoodReq)) * 100)}%`}}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between border border-white/10 bg-white/[0.02] px-2.5 py-1.5 text-[11px]">
+                          <span className="text-[#9EA8B3]">Waves / Wars Won</span>
+                          <span className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                            {hud.wavesWon} / {hud.warsWon}
+                          </span>
+                        </div>
+
+                        <div className="border border-[#E5C17A]/25 bg-[#C9A052]/10 px-3 py-2 text-[11px]">
+                          <span className="text-[#E5C17A]">Next Festival: </span>
+                          <span className="text-[#F6EBD4]">{hud.nextFestivalText}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-[11px] text-[#F1D593]">
+                          <span>Your Gold (Diplomacy)</span>
+                          <span className="font-mono font-bold">{hud.gold}g</span>
+                        </div>
+                        <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
+                          {RIVAL_ORDER.map((rid) => {
+                            const spec = RIVAL_KINGDOMS[rid];
+                            const st = hud.rivalKingdoms[rid];
+                            const relPct = Math.max(0, Math.min(100, ((st.relation + 100) / 200) * 100));
+                            const statusColor =
+                              st.status === 'war'
+                                ? 'bg-[#8F2424] text-[#FFD1D1]'
+                                : st.status === 'hostile'
+                                  ? 'bg-[#6E3420] text-[#FAD0B8]'
+                                  : st.status === 'tense'
+                                    ? 'bg-[#5E4E1E] text-[#F5DF9B]'
+                                    : 'bg-[#1D4F39] text-[#B7F2D2]';
+                            return (
+                              <div
+                                key={rid}
+                                className="border border-white/10 bg-white/[0.03] p-2.5 text-[11px]"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <span
+                                      className="h-3 w-3 shrink-0 rounded-full border border-white/30"
+                                      style={{backgroundColor: spec.hex}}
+                                      aria-hidden="true"
+                                    />
+                                    <div className="min-w-0">
+                                      <p className="truncate font-semibold text-[#F4ECDA]">
+                                        {spec.name}
+                                      </p>
+                                      <p className="text-[10px] text-[#A9B3BC]">
+                                        {spec.specialty} · Str {st.strength}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`shrink-0 px-1.5 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] ${statusColor}`}
+                                  >
+                                    {st.status}
+                                  </span>
+                                </div>
+                                <div className="mt-2">
+                                  <div className="flex justify-between text-[10px] text-[#C6BEB0] tabular-nums">
+                                    <span>Relation: {st.relation > 0 ? `+${st.relation}` : st.relation}</span>
+                                    <span>Wars {st.warsFought} · Won {st.winsAgainst}</span>
+                                  </div>
+                                  <div className="mt-0.5 h-1.5 overflow-hidden bg-black/50">
+                                    <div
+                                      className="h-full transition-all duration-200"
+                                      style={{width: `${relPct}%`, backgroundColor: spec.hex}}
+                                    />
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  disabled={hud.gold < DIPLOMACY_GIFT_COST || st.relation >= 95}
+                                  onClick={() => engineRef.current?.sendDiplomaticGift(rid)}
+                                  className="myrenthia-btn-iron mt-2 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 px-2.5 py-1.5 text-[10.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                                >
+                                  <Gift className="h-3 w-3 text-[#E5C17A]" aria-hidden="true" />
+                                  <span>
+                                    {st.relation >= 95
+                                      ? 'Allied Truce Secured'
+                                      : `Send Diplomatic Gift (${DIPLOMACY_GIFT_COST}g · +28 rel)`}
+                                  </span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
