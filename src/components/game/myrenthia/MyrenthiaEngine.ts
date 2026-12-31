@@ -31,9 +31,13 @@ import {
 import {
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
+  HOSPITAL_MEDICINE_COST,
   INN_STAY_COST,
   KINGDOM_LAYOUT,
   MAP_LOCATIONS,
+  MARKET_TIMBER_COST,
+  MARKET_TONIC_COST,
+  PLAYER_MAX_HP,
   SEASON_VISUALS,
   TAVERN_DRINK_COST,
   TOWN_OBSTACLES,
@@ -43,10 +47,17 @@ import {
   getWeaponCooldown,
   getWeaponDamage,
 } from './constants';
+import {
+  INTERIOR_ORDER,
+  INTERIOR_SPECS,
+  buildAllInteriors,
+  type BuiltInteriors,
+} from './interiors';
 import {KingdomSimulation, type KingdomTickResult} from './kingdomSim';
 import {createMyrenthiaMaterials, type MyrenthiaMaterials} from './proceduralTextures';
 import type {
   ActiveLandmark,
+  InteriorId,
   MapLocationId,
   MyrenthiaHudSnapshot,
   MyrenthiaSaveData,
@@ -77,6 +88,7 @@ interface EnemyEntity {
   damage: number;
   gold: number;
   attackCooldown: number;
+  rangedCooldown: number;
   phase: number;
   hitFlash: number;
   radius: number;
@@ -125,6 +137,7 @@ interface DustMote {
 const INTRO_HOLD_DURATION = 4.2;
 const INTRO_LERP_DURATION = 1.5;
 const TPV_DEFAULT_RADIUS = 4.1;
+const TPV_INTERIOR_RADIUS = 3.55;
 const TPV_DEFAULT_BETA = 1.28;
 const TPV_TARGET_Y = 1.62;
 const TPV_START_ALPHA = Math.PI / 2; // Directly behind guard facing north (-Z) into the town square & keep
@@ -220,8 +233,9 @@ export class MyrenthiaEngine {
 
   private guardPos = new Vector3(0, 0, 14.5);
   private guardYaw = Math.PI; // Facing -Z north toward fountain & castle keep
-  private guardHp = 100;
-  private readonly guardMaxHp = 100;
+  private guardHp = PLAYER_MAX_HP;
+  private readonly guardMaxHp = PLAYER_MAX_HP;
+  private damageFlash = 0;
   private walkAnim = 0;
   private shootRecoil = 0;
   private fireCooldown = 0;
@@ -245,6 +259,21 @@ export class MyrenthiaEngine {
   private citizens: CitizenNpc[] = [];
   private festivalGroup: TransformNode | null = null;
   private activeTier = 1;
+
+  // Enterable 3D building interiors
+  private interiors: BuiltInteriors | null = null;
+  private activeInterior: InteriorId | null = null;
+  private interiorLight: PointLight | null = null;
+
+  // Enemy ranged attacks toward player during combat
+  private enemyAttacks: Array<{mesh: Mesh; velocity: Vector3; damage: number; life: number}> = [];
+  private enemyAttackMat: StandardMaterial | null = null;
+
+  // Death respawn state
+  private respawning = false;
+  private respawnTimer = 0;
+  private respawnExecuted = false;
+  private respawnLostGold = 0;
 
   // Town map waypoint & 3D guidance arrow
   private activeWaypoint: MapLocationId | null = null;
@@ -284,6 +313,8 @@ export class MyrenthiaEngine {
   private sleepTimer = 0;
   private sleepLabel: string | null = null;
   private sleepPendingMode: 'dawn' | 'week' | null = null;
+  private sleepSaveAfter = true;
+  private sleepHealAmount = 0;
   private sleepExecuted = false;
 
   // Input & HUD state
@@ -409,6 +440,7 @@ export class MyrenthiaEngine {
     this.canvas = canvas;
     this.onHud = onHud;
     this.kingdom = new KingdomSimulation(initialSave);
+    this.guardHp = Math.max(10, Math.min(PLAYER_MAX_HP, initialSave.playerHp ?? PLAYER_MAX_HP));
     this.activeTier = this.kingdom.data.castleTier;
     this.isTouch = window.matchMedia('(pointer: coarse), (max-width: 820px)').matches;
 
@@ -516,6 +548,21 @@ export class MyrenthiaEngine {
       this.mergeStaticTierMeshes();
       this.buildPlayerGuard(scene);
       this.buildWaypointGuides(scene);
+      this.interiors = buildAllInteriors(scene, this.mats, this.glowMeshes);
+      const intLight = new PointLight('interiorLight', new Vector3(0, 4.1, 220), scene);
+      intLight.diffuse = new Color3(1.0, 0.88, 0.68);
+      intLight.intensity = 1.65;
+      intLight.range = 24;
+      intLight.setEnabled(false);
+      this.interiorLight = intLight;
+
+      const eMat = new StandardMaterial('mat-enemy-bolt', scene);
+      eMat.diffuseColor = new Color3(1.0, 0.34, 0.18);
+      eMat.emissiveColor = new Color3(0.95, 0.28, 0.14);
+      eMat.disableLighting = true;
+      eMat.freeze();
+      this.enemyAttackMat = eMat;
+
       this.buildFpvViewmodel(scene);
       this.buildDawnDustParticles(scene);
       this.initObjectPools(scene);
@@ -995,15 +1042,46 @@ export class MyrenthiaEngine {
     this.addTree(scene, town, 'in-3', -35.5, 19.5, 0.85);
     this.addTree(scene, town, 'in-4', 35.5, 19.5, 0.85);
 
-    // Extra lantern markers beside Tavern & Inn doors
+    // Extra lantern markers beside Tavern, Inn, Hospital & Market doorways
     this.addFlame(scene, town, 13.8, 0.9, 16.5, 0.42);
     this.addFlame(scene, town, -13.5, 0.9, 16.6, 0.42);
 
-    // Visible shopkeeper & town landmark NPCs
+    // Emerald cross Hospital sign above the Infirmary doorway (converted east building)
+    const hospCrossMat = new StandardMaterial('mat-hosp-cross', scene);
+    hospCrossMat.diffuseColor = new Color3(0.24, 0.82, 0.48);
+    hospCrossMat.emissiveColor = new Color3(0.16, 0.68, 0.38);
+    hospCrossMat.freeze();
+    const hcv = MeshBuilder.CreateBox('hosp-cv', {width: 0.35, height: 1.15, depth: 0.14}, scene);
+    hcv.position.set(18.0, 3.2, -12.1);
+    hcv.material = hospCrossMat;
+    hcv.parent = town;
+    const hch = MeshBuilder.CreateBox('hosp-ch', {width: 1.15, height: 0.35, depth: 0.14}, scene);
+    hch.position.set(18.0, 3.2, -12.1);
+    hch.material = hospCrossMat;
+    hch.parent = town;
+    this.glowMeshes.add(hcv);
+    this.glowMeshes.add(hch);
+
+    // Glowing entrance welcome mats right in front of every enterable town building door!
+    const doorMat = new StandardMaterial('mat-door-marker', scene);
+    doorMat.diffuseColor = new Color3(0.92, 0.74, 0.34);
+    doorMat.emissiveColor = new Color3(0.45, 0.32, 0.1);
+    doorMat.alpha = 0.72;
+    doorMat.freeze();
+    for (const id of INTERIOR_ORDER) {
+      const s = INTERIOR_SPECS[id];
+      const rug = MeshBuilder.CreateBox(`door-rug-${id}`, {width: 2.0, height: 0.06, depth: 1.2}, scene);
+      rug.position.set(s.doorX, 0.03, s.doorZ);
+      rug.material = doorMat;
+      rug.parent = town;
+    }
+
+    // Visible shopkeeper & town landmark NPCs outdoors
     this.addLandmarkNpc(scene, town, 'npc-blacksmith', 19.0, 6.2, -Math.PI / 2, mats.timberDark);
     this.addLandmarkNpc(scene, town, 'npc-tavern', 12.2, 16.2, Math.PI, mats.awningGold);
     this.addLandmarkNpc(scene, town, 'npc-inn', -12.0, 16.4, Math.PI, mats.awningBlue);
     this.addLandmarkNpc(scene, town, 'npc-home', -18.8, 5.4, Math.PI / 2, mats.citizenColors[0]);
+    this.addLandmarkNpc(scene, town, 'npc-hospital', 16.4, -11.4, 0, hospCrossMat);
 
     // Scheduled Festival decorations around the fountain square (hidden except on festival calendar dates!)
     const fest = new TransformNode('festival-decor', scene);
@@ -1600,6 +1678,7 @@ export class MyrenthiaEngine {
   }
 
   private getFloorHeight(x: number, z: number): number {
+    if (this.activeInterior) return 0;
     const checkRamp = (r: {minX: number; maxX: number; startZ: number; endZ: number}) => {
       if (x >= r.minX && x <= r.maxX && z >= r.startZ && z <= r.endZ) {
         const t = (z - r.startZ) / (r.endZ - r.startZ);
@@ -1623,6 +1702,15 @@ export class MyrenthiaEngine {
   }
 
   private canStandAt(x: number, z: number): boolean {
+    if (this.activeInterior) {
+      const s = INTERIOR_SPECS[this.activeInterior];
+      const lx = x - s.centerX;
+      const lz = z - s.centerZ;
+      if (Math.abs(lx) > s.halfW - 0.55) return false;
+      if (Math.abs(lz) > s.halfD - 0.35) return false;
+      return true;
+    }
+
     if (Math.abs(x) > KINGDOM_LAYOUT.innerHalfW) return false;
     if (z < KINGDOM_LAYOUT.innerMinZ || z > KINGDOM_LAYOUT.innerMaxZ) return false;
     for (let i = 0; i < TOWN_OBSTACLES.length; i += 1) {
@@ -1634,25 +1722,49 @@ export class MyrenthiaEngine {
     return true;
   }
 
-  private getNearbyLandmark(): ActiveLandmark {
-    if (this.threatPhase === 'combat') return 'none';
-    const candidates: Array<{id: ActiveLandmark; x: number; z: number; dist: number}> = [
-      {id: 'blacksmith', x: KINGDOM_LAYOUT.forgeSpot.x, z: KINGDOM_LAYOUT.forgeSpot.z, dist: 4.5},
-      {id: 'tavern', x: KINGDOM_LAYOUT.tavernDoor.x, z: KINGDOM_LAYOUT.tavernDoor.z, dist: 4.4},
-      {id: 'inn', x: KINGDOM_LAYOUT.innDoor.x, z: KINGDOM_LAYOUT.innDoor.z, dist: 4.4},
-      {id: 'home', x: KINGDOM_LAYOUT.homeDoor.x, z: KINGDOM_LAYOUT.homeDoor.z, dist: 4.5},
-      {id: 'noticeboard', x: KINGDOM_LAYOUT.noticeboardSpot.x, z: KINGDOM_LAYOUT.noticeboardSpot.z, dist: 3.6},
-    ];
-    let best: ActiveLandmark = 'none';
+  private getNearbyDoorBuilding(): InteriorId | null {
+    if (this.activeInterior || this.threatPhase === 'combat') return null;
+    let best: InteriorId | null = null;
     let bestDist = Infinity;
-    for (const c of candidates) {
-      const d = Math.hypot(this.guardPos.x - c.x, this.guardPos.z - c.z);
-      if (d <= c.dist && d < bestDist) {
+    for (const id of INTERIOR_ORDER) {
+      const s = INTERIOR_SPECS[id];
+      const d = Math.hypot(this.guardPos.x - s.doorX, this.guardPos.z - s.doorZ);
+      if (d <= 3.1 && d < bestDist) {
         bestDist = d;
-        best = c.id;
+        best = id;
       }
     }
     return best;
+  }
+
+  private isNearExitDoor(): boolean {
+    if (!this.activeInterior || this.threatPhase === 'combat') return false;
+    const s = INTERIOR_SPECS[this.activeInterior];
+    const lx = this.guardPos.x - s.centerX;
+    const lz = this.guardPos.z - s.centerZ;
+    return Math.hypot(lx - s.exitDoorLocalX, lz - s.exitDoorLocalZ) <= 2.1;
+  }
+
+  private getNearbyLandmark(): ActiveLandmark {
+    if (this.threatPhase === 'combat') return 'none';
+    if (this.activeInterior) {
+      const s = INTERIOR_SPECS[this.activeInterior];
+      const lx = this.guardPos.x - s.centerX;
+      const lz = this.guardPos.z - s.centerZ;
+      if (Math.hypot(lx - s.interactLocalX, lz - s.interactLocalZ) <= 2.85) {
+        return s.interactLandmark;
+      }
+      return 'none';
+    }
+    if (
+      Math.hypot(
+        this.guardPos.x - KINGDOM_LAYOUT.noticeboardSpot.x,
+        this.guardPos.z - KINGDOM_LAYOUT.noticeboardSpot.z,
+      ) <= 3.4
+    ) {
+      return 'noticeboard';
+    }
+    return 'none';
   }
 
   private applyLockedCameraMode(phase: ThreatPhase): void {
@@ -1751,6 +1863,7 @@ export class MyrenthiaEngine {
 
     if (
       !this.activeWaypoint ||
+      this.activeInterior !== null ||
       this.introPhase !== 'gameplay' ||
       this.threatPhase === 'combat'
     ) {
@@ -1894,6 +2007,13 @@ export class MyrenthiaEngine {
     );
     this.spawnTimer = 0.5;
 
+    // Exit any interior cleanly before rallying to the south wall battlements
+    if (this.activeInterior) {
+      this.interiors?.rooms.get(this.activeInterior)?.setEnabled(false);
+      this.activeInterior = null;
+      this.interiorLight?.setEnabled(false);
+    }
+
     // Station player firmly on the south battlements in locked stationary FPV
     this.guardPos.set(0, KINGDOM_LAYOUT.wallY, 32.8);
     this.guardYaw = 0;
@@ -2007,6 +2127,7 @@ export class MyrenthiaEngine {
       damage,
       gold,
       attackCooldown: 0.6,
+      rangedCooldown: 2.8 + Math.random() * 3.8,
       phase: Math.random() * Math.PI * 2,
       hitFlash: 0,
       radius: 0.88 * scale,
@@ -2126,13 +2247,52 @@ export class MyrenthiaEngine {
     });
     this.updateDustMotes(dt);
 
-    // Handle sleep fade sequence cleanly
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 2.6);
+
+    // Handle player death respawn inside Guard House (+1 day, gold penalty, wounded HP)
+    if (this.respawning) {
+      this.respawnTimer += dt;
+      if (!this.respawnExecuted && this.respawnTimer >= 0.75) {
+        this.respawnExecuted = true;
+        this.clearAllCombatEntities();
+        const {lostGold, tick} = this.kingdom.handlePlayerDeathRespawn();
+        this.respawnLostGold = lostGold;
+        this.guardHp = 35;
+        this.threatPhase = 'peace';
+        this.threatType = 'none';
+        this.pendingThreatType = 'none';
+        this.waveElapsedSec = 0;
+        this.waveDurationSec = 0;
+        this.waveTotalEnemies = 0;
+        this.openLandmark = 'none';
+        this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
+        this.handleKingdomTick(tick);
+        this.placePlayerInsideInterior('home', true);
+        this.applyLockedCameraMode('peace');
+      }
+      if (this.respawnTimer >= 2.2) {
+        this.respawning = false;
+        this.respawnTimer = 0;
+        this.respawnExecuted = false;
+        this.setBanner(
+          `Woke up in Guard House · Day +1 · -${this.respawnLostGold}g. Visit the Hospital to heal.`,
+        );
+        this.emitHud();
+      }
+      return;
+    }
+
+    // Handle sleep fade sequence cleanly (supports Sleep & Save OR Sleep without saving!)
     if (this.sleeping) {
       this.sleepTimer += dt;
       if (!this.sleepExecuted && this.sleepTimer >= 0.45 && this.sleepPendingMode) {
         this.sleepExecuted = true;
-        const tick = this.kingdom.sleepDays(this.sleepPendingMode);
-        this.guardHp = this.guardMaxHp;
+        const tick = this.kingdom.sleepDays(this.sleepPendingMode, this.sleepSaveAfter);
+        if (this.sleepHealAmount > 0) {
+          this.guardHp = Math.min(this.guardMaxHp, this.guardHp + this.sleepHealAmount);
+          this.kingdom.data.playerHp = Math.round(this.guardHp);
+          if (this.sleepSaveAfter) this.kingdom.save();
+        }
         this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
         this.handleKingdomTick(tick);
       }
@@ -2140,6 +2300,7 @@ export class MyrenthiaEngine {
         this.sleeping = false;
         this.sleepTimer = 0;
         this.sleepPendingMode = null;
+        this.sleepHealAmount = 0;
         this.sleepLabel = null;
         this.emitHud();
       }
@@ -2196,9 +2357,7 @@ export class MyrenthiaEngine {
     this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
     this.handleKingdomTick(tick);
 
-    if (this.threatPhase !== 'combat' && this.guardHp < this.guardMaxHp) {
-      this.guardHp = Math.min(this.guardMaxHp, this.guardHp + dt * 2.5);
-    }
+    // NOTE: No automatic full HP regen in Peace Mode — visit the Hospital (or Inn/Tavern/Market) to heal!
 
     // 2. Player movement / locked chase TPV (Peace/Warning) or stationary aim FPV (Combat)
     this.updatePlayer(dt);
@@ -2372,9 +2531,10 @@ export class MyrenthiaEngine {
     const targetAlpha = baseAlpha + this.camLookOffsetYaw;
     const targetBeta = Math.max(0.45, Math.min(1.48, TPV_DEFAULT_BETA + this.camLookOffsetPitch));
     const followRate = this.camLookDragging ? 1 : Math.min(1, dt * 11.0);
+    const targetRadius = this.activeInterior ? TPV_INTERIOR_RADIUS : TPV_DEFAULT_RADIUS;
     cam.alpha = lerpAngle(cam.alpha, targetAlpha, followRate);
     cam.beta = mixNum(cam.beta, targetBeta, followRate);
-    cam.radius = mixNum(cam.radius, TPV_DEFAULT_RADIUS, Math.min(1, dt * 10.0));
+    cam.radius = mixNum(cam.radius, targetRadius, Math.min(1, dt * 10.0));
     const pivot = new Vector3(
       this.guardPos.x + sx,
       this.guardPos.y + TPV_TARGET_Y + sy,
@@ -2511,6 +2671,21 @@ export class MyrenthiaEngine {
           Math.abs(Math.sin(e.phase)) * 0.14 +
           (e.kind === 'hulker' ? 1.28 : e.kind === 'rival_knight' ? 0.96 : 0.72);
         e.root.rotation.y = Math.atan2(dx, -dz) + Math.PI;
+
+        // Enemies hurl ranged bolts/rocks at the player on the south wall!
+        if (this.threatPhase === 'combat' && e.root.position.z < 74 && e.root.position.z > 37) {
+          e.rangedCooldown -= dt;
+          if (e.rangedCooldown <= 0) {
+            e.rangedCooldown =
+              e.kind === 'rival_soldier' || e.kind === 'rival_knight'
+                ? 3.2 + Math.random() * 2.4
+                : 4.5 + Math.random() * 3.5;
+            this.spawnEnemyAttack(
+              new Vector3(e.root.position.x, 1.5, e.root.position.z),
+              Math.max(5, Math.round(e.damage * 0.7)),
+            );
+          }
+        }
       } else {
         e.attackCooldown -= dt;
         if (e.attackCooldown <= 0) {
@@ -2532,6 +2707,81 @@ export class MyrenthiaEngine {
         }
       }
     }
+
+    // Update enemy projectiles flying toward the player's wall post
+    for (let i = this.enemyAttacks.length - 1; i >= 0; i -= 1) {
+      const a = this.enemyAttacks[i];
+      a.life -= dt;
+      a.mesh.position.addInPlace(a.velocity.scale(dt));
+      const playerEye = new Vector3(0, KINGDOM_LAYOUT.wallY + 1.4, 32.8);
+      if (a.mesh.position.z <= 34.4 || Vector3.Distance(a.mesh.position, playerEye) < 1.9) {
+        this.applyDamageToPlayer(a.damage);
+        a.mesh.dispose();
+        this.enemyAttacks.splice(i, 1);
+      } else if (a.life <= 0) {
+        a.mesh.dispose();
+        this.enemyAttacks.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnEnemyAttack(origin: Vector3, damage: number): void {
+    if (!this.scene || !this.enemyAttackMat || this.enemyAttacks.length >= 14) return;
+    const mesh = MeshBuilder.CreateSphere(`ebolt-${Math.random()}`, {diameter: 0.34, segments: 5}, this.scene);
+    mesh.position.copyFrom(origin);
+    mesh.material = this.enemyAttackMat;
+    this.glowMeshes.add(mesh);
+
+    const target = new Vector3(
+      (Math.random() - 0.5) * 1.1,
+      KINGDOM_LAYOUT.wallY + 1.35 + (Math.random() - 0.5) * 0.4,
+      32.8,
+    );
+    const velocity = target.subtract(origin).normalize().scale(22);
+    this.enemyAttacks.push({mesh, velocity, damage, life: 4.5});
+  }
+
+  private applyDamageToPlayer(amount: number): void {
+    if (this.threatPhase !== 'combat' || this.respawning || this.gameOver) return;
+    this.guardHp = Math.max(0, this.guardHp - amount);
+    this.kingdom.data.playerHp = Math.round(this.guardHp);
+    this.damageFlash = 1.0;
+    this.screenShake = Math.max(this.screenShake, 0.55);
+    playGateImpact();
+
+    if (this.guardHp <= 0) {
+      this.triggerPlayerDeath();
+    } else {
+      this.emitHud();
+    }
+  }
+
+  private triggerPlayerDeath(): void {
+    if (this.respawning) return;
+    this.respawning = true;
+    this.respawnTimer = 0;
+    this.respawnExecuted = false;
+    this.openLandmark = 'none';
+    this.setBanner('You have fallen in battle…');
+    this.emitHud();
+  }
+
+  private clearAllCombatEntities(): void {
+    for (const e of this.enemies) e.root.dispose(false, true);
+    this.enemies = [];
+    for (const p of this.projectiles) {
+      p.mesh.setEnabled(false);
+      this.projectilePool.push(p.mesh);
+    }
+    this.projectiles = [];
+    for (const a of this.enemyAttacks) a.mesh.dispose();
+    this.enemyAttacks = [];
+    for (const c of this.coins) {
+      c.mesh.setEnabled(false);
+      this.coinPool.push(c.mesh);
+    }
+    this.coins = [];
+    this.pendingSpawns = [];
   }
 
   private updateProjectiles(dt: number): void {
@@ -2618,14 +2868,99 @@ export class MyrenthiaEngine {
     this.bannerTimer = 4.6;
   }
 
-  // ===== Public HUD & Landmark Controls =====
+  // ===== Public HUD, Interior & Landmark Controls =====
+
+  private placePlayerInsideInterior(id: InteriorId, atWakeSpot = false): void {
+    if (this.activeInterior) {
+      this.interiors?.rooms.get(this.activeInterior)?.setEnabled(false);
+    }
+    const spec = INTERIOR_SPECS[id];
+    this.activeInterior = id;
+    this.interiors?.rooms.get(id)?.setEnabled(true);
+    this.interiorLight?.position.set(spec.centerX, 4.0, spec.centerZ);
+    this.interiorLight?.setEnabled(true);
+    this.waypointArrow?.setEnabled(false);
+    this.waypointBeacon?.setEnabled(false);
+
+    const lx = atWakeSpot && spec.wakeLocalX !== undefined ? spec.wakeLocalX : spec.enterLocalX;
+    const lz = atWakeSpot && spec.wakeLocalZ !== undefined ? spec.wakeLocalZ : spec.enterLocalZ;
+    this.guardPos.set(spec.centerX + lx, 0, spec.centerZ + lz);
+    this.guardYaw = atWakeSpot && spec.wakeYaw !== undefined ? spec.wakeYaw : spec.enterYaw;
+    this.camLookDragging = false;
+    this.camLookOffsetYaw = 0;
+    this.camLookOffsetPitch = 0;
+  }
+
+  enterBuilding(id: InteriorId): void {
+    if (this.introPhase !== 'gameplay' || this.threatPhase === 'combat' || this.sleeping || this.respawning) return;
+    this.openLandmark = 'none';
+    this.placePlayerInsideInterior(id, false);
+    if (this.camera) {
+      this.camera.radius = TPV_INTERIOR_RADIUS;
+      this.camera.beta = TPV_DEFAULT_BETA;
+      this.camera.alpha = -this.guardYaw - Math.PI / 2;
+      this.camera.setTarget(
+        new Vector3(this.guardPos.x, this.guardPos.y + TPV_TARGET_Y, this.guardPos.z),
+        false,
+        true,
+        true,
+      );
+      this.camera.getViewMatrix(true);
+    }
+    this.setBanner(`Inside ${INTERIOR_SPECS[id].label}`);
+    this.emitHud();
+  }
+
+  exitBuilding(): void {
+    if (!this.activeInterior) return;
+    const spec = INTERIOR_SPECS[this.activeInterior];
+    this.interiors?.rooms.get(this.activeInterior)?.setEnabled(false);
+    this.activeInterior = null;
+    this.interiorLight?.setEnabled(false);
+    this.openLandmark = 'none';
+
+    this.guardPos.set(spec.doorX, 0, spec.doorZ);
+    this.guardYaw = spec.exitYaw;
+    this.camLookDragging = false;
+    this.camLookOffsetYaw = 0;
+    this.camLookOffsetPitch = 0;
+    if (this.camera) {
+      this.camera.radius = TPV_DEFAULT_RADIUS;
+      this.camera.beta = TPV_DEFAULT_BETA;
+      this.camera.alpha = -this.guardYaw - Math.PI / 2;
+      this.camera.setTarget(
+        new Vector3(this.guardPos.x, this.guardPos.y + TPV_TARGET_Y, this.guardPos.z),
+        false,
+        true,
+        true,
+      );
+      this.camera.getViewMatrix(true);
+    }
+    this.emitHud();
+  }
 
   interactNearby(): void {
-    if (this.introPhase !== 'gameplay' || this.sleeping || this.threatPhase === 'combat') return;
+    if (
+      this.introPhase !== 'gameplay' ||
+      this.sleeping ||
+      this.respawning ||
+      this.threatPhase === 'combat'
+    ) {
+      return;
+    }
+    if (this.activeInterior && this.isNearExitDoor()) {
+      this.exitBuilding();
+      return;
+    }
     const nearby = this.getNearbyLandmark();
     if (nearby !== 'none') {
       this.openLandmark = nearby;
       this.emitHud();
+      return;
+    }
+    const doorId = this.getNearbyDoorBuilding();
+    if (doorId) {
+      this.enterBuilding(doorId);
     }
   }
 
@@ -2637,6 +2972,7 @@ export class MyrenthiaEngine {
   }
 
   saveCheckpoint(): void {
+    this.kingdom.data.playerHp = Math.round(this.guardHp);
     this.kingdom.save();
     playCoinReward();
     this.setBanner(`Progress saved · Year ${this.kingdom.year} ${this.kingdom.season} Day ${this.kingdom.dayOfMonth}`);
@@ -2644,14 +2980,96 @@ export class MyrenthiaEngine {
     this.emitHud();
   }
 
-  sleepAtHome(mode: 'dawn' | 'week'): void {
-    if (this.introPhase !== 'gameplay' || this.sleeping || this.threatPhase !== 'peace' || this.gameOver) return;
+  sleepAtHome(mode: 'dawn' | 'week', saveAfter = true): void {
+    if (
+      this.introPhase !== 'gameplay' ||
+      this.sleeping ||
+      this.respawning ||
+      this.threatPhase !== 'peace' ||
+      this.gameOver
+    ) {
+      return;
+    }
     this.openLandmark = 'none';
     this.sleeping = true;
     this.sleepTimer = 0;
     this.sleepExecuted = false;
     this.sleepPendingMode = mode;
-    this.sleepLabel = mode === 'week' ? 'A week passes in Myrenthia…' : 'Sleeping until dawn & saving…';
+    this.sleepSaveAfter = saveAfter;
+    this.sleepHealAmount = 20;
+    this.sleepLabel =
+      mode === 'week'
+        ? saveAfter
+          ? 'A week passes (Saving)…'
+          : 'A week passes (Not saved)…'
+        : saveAfter
+          ? 'Sleeping until dawn & saving…'
+          : 'Sleeping until dawn (Not saved)…';
+    this.emitHud();
+  }
+
+  buyHospitalMedicine(): void {
+    const d = this.kingdom.data;
+    if (this.guardHp >= this.guardMaxHp) {
+      this.setBanner('You are already at full health.');
+      this.emitHud();
+      return;
+    }
+    if (d.gold < HOSPITAL_MEDICINE_COST) {
+      this.setBanner(`Need ${HOSPITAL_MEDICINE_COST}g for Healing Medicine.`);
+      this.emitHud();
+      return;
+    }
+    d.gold -= HOSPITAL_MEDICINE_COST;
+    this.guardHp = this.guardMaxHp;
+    d.playerHp = this.guardMaxHp;
+    this.kingdom.save();
+    playCoinReward();
+    this.setBanner('Drank Healing Medicine — Health fully restored!');
+    this.openLandmark = 'none';
+    this.emitHud();
+  }
+
+  useFreeBandage(): void {
+    if (this.guardHp >= this.guardMaxHp) return;
+    this.guardHp = Math.min(this.guardMaxHp, this.guardHp + 25);
+    this.kingdom.data.playerHp = Math.round(this.guardHp);
+    playCoinReward();
+    this.setBanner('Doctor applied a basic herbal bandage (+25 HP).');
+    this.openLandmark = 'none';
+    this.emitHud();
+  }
+
+  buyMarketTonic(): void {
+    const d = this.kingdom.data;
+    if (this.guardHp >= this.guardMaxHp) {
+      this.setBanner('Already at full health.');
+      this.emitHud();
+      return;
+    }
+    if (d.gold < MARKET_TONIC_COST) {
+      this.setBanner(`Need ${MARKET_TONIC_COST}g for a Travel Tonic.`);
+      this.emitHud();
+      return;
+    }
+    d.gold -= MARKET_TONIC_COST;
+    this.guardHp = Math.min(this.guardMaxHp, this.guardHp + 40);
+    d.playerHp = Math.round(this.guardHp);
+    this.kingdom.save();
+    playCoinReward();
+    this.setBanner('Drank Travel Tonic (+40 HP).');
+    this.openLandmark = 'none';
+    this.emitHud();
+  }
+
+  buyMarketTimber(): void {
+    const d = this.kingdom.data;
+    if (d.gold < MARKET_TIMBER_COST || d.gateHp >= d.gateMaxHp) return;
+    d.gold -= MARKET_TIMBER_COST;
+    this.kingdom.repairGate(50);
+    playCoinReward();
+    this.setBanner('Timber delivered — South Gate reinforced (+50 HP).');
+    this.openLandmark = 'none';
     this.emitHud();
   }
 
@@ -2663,9 +3081,11 @@ export class MyrenthiaEngine {
       return;
     }
     d.gold -= TAVERN_DRINK_COST;
+    this.guardHp = Math.min(this.guardMaxHp, this.guardHp + 15);
+    d.playerHp = Math.round(this.guardHp);
     this.kingdom.advanceHours(1.0);
     playCoinReward();
-    this.setBanner('Warm ale & roast bread — +1 hour passed.');
+    this.setBanner('Warm ale & roast bread (+1h · +15 HP).');
     this.openLandmark = 'none';
     this.emitHud();
   }
@@ -2684,7 +3104,9 @@ export class MyrenthiaEngine {
     this.sleepTimer = 0;
     this.sleepExecuted = false;
     this.sleepPendingMode = 'dawn';
-    this.sleepLabel = 'Resting at the Traveler\'s Inn…';
+    this.sleepSaveAfter = true;
+    this.sleepHealAmount = 35;
+    this.sleepLabel = "Resting at the Traveler's Inn (+35 HP)…";
     this.emitHud();
   }
 
@@ -2864,6 +3286,9 @@ export class MyrenthiaEngine {
       hourOfDay: this.kingdom.hourOfDay,
       timePeriod: this.kingdom.timePeriod,
       clockText: this.kingdom.clockText,
+      playerHp: Math.round(this.guardHp),
+      playerMaxHp: this.guardMaxHp,
+      damageFlash: this.damageFlash,
       gateHp: Math.round(d.gateHp),
       gateMaxHp: d.gateMaxHp,
       gold: d.gold,
@@ -2889,15 +3314,20 @@ export class MyrenthiaEngine {
       waveDurationSec: this.waveDurationSec,
       waveTotalEnemies: this.waveTotalEnemies,
       enemiesRemaining: this.enemies.length + this.pendingSpawns.length,
+      activeInterior: this.activeInterior,
+      nearDoorBuilding: this.getNearbyDoorBuilding(),
+      nearExitDoor: this.isNearExitDoor(),
       nearbyLandmark: this.getNearbyLandmark(),
       openLandmark: this.openLandmark,
-      playerX: this.guardPos.x,
-      playerZ: this.guardPos.z,
+      playerX: this.activeInterior ? INTERIOR_SPECS[this.activeInterior].doorX : this.guardPos.x,
+      playerZ: this.activeInterior ? INTERIOR_SPECS[this.activeInterior].doorZ : this.guardPos.z,
       playerYaw: this.guardYaw,
       activeWaypoint: this.activeWaypoint,
       waypointDistance,
       sleeping: this.sleeping,
       sleepLabel: this.sleepLabel,
+      respawning: this.respawning,
+      respawnLostGold: this.respawnLostGold,
       gameOver: this.gameOver,
       banner: this.bannerMessage,
       webglError: this.webglError,
@@ -2909,6 +3339,7 @@ export class MyrenthiaEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.kingdom.data.playerHp = Math.round(this.guardHp);
     this.kingdom.save();
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
@@ -2916,6 +3347,10 @@ export class MyrenthiaEngine {
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    for (const a of this.enemyAttacks) a.mesh.dispose();
+    this.enemyAttacks = [];
+    this.enemyAttackMat?.dispose();
+    this.interiors?.dispose();
     for (const ps of this.particleSystems) ps.dispose();
     this.particleSystems = [];
     this.glowLayer?.dispose();

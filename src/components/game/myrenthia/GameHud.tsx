@@ -9,7 +9,10 @@ import {
   Calendar,
   Coins,
   Crosshair,
+  Crown,
+  DoorOpen,
   Hammer,
+  Heart,
   Home,
   LogOut,
   Map as MapIcon,
@@ -17,10 +20,13 @@ import {
   Navigation,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Save,
   Shield,
+  Skull,
   Sparkles,
+  Store,
   Sun,
   Swords,
   Timer,
@@ -30,8 +36,11 @@ import {
   FESTIVAL_SCHEDULE,
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
+  HOSPITAL_MEDICINE_COST,
   INN_STAY_COST,
   MAP_LOCATIONS,
+  MARKET_TIMBER_COST,
+  MARKET_TONIC_COST,
   TAVERN_DRINK_COST,
   TOWN_OBSTACLES,
   WEAPONS,
@@ -39,6 +48,7 @@ import {
   getUpgradeCost,
   getWeaponDamage,
 } from './constants';
+import {INTERIOR_SPECS} from './interiors';
 import {MyrenthiaCrest} from './MyrenthiaCrest';
 import type {MyrenthiaEngine} from './MyrenthiaEngine';
 import {playMenuPress} from './uiAudio';
@@ -60,9 +70,12 @@ interface GameHudProps {
 
 const LANDMARK_META: Record<Exclude<ActiveLandmark, 'none'>, {label: string; sub: string}> = {
   blacksmith: {label: 'Blacksmith', sub: 'Buy, upgrade weapons & repair gate'},
-  tavern: {label: 'Tavern & Bar', sub: 'Warm ale & supper'},
-  inn: {label: "Traveler's Inn", sub: 'Private room until dawn'},
-  home: {label: 'Guard House', sub: 'Checkpoint, sleep & save'},
+  tavern: {label: 'Tavern & Bar', sub: 'Warm ale & supper (+15 HP)'},
+  inn: {label: "Traveler's Inn", sub: 'Private room until dawn (+35 HP)'},
+  home: {label: 'Guard House Bed', sub: 'Sleep, save progress, or checkpoint'},
+  hospital: {label: 'Royal Infirmary', sub: 'Doctor & full healing medicine'},
+  market: {label: 'Market Hall', sub: 'Travel tonics & repair timber'},
+  keep: {label: "Lord's Keep", sub: 'Realm overview & garrison status'},
   noticeboard: {label: 'Noticeboard', sub: 'Scheduled festivals'},
 };
 
@@ -118,6 +131,8 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const canUpgrade = !isMax && hud.gold >= upgradeCost;
   const canRepair = hud.gold >= GATE_REPAIR_COST && hud.gateHp < hud.gateMaxHp;
   const gatePct = Math.max(0, Math.min(100, (hud.gateHp / Math.max(1, hud.gateMaxHp)) * 100));
+  const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
+  const isHurt = hud.playerHp < hud.playerMaxHp;
 
   const waveRemainingSec = Math.max(0, hud.waveDurationSec - hud.waveElapsedSec);
   const waveTimePct =
@@ -287,6 +302,19 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         )}
       </AnimatePresence>
 
+      {/* Red Damage Vignette Flash when enemy projectiles hit the player */}
+      {hud.damageFlash > 0.02 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-25"
+          style={{
+            opacity: Math.min(1, hud.damageFlash) * 0.45,
+            background:
+              'radial-gradient(circle at center, transparent 36%, rgba(185, 24, 24, 0.85) 100%)',
+          }}
+        />
+      )}
+
       {/* Sleep / Overnight transition */}
       <AnimatePresence>
         {hud.sleeping && (
@@ -306,11 +334,38 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         )}
       </AnimatePresence>
 
+      {/* Player Death & Respawn Veil */}
+      <AnimatePresence>
+        {hud.respawning && (
+          <motion.div
+            key="respawning-veil"
+            initial={{opacity: 0}}
+            animate={{opacity: 1}}
+            exit={{opacity: 0}}
+            transition={{duration: 0.38}}
+            className="pointer-events-auto absolute inset-0 z-50 flex flex-col items-center justify-center bg-gradient-to-b from-[#1A0808]/96 via-[#120607]/98 to-[#090405]/98 px-6 text-center"
+          >
+            <Skull className="h-9 w-9 text-[#E06868]" aria-hidden="true" />
+            <h2 className="myrenthia-title-gold mt-3 text-2xl font-bold tracking-[0.14em]">
+              You Have Fallen
+            </h2>
+            <p className="mt-2 text-xs text-[#DFC4BE]">
+              Waking in Guard House · Day +1
+              {hud.respawnLostGold > 0 ? ` · -${hud.respawnLostGold}g respawn fee` : ''}
+            </p>
+            <p className="mt-1 text-[11px] text-[#B89790]">
+              Visit the Hospital to drink medicine and restore full HP.
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Peace / Warning Mode Full-Screen Camera Orbit Drag Layer (separate from joystick; auto-returns behind guard on release) */}
       {hud.introPhase === 'gameplay' &&
         !isCombat &&
         hud.openLandmark === 'none' &&
         !hud.paused &&
+        !hud.respawning &&
         !hud.gameOver && (
           <div
             onPointerDown={startCamDrag}
@@ -397,6 +452,28 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 </span>
               </div>
 
+              {hud.activeInterior && (
+                <>
+                  <span className="h-3.5 w-px bg-[#E5C17A]/22" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#EBD6A7]">
+                    <DoorOpen className="h-3 w-3 text-[#DFBC72]" aria-hidden="true" />
+                    Inside {INTERIOR_SPECS[hud.activeInterior].label}
+                  </span>
+                </>
+              )}
+
+              {isHurt && (
+                <>
+                  <span className="h-3.5 w-px bg-[#E5C17A]/22" aria-hidden="true" />
+                  <div className="inline-flex items-center gap-1 text-[#F4938E]">
+                    <Heart className="h-3.5 w-3.5 fill-[#D95050] text-[#F4938E]" aria-hidden="true" />
+                    <span className="font-mono text-xs font-bold tabular-nums">
+                      {hud.playerHp}/{hud.playerMaxHp}
+                    </span>
+                  </div>
+                </>
+              )}
+
               {hud.festivalName && (
                 <>
                   <span className="h-3.5 w-px bg-[#E5C17A]/22" aria-hidden="true" />
@@ -439,6 +516,23 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               <div className="flex items-center gap-1.5 text-xs text-[#F3D0C4] tabular-nums">
                 <span className="font-mono font-bold text-[#F59A7C]">{hud.enemiesRemaining}</span>
                 <span className="text-[11px] text-[#E6DBD2]/80">/ {hud.waveTotalEnemies}</span>
+              </div>
+
+              <span className="h-3.5 w-px bg-[#E5C17A]/22" aria-hidden="true" />
+
+              <div className="flex items-center gap-1.5">
+                <Heart className="h-3.5 w-3.5 fill-[#C93B3B] text-[#F28C8C]" aria-hidden="true" />
+                <div className="flex flex-col">
+                  <span className="font-mono text-[10px] leading-none text-[#FAD4D4] tabular-nums">
+                    {hud.playerHp}/{hud.playerMaxHp}
+                  </span>
+                  <div className="mt-0.5 h-1.5 w-16 overflow-hidden bg-black/55">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#9E2A2A] to-[#EF6B6B] transition-all duration-150"
+                      style={{width: `${hpPct}%`}}
+                    />
+                  </div>
+                </div>
               </div>
 
               <span className="h-3.5 w-px bg-[#E5C17A]/22" aria-hidden="true" />
@@ -809,24 +903,66 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         )}
       </AnimatePresence>
 
-      {/* ===== TOWN LANDMARK CONTEXT PROMPT (Peace/Warning only) ===== */}
-      {hud.introPhase === 'gameplay' && !isCombat && nearbyMeta && hud.openLandmark === 'none' && !hud.paused && !hud.gameOver && (
-        <div className="pointer-events-auto mx-auto mb-auto mt-4">
-          <button
-            type="button"
-            onClick={() => {
-              playMenuPress();
-              engineRef.current?.interactNearby();
-            }}
-            className="myrenthia-btn-gold inline-flex cursor-pointer items-center gap-2 px-4 py-2 text-xs font-bold tracking-[0.04em]"
-          >
-            <span className="border border-[#1A1308]/40 bg-[#1A1308]/15 px-1.5 py-0.5 font-mono text-[10px]">
-              E
-            </span>
-            <span>{nearbyMeta.label}</span>
-          </button>
-        </div>
-      )}
+      {/* ===== CONTEXTUAL INTERACT PROMPT (Exit Door / Indoor NPC or Bed / Enter Door / Noticeboard) ===== */}
+      {hud.introPhase === 'gameplay' &&
+        !isCombat &&
+        hud.openLandmark === 'none' &&
+        !hud.paused &&
+        !hud.respawning &&
+        !hud.gameOver &&
+        (hud.nearExitDoor && hud.activeInterior ? (
+          <div className="pointer-events-auto mx-auto mb-auto mt-4">
+            <button
+              type="button"
+              onClick={() => {
+                playMenuPress();
+                engineRef.current?.exitBuilding();
+              }}
+              className="myrenthia-btn-gold inline-flex cursor-pointer items-center gap-2 px-4 py-2 text-xs font-bold tracking-[0.04em]"
+            >
+              <span className="border border-[#1A1308]/40 bg-[#1A1308]/15 px-1.5 py-0.5 font-mono text-[10px]">
+                E
+              </span>
+              <DoorOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Exit {INTERIOR_SPECS[hud.activeInterior].label}</span>
+            </button>
+          </div>
+        ) : nearbyMeta ? (
+          <div className="pointer-events-auto mx-auto mb-auto mt-4">
+            <button
+              type="button"
+              onClick={() => {
+                playMenuPress();
+                engineRef.current?.interactNearby();
+              }}
+              className="myrenthia-btn-gold inline-flex cursor-pointer items-center gap-2 px-4 py-2 text-xs font-bold tracking-[0.04em]"
+            >
+              <span className="border border-[#1A1308]/40 bg-[#1A1308]/15 px-1.5 py-0.5 font-mono text-[10px]">
+                E
+              </span>
+              <span>{nearbyMeta.label}</span>
+            </button>
+          </div>
+        ) : hud.nearDoorBuilding ? (
+          <div className="pointer-events-auto mx-auto mb-auto mt-4">
+            <button
+              type="button"
+              onClick={() => {
+                playMenuPress();
+                if (hud.nearDoorBuilding) {
+                  engineRef.current?.enterBuilding(hud.nearDoorBuilding);
+                }
+              }}
+              className="myrenthia-btn-gold inline-flex cursor-pointer items-center gap-2 px-4 py-2 text-xs font-bold tracking-[0.04em]"
+            >
+              <span className="border border-[#1A1308]/40 bg-[#1A1308]/15 px-1.5 py-0.5 font-mono text-[10px]">
+                E
+              </span>
+              <DoorOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Enter {INTERIOR_SPECS[hud.nearDoorBuilding].label}</span>
+            </button>
+          </div>
+        ) : null)}
 
       {/* Spacer pushes bottom controls to bottom edge */}
       <div className="flex-1" />
@@ -948,6 +1084,15 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                   {hud.openLandmark === 'home' && (
                     <Home className="h-5 w-5 text-[#E5C17A]" aria-hidden="true" />
                   )}
+                  {hud.openLandmark === 'hospital' && (
+                    <Plus className="h-5 w-5 text-[#67D9A1]" aria-hidden="true" />
+                  )}
+                  {hud.openLandmark === 'market' && (
+                    <Store className="h-5 w-5 text-[#E5C17A]" aria-hidden="true" />
+                  )}
+                  {hud.openLandmark === 'keep' && (
+                    <Crown className="h-5 w-5 text-[#E5C17A]" aria-hidden="true" />
+                  )}
                   {hud.openLandmark === 'noticeboard' && (
                     <Calendar className="h-5 w-5 text-[#E5C17A]" aria-hidden="true" />
                   )}
@@ -1041,7 +1186,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 {hud.openLandmark === 'tavern' && (
                   <>
                     <p className="text-[#C7CFD7]">
-                      Share a mug of warm ale with the town watch. Time passes by 1 hour.
+                      Share a mug of warm ale with the town watch. Passes 1 hour and restores +15 HP.
                     </p>
                     <button
                       type="button"
@@ -1050,7 +1195,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                       className="myrenthia-btn-gold inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       <Beer className="h-4 w-4" aria-hidden="true" />
-                      <span>Order Ale & Supper ({TAVERN_DRINK_COST}g)</span>
+                      <span>Order Ale & Supper ({TAVERN_DRINK_COST}g · +1h · +15 HP)</span>
                     </button>
                   </>
                 )}
@@ -1059,7 +1204,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                 {hud.openLandmark === 'inn' && (
                   <>
                     <p className="text-[#C7CFD7]">
-                      Rent a warm bed until dawn (06:00) and automatically save your chronicle.
+                      Rent a warm bed until dawn (06:00), save your chronicle, and restore +35 HP.
                     </p>
                     <button
                       type="button"
@@ -1069,45 +1214,197 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
                     >
                       <BedDouble className="h-4 w-4" aria-hidden="true" />
                       <span>
-                        {isWarning ? 'Cannot sleep during alert' : `Rest Until Dawn (${INN_STAY_COST}g)`}
+                        {isWarning
+                          ? 'Cannot sleep during alert'
+                          : `Rest Until Dawn (${INN_STAY_COST}g · save · +35 HP)`}
                       </span>
                     </button>
                   </>
                 )}
 
-                {/* GUARD HOUSE (CHECKPOINT / SAVE / SLEEP) */}
+                {/* GUARD HOUSE (BED: Sleep & Save / Sleep No Save / Save Only) */}
                 {hud.openLandmark === 'home' && (
                   <div className="space-y-2">
                     <p className="text-[#C7CFD7]">
-                      Your quarters in Myrenthia. Save your progress freely or rest to advance the calendar.
+                      Your bed inside the Guard House. Choose how you wish to rest or save your watch.
                     </p>
                     <button
                       type="button"
-                      onClick={() => engineRef.current?.saveCheckpoint()}
-                      className="myrenthia-btn-gold inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold"
+                      disabled={isWarning}
+                      onClick={() => engineRef.current?.sleepAtHome('dawn', true)}
+                      className="myrenthia-btn-gold inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
                     >
-                      <Save className="h-4 w-4" aria-hidden="true" />
-                      <span>Save Progress Now</span>
+                      <BedDouble className="h-4 w-4" aria-hidden="true" />
+                      <span>{isWarning ? 'Cannot sleep during alert' : 'Sleep & Save'}</span>
                     </button>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         disabled={isWarning}
-                        onClick={() => engineRef.current?.sleepAtHome('dawn')}
+                        onClick={() => engineRef.current?.sleepAtHome('dawn', false)}
                         className="myrenthia-btn-iron inline-flex cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Sleep to Dawn</span>
+                        <span>Sleep (No Save)</span>
                       </button>
                       <button
                         type="button"
-                        disabled={isWarning}
-                        onClick={() => engineRef.current?.sleepAtHome('week')}
-                        className="myrenthia-btn-iron inline-flex cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                        onClick={() => engineRef.current?.saveCheckpoint()}
+                        className="myrenthia-btn-iron inline-flex cursor-pointer items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-semibold"
                       >
-                        <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Rest 1 Week</span>
+                        <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Save Only</span>
                       </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isWarning}
+                      onClick={() => engineRef.current?.sleepAtHome('week', true)}
+                      className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 border border-white/12 bg-white/[0.03] px-3 py-1.5 text-[11px] text-[#CFC7B8] transition hover:border-[#E5C17A]/45 disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Rest 1 Week (Save)</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* HOSPITAL / INFIRMARY */}
+                {hud.openLandmark === 'hospital' && (
+                  <div className="space-y-2.5">
+                    <div className="border border-[#67D9A1]/30 bg-[#123024]/45 px-3 py-2">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="inline-flex items-center gap-1.5 text-[#AEE8CB]">
+                          <Heart className="h-3.5 w-3.5 fill-[#4AC789] text-[#AEE8CB]" aria-hidden="true" />
+                          Your Health
+                        </span>
+                        <span className="font-mono font-bold text-[#E6FAF0] tabular-nums">
+                          {hud.playerHp}/{hud.playerMaxHp} HP
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-2 w-full overflow-hidden bg-black/50">
+                        <div
+                          className="h-full bg-gradient-to-r from-[#2D8E63] to-[#67E5A9] transition-all duration-200"
+                          style={{width: `${hpPct}%`}}
+                        />
+                      </div>
+                    </div>
+
+                    <p className="text-[#C7CFD7]">
+                      The royal physician brews restorative tonics. Drink immediately to recover to full strength.
+                    </p>
+
+                    <button
+                      type="button"
+                      disabled={!isHurt || hud.gold < HOSPITAL_MEDICINE_COST}
+                      onClick={() => engineRef.current?.buyHospitalMedicine()}
+                      className="myrenthia-btn-gold inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>
+                        {!isHurt
+                          ? 'Already at Full Health'
+                          : `Buy & Drink Medicine (${HOSPITAL_MEDICINE_COST}g · Full HP)`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!isHurt}
+                      onClick={() => engineRef.current?.useFreeBandage()}
+                      className="myrenthia-btn-iron inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Heart className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Basic Herbal Bandage (Free · +25 HP)</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* MARKET HALL */}
+                {hud.openLandmark === 'market' && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px] text-[#F1D593]">
+                      <span>Your Gold</span>
+                      <span className="font-mono font-bold">{hud.gold}g</span>
+                    </div>
+                    <p className="text-[#C7CFD7]">
+                      Merchants sell traveling remedies and sturdy oak timber for the south gate.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={!isHurt || hud.gold < MARKET_TONIC_COST}
+                      onClick={() => engineRef.current?.buyMarketTonic()}
+                      className="myrenthia-btn-gold inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Heart className="h-4 w-4" aria-hidden="true" />
+                      <span>
+                        {!isHurt
+                          ? 'Travel Tonic (Health Full)'
+                          : `Travel Tonic (${MARKET_TONIC_COST}g · +40 HP)`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={hud.gateHp >= hud.gateMaxHp || hud.gold < MARKET_TIMBER_COST}
+                      onClick={() => engineRef.current?.buyMarketTimber()}
+                      className="myrenthia-btn-iron inline-flex w-full cursor-pointer items-center justify-center gap-2 px-4 py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>
+                        {hud.gateHp >= hud.gateMaxHp
+                          ? 'Timber Crate (Gate Full)'
+                          : `Timber Crate (${MARKET_TIMBER_COST}g · +50 Gate HP)`}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {/* LORD'S KEEP / GREAT HALL */}
+                {hud.openLandmark === 'keep' && (
+                  <div className="space-y-2.5">
+                    <p className="text-[#C7CFD7]">
+                      The steward shares the current ledger of {hud.castleName}.
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                        <p className="text-[10px] text-[#9EA8B3]">Realm Tier</p>
+                        <p className="font-semibold text-[#F4E6C3]">
+                          Tier {hud.castleTier} · {hud.castleName}
+                        </p>
+                      </div>
+                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                        <p className="text-[10px] text-[#9EA8B3]">Population</p>
+                        <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                          {hud.population}
+                        </p>
+                      </div>
+                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                        <p className="text-[10px] text-[#9EA8B3]">Treasury</p>
+                        <p className="font-mono font-semibold text-[#F1D593] tabular-nums">
+                          {hud.treasury}g
+                        </p>
+                      </div>
+                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                        <p className="text-[10px] text-[#9EA8B3]">Food Stock</p>
+                        <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                          {hud.food}
+                        </p>
+                      </div>
+                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                        <p className="text-[10px] text-[#9EA8B3]">Garrison Guards</p>
+                        <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                          {hud.garrisonGuards}
+                        </p>
+                      </div>
+                      <div className="border border-white/10 bg-white/[0.03] px-2.5 py-2">
+                        <p className="text-[10px] text-[#9EA8B3]">Waves / Wars Won</p>
+                        <p className="font-mono font-semibold text-[#F4E6C3] tabular-nums">
+                          {hud.wavesWon} / {hud.warsWon}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="border border-[#E5C17A]/25 bg-[#C9A052]/10 px-3 py-2 text-[11px]">
+                      <span className="text-[#E5C17A]">Next Festival: </span>
+                      <span className="text-[#F6EBD4]">{hud.nextFestivalText}</span>
                     </div>
                   </div>
                 )}

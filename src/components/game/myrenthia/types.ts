@@ -14,7 +14,25 @@ export type ThreatType = 'none' | 'monsters' | 'invasion';
 
 export type ThreatPhase = 'peace' | 'warning' | 'combat';
 
-export type ActiveLandmark = 'none' | 'blacksmith' | 'tavern' | 'inn' | 'home' | 'noticeboard';
+export type InteriorId =
+  | 'home'
+  | 'blacksmith'
+  | 'tavern'
+  | 'inn'
+  | 'hospital'
+  | 'market'
+  | 'keep';
+
+export type ActiveLandmark =
+  | 'none'
+  | 'blacksmith'
+  | 'tavern'
+  | 'inn'
+  | 'home'
+  | 'hospital'
+  | 'market'
+  | 'keep'
+  | 'noticeboard';
 
 export type MapLocationId =
   | 'home'
@@ -22,6 +40,7 @@ export type MapLocationId =
   | 'market'
   | 'tavern'
   | 'inn'
+  | 'hospital'
   | 'noticeboard'
   | 'keep'
   | 'fountain'
@@ -44,6 +63,7 @@ export interface MyrenthiaSaveData {
   day: number;
   season: Season;
   gold: number;
+  playerHp?: number;
   selectedWeapon: WeaponId;
   weaponLevels: Record<WeaponId, number>;
   unlockedWeapons: Record<WeaponId, boolean>;
@@ -75,6 +95,9 @@ export interface MyrenthiaHudSnapshot {
   hourOfDay: number;
   timePeriod: TimePeriod;
   clockText: string;
+  playerHp: number;
+  playerMaxHp: number;
+  damageFlash: number;
   gateHp: number;
   gateMaxHp: number;
   gold: number;
@@ -100,6 +123,9 @@ export interface MyrenthiaHudSnapshot {
   waveDurationSec: number;
   waveTotalEnemies: number;
   enemiesRemaining: number;
+  activeInterior: InteriorId | null;
+  nearDoorBuilding: InteriorId | null;
+  nearExitDoor: boolean;
   nearbyLandmark: ActiveLandmark;
   openLandmark: ActiveLandmark;
   playerX: number;
@@ -109,6 +135,8 @@ export interface MyrenthiaHudSnapshot {
   waypointDistance: number;
   sleeping: boolean;
   sleepLabel: string | null;
+  respawning: boolean;
+  respawnLostGold: number;
   gameOver: boolean;
   banner: string | null;
   webglError: string | null;

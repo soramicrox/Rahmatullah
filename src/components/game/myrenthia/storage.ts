@@ -36,6 +36,8 @@ export function readMyrenthiaSave(): MyrenthiaSaveData | null {
       day,
       season,
       gold: typeof p.gold === 'number' ? Math.max(0, Math.floor(p.gold)) : 60,
+      playerHp:
+        typeof p.playerHp === 'number' ? Math.max(10, Math.min(100, Math.round(p.playerHp))) : 100,
       selectedWeapon,
       weaponLevels: {
         longbow: Math.max(1, Math.min(5, Math.floor(p.weaponLevels?.longbow ?? 1))),
@@ -82,6 +84,7 @@ export function createNewMyrenthiaSave(): MyrenthiaSaveData {
     day: 1,
     season: 'Spring',
     gold: 60,
+    playerHp: 100,
     selectedWeapon: 'longbow',
     weaponLevels: {
       longbow: 1,

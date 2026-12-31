@@ -221,7 +221,7 @@ export class KingdomSimulation {
     this.save();
   }
 
-  sleepDays(mode: 'dawn' | 'week'): KingdomTickResult {
+  sleepDays(mode: 'dawn' | 'week', saveAfter = true): KingdomTickResult {
     const result: KingdomTickResult = {
       newDay: false,
       newSeason: false,
@@ -249,12 +249,31 @@ export class KingdomSimulation {
     if (!result.eventMessage && result.triggerThreat === 'none') {
       result.eventMessage =
         mode === 'week'
-          ? `A week passes · Year ${this.year}, Day ${this.day} (${this.season})`
-          : `Rested until dawn · Day ${this.day} (Progress saved)`;
+          ? saveAfter
+            ? `A week passes · Year ${this.year}, Day ${this.day} (${this.season})`
+            : `A week passes (unsaved) · Day ${this.day}`
+          : saveAfter
+            ? `Rested until dawn · Day ${this.day} (Saved)`
+            : `Rested until dawn · Day ${this.day} (Not saved)`;
     }
 
-    this.save();
+    if (saveAfter) {
+      this.save();
+    }
     return result;
+  }
+
+  /** Advance 1 day after player falls in combat, deduct respawn fee, and push next raid forward. */
+  handlePlayerDeathRespawn(): {lostGold: number; tick: KingdomTickResult} {
+    const fee = Math.min(this.state.gold, Math.max(10, Math.round(this.state.gold * 0.25)));
+    this.state.gold = Math.max(0, this.state.gold - fee);
+    this.state.playerHp = 35;
+    this.state.nextMonsterDay = this.day + 16;
+
+    const tick = this.sleepDays('dawn', false);
+    this.state.energy = 100;
+    this.save();
+    return {lostGold: fee, tick};
   }
 
   markThreatStarted(): number {
