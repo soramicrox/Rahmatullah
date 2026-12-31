@@ -10,9 +10,11 @@ export type Season = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
 
 export type TimePeriod = 'Dawn' | 'Morning' | 'Afternoon' | 'Dusk' | 'Night';
 
-export type CameraMode = 'tpv' | 'fpv';
-
 export type ThreatType = 'none' | 'monsters' | 'invasion';
+
+export type ThreatPhase = 'peace' | 'warning' | 'combat';
+
+export type ActiveLandmark = 'none' | 'blacksmith' | 'tavern' | 'inn' | 'home' | 'noticeboard';
 
 export type WeaponId = 'longbow' | 'crossbow' | 'arbalest';
 
@@ -57,14 +59,11 @@ export interface MyrenthiaHudSnapshot {
   week: number;
   month: number;
   year: number;
+  dayOfMonth: number;
   season: Season;
   hourOfDay: number;
   timePeriod: TimePeriod;
   clockText: string;
-  guardHp: number;
-  guardMaxHp: number;
-  guardEnergy: number;
-  guardMaxEnergy: number;
   gateHp: number;
   gateMaxHp: number;
   gold: number;
@@ -74,25 +73,24 @@ export interface MyrenthiaHudSnapshot {
   weaponCooldownRatio: number;
   castleTier: number;
   castleName: string;
-  nextTierCost: number | null;
   population: number;
   treasury: number;
   food: number;
   garrisonGuards: number;
-  citizenCount: number;
-  townEvent: string | null;
+  festivalName: string | null;
+  nextFestivalText: string;
   waveNumber: number;
   wavesWon: number;
   warsWon: number;
   totalKills: number;
-  waveActive: boolean;
+  threatPhase: ThreatPhase;
   threatType: ThreatType;
+  waveElapsedSec: number;
+  waveDurationSec: number;
+  waveTotalEnemies: number;
   enemiesRemaining: number;
-  onWall: boolean;
-  nearBed: boolean;
-  nearForge: boolean;
-  nearNoticeboard: boolean;
-  cameraMode: CameraMode;
+  nearbyLandmark: ActiveLandmark;
+  openLandmark: ActiveLandmark;
   sleeping: boolean;
   sleepLabel: string | null;
   gameOver: boolean;

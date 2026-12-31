@@ -27,9 +27,9 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'Longbow',
     shortLabel: 'Balanced',
     damage: 28,
-    cooldownSec: 0.45,
-    projectileSpeed: 54,
-    gravityScale: 0.36,
+    cooldownSec: 0.44,
+    projectileSpeed: 56,
+    gravityScale: 0.34,
     unlockCost: 0,
     upgradeBaseCost: 70,
     maxLevel: 5,
@@ -41,8 +41,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'Crossbow',
     shortLabel: 'Heavy bolt',
     damage: 58,
-    cooldownSec: 0.82,
-    projectileSpeed: 68,
+    cooldownSec: 0.8,
+    projectileSpeed: 70,
     gravityScale: 0.14,
     unlockCost: 0,
     upgradeBaseCost: 90,
@@ -55,8 +55,8 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     name: 'Arbalest',
     shortLabel: 'Rapid volley',
     damage: 36,
-    cooldownSec: 0.27,
-    projectileSpeed: 74,
+    cooldownSec: 0.26,
+    projectileSpeed: 76,
     gravityScale: 0.08,
     unlockCost: 160,
     upgradeBaseCost: 115,
@@ -75,7 +75,6 @@ export interface CastleTierSpec {
   maxGateHp: number;
 }
 
-/** Autonomous kingdom tiers — starts with 6 allied guards on Day 1! */
 export const CASTLE_TIERS: readonly CastleTierSpec[] = [
   {tier: 1, name: 'Timber Outpost', treasuryCost: null, foodReq: 0, garrisonGuards: 6, maxGateHp: 220},
   {tier: 2, name: 'Stone Watch', treasuryCost: 180, foodReq: 110, garrisonGuards: 7, maxGateHp: 310},
@@ -86,10 +85,22 @@ export const CASTLE_TIERS: readonly CastleTierSpec[] = [
 
 export const GATE_REPAIR_COST = 45;
 export const GATE_REPAIR_AMOUNT = 65;
+export const TAVERN_DRINK_COST = 10;
+export const INN_STAY_COST = 15;
 
 /** 1 in-game day (24 hours) = 30 real-world minutes (1800 seconds). */
 export const REAL_SECONDS_PER_GAME_DAY = 30 * 60;
 export const GAME_HOURS_PER_REAL_SECOND = 24 / REAL_SECONDS_PER_GAME_DAY;
+
+/** Scheduled town festivals — strictly specific calendar dates, NOT daily! */
+export const FESTIVAL_SCHEDULE: ReadonlyArray<{season: Season; dayOfMonth: number; name: string}> = [
+  {season: 'Spring', dayOfMonth: 7, name: 'Blossom Market Fair'},
+  {season: 'Spring', dayOfMonth: 21, name: 'Founders Lantern Night'},
+  {season: 'Summer', dayOfMonth: 14, name: 'Midsummer Harvest Feast'},
+  {season: 'Autumn', dayOfMonth: 12, name: 'Autumn Wine & Song Festival'},
+  {season: 'Autumn', dayOfMonth: 26, name: 'Hearthfire Remembrance'},
+  {season: 'Winter', dayOfMonth: 18, name: 'Midwinter Starlight Eve'},
+] as const;
 
 export function getWeaponDamage(id: WeaponId, level: number): number {
   const spec = WEAPONS[id];
@@ -179,10 +190,6 @@ export interface RectObstacle {
   label?: string;
 }
 
-/**
- * Expansive walled small kingdom layout (~84 x 78 units interior).
- * South gate & front battlements face +Z toward the valley road where rare raids & Year-5+ invasions march in.
- */
 export const KINGDOM_LAYOUT = {
   wallY: 4.0,
   innerHalfW: 39.5,
@@ -193,43 +200,32 @@ export const KINGDOM_LAYOUT = {
   wallWalkMinX: -39.2,
   wallWalkMaxX: 39.2,
   gateZ: 35.8,
-  // Dual stone access ramps up to the front south battlements (West & East)
   eastRamp: {minX: 25.0, maxX: 29.2, startZ: 21.0, endZ: 30.3},
   westRamp: {minX: -29.2, maxX: -25.0, startZ: 21.0, endZ: 30.3},
-  // Key interactive landmarks inside the walled town
-  barracksDoor: {x: -21.5, z: 7.0},
-  forgeSpot: {x: 20.0, z: 8.5},
+  // Interactive town landmarks with shopkeeper/keeper NPCs!
+  homeDoor: {x: -18.8, z: 7.0}, // Guard House / Checkpoint Home (Sleep & Save!)
+  forgeSpot: {x: 18.8, z: 7.5}, // Blacksmith Weapon Shop
+  tavernDoor: {x: 13.8, z: 16.0}, // Tavern & Ale Bar
+  innDoor: {x: -13.5, z: 16.2}, // Traveler's Inn
+  noticeboardSpot: {x: -6.5, z: 10.5}, // Town Festival Calendar Board
   squareCenter: {x: 0, z: 4.0},
-  noticeboardSpot: {x: -6.5, z: 10.5},
   keepEntry: {x: 0, z: -21.5},
 } as const;
 
-/** Solid building footprints inside the town so player & NPCs navigate cleanly around them. */
 export const TOWN_OBSTACLES: readonly RectObstacle[] = [
-  // Central stone fountain basin
   {minX: -3.2, maxX: 3.2, minZ: 0.8, maxZ: 7.2, label: 'fountain'},
-  // Northern Lord's Keep & Great Hall
   {minX: -11.5, maxX: 11.5, minZ: -36.5, maxZ: -24.5, label: 'keep'},
-  // West Guard Barracks (Sleep Quarters)
-  {minX: -31.5, maxX: -19.5, minZ: 1.5, maxZ: 12.5, label: 'barracks'},
-  // East Blacksmith Forge
+  {minX: -31.5, maxX: -19.5, minZ: 1.5, maxZ: 12.5, label: 'home'},
   {minX: 19.5, maxX: 29.5, minZ: 3.0, maxZ: 12.0, label: 'forge'},
-  // West Cottages
   {minX: -34.0, maxX: -23.5, minZ: -16.5, maxZ: -8.0, label: 'cottage'},
   {minX: -33.5, maxX: -23.5, minZ: -28.0, maxZ: -20.0, label: 'cottage'},
-  // East Cottages & Granary
   {minX: 22.0, maxX: 33.0, minZ: -15.5, maxZ: -6.5, label: 'cottage'},
   {minX: 22.5, maxX: 33.0, minZ: -27.5, maxZ: -19.0, label: 'granary'},
-  // South-west bakery & market hall
-  {minX: -17.5, maxX: -9.5, minZ: 17.0, maxZ: 24.5, label: 'bakery'},
-  // South-east timber inn / tavern
+  {minX: -17.5, maxX: -9.5, minZ: 17.0, maxZ: 24.5, label: 'inn'},
   {minX: 9.5, maxX: 18.0, minZ: 17.0, maxZ: 25.0, label: 'tavern'},
-  // Chapel / gathering hall east of keep
   {minX: 14.5, maxX: 21.5, minZ: -20.5, maxZ: -12.0, label: 'chapel'},
-  // Market stalls flanking the square
   {minX: -12.5, maxX: -8.5, minZ: -2.5, maxZ: 0.5, label: 'stall'},
   {minX: 8.5, maxX: 12.5, minZ: -2.5, maxZ: 0.5, label: 'stall'},
 ] as const;
 
-/** Keep legacy alias minimal so any import stays clear */
 export const CASTLE_LAYOUT = KINGDOM_LAYOUT;

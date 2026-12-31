@@ -10,6 +10,7 @@ import {HemisphericLight} from '@babylonjs/core/Lights/hemisphericLight';
 import {PointLight} from '@babylonjs/core/Lights/pointLight';
 import {ShadowGenerator} from '@babylonjs/core/Lights/Shadows/shadowGenerator';
 import {ImageProcessingConfiguration} from '@babylonjs/core/Materials/imageProcessingConfiguration';
+import type {Material} from '@babylonjs/core/Materials/material';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
@@ -30,8 +31,10 @@ import {
 import {
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
+  INN_STAY_COST,
   KINGDOM_LAYOUT,
   SEASON_VISUALS,
+  TAVERN_DRINK_COST,
   TOWN_OBSTACLES,
   WEAPONS,
   getCastleTierSpec,
@@ -42,9 +45,10 @@ import {
 import {KingdomSimulation, type KingdomTickResult} from './kingdomSim';
 import {createMyrenthiaMaterials, type MyrenthiaMaterials} from './proceduralTextures';
 import type {
-  CameraMode,
+  ActiveLandmark,
   MyrenthiaHudSnapshot,
   MyrenthiaSaveData,
+  ThreatPhase,
   ThreatType,
   WeaponId,
 } from './types';
@@ -118,9 +122,10 @@ interface DustMote {
 
 const INTRO_HOLD_DURATION = 4.2;
 const INTRO_LERP_DURATION = 1.5;
-const TPV_DEFAULT_RADIUS = 6.9;
-const TPV_DEFAULT_BETA = 1.24;
-const TPV_START_ALPHA = Math.PI / 2; // Facing north (-Z) into the town square & keep
+const TPV_DEFAULT_RADIUS = 4.1;
+const TPV_DEFAULT_BETA = 1.28;
+const TPV_TARGET_Y = 1.62;
+const TPV_START_ALPHA = Math.PI / 2; // Directly behind guard facing north (-Z) into the town square & keep
 
 function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -213,8 +218,6 @@ export class MyrenthiaEngine {
 
   private guardPos = new Vector3(0, 0, 14.5);
   private guardYaw = Math.PI; // Facing -Z north toward fountain & castle keep
-  private guardVelY = 0;
-  private grounded = true;
   private guardHp = 100;
   private readonly guardMaxHp = 100;
   private walkAnim = 0;
@@ -222,12 +225,9 @@ export class MyrenthiaEngine {
   private fireCooldown = 0;
   private screenShake = 0;
 
-  // Dynamic GTA-style TPV ↔ FPV camera state
-  private cameraMode: CameraMode = 'tpv';
-  private fpvYaw = 0; // 0 = +Z south toward enemy road, Math.PI = -Z north into town
-  private fpvPitch = 0;
-  private lastTpvAlpha = TPV_START_ALPHA;
-  private lastTpvBeta = TPV_DEFAULT_BETA;
+  // Strict locked camera state: Peace/Warning = close auto-follow TPV; Combat = stationary FPV
+  private fpvYaw = 0; // 0 = +Z south toward enemy road
+  private fpvPitch = -0.06;
   private dragLookActive = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
@@ -238,9 +238,10 @@ export class MyrenthiaEngine {
   private flames: Array<{mesh: Mesh; phase: number}> = [];
   private guards: AlliedGuard[] = [];
   private citizens: CitizenNpc[] = [];
+  private festivalGroup: TransformNode | null = null;
   private activeTier = 1;
 
-  // Combat & threat state (organic — zero manual wave button!)
+  // Combat & threat state (warning first → player clicks Go to Post → stationary FPV combat)
   private enemies: EnemyEntity[] = [];
   private projectiles: Projectile[] = [];
   private projectilePool: Mesh[] = [];
@@ -250,8 +251,13 @@ export class MyrenthiaEngine {
   private coinPool: Mesh[] = [];
   private arrowMatCache: Record<string, StandardMaterial> = {};
   private sparkMatCache: Record<string, StandardMaterial> = {};
-  private waveActive = false;
+  private threatPhase: ThreatPhase = 'peace';
   private threatType: ThreatType = 'none';
+  private pendingThreatType: ThreatType = 'none';
+  private waveElapsedSec = 0;
+  private waveDurationSec = 0;
+  private waveTotalEnemies = 0;
+  private openLandmark: ActiveLandmark = 'none';
   private pendingSpawns: Array<{
     kind: EnemyEntity['kind'];
     delay: number;
@@ -272,7 +278,6 @@ export class MyrenthiaEngine {
   private keys = new Set<string>();
   private touchMoveX = 0;
   private touchMoveY = 0;
-  private jumpQueued = false;
   private pointerDown: {x: number; y: number; moved: boolean} | null = null;
   private bannerMessage: string | null = null;
   private bannerTimer = 0;
@@ -306,15 +311,30 @@ export class MyrenthiaEngine {
       return;
     }
     if (this.introPhase !== 'gameplay' || this.sleeping) return;
-    this.keys.add(key);
-    if (key === '1') this.selectWeapon('longbow');
-    if (key === '2') this.selectWeapon('crossbow');
-    if (key === '3') this.selectWeapon('arbalest');
-    if (key === 'v') this.toggleCameraMode();
-    if (key === 'e' && this.isNearBed() && !this.waveActive && !this.gameOver) {
-      this.sleepAtBarracks('dawn');
+    if (key === 'escape' && this.openLandmark !== 'none') {
+      this.closeLandmark();
+      return;
     }
-    if (key === 'f' && !this.paused && !this.gameOver) this.fireWeapon();
+    this.keys.add(key);
+
+    if (this.threatPhase === 'combat') {
+      if (key === '1') this.selectWeapon('longbow');
+      if (key === '2') this.selectWeapon('crossbow');
+      if (key === '3') this.selectWeapon('arbalest');
+      if ((key === 'f' || key === ' ') && !this.paused && !this.gameOver) {
+        if (key === ' ') e.preventDefault();
+        this.fireWeapon();
+      }
+      return;
+    }
+
+    if (key === 'e' && !this.paused && !this.gameOver) {
+      if (this.openLandmark !== 'none') {
+        this.closeLandmark();
+      } else {
+        this.interactNearby();
+      }
+    }
     if (key === ' ' && e.target === document.body) e.preventDefault();
   };
 
@@ -324,24 +344,22 @@ export class MyrenthiaEngine {
 
   private readonly handlePointerDown = (e: PointerEvent) => {
     if (this.introPhase !== 'gameplay' || this.sleeping) return;
-    if (e.button === 0) {
+    if (e.button === 0 && this.threatPhase === 'combat') {
       this.pointerDown = {x: e.clientX, y: e.clientY, moved: false};
-      if (this.cameraMode === 'fpv') {
-        this.dragLookActive = true;
-        this.lastPointerX = e.clientX;
-        this.lastPointerY = e.clientY;
-      }
+      this.dragLookActive = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
     }
   };
 
   private readonly handlePointerMove = (e: PointerEvent) => {
-    if (this.introPhase !== 'gameplay') return;
+    if (this.introPhase !== 'gameplay' || this.threatPhase !== 'combat') return;
     if (this.pointerDown) {
       if (Math.hypot(e.clientX - this.pointerDown.x, e.clientY - this.pointerDown.y) > 7) {
         this.pointerDown.moved = true;
       }
     }
-    if (this.cameraMode === 'fpv' && this.dragLookActive && !this.paused) {
+    if (this.dragLookActive && !this.paused) {
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
       this.lastPointerX = e.clientX;
@@ -354,6 +372,7 @@ export class MyrenthiaEngine {
   private readonly handlePointerUp = () => {
     if (
       this.introPhase === 'gameplay' &&
+      this.threatPhase === 'combat' &&
       this.pointerDown &&
       !this.pointerDown.moved &&
       !this.paused &&
@@ -470,7 +489,7 @@ export class MyrenthiaEngine {
       );
       camera.lowerBetaLimit = 0.42;
       camera.upperBetaLimit = 1.5;
-      camera.lowerRadiusLimit = 3.8;
+      camera.lowerRadiusLimit = 3.2;
       camera.upperRadiusLimit = 72;
       camera.angularSensibilityX = 500;
       camera.angularSensibilityY = 560;
@@ -962,6 +981,73 @@ export class MyrenthiaEngine {
     this.addTree(scene, town, 'in-2', 14.5, -29.0, 1.0);
     this.addTree(scene, town, 'in-3', -35.5, 19.5, 0.85);
     this.addTree(scene, town, 'in-4', 35.5, 19.5, 0.85);
+
+    // Extra lantern markers beside Tavern & Inn doors
+    this.addFlame(scene, town, 13.8, 0.9, 16.5, 0.42);
+    this.addFlame(scene, town, -13.5, 0.9, 16.6, 0.42);
+
+    // Visible shopkeeper & town landmark NPCs
+    this.addLandmarkNpc(scene, town, 'npc-blacksmith', 19.0, 6.2, -Math.PI / 2, mats.timberDark);
+    this.addLandmarkNpc(scene, town, 'npc-tavern', 12.2, 16.2, Math.PI, mats.awningGold);
+    this.addLandmarkNpc(scene, town, 'npc-inn', -12.0, 16.4, Math.PI, mats.awningBlue);
+    this.addLandmarkNpc(scene, town, 'npc-home', -18.8, 5.4, Math.PI / 2, mats.citizenColors[0]);
+
+    // Scheduled Festival decorations around the fountain square (hidden except on festival calendar dates!)
+    const fest = new TransformNode('festival-decor', scene);
+    const festRadius = 8.2;
+    for (let i = 0; i < 8; i += 1) {
+      const ang = (i / 8) * Math.PI * 2;
+      const fx = Math.cos(ang) * festRadius;
+      const fz = 4.0 + Math.sin(ang) * festRadius;
+      const post = MeshBuilder.CreateCylinder(`fest-p-${i}`, {diameter: 0.14, height: 3.1, tessellation: 5}, scene);
+      post.position.set(fx, 1.55, fz);
+      post.material = mats.timberDark;
+      post.parent = fest;
+
+      const orb = MeshBuilder.CreateSphere(`fest-orb-${i}`, {diameter: 0.42, segments: 6}, scene);
+      orb.position.set(fx, 3.25, fz);
+      orb.material = mats.lampGlass;
+      orb.parent = fest;
+      this.glowMeshes.add(orb);
+    }
+    fest.setEnabled(Boolean(this.kingdom.getActiveFestivalName()));
+    this.festivalGroup = fest;
+  }
+
+  private addLandmarkNpc(
+    scene: Scene,
+    parent: TransformNode,
+    name: string,
+    x: number,
+    z: number,
+    rotY: number,
+    tunicMat: Material,
+  ): void {
+    const mats = this.mats!;
+    const root = new TransformNode(name, scene);
+    root.position.set(x, 0, z);
+    root.rotation.y = rotY;
+    root.parent = parent;
+
+    const legL = MeshBuilder.CreateBox(`${name}-ll`, {width: 0.19, height: 0.64, depth: 0.19}, scene);
+    legL.position.set(-0.12, 0.32, 0);
+    legL.material = mats.timberDark;
+    legL.parent = root;
+
+    const legR = MeshBuilder.CreateBox(`${name}-lr`, {width: 0.19, height: 0.64, depth: 0.19}, scene);
+    legR.position.set(0.12, 0.32, 0);
+    legR.material = mats.timberDark;
+    legR.parent = root;
+
+    const torso = MeshBuilder.CreateCylinder(`${name}-t`, {diameterTop: 0.48, diameterBottom: 0.6, height: 0.88, tessellation: 6}, scene);
+    torso.position.y = 0.98;
+    torso.material = tunicMat;
+    torso.parent = root;
+
+    const head = MeshBuilder.CreateSphere(`${name}-h`, {diameter: 0.36, segments: 6}, scene);
+    head.position.y = 1.58;
+    head.material = mats.skin;
+    head.parent = root;
   }
 
   private buildGrowthTiers(scene: Scene): void {
@@ -1535,57 +1621,43 @@ export class MyrenthiaEngine {
     return true;
   }
 
-  private isNearBed(): boolean {
-    return (
-      Math.hypot(
-        this.guardPos.x - KINGDOM_LAYOUT.barracksDoor.x,
-        this.guardPos.z - KINGDOM_LAYOUT.barracksDoor.z,
-      ) < 4.6
-    );
-  }
-
-  private isNearForge(): boolean {
-    return (
-      Math.hypot(
-        this.guardPos.x - KINGDOM_LAYOUT.forgeSpot.x,
-        this.guardPos.z - KINGDOM_LAYOUT.forgeSpot.z,
-      ) < 4.6
-    );
-  }
-
-  private isNearNoticeboard(): boolean {
-    return (
-      Math.hypot(
-        this.guardPos.x - KINGDOM_LAYOUT.noticeboardSpot.x,
-        this.guardPos.z - KINGDOM_LAYOUT.noticeboardSpot.z,
-      ) < 3.6
-    );
-  }
-
-  private applyCameraMode(mode: CameraMode, instant = false): void {
-    if (!this.camera || !this.guardRoot || !this.fpvRoot) return;
-    const prev = this.cameraMode;
-    this.cameraMode = mode;
-
-    if (mode === 'fpv') {
-      if (prev === 'tpv') {
-        this.lastTpvAlpha = this.camera.alpha;
-        this.lastTpvBeta = this.camera.beta;
-        // Align FPV look direction with current camera/guard heading
-        const look = this.camera.getTarget().subtract(this.camera.position);
-        this.fpvYaw = Math.atan2(look.x, look.z);
-        this.fpvPitch = 0;
+  private getNearbyLandmark(): ActiveLandmark {
+    if (this.threatPhase === 'combat') return 'none';
+    const candidates: Array<{id: ActiveLandmark; x: number; z: number; dist: number}> = [
+      {id: 'blacksmith', x: KINGDOM_LAYOUT.forgeSpot.x, z: KINGDOM_LAYOUT.forgeSpot.z, dist: 4.5},
+      {id: 'tavern', x: KINGDOM_LAYOUT.tavernDoor.x, z: KINGDOM_LAYOUT.tavernDoor.z, dist: 4.4},
+      {id: 'inn', x: KINGDOM_LAYOUT.innDoor.x, z: KINGDOM_LAYOUT.innDoor.z, dist: 4.4},
+      {id: 'home', x: KINGDOM_LAYOUT.homeDoor.x, z: KINGDOM_LAYOUT.homeDoor.z, dist: 4.5},
+      {id: 'noticeboard', x: KINGDOM_LAYOUT.noticeboardSpot.x, z: KINGDOM_LAYOUT.noticeboardSpot.z, dist: 3.6},
+    ];
+    let best: ActiveLandmark = 'none';
+    let bestDist = Infinity;
+    for (const c of candidates) {
+      const d = Math.hypot(this.guardPos.x - c.x, this.guardPos.z - c.z);
+      if (d <= c.dist && d < bestDist) {
+        bestDist = d;
+        best = c.id;
       }
-      this.camera.detachControl();
+    }
+    return best;
+  }
+
+  private applyLockedCameraMode(phase: ThreatPhase): void {
+    if (!this.camera || !this.guardRoot || !this.fpvRoot) return;
+    this.camera.detachControl();
+
+    if (phase === 'combat') {
       this.guardRoot.setEnabled(false);
       this.fpvRoot.setEnabled(true);
+      this.fpvYaw = 0; // Looking straight out (+Z) down the valley approach road
+      this.fpvPitch = -0.06;
     } else {
       this.guardRoot.setEnabled(true);
       this.fpvRoot.setEnabled(false);
       this.camera.radius = TPV_DEFAULT_RADIUS;
-      this.camera.alpha = instant ? TPV_START_ALPHA : this.lastTpvAlpha;
-      this.camera.beta = instant ? TPV_DEFAULT_BETA : this.lastTpvBeta;
-      this.camera.attachControl(this.canvas, true);
+      this.camera.beta = TPV_DEFAULT_BETA;
+      this.camera.alpha = -this.guardYaw - Math.PI / 2;
+      this.camera.setTarget(this.guardPos.add(new Vector3(0, TPV_TARGET_Y, 0)));
     }
     this.emitHud();
   }
@@ -1607,50 +1679,89 @@ export class MyrenthiaEngine {
       this.applyTierVisibility(this.activeTier, true);
       this.syncAlliedGuards();
     }
+    if (this.festivalGroup) {
+      this.festivalGroup.setEnabled(Boolean(this.kingdom.getActiveFestivalName()));
+    }
     if (tick.eventMessage) {
       this.setBanner(tick.eventMessage);
     }
-    if (tick.triggerThreat !== 'none' && !this.waveActive) {
-      this.spawnThreat(tick.triggerThreat);
+    if (tick.triggerThreat !== 'none' && this.threatPhase === 'peace') {
+      this.triggerThreatWarning(tick.triggerThreat);
     }
+  }
+
+  private triggerThreatWarning(threat: ThreatType): void {
+    if (threat === 'none' || this.threatPhase !== 'peace') return;
+    this.threatPhase = 'warning';
+    this.pendingThreatType = threat;
+    this.threatType = threat;
+    this.openLandmark = 'none';
+    playWaveHorn();
+    this.setBanner(
+      threat === 'invasion'
+        ? 'Warning: Rival army sighted south! Head to your post on the battlements.'
+        : 'Warning: Monsters approaching the south gate! Report to your post.',
+    );
+    this.emitHud();
+  }
+
+  goToPost(): void {
+    if (this.threatPhase !== 'warning' || this.sleeping || this.gameOver) return;
+    const threat = this.pendingThreatType === 'none' ? 'monsters' : this.pendingThreatType;
+    this.pendingThreatType = 'none';
+    this.openLandmark = 'none';
+    this.spawnThreat(threat);
   }
 
   private spawnThreat(threat: ThreatType): void {
     if (threat === 'none') return;
     const waveNum = this.kingdom.markThreatStarted();
-    this.waveActive = true;
+    this.threatPhase = 'combat';
     this.threatType = threat;
     this.pendingSpawns = [];
+    this.waveElapsedSec = 0;
 
     const isWar = threat === 'invasion';
-    const count = isWar ? 12 + Math.floor(waveNum * 2) : 6 + waveNum * 2;
+    // Variable wave size & duration so some raids are brief skirmishes and others long sieges
+    const isHeavy = Math.random() < 0.45;
+    const count = isWar
+      ? (isHeavy ? 18 : 12) + Math.floor(waveNum * 1.4) + Math.floor(Math.random() * 4)
+      : isHeavy
+        ? 11 + Math.floor(waveNum * 1.6) + Math.floor(Math.random() * 5)
+        : 5 + Math.floor(waveNum * 0.7) + Math.floor(Math.random() * 3);
+
+    const delayMin = isHeavy ? 1.05 : 0.85;
+    const delaySpan = isHeavy ? 1.35 : 0.9;
+    let estimatedTotal = 16;
     for (let i = 0; i < count; i += 1) {
       let kind: EnemyEntity['kind'] = isWar ? 'rival_soldier' : 'scout';
       if (isWar) {
         if (i % 4 === 3) kind = 'rival_knight';
         else if (i === count - 1) kind = 'hulker';
       } else {
-        if (waveNum >= 3 && i === count - 1) kind = 'hulker';
+        if ((waveNum >= 3 || isHeavy) && i === count - 1) kind = 'hulker';
         else if (i % 3 === 1) kind = 'brute';
       }
-      this.pendingSpawns.push({kind, delay: Math.max(0.55, isWar ? 0.9 : 1.25)});
+      const d = Number((delayMin + Math.random() * delaySpan).toFixed(2));
+      estimatedTotal += d;
+      this.pendingSpawns.push({kind, delay: d});
     }
-    this.spawnTimer = 0.4;
+    this.waveTotalEnemies = count;
+    this.waveDurationSec = Math.round(
+      Math.max(isWar ? 75 : isHeavy ? 68 : 38, estimatedTotal + (isHeavy ? 28 : 18)),
+    );
+    this.spawnTimer = 0.5;
 
-    // Rally player onto the south battlements and shift seamlessly into FPV combat duty!
+    // Station player firmly on the south battlements in locked stationary FPV
     this.guardPos.set(0, KINGDOM_LAYOUT.wallY, 32.8);
     this.guardYaw = 0;
-    this.guardVelY = 0;
-    this.grounded = true;
-    this.fpvYaw = 0; // Looking straight out (+Z) down the valley approach road
-    this.fpvPitch = -0.06;
-    this.applyCameraMode('fpv', true);
+    this.applyLockedCameraMode('combat');
 
     playWaveHorn();
     this.setBanner(
       isWar
-        ? `Rival Kingdom Invasion! All ${this.guards.length} guards rallying to the south wall!`
-        : `Monsters spotted on the valley road — hold the south wall!`,
+        ? `Invasion Wave ${waveNum} — hold the south gate!`
+        : `Wave ${waveNum} — ${count} hostiles incoming!`,
     );
     this.emitHud();
   }
@@ -1907,12 +2018,12 @@ export class MyrenthiaEngine {
       return;
     }
 
-    // Smooth 1.5s lerp behind the guard into GTA-style Third-Person View
+    // Smooth 1.5s lerp right behind the guard into locked close Third-Person View
     if (this.introPhase === 'transition' && this.camera) {
       this.introTransitionElapsed += dt;
       const rawT = Math.min(1, this.introTransitionElapsed / INTRO_LERP_DURATION);
       const t = easeInOutCubic(rawT);
-      const targetEnd = this.guardPos.add(new Vector3(0, 1.75, 0));
+      const targetEnd = this.guardPos.add(new Vector3(0, TPV_TARGET_Y, 0));
 
       this.camera.alpha = lerpAngle(this.lerpFromAlpha, TPV_START_ALPHA, t);
       this.camera.beta = mixNum(this.lerpFromBeta, TPV_DEFAULT_BETA, t);
@@ -1920,10 +2031,10 @@ export class MyrenthiaEngine {
       this.camera.setTarget(Vector3.Lerp(this.lerpFromTarget, targetEnd, t));
 
       if (rawT >= 1) {
-        this.camera.attachControl(this.canvas, true);
+        this.camera.detachControl();
         this.introPhase = 'gameplay';
         this.setBanner(
-          `Year ${this.kingdom.year} · Day ${this.kingdom.day} — roam Myrenthia freely or rest at the west barracks`,
+          `Year ${this.kingdom.year} · ${this.kingdom.season} Day ${this.kingdom.dayOfMonth} — explore Myrenthia`,
         );
         this.emitHud();
       }
@@ -1933,23 +2044,24 @@ export class MyrenthiaEngine {
     if (this.gameOver) return;
 
     // 1. Slow real-time kingdom clock (1 in-game day = 30 real-world minutes)
-    const tick = this.kingdom.advance(dt, this.waveActive);
+    const tick = this.kingdom.advance(dt, this.threatPhase !== 'peace');
     this.applyTimeAndSeasonLighting(this.kingdom.hourOfDay);
     this.handleKingdomTick(tick);
 
-    if (!this.waveActive && this.guardHp < this.guardMaxHp) {
+    if (this.threatPhase !== 'combat' && this.guardHp < this.guardMaxHp) {
       this.guardHp = Math.min(this.guardMaxHp, this.guardHp + dt * 2.5);
     }
 
-    // 2. Player movement & FPV/TPV camera
+    // 2. Player movement / locked chase TPV (Peace/Warning) or stationary aim FPV (Combat)
     this.updatePlayer(dt);
 
     // 3. Living town citizens & 6+ allied patrolling/wall guards
     this.updateCitizens(dt);
     this.updateAlliedGuards(dt);
 
-    // 4. Organic rare raids & Year-5+ kingdom invasions
-    if (this.waveActive) {
+    // 4. Active Combat wave progression & variable timer
+    if (this.threatPhase === 'combat') {
+      this.waveElapsedSec += dt;
       if (this.pendingSpawns.length > 0) {
         this.spawnTimer -= dt;
         if (this.spawnTimer <= 0) {
@@ -1959,17 +2071,22 @@ export class MyrenthiaEngine {
         }
       } else if (this.enemies.length === 0) {
         const finishedThreat = this.threatType;
-        this.waveActive = false;
+        this.threatPhase = 'peace';
         this.threatType = 'none';
+        this.waveElapsedSec = 0;
+        this.waveDurationSec = 0;
+        this.waveTotalEnemies = 0;
         const bonusGold = finishedThreat === 'invasion' ? 140 : 60;
         const realmBonus = finishedThreat === 'invasion' ? 220 : 80;
         this.kingdom.recordThreatCleared(finishedThreat, bonusGold, realmBonus);
         playCoinReward();
-        this.applyCameraMode('tpv', false);
+        this.guardPos.set(0, 0, 14.5);
+        this.guardYaw = Math.PI;
+        this.applyLockedCameraMode('peace');
         this.setBanner(
           finishedThreat === 'invasion'
             ? `Invasion repelled! Myrenthia celebrates · +${bonusGold}g`
-            : `Raid cleared · +${bonusGold}g`,
+            : `Wave cleared · +${bonusGold}g`,
         );
         this.emitHud();
       }
@@ -1986,16 +2103,6 @@ export class MyrenthiaEngine {
     }
   }
 
-  private getLookForwardXZ(): Vector3 {
-    if (this.cameraMode === 'fpv') {
-      return new Vector3(Math.sin(this.fpvYaw), 0, Math.cos(this.fpvYaw)).normalize();
-    }
-    if (!this.camera) return new Vector3(0, 0, -1);
-    const f = this.camera.getTarget().subtract(this.camera.position);
-    f.y = 0;
-    return f.lengthSquared() > 0.0001 ? f.normalize() : new Vector3(0, 0, -1);
-  }
-
   private updatePlayer(dt: number): void {
     const cam = this.camera;
     const root = this.guardRoot;
@@ -2003,107 +2110,12 @@ export class MyrenthiaEngine {
 
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.shootRecoil = Math.max(0, this.shootRecoil - dt * 5);
-
-    const kFwd =
-      Number(this.keys.has('w') || this.keys.has('arrowup')) -
-      Number(this.keys.has('s') || this.keys.has('arrowdown'));
-    const kRight =
-      Number(this.keys.has('d') || this.keys.has('arrowright')) -
-      Number(this.keys.has('a') || this.keys.has('arrowleft'));
-    const fwdIn = Math.max(-1, Math.min(1, kFwd + this.touchMoveY));
-    const rightIn = Math.max(-1, Math.min(1, kRight + this.touchMoveX));
-    const mag = Math.hypot(fwdIn, rightIn);
-
-    const prevX = this.guardPos.x;
-    const prevZ = this.guardPos.z;
-    const prevFloor = this.getFloorHeight(prevX, prevZ);
-
-    let speed = 0;
-    if (mag > 0.05) {
-      const forward = this.getLookForwardXZ();
-      const right = Vector3.Cross(Vector3.Up(), forward).normalize();
-      const moveDir = forward.scale(fwdIn / mag).add(right.scale(rightIn / mag)).normalize();
-
-      const sprinting = this.keys.has('shift') && this.kingdom.data.energy > 16;
-      speed = sprinting ? 9.2 : 5.4;
-      if (sprinting) this.kingdom.drainEnergy(dt * 3.8);
-      else this.kingdom.drainEnergy(dt * 0.45);
-
-      const nx = this.guardPos.x + moveDir.x * speed * dt;
-      const nz = this.guardPos.z + moveDir.z * speed * dt;
-
-      if (this.canStandAt(nx, nz)) {
-        const nextFloor = this.getFloorHeight(nx, nz);
-        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.85) {
-          this.guardPos.x = nx;
-          this.guardPos.z = nz;
-        }
-      } else if (this.canStandAt(nx, prevZ)) {
-        const nextFloor = this.getFloorHeight(nx, prevZ);
-        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.85) this.guardPos.x = nx;
-      } else if (this.canStandAt(prevX, nz)) {
-        const nextFloor = this.getFloorHeight(prevX, nz);
-        if (!this.grounded || Math.abs(nextFloor - prevFloor) <= 0.85) this.guardPos.z = nz;
-      }
-
-      if (this.cameraMode === 'tpv') {
-        const targetYaw = Math.atan2(moveDir.x, moveDir.z);
-        this.guardYaw = lerpAngle(this.guardYaw, targetYaw, Math.min(1, dt * 12));
-      }
-    } else {
-      // Standing calm slowly catches breath
-      this.kingdom.restoreEnergy(dt * 0.4);
-    }
-
-    if ((this.keys.has(' ') || this.jumpQueued) && this.grounded) {
-      this.guardVelY = 7.0;
-      this.grounded = false;
-      this.jumpQueued = false;
-      this.kingdom.drainEnergy(1.4);
-    }
-
-    const floorY = this.getFloorHeight(this.guardPos.x, this.guardPos.z);
-    if (!this.grounded) {
-      this.guardVelY -= 19 * dt;
-      this.guardPos.y += this.guardVelY * dt;
-      if (this.guardPos.y <= floorY && this.guardVelY <= 0) {
-        this.guardPos.y = floorY;
-        this.guardVelY = 0;
-        this.grounded = true;
-      }
-    } else {
-      this.guardPos.y = floorY;
-    }
-
-    root.position.copyFrom(this.guardPos);
-    root.rotation.y = this.guardYaw;
-
-    // Articulated TPV walk animation
-    if (speed > 0 && this.grounded) {
-      this.walkAnim += dt * (speed > 7 ? 12.5 : 8.5);
-      const swing = Math.sin(this.walkAnim) * 0.55;
-      if (this.guardLeftLeg) this.guardLeftLeg.rotation.x = swing;
-      if (this.guardRightLeg) this.guardRightLeg.rotation.x = -swing;
-      if (this.guardLeftArm) this.guardLeftArm.rotation.x = -swing * 0.65;
-      if (this.guardCloak) this.guardCloak.rotation.x = 0.25 + Math.abs(swing) * 0.35;
-      if (this.guardTorso) this.guardTorso.position.y = 0.78 + Math.abs(Math.sin(this.walkAnim)) * 0.05;
-    } else {
-      if (this.guardLeftLeg) this.guardLeftLeg.rotation.x *= 0.82;
-      if (this.guardRightLeg) this.guardRightLeg.rotation.x *= 0.82;
-      if (this.guardLeftArm) this.guardLeftArm.rotation.x *= 0.82;
-      if (this.guardCloak) this.guardCloak.rotation.x = 0.14 + Math.sin(this.elapsed * 2.2) * 0.05;
-      if (this.guardTorso) this.guardTorso.position.y = 0.78 + Math.sin(this.elapsed * 2.4) * 0.025;
-    }
-
-    if (this.guardRightArm) {
-      this.guardRightArm.rotation.x = -0.15 - this.shootRecoil * 0.32;
-    }
-
     this.screenShake = Math.max(0, this.screenShake - dt * 2.5);
     const sx = (Math.random() - 0.5) * this.screenShake * 0.18;
     const sy = (Math.random() - 0.5) * this.screenShake * 0.18;
 
-    if (this.cameraMode === 'fpv') {
+    // ===== COMBAT MODE: STRICT STATIONARY FIRST-PERSON VIEW (NO WALK, NO JUMP, NO POV TOGGLE) =====
+    if (this.threatPhase === 'combat') {
       const eye = this.guardPos.add(new Vector3(sx, 1.66 + sy, 0));
       const lookDir = new Vector3(
         Math.sin(this.fpvYaw) * Math.cos(this.fpvPitch),
@@ -2114,19 +2126,100 @@ export class MyrenthiaEngine {
       cam.setTarget(eye.add(lookDir.scale(14)));
 
       if (this.fpvRoot) {
-        const bob = speed > 0 && this.grounded ? Math.sin(this.walkAnim) * 0.025 : Math.sin(this.elapsed * 2) * 0.008;
+        const idleBob = Math.sin(this.elapsed * 2) * 0.006;
         this.fpvRoot.position.copyFrom(eye);
-        this.fpvRoot.rotation.set(-this.fpvPitch - this.shootRecoil * 0.14, this.fpvYaw, bob);
+        this.fpvRoot.rotation.set(-this.fpvPitch - this.shootRecoil * 0.14, this.fpvYaw, idleBob);
       }
-    } else {
-      cam.setTarget(this.guardPos.add(new Vector3(sx, 1.75 + sy, 0)));
+      return;
     }
+
+    // ===== PEACE / WARNING MODE: STRICT CLOSE AUTO-FOLLOW THIRD-PERSON VIEW (NO JUMP, NO FIRE) =====
+    const blockMove = this.openLandmark !== 'none';
+    const kFwd = blockMove
+      ? 0
+      : Number(this.keys.has('w') || this.keys.has('arrowup')) -
+        Number(this.keys.has('s') || this.keys.has('arrowdown'));
+    const kTurn = blockMove
+      ? 0
+      : Number(this.keys.has('d') || this.keys.has('arrowright')) -
+        Number(this.keys.has('a') || this.keys.has('arrowleft'));
+    const fwdIn = blockMove ? 0 : Math.max(-1, Math.min(1, kFwd + this.touchMoveY));
+    const turnIn = blockMove ? 0 : Math.max(-1, Math.min(1, kTurn + this.touchMoveX));
+
+    // A/D (or joystick left/right) rotates the guard smoothly; camera stays glued behind their back!
+    if (Math.abs(turnIn) > 0.06) {
+      const turnSpeed = 2.45;
+      this.guardYaw += turnIn * turnSpeed * dt;
+    }
+
+    const prevX = this.guardPos.x;
+    const prevZ = this.guardPos.z;
+    const prevFloor = this.getFloorHeight(prevX, prevZ);
+
+    let speed = 0;
+    if (Math.abs(fwdIn) > 0.06) {
+      const sprinting = fwdIn > 0 && this.keys.has('shift');
+      speed = (sprinting ? 8.6 : 5.4) * Math.abs(fwdIn);
+      const dirSign = fwdIn >= 0 ? 1 : -1;
+      const moveX = Math.sin(this.guardYaw) * dirSign;
+      const moveZ = Math.cos(this.guardYaw) * dirSign;
+
+      const nx = this.guardPos.x + moveX * speed * dt;
+      const nz = this.guardPos.z + moveZ * speed * dt;
+
+      if (this.canStandAt(nx, nz)) {
+        const nextFloor = this.getFloorHeight(nx, nz);
+        if (Math.abs(nextFloor - prevFloor) <= 0.85) {
+          this.guardPos.x = nx;
+          this.guardPos.z = nz;
+        }
+      } else if (this.canStandAt(nx, prevZ)) {
+        const nextFloor = this.getFloorHeight(nx, prevZ);
+        if (Math.abs(nextFloor - prevFloor) <= 0.85) this.guardPos.x = nx;
+      } else if (this.canStandAt(prevX, nz)) {
+        const nextFloor = this.getFloorHeight(prevX, nz);
+        if (Math.abs(nextFloor - prevFloor) <= 0.85) this.guardPos.z = nz;
+      }
+    }
+
+    this.guardPos.y = this.getFloorHeight(this.guardPos.x, this.guardPos.z);
+    root.position.copyFrom(this.guardPos);
+    root.rotation.y = this.guardYaw;
+
+    // Articulated TPV walk animation
+    if (speed > 0.1) {
+      const animDir = fwdIn >= 0 ? 1 : -1;
+      this.walkAnim += dt * (speed > 7 ? 12.0 : 8.2) * animDir;
+      const swing = Math.sin(this.walkAnim) * 0.52;
+      if (this.guardLeftLeg) this.guardLeftLeg.rotation.x = swing;
+      if (this.guardRightLeg) this.guardRightLeg.rotation.x = -swing;
+      if (this.guardLeftArm) this.guardLeftArm.rotation.x = -swing * 0.6;
+      if (this.guardCloak) this.guardCloak.rotation.x = 0.24 + Math.abs(swing) * 0.3;
+      if (this.guardTorso) this.guardTorso.position.y = 0.78 + Math.abs(Math.sin(this.walkAnim)) * 0.045;
+    } else {
+      if (this.guardLeftLeg) this.guardLeftLeg.rotation.x *= 0.82;
+      if (this.guardRightLeg) this.guardRightLeg.rotation.x *= 0.82;
+      if (this.guardLeftArm) this.guardLeftArm.rotation.x *= 0.82;
+      if (this.guardCloak) this.guardCloak.rotation.x = 0.14 + Math.sin(this.elapsed * 2.2) * 0.05;
+      if (this.guardTorso) this.guardTorso.position.y = 0.78 + Math.sin(this.elapsed * 2.4) * 0.02;
+    }
+
+    if (this.guardRightArm) {
+      this.guardRightArm.rotation.x = -0.15;
+    }
+
+    // Lock chase camera tightly behind the guard's back regardless of left/right turning!
+    const targetAlpha = -this.guardYaw - Math.PI / 2;
+    cam.alpha = lerpAngle(cam.alpha, targetAlpha, Math.min(1, dt * 8.5));
+    cam.beta = mixNum(cam.beta, TPV_DEFAULT_BETA, Math.min(1, dt * 8.0));
+    cam.radius = mixNum(cam.radius, TPV_DEFAULT_RADIUS, Math.min(1, dt * 8.0));
+    cam.setTarget(this.guardPos.add(new Vector3(sx, TPV_TARGET_Y + sy, 0)));
   }
 
   private updateAlliedGuards(dt: number): void {
     for (let i = 0; i < this.guards.length; i += 1) {
       const g = this.guards[i];
-      if (this.waveActive && this.enemies.length > 0) {
+      if (this.threatPhase === 'combat' && this.enemies.length > 0) {
         // Rally all allied guards onto the south wall battlements during combat!
         g.root.position.x = mixNum(g.root.position.x, g.wallX, Math.min(1, dt * 3));
         g.root.position.z = mixNum(g.root.position.z, 32.6, Math.min(1, dt * 3));
@@ -2184,11 +2277,12 @@ export class MyrenthiaEngine {
   private updateCitizens(dt: number): void {
     const h = this.kingdom.hourOfDay;
     const isNight = h >= 22 || h < 5.5;
-    const activeEvent = this.kingdom.townEvent;
+    const activeFestival = this.kingdom.getActiveFestivalName();
+    const alertState = this.threatPhase !== 'peace';
 
     for (let i = 0; i < this.citizens.length; i += 1) {
       const c = this.citizens[i];
-      if (isNight || this.waveActive) {
+      if (isNight || alertState) {
         c.target.copyFrom(c.homePos);
       }
 
@@ -2199,9 +2293,9 @@ export class MyrenthiaEngine {
         c.legL.rotation.x *= 0.8;
         c.legR.rotation.x *= 0.8;
         c.waitTimer -= dt;
-        if (c.waitTimer <= 0 && !isNight && !this.waveActive) {
+        if (c.waitTimer <= 0 && !isNight && !alertState) {
           c.waitTimer = 1.6 + Math.random() * 4.2;
-          if (activeEvent && Math.random() < 0.65) {
+          if (activeFestival && Math.random() < 0.72) {
             c.target.copyFrom(EVENT_SPOTS[Math.floor(Math.random() * EVENT_SPOTS.length)]);
           } else {
             c.target.copyFrom(TOWN_WAYPOINTS[Math.floor(Math.random() * TOWN_WAYPOINTS.length)]);
@@ -2356,25 +2450,78 @@ export class MyrenthiaEngine {
     this.bannerTimer = 4.6;
   }
 
-  // ===== Public HUD Controls =====
+  // ===== Public HUD & Landmark Controls =====
 
-  toggleCameraMode(): void {
-    if (this.introPhase !== 'gameplay' || this.sleeping) return;
-    this.applyCameraMode(this.cameraMode === 'tpv' ? 'fpv' : 'tpv', false);
+  interactNearby(): void {
+    if (this.introPhase !== 'gameplay' || this.sleeping || this.threatPhase === 'combat') return;
+    const nearby = this.getNearbyLandmark();
+    if (nearby !== 'none') {
+      this.openLandmark = nearby;
+      this.emitHud();
+    }
   }
 
-  sleepAtBarracks(mode: 'dawn' | 'week'): void {
-    if (this.introPhase !== 'gameplay' || this.sleeping || this.waveActive || this.gameOver) return;
+  closeLandmark(): void {
+    if (this.openLandmark !== 'none') {
+      this.openLandmark = 'none';
+      this.emitHud();
+    }
+  }
+
+  saveCheckpoint(): void {
+    this.kingdom.save();
+    playCoinReward();
+    this.setBanner(`Progress saved · Year ${this.kingdom.year} ${this.kingdom.season} Day ${this.kingdom.dayOfMonth}`);
+    this.openLandmark = 'none';
+    this.emitHud();
+  }
+
+  sleepAtHome(mode: 'dawn' | 'week'): void {
+    if (this.introPhase !== 'gameplay' || this.sleeping || this.threatPhase !== 'peace' || this.gameOver) return;
+    this.openLandmark = 'none';
     this.sleeping = true;
     this.sleepTimer = 0;
     this.sleepExecuted = false;
     this.sleepPendingMode = mode;
-    this.sleepLabel = mode === 'week' ? 'A week passes in Myrenthia…' : 'Resting until dawn…';
+    this.sleepLabel = mode === 'week' ? 'A week passes in Myrenthia…' : 'Sleeping until dawn & saving…';
+    this.emitHud();
+  }
+
+  buyTavernDrink(): void {
+    const d = this.kingdom.data;
+    if (d.gold < TAVERN_DRINK_COST) {
+      this.setBanner(`Need ${TAVERN_DRINK_COST}g for ale & supper.`);
+      this.emitHud();
+      return;
+    }
+    d.gold -= TAVERN_DRINK_COST;
+    this.kingdom.advanceHours(1.0);
+    playCoinReward();
+    this.setBanner('Warm ale & roast bread — +1 hour passed.');
+    this.openLandmark = 'none';
+    this.emitHud();
+  }
+
+  restAtInn(): void {
+    const d = this.kingdom.data;
+    if (this.threatPhase !== 'peace') return;
+    if (d.gold < INN_STAY_COST) {
+      this.setBanner(`Need ${INN_STAY_COST}g for a room at the Inn.`);
+      this.emitHud();
+      return;
+    }
+    d.gold -= INN_STAY_COST;
+    this.openLandmark = 'none';
+    this.sleeping = true;
+    this.sleepTimer = 0;
+    this.sleepExecuted = false;
+    this.sleepPendingMode = 'dawn';
+    this.sleepLabel = 'Resting at the Traveler\'s Inn…';
     this.emitHud();
   }
 
   fireWeapon(): void {
-    if (this.gameOver || this.paused || this.sleeping || !this.camera) return;
+    if (this.gameOver || this.paused || this.sleeping || this.threatPhase !== 'combat' || !this.camera) return;
     if (this.fireCooldown > 0) return;
 
     const id = this.kingdom.data.selectedWeapon;
@@ -2384,13 +2531,7 @@ export class MyrenthiaEngine {
     this.shootRecoil = 1;
 
     const lookDir = this.camera.getTarget().subtract(this.camera.position).normalize();
-    if (this.cameraMode === 'tpv') {
-      this.guardYaw = Math.atan2(lookDir.x, lookDir.z);
-    }
-    const origin =
-      this.cameraMode === 'fpv'
-        ? this.camera.position.add(lookDir.scale(0.85)).add(new Vector3(0, -0.1, 0))
-        : this.guardPos.add(new Vector3(0, 1.55, 0)).add(lookDir.scale(0.8));
+    const origin = this.camera.position.add(lookDir.scale(0.85)).add(new Vector3(0, -0.1, 0));
 
     let bestDir = lookDir.clone();
     let bestDot = 0.96;
@@ -2468,12 +2609,18 @@ export class MyrenthiaEngine {
     }
     this.coins = [];
     this.pendingSpawns = [];
-    this.waveActive = false;
+    this.threatPhase = 'peace';
     this.threatType = 'none';
+    this.pendingThreatType = 'none';
+    this.waveElapsedSec = 0;
+    this.waveDurationSec = 0;
+    this.waveTotalEnemies = 0;
+    this.openLandmark = 'none';
     this.gameOver = false;
     this.guardHp = this.guardMaxHp;
     this.guardPos.set(0, 0, 14.5);
-    this.applyCameraMode('tpv', true);
+    this.guardYaw = Math.PI;
+    this.applyLockedCameraMode('peace');
     this.kingdom.resetAfterDefeat();
     this.setBanner('The gate is rebuilt. Peace returns to Myrenthia.');
     this.emitHud();
@@ -2485,18 +2632,9 @@ export class MyrenthiaEngine {
   }
 
   lookTouch(dx: number, dy: number): void {
-    if (!this.camera) return;
-    if (this.cameraMode === 'fpv') {
-      this.fpvYaw += dx * 0.0052;
-      this.fpvPitch = Math.max(-0.55, Math.min(0.62, this.fpvPitch - dy * 0.0044));
-    } else {
-      this.camera.alpha -= dx * 0.0055;
-      this.camera.beta = Math.max(0.45, Math.min(1.48, this.camera.beta - dy * 0.0045));
-    }
-  }
-
-  jump(): void {
-    this.jumpQueued = true;
+    if (this.threatPhase !== 'combat') return;
+    this.fpvYaw += dx * 0.0052;
+    this.fpvPitch = Math.max(-0.55, Math.min(0.62, this.fpvPitch - dy * 0.0044));
   }
 
   setPaused(paused: boolean): void {
@@ -2508,7 +2646,6 @@ export class MyrenthiaEngine {
   private emitHud(): void {
     const d = this.kingdom.data;
     const tierSpec = getCastleTierSpec(d.castleTier);
-    const nextTier = d.castleTier < 5 ? getCastleTierSpec(d.castleTier + 1) : null;
     const maxCd = getWeaponCooldown(d.selectedWeapon, d.weaponLevels[d.selectedWeapon]);
 
     this.onHud({
@@ -2517,14 +2654,11 @@ export class MyrenthiaEngine {
       week: this.kingdom.week,
       month: this.kingdom.month,
       year: this.kingdom.year,
+      dayOfMonth: this.kingdom.dayOfMonth,
       season: this.kingdom.season,
       hourOfDay: this.kingdom.hourOfDay,
       timePeriod: this.kingdom.timePeriod,
       clockText: this.kingdom.clockText,
-      guardHp: Math.round(this.guardHp),
-      guardMaxHp: this.guardMaxHp,
-      guardEnergy: Math.round(d.energy),
-      guardMaxEnergy: 100,
       gateHp: Math.round(d.gateHp),
       gateMaxHp: d.gateMaxHp,
       gold: d.gold,
@@ -2534,25 +2668,24 @@ export class MyrenthiaEngine {
       weaponCooldownRatio: Math.max(0, Math.min(1, this.fireCooldown / maxCd)),
       castleTier: d.castleTier,
       castleName: tierSpec.name,
-      nextTierCost: nextTier ? nextTier.treasuryCost : null,
       population: d.population,
       treasury: d.treasury,
       food: d.food,
       garrisonGuards: this.guards.length,
-      citizenCount: this.citizens.length,
-      townEvent: this.kingdom.townEvent,
+      festivalName: this.kingdom.getActiveFestivalName(),
+      nextFestivalText: this.kingdom.getNextFestivalText(),
       waveNumber: d.waveNumber,
       wavesWon: d.wavesWon,
       warsWon: d.warsWon,
       totalKills: d.totalKills,
-      waveActive: this.waveActive,
+      threatPhase: this.threatPhase,
       threatType: this.threatType,
+      waveElapsedSec: Math.round(this.waveElapsedSec),
+      waveDurationSec: this.waveDurationSec,
+      waveTotalEnemies: this.waveTotalEnemies,
       enemiesRemaining: this.enemies.length + this.pendingSpawns.length,
-      onWall: this.guardPos.y >= KINGDOM_LAYOUT.wallY - 0.5,
-      nearBed: this.isNearBed(),
-      nearForge: this.isNearForge(),
-      nearNoticeboard: this.isNearNoticeboard(),
-      cameraMode: this.cameraMode,
+      nearbyLandmark: this.getNearbyLandmark(),
+      openLandmark: this.openLandmark,
       sleeping: this.sleeping,
       sleepLabel: this.sleepLabel,
       gameOver: this.gameOver,
