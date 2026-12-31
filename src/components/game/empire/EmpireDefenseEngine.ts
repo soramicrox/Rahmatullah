@@ -106,8 +106,12 @@ export class EmpireDefenseEngine {
     this.onNotice = onNotice;
     this.mobile = window.matchMedia('(pointer: coarse), (max-width: 760px)').matches;
     if (mode === 'new') {
-      window.localStorage.removeItem(PLAYER_SAVE_KEY);
-      window.localStorage.removeItem('empire-of-crowns-kingdom-v1');
+      try {
+        window.localStorage.removeItem(PLAYER_SAVE_KEY);
+        window.localStorage.removeItem('empire-of-crowns-kingdom-v1');
+      } catch {
+        // A restricted browser storage mode must not prevent a new session.
+      }
     }
     const playerSave = this.loadPlayerSave();
     this.kingdom = new KingdomSimulation();
@@ -789,6 +793,7 @@ export class EmpireDefenseEngine {
 
   dispose(): void {
     if (this.disposed) return;
+    this.savePlayerState();
     this.disposed = true;
     window.removeEventListener('resize', this.onResize);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
