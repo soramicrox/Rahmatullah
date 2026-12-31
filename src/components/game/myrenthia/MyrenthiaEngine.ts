@@ -299,6 +299,7 @@ export class MyrenthiaEngine {
   private cottageAssets: AssetContainer | null = null;
   private alpineAssets: AssetContainer | null = null;
   private fortressAssets: AssetContainer | null = null;
+  private meadowAssets: AssetContainer | null = null;
   private kingdom: KingdomSimulation;
   private showcase: MyrenthiaShowcaseRig | null = null;
   private aoMat: StandardMaterial | null = null;
@@ -837,6 +838,15 @@ export class MyrenthiaEngine {
           console.warn('Myrenthia southern gate profile could not be loaded:', profile, error);
         }
       }
+      if (this.fortressAssets) {
+        try {
+          const meadow = await SceneLoader.LoadAssetContainerAsync('', artRoot + 'southern-meadow-' + artProfile + '.glb', scene);
+          if (this.disposed) { meadow.dispose(); return; }
+          this.meadowAssets = meadow;
+        } catch (error) {
+          console.warn('Myrenthia southern meadow could not be loaded:', error);
+        }
+      }
       // Safety fallback: if any PBR shader ever fails to compile with dynamic shadows, disable shadows immediately
       const allMats = [
         this.mats.stoneWall,
@@ -1286,6 +1296,16 @@ export class MyrenthiaEngine {
             mesh.isPickable = false;
             mesh.receiveShadows = Boolean(this.shadowGen);
             this.shadowGen?.addShadowCaster(mesh);
+          }
+        }
+        if (this.meadowAssets) {
+          const meadow = this.meadowAssets.instantiateModelsToScene(source => 'southern-meadow-' + source, false, {doNotInstantiate: false});
+          for (const root of meadow.rootNodes) {
+            root.parent = visual;
+            for (const mesh of root.getChildMeshes(false)) {
+              mesh.isPickable = false;
+              mesh.receiveShadows = Boolean(this.shadowGen);
+            }
           }
         }
         fortressVisualReady = true;
@@ -6182,6 +6202,8 @@ export class MyrenthiaEngine {
     this.shadowGen?.dispose();
     this.fortressAssets?.dispose();
     this.fortressAssets = null;
+    this.meadowAssets?.dispose();
+    this.meadowAssets = null;
     this.alpineAssets?.dispose();
     this.alpineAssets = null;
     this.cottageAssets?.dispose();
