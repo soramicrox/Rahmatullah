@@ -20,6 +20,7 @@ export interface DefenseHud {
   gold: number;
   wave: number;
   enemies: number;
+  npcCount: number;
   weapon: DefenseWeapon;
   weaponLevel: number;
   kingdom: KingdomSnapshot;
