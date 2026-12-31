@@ -64,6 +64,7 @@ export class EmpireDefenseEngine {
   readonly camera: ArcRotateCamera;
   readonly kingdom = new KingdomSimulation();
   private readonly canvas: HTMLCanvasElement;
+  private readonly mobile: boolean;
   private readonly onHud: (hud: DefenseHud) => void;
   private readonly onNotice: (message: string) => void;
   private guard: LoadedGuardModel | null = null;
@@ -73,6 +74,7 @@ export class EmpireDefenseEngine {
   private readonly projectiles: Projectile[] = [];
   private readonly npcs: KingdomNpc[] = [];
   private readonly weaponMeshes = new Map<DefenseWeapon, AbstractMesh[]>();
+  private readonly materialCache = new Map<string, StandardMaterial>();
   private wave = 0;
   private nextWaveAtHour = 20;
   private waveInProgress = false;
@@ -98,13 +100,19 @@ export class EmpireDefenseEngine {
     this.canvas = canvas;
     this.onHud = onHud;
     this.onNotice = onNotice;
+    this.mobile = window.matchMedia('(pointer: coarse), (max-width: 760px)').matches;
     const playerSave = this.loadPlayerSave();
     this.gold = playerSave.gold;
     this.weaponLevel = playerSave.weaponLevel;
     this.weaponDamage = 42 + (this.weaponLevel - 1) * 18;
     this.weapon = playerSave.weapon;
 
-    this.engine = new Engine(canvas, true, {preserveDrawingBuffer: false, stencil: true, adaptToDeviceRatio: true});
+    this.engine = new Engine(canvas, !this.mobile, {
+      preserveDrawingBuffer: false,
+      stencil: false,
+      adaptToDeviceRatio: !this.mobile,
+    });
+    this.engine.setHardwareScalingLevel(this.mobile ? 1.5 : 1);
     this.scene = new Scene(this.engine);
     this.scene.clearColor = new Color4(0.055, 0.08, 0.09, 1);
     this.scene.collisionsEnabled = false;
@@ -136,10 +144,13 @@ export class EmpireDefenseEngine {
   }
 
   private material(name: string, color: Color3, roughness = 0.86): StandardMaterial {
+    const cached = this.materialCache.get(name);
+    if (cached) return cached;
     const material = new StandardMaterial(name, this.scene);
     material.diffuseColor = color;
     material.specularColor = new Color3(0.12, 0.12, 0.12);
     material.specularPower = Math.max(8, (1 - roughness) * 128);
+    this.materialCache.set(name, material);
     return material;
   }
 
@@ -313,7 +324,8 @@ export class EmpireDefenseEngine {
       {role: 'farmer', home: new Vector3(3.1, 0, 4.3), route: [new Vector3(3.1, 0, 4.3), new Vector3(4.7, 0, 4.3), new Vector3(4.7, 0, 5.5), new Vector3(3.1, 0, 5.5)], speed: 0.9},
       {role: 'quartermaster', home: new Vector3(3.2, 0, -2.4), route: [new Vector3(3.2, 0, -2.4), new Vector3(4.6, 0, -2.4), new Vector3(4.6, 0, -4.5), new Vector3(3.2, 0, -4.5)], speed: 0.85},
     ];
-    for (const definition of definitions) {
+    const residentLimit = this.mobile ? 2 : definitions.length;
+    for (const definition of definitions.slice(0, residentLimit)) {
       try {
         const model = await loadGuardModel(this.scene, {
           url: '/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb',
@@ -495,6 +507,14 @@ export class EmpireDefenseEngine {
   private readonly onPointerDown = (event: PointerEvent) => {
     if (event.button === 0 && !this.gameOver) this.fire();
   };
+
+  setTouchMove(x: number, y: number): void {
+    this.controller?.setTouchMove(x, y);
+  }
+
+  jump(): void {
+    this.controller?.jump();
+  }
 
   fire(): void {
     if (this.disposed || this.gameOver || !this.guardRoot || this.shotClock > 0) return;
