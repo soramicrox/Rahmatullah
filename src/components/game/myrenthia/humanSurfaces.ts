@@ -7,7 +7,7 @@ import type {Scene} from '@babylonjs/core/scene';
 // Ring coordinates are in local space. Radii describe the horizontal cross-section.
 type Ring = readonly [y: number, xRadius: number, zRadius: number, zOffset?: number];
 
-class Surface {
+export class Surface {
   positions: number[] = [];
   indices: number[] = [];
   uvs: number[] = [];
@@ -149,7 +149,9 @@ export function addHumanFeatures(name: string, scene: Scene, head: TransformNode
   }
   for (const side of [-1, 1]) {
     hairShape.oval(side * 0.17, 0.105, 0.361, 0.13, 0.035, 0.045);
+    hairShape.oval(side * 0.17, 0.025, 0.397, 0.026, 0.032, 0.018);
   }
+  hairShape.oval(0, -0.28, 0.345, 0.10, 0.013, 0.018);
   attach(hairShape, '-hair', hair);
   const eyeShape = new Surface();
   for (const side of [-1, 1]) {

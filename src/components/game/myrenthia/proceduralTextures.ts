@@ -127,6 +127,9 @@ export interface MyrenthiaMaterials {
   guardTunic: PBRMaterial;
   guardCloak: StandardMaterial;
   skin: StandardMaterial;
+  skinTones: StandardMaterial[];
+  eyeWhite: StandardMaterial;
+  hairTones: StandardMaterial[];
   citizenColors: StandardMaterial[];
   lampGlass: StandardMaterial;
   windowGlow: StandardMaterial;
@@ -884,9 +887,49 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   guardCloak.backFaceCulling = false;
   guardCloak.freeze();
 
-  const skin = track(new StandardMaterial('mat-skin', scene));
-  skin.diffuseColor = new Color3(0.76, 0.61, 0.5);
-  skin.freeze();
+  // Subtle, shared skin grain and pores give close-up faces a softer surface.
+  const skinGrain = track(new DynamicTexture('skin-grain', {width: 128, height: 128}, scene, true));
+  const skinCtx = skinGrain.getContext() as CanvasRenderingContext2D;
+  const skinImg = skinCtx.createImageData(128, 128);
+  const skinHeight = document.createElement('canvas');
+  skinHeight.width = skinHeight.height = 128;
+  const skinHeightCtx = skinHeight.getContext('2d')!;
+  const skinH = skinHeightCtx.createImageData(128, 128);
+  const skinRand = makeRand(917);
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+    const i = (y * 128 + x) * 4;
+    const n = skinRand(), v = Math.round(236 + n * 18);
+    skinImg.data[i] = v; skinImg.data[i + 1] = v - 1; skinImg.data[i + 2] = v - 2; skinImg.data[i + 3] = 255;
+    const h = Math.round(115 + n * 25);
+    skinH.data[i] = skinH.data[i + 1] = skinH.data[i + 2] = h; skinH.data[i + 3] = 255;
+  }
+  skinCtx.putImageData(skinImg, 0, 0); skinGrain.update();
+  skinHeightCtx.putImageData(skinH, 0, 0);
+  const skinNormal = track(createNormalTextureFromHeight(scene, 'skin-normal', skinHeight, 0.55, 1, 1));
+  const skinColors = [
+    [0.76, 0.61, 0.50], [0.53, 0.36, 0.26], [0.32, 0.20, 0.14],
+    [0.68, 0.47, 0.34], [0.86, 0.69, 0.57],
+  ];
+  const skinTones = skinColors.map(([r, g, b], i) => {
+    const m = track(new StandardMaterial('mat-skin-' + i, scene));
+    m.diffuseColor = new Color3(r, g, b);
+    m.diffuseTexture = skinGrain; m.bumpTexture = skinNormal;
+    m.specularColor = new Color3(0.12, 0.09, 0.08); m.specularPower = 24;
+    m.freeze();
+    return m;
+  });
+  const skin = skinTones[0];
+  const eyeWhite = track(new StandardMaterial('eye-white', scene));
+  eyeWhite.diffuseColor = new Color3(0.76, 0.73, 0.65);
+  eyeWhite.specularColor = new Color3(0.22, 0.22, 0.22);
+  eyeWhite.freeze();
+  const hairTones = [[0.075, 0.045, 0.028], [0.16, 0.09, 0.045], [0.28, 0.19, 0.095], [0.12, 0.11, 0.10]]
+    .map(([r, g, b], i) => {
+      const m = track(new StandardMaterial('hair-' + i, scene));
+      m.diffuseColor = new Color3(r, g, b);
+      m.specularColor = new Color3(0.08, 0.07, 0.06); m.specularPower = 18;
+      m.freeze(); return m;
+    });
 
   const tunicPalette: Array<[number, number, number]> = [
     [0.54, 0.42, 0.26],
@@ -999,6 +1042,9 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
     guardTunic,
     guardCloak,
     skin,
+    skinTones,
+    eyeWhite,
+    hairTones,
     citizenColors,
     lampGlass,
     windowGlow,

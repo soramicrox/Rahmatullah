@@ -1,3 +1,5 @@
+import {addValleyDetail, landscapeNoise, makeConifer, makeCrown, paintValleyGround, shapeMountain} from './landscapeDetail';
+import {addWildlife} from './wildlife';
 import {addTownFacade, makeTownRoof} from './townArchitecture';
 import '@babylonjs/core/Culling/ray';
 import '@babylonjs/core/Layers/effectLayerSceneComponent';
@@ -1049,7 +1051,7 @@ export class MyrenthiaEngine {
       return (n % 1000) / 1000;
     };
 
-    const trunkH = (2.6 + rand(1) * 0.9) * scale;
+    const trunkH = (isOuter ? 4.8 + rand(1) * 1.3 : 2.6 + rand(1) * 0.9) * scale;
     const trunk = MeshBuilder.CreateCylinder(
       `tr-${id}`,
       {diameterTop: 0.28 * scale, diameterBottom: 0.56 * scale, height: trunkH, tessellation: 6},
@@ -1057,22 +1059,20 @@ export class MyrenthiaEngine {
     );
     trunk.position.y = trunkH * 0.5;
     trunk.material = mats.trunk;
-    trunk.parent = tree;
 
+
+    if (isOuter) {
+      trunk.parent = tree;
+      const crown = makeConifer(scene, 'pine-crown-' + id, trunkH * 1.65, hashSeed);
+      crown.parent = tree;
+      return;
+    }
     const woodParts: Mesh[] = [trunk];
     const leafCards: Mesh[] = [];
 
     const addLeafCrown = (cx: number, cy: number, cz: number, size: number, tag: string) => {
-      const cardCount = this.isTouch ? 2 : 3;
-      for (let c = 0; c < cardCount; c += 1) {
-        const card = MeshBuilder.CreatePlane(`lc-${id}-${tag}-${c}`, {size}, scene);
-        card.position.set(cx, cy, cz);
-        card.rotation.y = (c * Math.PI) / cardCount + rand(c + 5) * 0.55;
-        card.rotation.x = (c === 2 ? 0.58 : -0.18) + (rand(c + 9) - 0.5) * 0.25;
-        card.material = mats.leafCard;
-        card.parent = tree;
-        leafCards.push(card);
-      }
+      leafCards.push(makeCrown(scene, 'crown-' + id + '-' + tag, cx, cy, cz, size,
+        hashSeed + tag.length * 17 + Math.round(cy * 13), this.isTouch));
     };
 
     // Level-1 fractal branches radiating outward with level-2 twigs + alpha-masked leaf clusters
@@ -1094,7 +1094,6 @@ export class MyrenthiaEngine {
       limb.rotation.x = Math.cos(yaw) * tilt;
       limb.rotation.z = -Math.sin(yaw) * tilt;
       limb.material = mats.trunk;
-      limb.parent = tree;
       woodParts.push(limb);
 
       addLeafCrown(bx, by + 0.35 * scale, bz, (2.75 + rand(b + 23) * 0.8) * scale, `b${b}`);
@@ -1123,7 +1122,7 @@ export class MyrenthiaEngine {
     // Subdivided height-displaced valley terrain (kept flat inside kingdom plateau & south approach road)
     const ground = MeshBuilder.CreateGround(
       'valley-ground',
-      {width: 340, height: 340, subdivisions: this.isTouch ? 48 : 72, updatable: true},
+      {width: 340, height: 340, subdivisions: this.isTouch ? 72 : 96, updatable: true},
       scene,
     );
     const gPos = ground.getVerticesData(VertexBuffer.PositionKind);
@@ -1139,6 +1138,7 @@ export class MyrenthiaEngine {
       ground.refreshBoundingInfo();
     }
     ground.material = mats.ground;
+    paintValleyGround(ground);
     ground.receiveShadows = Boolean(this.shadowGen);
     ground.parent = env;
 
@@ -1161,34 +1161,13 @@ export class MyrenthiaEngine {
     ];
     hills.forEach(([x, z, r], i) => {
       const span = r * 2.35;
-      const peakH = r * 1.25;
       const peak = MeshBuilder.CreateGround(
-        `hill-${i}`,
-        {width: span, height: span, subdivisions: this.isTouch ? 12 : 16, updatable: true},
+        'hill-' + i,
+        {width: span, height: span, subdivisions: this.isTouch ? 28 : 44, updatable: true},
         scene,
       );
-      const pPos = peak.getVerticesData(VertexBuffer.PositionKind);
-      const pIdx = peak.getIndices();
-      if (pPos && pIdx) {
-        const seed = (i + 1) * 1.73;
-        for (let k = 0; k < pPos.length; k += 3) {
-          const lx = pPos[k];
-          const lz = pPos[k + 2];
-          const dist = Math.hypot(lx, lz) / (span * 0.5);
-          const falloff = Math.max(0, 1 - dist);
-          const crag =
-            Math.abs(Math.sin(lx * 0.068 + seed) * Math.cos(lz * 0.074 - seed)) * 0.36 +
-            Math.sin(lx * 0.13 - lz * 0.11 + seed * 2) * 0.14;
-          pPos[k + 1] = Math.pow(falloff, 1.32) * peakH * (0.82 + crag) - 8.0;
-        }
-        peak.updateVerticesData(VertexBuffer.PositionKind, pPos);
-        const pNorm = new Float32Array(pPos.length);
-        VertexData.ComputeNormals(pPos, pIdx, pNorm);
-        peak.setVerticesData(VertexBuffer.NormalKind, pNorm);
-        peak.refreshBoundingInfo();
-      }
+      shapeMountain(peak, span, r, (i + 1) * 37, scene);
       peak.position.set(x, 0, z);
-      peak.material = mats.stoneDark;
       peak.receiveShadows = Boolean(this.shadowGen);
       peak.parent = env;
     });
@@ -1209,6 +1188,8 @@ export class MyrenthiaEngine {
       if (Math.abs(tx) < 80 && tz > -78 && tz < 42) continue;
       this.addTree(scene, env, `out-${i}`, tx, tz, 0.9 + rand() * 0.95);
     }
+    addValleyDetail(scene, (x, z) => this.sampleValleyTerrainY(x, z), this.isTouch);
+    addWildlife(scene, env, (x, z) => this.sampleValleyTerrainY(x, z), this.isTouch);
   }
 
   private buildKingdomWalls(scene: Scene): void {
@@ -2450,7 +2431,8 @@ export class MyrenthiaEngine {
         Math.sin(vx * 0.095 + vz * 0.072) * 2.1 +
         Math.cos(vx * 0.023 - vz * 0.029) * 3.4;
       const rimLift = Math.pow(Math.min(1, plateauDist / 85), 1.65) * 14.5;
-      return -0.06 + (ridge + rimLift) * blend;
+      const detail = (landscapeNoise(vx * 0.09, vz * 0.09, 53) - 0.5) * 1.4;
+      return -0.06 + (ridge + rimLift + detail) * blend;
     }
     return -0.06;
   }
