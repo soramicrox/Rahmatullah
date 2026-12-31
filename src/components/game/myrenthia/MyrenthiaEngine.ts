@@ -832,6 +832,9 @@ export class MyrenthiaEngine {
         try {
           const assets = await SceneLoader.LoadAssetContainerAsync('', artRoot + 'southern-gate-' + profile + '.glb', scene);
           if (this.disposed) { assets.dispose(); return; }
+          for (const mesh of assets.meshes) {
+            if (mesh instanceof Mesh) mesh.receiveShadows = Boolean(this.shadowGen);
+          }
           this.fortressAssets = assets;
           break;
         } catch (error) {
@@ -859,6 +862,9 @@ export class MyrenthiaEngine {
             mesh.useVertexColors = true;
             mesh.hasVertexAlpha = true;
             mesh.material.transparencyMode = Material.MATERIAL_ALPHABLEND;
+          }
+          for (const mesh of meadow.meshes) {
+            if (mesh instanceof Mesh) mesh.receiveShadows = Boolean(this.shadowGen);
           }
           this.meadowAssets = meadow;
         } catch (error) {
@@ -1312,7 +1318,6 @@ export class MyrenthiaEngine {
           root.parent = visual;
           for (const mesh of root.getChildMeshes(false)) {
             mesh.isPickable = false;
-            mesh.receiveShadows = Boolean(this.shadowGen);
             this.shadowGen?.addShadowCaster(mesh);
           }
         }
@@ -1322,7 +1327,6 @@ export class MyrenthiaEngine {
             root.parent = visual;
             for (const mesh of root.getChildMeshes(false)) {
               mesh.isPickable = false;
-              mesh.receiveShadows = Boolean(this.shadowGen);
             }
           }
         }
