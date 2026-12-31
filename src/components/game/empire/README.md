@@ -8,6 +8,7 @@ The player is an ordinary castle guard, not a king or city builder. Babylon.js r
 
 - Third-person WASD movement, Shift running, Space jumping, and an orbit camera.
 - Movement stays inside the courtyard, can traverse the ramp and wall walk, and is blocked by the main yard buildings and props.
+- Touch devices use a virtual joystick, jump, fire, and talk buttons. Mobile rendering uses reduced resolution and fewer resident models.
 - A rigged GLB guard with idle, walk, run, and jump animations.
 - Visible longbow/crossbow props, weapon selection, ranged projectiles, enemy waves, kill rewards, weapon upgrades, player damage, and inner-yard respawn.
 - A working courtyard with barracks, workshop and market counter, well, and kitchen garden.
@@ -22,6 +23,7 @@ The branch loads public/assets/empire-of-crowns/characters/guard/EmpireGuard_Bas
 ## Controls
 
 - WASD or arrow keys: move
+- Mobile: virtual joystick to move, drag open screen to aim, tap Jump/Fire/Talk
 - Shift: run
 - Space: jump
 - F: speak with a nearby resident
