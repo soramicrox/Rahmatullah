@@ -26,6 +26,7 @@ export interface DefenseHud {
   day: number;
   month: number;
   year: number;
+  season: string;
   message: string;
   modelReady: boolean;
   gameOver: boolean;
@@ -69,6 +70,7 @@ export class EmpireDefenseEngine {
   private readonly wraiths: Wraith[] = [];
   private readonly projectiles: Projectile[] = [];
   private readonly npcs: KingdomNpc[] = [];
+  private readonly weaponMeshes = new Map<DefenseWeapon, AbstractMesh[]>();
   private wave = 0;
   private nextWaveAtHour = 20;
   private waveInProgress = false;
@@ -259,6 +261,49 @@ export class EmpireDefenseEngine {
     }
   }
 
+  private buildWeaponVisuals(root: TransformNode): void {
+    const timber = this.material('guard-weapon-oak', new Color3(0.28, 0.14, 0.06), 0.62);
+    const iron = this.material('guard-weapon-iron', new Color3(0.24, 0.27, 0.29), 0.38);
+    const longbowRoot = new TransformNode('guard-longbow-root', this.scene);
+    longbowRoot.parent = root;
+    longbowRoot.position.set(0.48, 1.12, 0.28);
+    const bowLimb = MeshBuilder.CreateTube('guard-longbow-limb', {
+      path: [new Vector3(0, -0.62, 0), new Vector3(0.13, -0.45, 0), new Vector3(0.2, 0, 0), new Vector3(0.13, 0.45, 0), new Vector3(0, 0.62, 0)],
+      radius: 0.035, tessellation: 7,
+    }, this.scene);
+    bowLimb.parent = longbowRoot; bowLimb.material = timber;
+    const bowString = MeshBuilder.CreateTube('guard-longbow-string', {
+      path: [new Vector3(0, -0.62, 0.01), new Vector3(-0.08, 0, 0.01), new Vector3(0, 0.62, 0.01)],
+      radius: 0.006, tessellation: 4,
+    }, this.scene);
+    bowString.parent = longbowRoot; bowString.material = iron;
+
+    const crossbowRoot = new TransformNode('guard-crossbow-root', this.scene);
+    crossbowRoot.parent = root;
+    crossbowRoot.position.set(0.48, 1.12, 0.28);
+    const stock = MeshBuilder.CreateBox('guard-crossbow-stock', {width: 0.12, height: 0.68, depth: 0.12}, this.scene);
+    stock.parent = crossbowRoot; stock.material = timber;
+    const limbs = MeshBuilder.CreateTube('guard-crossbow-limbs', {
+      path: [new Vector3(-0.36, 0.08, 0), new Vector3(0, 0.17, 0), new Vector3(0.36, 0.08, 0)],
+      radius: 0.035, tessellation: 6,
+    }, this.scene);
+    limbs.parent = crossbowRoot; limbs.material = iron;
+    const string = MeshBuilder.CreateTube('guard-crossbow-string', {
+      path: [new Vector3(-0.36, 0.08, 0.01), new Vector3(0, 0.17, 0.01), new Vector3(0.36, 0.08, 0.01)],
+      radius: 0.006, tessellation: 4,
+    }, this.scene);
+    string.parent = crossbowRoot; string.material = iron;
+    this.weaponMeshes.set('Longbow', [bowLimb, bowString]);
+    this.weaponMeshes.set('Crossbow', [stock, limbs, string]);
+    this.setActiveWeaponVisual();
+  }
+
+  private setActiveWeaponVisual(): void {
+    for (const [weapon, meshes] of this.weaponMeshes) {
+      for (const mesh of meshes) mesh.setEnabled(weapon === this.weapon);
+    }
+  }
+
   private async loadKingdomNpcs(): Promise<void> {
     const definitions: Array<{role: KingdomNpc['role']; home: Vector3; route: Vector3[]; speed: number}> = [
       {role: 'castle guard', home: new Vector3(-6.2, 3, 6.2), route: [new Vector3(-6.2, 3, 6.2), new Vector3(5.8, 3, 6.2), new Vector3(7.7, 3, -5.5), new Vector3(-7.7, 3, -5.5)], speed: 1.25},
@@ -269,7 +314,7 @@ export class EmpireDefenseEngine {
       try {
         const model = await loadGuardModel(this.scene, {
           url: '/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb',
-          name: 'kingdom-' + definition.role.replaceAll(' ', '-'),
+          name: 'kingdom-' + definition.role.replace(/ /g, '-'),
           scale: 1,
         });
         if (this.disposed) { model.dispose(); return; }
@@ -321,6 +366,7 @@ export class EmpireDefenseEngine {
       this.guard = guard;
       this.guardRoot = guard.root;
       guard.root.position.set(0, 0, 2.2);
+      this.buildWeaponVisuals(guard.root);
       this.camera.setTarget(new Vector3(0, 1.35, 2.2));
       guard.playAnimation('idle', true);
       this.controller = new GuardController({
@@ -417,6 +463,7 @@ export class EmpireDefenseEngine {
 
   selectWeapon(weapon: DefenseWeapon): void {
     this.weapon = weapon;
+    this.setActiveWeaponVisual();
     this.savePlayerState();
     this.emitHud();
   }
@@ -604,6 +651,7 @@ export class EmpireDefenseEngine {
       day: this.kingdom.day,
       month: this.kingdom.month,
       year: this.kingdom.year,
+      season: this.kingdom.season,
       message: this.message,
       modelReady: Boolean(this.guard),
       gameOver: this.gameOver,
