@@ -43,6 +43,15 @@ interface Projectile {
   damage: number;
 }
 
+interface KingdomNpc {
+  role: 'castle guard' | 'farmer' | 'quartermaster';
+  model: LoadedGuardModel;
+  route: Vector3[];
+  home: Vector3;
+  speed: number;
+  action: string;
+}
+
 const PLAYER_SAVE_KEY = 'empire-of-crowns-guard-v1';
 const STARTING_GOLD = 0;
 
@@ -59,6 +68,7 @@ export class EmpireDefenseEngine {
   private guardRoot: TransformNode | null = null;
   private readonly wraiths: Wraith[] = [];
   private readonly projectiles: Projectile[] = [];
+  private readonly npcs: KingdomNpc[] = [];
   private wave = 0;
   private nextWaveAtHour = 20;
   private waveInProgress = false;
@@ -116,6 +126,7 @@ export class EmpireDefenseEngine {
     window.addEventListener('resize', this.onResize);
 
     void this.loadGuard();
+    void this.loadKingdomNpcs();
     this.emitHud();
   }
 
@@ -211,6 +222,88 @@ export class EmpireDefenseEngine {
       const flame = MeshBuilder.CreateSphere('torch-flame', {diameter: 0.48}, this.scene);
       flame.position.set(x, 4.9, -8);
       flame.material = flameMat;
+    }
+
+    // A small working yard gives the guard NPCs readable places to visit.
+    const timber = this.material('yard-timber', new Color3(0.25, 0.15, 0.08));
+    const roof = this.material('yard-thatch', new Color3(0.36, 0.28, 0.15));
+    const soil = this.material('garden-soil', new Color3(0.20, 0.13, 0.08));
+    const crop = this.material('garden-crops', new Color3(0.24, 0.38, 0.18));
+    const barracks = MeshBuilder.CreateBox('guard-barracks', {width: 3.8, height: 2.2, depth: 2.8}, this.scene);
+    barracks.position.set(-4.2, 1.05, 4.7); barracks.material = shadowStone;
+    const barracksRoof = MeshBuilder.CreateBox('guard-barracks-roof', {width: 4.2, height: 0.3, depth: 3.2}, this.scene);
+    barracksRoof.position.set(-4.2, 2.3, 4.7); barracksRoof.material = roof;
+    const barracksDoor = MeshBuilder.CreateBox('guard-barracks-door', {width: 0.9, height: 1.7, depth: 0.12}, this.scene);
+    barracksDoor.position.set(-4.2, 0.85, 3.27); barracksDoor.material = timber;
+
+    const workshop = MeshBuilder.CreateBox('quartermaster-workshop', {width: 3.0, height: 1.8, depth: 2.5}, this.scene);
+    workshop.position.set(4.0, 0.85, -3.7); workshop.material = stone;
+    const awning = MeshBuilder.CreateBox('market-awning', {width: 3.5, height: 0.18, depth: 2.9}, this.scene);
+    awning.position.set(4.0, 1.9, -3.7); awning.rotation.x = 0.12; awning.material = roof;
+    const counter = MeshBuilder.CreateBox('market-counter', {width: 2.3, height: 0.85, depth: 0.55}, this.scene);
+    counter.position.set(4.0, 0.45, -2.15); counter.material = timber;
+    const well = MeshBuilder.CreateCylinder('courtyard-well', {height: 0.85, diameter: 1.35, tessellation: 10}, this.scene);
+    well.position.set(0.7, 0.39, -2.3); well.material = shadowStone;
+    const wellRim = MeshBuilder.CreateCylinder('courtyard-well-rim', {height: 0.16, diameter: 1.55, tessellation: 10}, this.scene);
+    wellRim.position.set(0.7, 0.9, -2.3); wellRim.material = stone;
+
+    const garden = MeshBuilder.CreateBox('courtyard-kitchen-garden', {width: 3.0, height: 0.12, depth: 2.7}, this.scene);
+    garden.position.set(3.8, 0.03, 4.5); garden.material = soil;
+    for (let row = 0; row < 4; row += 1) {
+      const cropRow = MeshBuilder.CreateBox('garden-row', {width: 0.08, height: 0.2, depth: 2.3}, this.scene);
+      cropRow.position.set(2.75 + row * 0.7, 0.16, 4.5); cropRow.material = crop;
+    }
+    for (const [x, z] of [[-1.7, 4.8], [-1.0, 4.8], [-1.7, 5.5]]) {
+      const crate = MeshBuilder.CreateBox('barracks-supply-crate', {width: 0.6, height: 0.55, depth: 0.6}, this.scene);
+      crate.position.set(x, 0.28, z); crate.material = timber;
+    }
+  }
+
+  private async loadKingdomNpcs(): Promise<void> {
+    const definitions: Array<{role: KingdomNpc['role']; home: Vector3; route: Vector3[]; speed: number}> = [
+      {role: 'castle guard', home: new Vector3(-6.2, 3, 6.2), route: [new Vector3(-6.2, 3, 6.2), new Vector3(5.8, 3, 6.2), new Vector3(7.7, 3, -5.5), new Vector3(-7.7, 3, -5.5)], speed: 1.25},
+      {role: 'farmer', home: new Vector3(3.1, 0, 4.3), route: [new Vector3(3.1, 0, 4.3), new Vector3(4.7, 0, 4.3), new Vector3(4.7, 0, 5.5), new Vector3(3.1, 0, 5.5)], speed: 0.9},
+      {role: 'quartermaster', home: new Vector3(3.2, 0, -2.4), route: [new Vector3(3.2, 0, -2.4), new Vector3(4.6, 0, -2.4), new Vector3(4.6, 0, -4.5), new Vector3(3.2, 0, -4.5)], speed: 0.85},
+    ];
+    for (const definition of definitions) {
+      try {
+        const model = await loadGuardModel(this.scene, {
+          url: '/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb',
+          name: 'kingdom-' + definition.role.replaceAll(' ', '-'),
+          scale: 1,
+        });
+        if (this.disposed) { model.dispose(); return; }
+        model.root.position.copyFrom(definition.home);
+        model.playAnimation('idle', true);
+        this.npcs.push({...definition, model, action: 'idle'});
+      } catch (error) {
+        this.onNotice('A kingdom resident could not enter the scene: ' + (error instanceof Error ? error.message : 'GLB load failed'));
+      }
+    }
+  }
+
+  private updateKingdomNpcs(totalHours: number, dt: number): void {
+    const hour = totalHours % 24;
+    for (let i = 0; i < this.npcs.length; i += 1) {
+      const npc = this.npcs[i];
+      const working = npc.role === 'castle guard' ? hour >= 5 && hour < 23
+        : npc.role === 'farmer' ? hour >= 6 && hour < 18
+          : hour >= 8 && hour < 21;
+      const routeIndex = Math.floor((totalHours + i * 2) / 8) % npc.route.length;
+      const goal = working ? npc.route[routeIndex] : npc.home;
+      const delta = goal.subtract(npc.model.root.position); delta.y = 0;
+      const distance = delta.length();
+      let action = 'idle';
+      if (distance > 0.28) {
+        delta.normalize(); npc.model.root.position.addInPlace(delta.scale(npc.speed * dt));
+        npc.model.root.rotation.y = Math.atan2(delta.x, delta.z);
+        action = 'walk';
+      } else if (working && npc.role === 'farmer') action = 'carry';
+      else if (working && npc.role === 'quartermaster') action = 'interact';
+      if (action !== npc.action) {
+        npc.action = action;
+        npc.model.playAnimation(action, true, 1);
+      }
     }
   }
 
@@ -399,6 +492,7 @@ export class EmpireDefenseEngine {
     this.shotClock = Math.max(0, this.shotClock - dt);
 
     const snapshot = this.kingdom.advance(dt);
+    this.updateKingdomNpcs(snapshot.totalHours, dt);
     if (snapshot.totalHours >= this.nextWaveAtHour && !this.waveInProgress && !this.gameOver) {
       this.startWave();
     }
@@ -434,7 +528,9 @@ export class EmpireDefenseEngine {
     for (let i = this.wraiths.length - 1; i >= 0; i -= 1) {
       const wraith = this.wraiths[i];
       wraith.attackClock -= dt;
-      const target = new Vector3(0, 0.8, -7.1);
+      const playerTarget = this.guardRoot?.position.add(new Vector3(0, 0.7, 0));
+      const playerInReach = Boolean(playerTarget && Vector3.Distance(wraith.root.position, playerTarget) < 2.4);
+      const target = playerInReach && playerTarget ? playerTarget : new Vector3(0, 0.8, -7.1);
       const direction = target.subtract(wraith.root.position);
       direction.y = 0;
       const distance = direction.length();
@@ -444,13 +540,24 @@ export class EmpireDefenseEngine {
         wraith.root.position.y = 0.8 + Math.sin(performance.now() / 260 + i) * 0.12;
       } else if (wraith.attackClock <= 0) {
         wraith.attackClock = 1.5;
-        this.kingdom.damageCastle(3 + Math.floor(this.wave / 3));
-        this.message = 'A wraith struck the gate. Defend the wall before the defenses fail.';
-        this.onNotice(this.message);
-        if (this.kingdom.snapshot.defense <= 0) {
-          this.gameOver = true;
-          this.message = 'The south gate has fallen. The kingdom survived, but your watch is over.';
+        if (playerInReach && this.guardRoot) {
+          this.playerHealth = Math.max(0, this.playerHealth - 18);
+          if (this.playerHealth <= 0) {
+            this.playerHealth = 72;
+            this.guardRoot.position.set(0, 0, 2.2);
+            this.camera.setTarget(new Vector3(0, 1.35, 2.2));
+            this.message = 'You fell defending the gate and returned to the inner yard.';
+          } else this.message = 'A wraith struck you. Break its approach before it reaches the gate.';
           this.onNotice(this.message);
+        } else {
+          this.kingdom.damageCastle(3 + Math.floor(this.wave / 3));
+          this.message = 'A wraith struck the gate. Defend the wall before the defenses fail.';
+          this.onNotice(this.message);
+          if (this.kingdom.snapshot.defense <= 0) {
+            this.gameOver = true;
+            this.message = 'The south gate has fallen. The kingdom survived, but your watch is over.';
+            this.onNotice(this.message);
+          }
         }
       }
     }
@@ -490,6 +597,7 @@ export class EmpireDefenseEngine {
       gold: this.gold,
       wave: this.wave,
       enemies: this.wraiths.length,
+      npcCount: this.npcs.length,
       weapon: this.weapon,
       weaponLevel: this.weaponLevel,
       kingdom: this.kingdom.snapshot,
