@@ -700,6 +700,8 @@ export class EmpireDefenseEngine {
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.controller?.dispose();
     this.guard?.dispose();
+    for (const npc of this.npcs) npc.model.dispose();
+    this.npcs.length = 0;
     this.scene.onBeforeRenderObservable.removeCallback(this.update);
     this.engine.stopRenderLoop();
     this.scene.dispose();
