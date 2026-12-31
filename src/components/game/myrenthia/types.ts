@@ -16,6 +16,17 @@ export type ThreatPhase = 'peace' | 'warning' | 'combat';
 
 export type ActiveLandmark = 'none' | 'blacksmith' | 'tavern' | 'inn' | 'home' | 'noticeboard';
 
+export type MapLocationId =
+  | 'home'
+  | 'blacksmith'
+  | 'market'
+  | 'tavern'
+  | 'inn'
+  | 'noticeboard'
+  | 'keep'
+  | 'fountain'
+  | 'gate';
+
 export type WeaponId = 'longbow' | 'crossbow' | 'arbalest';
 
 export interface LoadProgress {
@@ -91,6 +102,11 @@ export interface MyrenthiaHudSnapshot {
   enemiesRemaining: number;
   nearbyLandmark: ActiveLandmark;
   openLandmark: ActiveLandmark;
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  activeWaypoint: MapLocationId | null;
+  waypointDistance: number;
   sleeping: boolean;
   sleepLabel: string | null;
   gameOver: boolean;

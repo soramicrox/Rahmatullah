@@ -228,4 +228,35 @@ export const TOWN_OBSTACLES: readonly RectObstacle[] = [
   {minX: 8.5, maxX: 12.5, minZ: -2.5, maxZ: 0.5, label: 'stall'},
 ] as const;
 
+export interface MapLocationSpec {
+  id:
+    | 'home'
+    | 'blacksmith'
+    | 'market'
+    | 'tavern'
+    | 'inn'
+    | 'noticeboard'
+    | 'keep'
+    | 'fountain'
+    | 'gate';
+  name: string;
+  short: string;
+  x: number;
+  z: number;
+  color: string;
+  desc: string;
+}
+
+export const MAP_LOCATIONS: readonly MapLocationSpec[] = [
+  {id: 'market', name: 'Market', short: 'Market', x: 0, z: -1.0, color: '#E9C362', desc: 'Stalls & goods'},
+  {id: 'blacksmith', name: 'Blacksmith', short: 'Forge', x: KINGDOM_LAYOUT.forgeSpot.x, z: KINGDOM_LAYOUT.forgeSpot.z, color: '#F08E57', desc: 'Weapons & repairs'},
+  {id: 'home', name: 'Guard House', short: 'Home', x: KINGDOM_LAYOUT.homeDoor.x, z: KINGDOM_LAYOUT.homeDoor.z, color: '#6DD39C', desc: 'Sleep & save'},
+  {id: 'tavern', name: 'Tavern', short: 'Tavern', x: KINGDOM_LAYOUT.tavernDoor.x, z: KINGDOM_LAYOUT.tavernDoor.z, color: '#E5B05C', desc: 'Ale & supper'},
+  {id: 'inn', name: 'Inn', short: 'Inn', x: KINGDOM_LAYOUT.innDoor.x, z: KINGDOM_LAYOUT.innDoor.z, color: '#A594F5', desc: 'Rest until dawn'},
+  {id: 'noticeboard', name: 'Festival Board', short: 'Fest', x: KINGDOM_LAYOUT.noticeboardSpot.x, z: KINGDOM_LAYOUT.noticeboardSpot.z, color: '#F4D57A', desc: 'Event dates'},
+  {id: 'fountain', name: 'Town Square', short: 'Square', x: KINGDOM_LAYOUT.squareCenter.x, z: KINGDOM_LAYOUT.squareCenter.z, color: '#6EBBE8', desc: 'Central fountain'},
+  {id: 'keep', name: "Lord's Keep", short: 'Keep', x: KINGDOM_LAYOUT.keepEntry.x, z: KINGDOM_LAYOUT.keepEntry.z, color: '#CBD5E1', desc: 'Great hall'},
+  {id: 'gate', name: 'South Gate', short: 'Gate', x: 0, z: 31.5, color: '#E57468', desc: 'Defense wall'},
+] as const;
+
 export const CASTLE_LAYOUT = KINGDOM_LAYOUT;

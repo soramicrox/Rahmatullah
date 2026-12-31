@@ -12,7 +12,9 @@ import {
   Hammer,
   Home,
   LogOut,
+  Map as MapIcon,
   Moon,
+  Navigation,
   Pause,
   Play,
   RotateCcw,
@@ -29,7 +31,9 @@ import {
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
   INN_STAY_COST,
+  MAP_LOCATIONS,
   TAVERN_DRINK_COST,
+  TOWN_OBSTACLES,
   WEAPONS,
   WEAPON_ORDER,
   getUpgradeCost,
@@ -38,7 +42,13 @@ import {
 import {MyrenthiaCrest} from './MyrenthiaCrest';
 import type {MyrenthiaEngine} from './MyrenthiaEngine';
 import {playMenuPress} from './uiAudio';
-import type {ActiveLandmark, MyrenthiaHudSnapshot, MyrenthiaLaunchMode, WeaponId} from './types';
+import type {
+  ActiveLandmark,
+  MapLocationId,
+  MyrenthiaHudSnapshot,
+  MyrenthiaLaunchMode,
+  WeaponId,
+} from './types';
 
 interface GameHudProps {
   hud: MyrenthiaHudSnapshot;
@@ -66,9 +76,11 @@ function formatWaveTimer(sec: number): string {
 export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: GameHudProps) {
   const prefersReducedMotion = useReducedMotion();
   const [touchMode, setTouchMode] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const [stick, setStick] = useState({x: 0, y: 0});
   const joyPointer = useRef<number | null>(null);
   const lookPointer = useRef<{id: number; x: number; y: number} | null>(null);
+  const camDragPointer = useRef<{id: number; x: number; y: number} | null>(null);
 
   useEffect(() => {
     const media = window.matchMedia('(pointer: coarse), (max-width: 820px)');
@@ -77,6 +89,22 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'm' && hud.introPhase === 'gameplay' && hud.threatPhase !== 'combat') {
+        setMapOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hud.introPhase, hud.threatPhase]);
+
+  useEffect(() => {
+    if (hud.threatPhase === 'combat') {
+      setMapOpen(false);
+    }
+  }, [hud.threatPhase]);
 
   const isCombat = hud.threatPhase === 'combat';
   const isWarning = hud.threatPhase === 'warning';
@@ -153,6 +181,58 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
     if (lookPointer.current?.id === event.pointerId) lookPointer.current = null;
   };
 
+  // Dedicated Peace Mode camera orbit drag (completely separate from joystick!)
+  const startCamDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerId === joyPointer.current) return;
+    camDragPointer.current = {id: event.pointerId, x: event.clientX, y: event.clientY};
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Fallback when pointer capture unavailable.
+    }
+    engineRef.current?.beginCameraOrbit();
+  };
+
+  const moveCamDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!camDragPointer.current || camDragPointer.current.id !== event.pointerId) return;
+    if (event.pointerType === 'mouse' && event.buttons === 0) {
+      camDragPointer.current = null;
+      engineRef.current?.endCameraOrbit();
+      return;
+    }
+    const dx = event.clientX - camDragPointer.current.x;
+    const dy = event.clientY - camDragPointer.current.y;
+    camDragPointer.current = {id: event.pointerId, x: event.clientX, y: event.clientY};
+    engineRef.current?.orbitCameraTouch(dx, dy);
+  };
+
+  const endCamDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (camDragPointer.current?.id === event.pointerId) {
+      camDragPointer.current = null;
+      engineRef.current?.endCameraOrbit();
+    }
+  };
+
+  const handleSelectWaypoint = (id: MapLocationId) => {
+    playMenuPress();
+    if (hud.activeWaypoint === id) {
+      engineRef.current?.clearWaypoint();
+    } else {
+      engineRef.current?.setWaypoint(id);
+    }
+  };
+
+  const activeWaypointSpec = hud.activeWaypoint
+    ? MAP_LOCATIONS.find((l) => l.id === hud.activeWaypoint) ?? null
+    : null;
+
+  // SVG minimap coordinate projection matching exact Babylon.js handedness:
+  // Facing Keep (-Z) = UP; turning Right (D, -X) = RIGHT; Blacksmith (+X) = LEFT; Gate (+Z) = DOWN
+  const mapPlayerX = -hud.playerX;
+  const mapPlayerY = hud.playerZ;
+  const playerDeg =
+    (Math.atan2(-Math.sin(hud.playerYaw), -Math.cos(hud.playerYaw)) * 180) / Math.PI;
+
   const openLandmarkMeta = hud.openLandmark !== 'none' ? LANDMARK_META[hud.openLandmark] : null;
   const nearbyMeta = hud.nearbyLandmark !== 'none' ? LANDMARK_META[hud.nearbyLandmark] : null;
 
@@ -225,6 +305,23 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* Peace / Warning Mode Full-Screen Camera Orbit Drag Layer (separate from joystick; auto-returns behind guard on release) */}
+      {hud.introPhase === 'gameplay' &&
+        !isCombat &&
+        hud.openLandmark === 'none' &&
+        !hud.paused &&
+        !hud.gameOver && (
+          <div
+            onPointerDown={startCamDrag}
+            onPointerMove={moveCamDrag}
+            onPointerUp={endCamDrag}
+            onPointerCancel={endCamDrag}
+            onLostPointerCapture={endCamDrag}
+            className="pointer-events-auto absolute inset-0 z-10 touch-none"
+            aria-label="Drag to look around"
+          />
+        )}
 
       {/* Stationary Combat FPV Touch Aim Surface (no walk!) */}
       {hud.introPhase === 'gameplay' && isCombat && touchMode && !hud.paused && !hud.gameOver && (
@@ -370,24 +467,295 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
             </div>
           )}
 
-          {/* Subtle Pause Button */}
-          <button
-            type="button"
-            aria-label={hud.paused ? 'Resume game' : 'Pause game'}
-            onClick={() => {
-              playMenuPress();
-              engineRef.current?.setPaused(!hud.paused);
-            }}
-            className="pointer-events-auto flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/38 text-[#E8DEC8] backdrop-blur-md transition hover:border-[#E5C17A]/55"
-          >
-            {hud.paused ? (
-              <Play className="h-4 w-4 text-[#E5C17A]" aria-hidden="true" />
-            ) : (
-              <Pause className="h-4 w-4" aria-hidden="true" />
+          {/* Right corner controls: Map toggle (Peace/Warning only) + Pause */}
+          <div className="pointer-events-auto flex shrink-0 items-center gap-1.5">
+            {!isCombat && (
+              <button
+                type="button"
+                aria-label={mapOpen ? 'Close town map' : 'Open town map'}
+                aria-expanded={mapOpen}
+                onClick={() => {
+                  playMenuPress();
+                  setMapOpen((prev) => !prev);
+                }}
+                className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 text-[11px] font-semibold backdrop-blur-md transition ${
+                  mapOpen
+                    ? 'border-[#E5C17A]/70 bg-[#C9A052]/28 text-[#FCE7B3]'
+                    : 'border-[#E5C17A]/25 bg-[#0A0E14]/38 text-[#E8DEC8] hover:border-[#E5C17A]/55'
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                <span className="hidden sm:inline">Map</span>
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              aria-label={hud.paused ? 'Resume game' : 'Pause game'}
+              onClick={() => {
+                playMenuPress();
+                engineRef.current?.setPaused(!hud.paused);
+              }}
+              className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-sm border border-[#E5C17A]/25 bg-[#0A0E14]/38 text-[#E8DEC8] backdrop-blur-md transition hover:border-[#E5C17A]/55"
+            >
+              {hud.paused ? (
+                <Play className="h-4 w-4 text-[#E5C17A]" aria-hidden="true" />
+              ) : (
+                <Pause className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </header>
       )}
+
+      {/* ===== COMPACT ACTIVE WAYPOINT PILL (Peace/Warning only) ===== */}
+      {hud.introPhase === 'gameplay' && !isCombat && activeWaypointSpec && !hud.paused && !hud.gameOver && (
+        <div className="pointer-events-auto relative z-30 ml-3 mt-1.5 flex w-fit items-center gap-2 rounded-sm border border-[#E5C17A]/40 bg-[#0A0E14]/56 px-2.5 py-1 text-[11px] text-[#F6E6BC] backdrop-blur-md sm:ml-5">
+          <Navigation className="h-3 w-3 text-[#F2CA74]" aria-hidden="true" />
+          <span className="font-semibold">{activeWaypointSpec.name}</span>
+          <span className="font-mono text-[10px] text-[#DFBC72] tabular-nums">
+            {hud.waypointDistance}m
+          </span>
+          <button
+            type="button"
+            aria-label="Clear destination"
+            onClick={() => {
+              playMenuPress();
+              engineRef.current?.clearWaypoint();
+            }}
+            className="ml-0.5 cursor-pointer text-[#C9C1B0] hover:text-[#FCE7B3]"
+          >
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* ===== TOGGLEABLE INTERACTIVE TOWN MINIMAP ===== */}
+      <AnimatePresence>
+        {hud.introPhase === 'gameplay' && !isCombat && mapOpen && !hud.paused && !hud.gameOver && (
+          <motion.aside
+            key="town-minimap"
+            initial={prefersReducedMotion ? false : {opacity: 0, scale: 0.94, y: -6}}
+            animate={{opacity: 1, scale: 1, y: 0}}
+            exit={prefersReducedMotion ? undefined : {opacity: 0, scale: 0.94, y: -6}}
+            transition={{duration: 0.18}}
+            className="pointer-events-auto fixed top-14 right-3 z-40 w-[238px] rounded-sm border border-[#C9A052]/45 bg-[#0C1118]/92 p-2.5 shadow-[0_14px_38px_rgba(0,0,0,0.62)] backdrop-blur-md sm:right-5 sm:w-[266px]"
+            aria-label="Myrenthia town map"
+          >
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <MapIcon className="h-3.5 w-3.5 text-[#E5C17A]" aria-hidden="true" />
+                <span className="text-[11px] font-bold tracking-[0.06em] text-[#F1D593]">
+                  Town Map
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {activeWaypointSpec && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.clearWaypoint();
+                    }}
+                    className="cursor-pointer rounded-sm border border-white/15 px-1.5 py-0.5 text-[10px] text-[#D7CFC0] hover:border-[#E5C17A]/55"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Close map"
+                  onClick={() => setMapOpen(false)}
+                  className="cursor-pointer text-[#C6BEB0] hover:text-[#F6EBD4]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            {/* Interactive SVG Map (Keep/North on top, Gate/South on bottom) */}
+            <svg
+              viewBox="-43 -42 86 80"
+              className="aspect-square w-full rounded-sm border border-[#C9A052]/25 bg-[#151D23]"
+              role="img"
+              aria-label="Interactive map of Myrenthia town landmarks"
+            >
+              {/* Walled inner grass ground */}
+              <rect x="-40" y="-40" width="80" height="75" fill="#1F2C24" />
+
+              {/* Stone roads */}
+              <rect x="-3.4" y="-24" width="6.8" height="59" fill="#3C3B37" />
+              <rect x="-22" y="1" width="44" height="6" fill="#3C3B37" />
+              <rect x="-15" y="13" width="30" height="4.2" fill="#353430" />
+
+              {/* Outer castle walls */}
+              <rect
+                x="-40"
+                y="-40"
+                width="80"
+                height="75"
+                fill="none"
+                stroke="#8B8D8F"
+                strokeWidth="2.2"
+              />
+              {/* South Gate opening */}
+              <rect x="-5.5" y="33.5" width="11" height="3.2" fill="#D28E56" />
+
+              {/* Real buildings mapped via svgX = -worldX, svgY = worldZ */}
+              {TOWN_OBSTACLES.map((b, i) => {
+                const left = -b.maxX;
+                const width = b.maxX - b.minX;
+                const top = b.minZ;
+                const height = b.maxZ - b.minZ;
+                if (b.label === 'fountain') {
+                  return (
+                    <circle
+                      key={`obs-${i}`}
+                      cx="0"
+                      cy="4"
+                      r="3.2"
+                      fill="#3B799E"
+                      stroke="#9BC7E3"
+                      strokeWidth="0.6"
+                    />
+                  );
+                }
+                const fill =
+                  b.label === 'keep'
+                    ? '#656C78'
+                    : b.label === 'stall'
+                      ? '#B8954B'
+                      : b.label === 'home'
+                        ? '#3E6E58'
+                        : b.label === 'forge'
+                          ? '#7A4632'
+                          : b.label === 'tavern'
+                            ? '#7D6034'
+                            : b.label === 'inn'
+                              ? '#50477D'
+                              : '#4A4E55';
+                return (
+                  <rect
+                    key={`obs-${i}`}
+                    x={left}
+                    y={top}
+                    width={width}
+                    height={height}
+                    rx="0.6"
+                    fill={fill}
+                    stroke="#24272D"
+                    strokeWidth="0.5"
+                  />
+                );
+              })}
+
+              {/* Dashed gold route line from player to active waypoint */}
+              {activeWaypointSpec && (
+                <line
+                  x1={mapPlayerX}
+                  y1={mapPlayerY}
+                  x2={-activeWaypointSpec.x}
+                  y2={activeWaypointSpec.z}
+                  stroke="#F4CF74"
+                  strokeWidth="1.2"
+                  strokeDasharray="2.6 1.8"
+                />
+              )}
+
+              {/* Compass N marker */}
+              <text
+                x="0"
+                y="-34.8"
+                textAnchor="middle"
+                fontSize="4.2"
+                fill="#E5C17A"
+                fontWeight="700"
+              >
+                N
+              </text>
+
+              {/* Clickable Landmark Pins */}
+              {MAP_LOCATIONS.map((loc) => {
+                const lx = -loc.x;
+                const ly = loc.z;
+                const isActive = hud.activeWaypoint === loc.id;
+                return (
+                  <g
+                    key={loc.id}
+                    onClick={() => handleSelectWaypoint(loc.id)}
+                    className="cursor-pointer"
+                  >
+                    {isActive && (
+                      <circle
+                        cx={lx}
+                        cy={ly}
+                        r="4.8"
+                        fill="none"
+                        stroke="#F8D882"
+                        strokeWidth="1.1"
+                      />
+                    )}
+                    <circle
+                      cx={lx}
+                      cy={ly}
+                      r={isActive ? '3.1' : '2.4'}
+                      fill={loc.color}
+                      stroke="#0A0E14"
+                      strokeWidth="0.8"
+                    />
+                    <text
+                      x={lx}
+                      y={ly - 4.0}
+                      textAnchor="middle"
+                      fontSize="3.8"
+                      fontWeight={isActive ? '700' : '600'}
+                      fill={isActive ? '#FCE6A4' : '#ECE4D2'}
+                      style={{paintOrder: 'stroke', stroke: '#0A0E14', strokeWidth: '1.1px'}}
+                    >
+                      {loc.short}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Live Player Marker (oriented toward guard facing direction) */}
+              <g transform={`translate(${mapPlayerX}, ${mapPlayerY}) rotate(${playerDeg})`}>
+                <polygon
+                  points="0,-4.2 2.8,3.2 0,1.6 -2.8,3.2"
+                  fill="#FFFFFF"
+                  stroke="#0A0E14"
+                  strokeWidth="0.7"
+                />
+              </g>
+            </svg>
+
+            <p className="mt-1.5 text-[9.5px] text-[#B8C0C8]">
+              Tap a pin or place below to show the 3D arrow guide.
+            </p>
+
+            {/* Quick-tap destination buttons for mobile */}
+            <div className="mt-1.5 grid grid-cols-3 gap-1">
+              {MAP_LOCATIONS.map((loc) => {
+                const isActive = hud.activeWaypoint === loc.id;
+                return (
+                  <button
+                    key={`chip-${loc.id}`}
+                    type="button"
+                    onClick={() => handleSelectWaypoint(loc.id)}
+                    className={`cursor-pointer truncate rounded-sm border px-1.5 py-1 text-[10px] font-medium transition ${
+                      isActive
+                        ? 'border-[#E5C17A] bg-[#C9A052]/28 text-[#FCE7B3]'
+                        : 'border-white/10 bg-white/[0.04] text-[#DAD3C4] hover:border-[#E5C17A]/45'
+                    }`}
+                  >
+                    {loc.short}
+                  </button>
+                );
+              })}
+            </div>
+          </motion.aside>
+        )}
+      </AnimatePresence>
 
       {/* ===== WARNING ALERT BANNER (shows BEFORE combat with Go to Post button!) ===== */}
       <AnimatePresence>
@@ -488,7 +856,7 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
               )}
               {!touchMode && !isWarning && hud.openLandmark === 'none' && (
                 <p className="rounded-sm bg-[#0A0E14]/32 px-2.5 py-1 text-[10px] tracking-[0.04em] text-[#E6DEC9]/72 backdrop-blur-sm">
-                  W/S walk · A/D turn · Shift run · E interact
+                  W/S walk · A/D turn · Drag look · M map · E interact
                 </p>
               )}
             </>

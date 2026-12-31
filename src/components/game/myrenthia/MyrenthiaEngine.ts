@@ -33,6 +33,7 @@ import {
   GATE_REPAIR_COST,
   INN_STAY_COST,
   KINGDOM_LAYOUT,
+  MAP_LOCATIONS,
   SEASON_VISUALS,
   TAVERN_DRINK_COST,
   TOWN_OBSTACLES,
@@ -46,6 +47,7 @@ import {KingdomSimulation, type KingdomTickResult} from './kingdomSim';
 import {createMyrenthiaMaterials, type MyrenthiaMaterials} from './proceduralTextures';
 import type {
   ActiveLandmark,
+  MapLocationId,
   MyrenthiaHudSnapshot,
   MyrenthiaSaveData,
   ThreatPhase,
@@ -225,12 +227,15 @@ export class MyrenthiaEngine {
   private fireCooldown = 0;
   private screenShake = 0;
 
-  // Strict locked camera state: Peace/Warning = close auto-follow TPV; Combat = stationary FPV
+  // Strict locked camera state: Peace/Warning = close auto-follow TPV + temporary free-look drag; Combat = stationary FPV
   private fpvYaw = 0; // 0 = +Z south toward enemy road
   private fpvPitch = -0.06;
   private dragLookActive = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
+  private camLookOffsetYaw = 0;
+  private camLookOffsetPitch = 0;
+  private camLookDragging = false;
 
   // World entities
   private tierNodes: Map<number, TransformNode> = new Map();
@@ -240,6 +245,13 @@ export class MyrenthiaEngine {
   private citizens: CitizenNpc[] = [];
   private festivalGroup: TransformNode | null = null;
   private activeTier = 1;
+
+  // Town map waypoint & 3D guidance arrow
+  private activeWaypoint: MapLocationId | null = null;
+  private waypointArrow: TransformNode | null = null;
+  private waypointBeacon: TransformNode | null = null;
+  private waypointRing: Mesh | null = null;
+  private waypointDiamond: Mesh | null = null;
 
   // Combat & threat state (warning first → player clicks Go to Post → stationary FPV combat)
   private enemies: EnemyEntity[] = [];
@@ -503,6 +515,7 @@ export class MyrenthiaEngine {
       this.buildGrowthTiers(scene);
       this.mergeStaticTierMeshes();
       this.buildPlayerGuard(scene);
+      this.buildWaypointGuides(scene);
       this.buildFpvViewmodel(scene);
       this.buildDawnDustParticles(scene);
       this.initObjectPools(scene);
@@ -1645,21 +1658,150 @@ export class MyrenthiaEngine {
   private applyLockedCameraMode(phase: ThreatPhase): void {
     if (!this.camera || !this.guardRoot || !this.fpvRoot) return;
     this.camera.detachControl();
+    this.camLookDragging = false;
+    this.camLookOffsetYaw = 0;
+    this.camLookOffsetPitch = 0;
 
     if (phase === 'combat') {
       this.guardRoot.setEnabled(false);
       this.fpvRoot.setEnabled(true);
       this.fpvYaw = 0; // Looking straight out (+Z) down the valley approach road
       this.fpvPitch = -0.06;
+      this.waypointArrow?.setEnabled(false);
+      this.waypointBeacon?.setEnabled(false);
     } else {
       this.guardRoot.setEnabled(true);
       this.fpvRoot.setEnabled(false);
       this.camera.radius = TPV_DEFAULT_RADIUS;
       this.camera.beta = TPV_DEFAULT_BETA;
       this.camera.alpha = -this.guardYaw - Math.PI / 2;
-      this.camera.setTarget(this.guardPos.add(new Vector3(0, TPV_TARGET_Y, 0)));
+      const pivot = new Vector3(this.guardPos.x, this.guardPos.y + TPV_TARGET_Y, this.guardPos.z);
+      // Pass cloneAlphaBetaRadius=true so ArcRotateCamera does NOT pin position and overwrite alpha/beta/radius!
+      this.camera.setTarget(pivot, false, true, true);
+      this.camera.getViewMatrix(true);
     }
     this.emitHud();
+  }
+
+  private buildWaypointGuides(scene: Scene): void {
+    const goldMat = new StandardMaterial('mat-waypoint-gold', scene);
+    goldMat.diffuseColor = new Color3(1.0, 0.82, 0.32);
+    goldMat.emissiveColor = new Color3(0.95, 0.72, 0.22);
+    goldMat.specularColor = new Color3(1, 0.94, 0.7);
+    goldMat.freeze();
+
+    const beamMat = new StandardMaterial('mat-waypoint-beam', scene);
+    beamMat.diffuseColor = new Color3(1.0, 0.85, 0.42);
+    beamMat.emissiveColor = new Color3(0.98, 0.78, 0.28);
+    beamMat.alpha = 0.45;
+    beamMat.disableLighting = true;
+    beamMat.freeze();
+
+    // Floating 3D gold directional arrow hovering right in front of the guard
+    const arrow = new TransformNode('waypoint-arrow', scene);
+    const shaft = MeshBuilder.CreateBox('wp-shaft', {width: 0.2, height: 0.08, depth: 0.62}, scene);
+    shaft.position.set(0, 0, -0.14);
+    shaft.material = goldMat;
+    shaft.parent = arrow;
+    this.glowMeshes.add(shaft);
+
+    const head = MeshBuilder.CreateCylinder(
+      'wp-head',
+      {diameterTop: 0, diameterBottom: 0.58, height: 0.58, tessellation: 4},
+      scene,
+    );
+    head.rotation.x = Math.PI / 2;
+    head.rotation.y = Math.PI / 4;
+    head.position.set(0, 0, 0.42);
+    head.material = goldMat;
+    head.parent = arrow;
+    this.glowMeshes.add(head);
+
+    arrow.setEnabled(false);
+    this.waypointArrow = arrow;
+
+    // Destination beacon ring & bobbing diamond on the target landmark
+    const beacon = new TransformNode('waypoint-beacon', scene);
+    const ring = MeshBuilder.CreateTorus(
+      'wp-ring',
+      {diameter: 3.1, thickness: 0.14, tessellation: 24},
+      scene,
+    );
+    ring.position.y = 0.18;
+    ring.material = beamMat;
+    ring.parent = beacon;
+    this.glowMeshes.add(ring);
+    this.waypointRing = ring;
+
+    const diamond = MeshBuilder.CreatePolyhedron('wp-diamond', {type: 1, size: 0.44}, scene);
+    diamond.position.y = 3.2;
+    diamond.material = goldMat;
+    diamond.parent = beacon;
+    this.glowMeshes.add(diamond);
+    this.waypointDiamond = diamond;
+
+    beacon.setEnabled(false);
+    this.waypointBeacon = beacon;
+  }
+
+  private updateWaypointGuides(dt: number): void {
+    const arrow = this.waypointArrow;
+    const beacon = this.waypointBeacon;
+    if (!arrow || !beacon) return;
+
+    if (
+      !this.activeWaypoint ||
+      this.introPhase !== 'gameplay' ||
+      this.threatPhase === 'combat'
+    ) {
+      arrow.setEnabled(false);
+      beacon.setEnabled(false);
+      return;
+    }
+
+    const loc = MAP_LOCATIONS.find((l) => l.id === this.activeWaypoint);
+    if (!loc) {
+      arrow.setEnabled(false);
+      beacon.setEnabled(false);
+      return;
+    }
+
+    const dx = loc.x - this.guardPos.x;
+    const dz = loc.z - this.guardPos.z;
+    const dist = Math.hypot(dx, dz);
+
+    if (dist < 3.4) {
+      this.activeWaypoint = null;
+      arrow.setEnabled(false);
+      beacon.setEnabled(false);
+      playCoinReward();
+      this.setBanner(`Arrived at ${loc.name}`);
+      this.emitHud();
+      return;
+    }
+
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const bob = Math.sin(this.elapsed * 4.5) * 0.08;
+
+    arrow.setEnabled(true);
+    arrow.position.set(
+      this.guardPos.x + dirX * 1.95,
+      this.guardPos.y + 1.18 + bob,
+      this.guardPos.z + dirZ * 1.95,
+    );
+    arrow.rotation.y = Math.atan2(dirX, dirZ);
+
+    beacon.setEnabled(true);
+    beacon.position.set(loc.x, this.getFloorHeight(loc.x, loc.z), loc.z);
+    if (this.waypointRing) {
+      const pulse = 1 + Math.sin(this.elapsed * 3.8) * 0.08;
+      this.waypointRing.scaling.set(pulse, 1, pulse);
+    }
+    if (this.waypointDiamond) {
+      this.waypointDiamond.position.y = 3.25 + Math.sin(this.elapsed * 3.2) * 0.25;
+      this.waypointDiamond.rotation.y += dt * 1.8;
+    }
   }
 
   private beginIntroTransition(): void {
@@ -2011,7 +2153,8 @@ export class MyrenthiaEngine {
       this.camera.alpha = this.introOrbitAngle;
       this.camera.beta = 1.14 + Math.sin(this.elapsed * 0.25) * 0.05;
       this.camera.radius = 58 + Math.sin(this.elapsed * 0.2) * 2.5;
-      this.camera.setTarget(new Vector3(0, 4.5, 2.0));
+      this.camera.setTarget(new Vector3(0, 4.5, 2.0), false, true, true);
+      this.camera.getViewMatrix(true);
       if (this.introElapsed >= INTRO_HOLD_DURATION) {
         this.beginIntroTransition();
       }
@@ -2023,12 +2166,17 @@ export class MyrenthiaEngine {
       this.introTransitionElapsed += dt;
       const rawT = Math.min(1, this.introTransitionElapsed / INTRO_LERP_DURATION);
       const t = easeInOutCubic(rawT);
-      const targetEnd = this.guardPos.add(new Vector3(0, TPV_TARGET_Y, 0));
+      const targetEnd = new Vector3(
+        this.guardPos.x,
+        this.guardPos.y + TPV_TARGET_Y,
+        this.guardPos.z,
+      );
 
       this.camera.alpha = lerpAngle(this.lerpFromAlpha, TPV_START_ALPHA, t);
       this.camera.beta = mixNum(this.lerpFromBeta, TPV_DEFAULT_BETA, t);
       this.camera.radius = mixNum(this.lerpFromRadius, TPV_DEFAULT_RADIUS, t);
-      this.camera.setTarget(Vector3.Lerp(this.lerpFromTarget, targetEnd, t));
+      this.camera.setTarget(Vector3.Lerp(this.lerpFromTarget, targetEnd, t), false, true, true);
+      this.camera.getViewMatrix(true);
 
       if (rawT >= 1) {
         this.camera.detachControl();
@@ -2095,10 +2243,11 @@ export class MyrenthiaEngine {
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateSparks(dt);
+    this.updateWaypointGuides(dt);
 
     this.hudEmitTimer -= dt;
     if (this.hudEmitTimer <= 0) {
-      this.hudEmitTimer = 0.14;
+      this.hudEmitTimer = 0.08;
       this.emitHud();
     }
   }
@@ -2208,12 +2357,31 @@ export class MyrenthiaEngine {
       this.guardRightArm.rotation.x = -0.15;
     }
 
-    // Lock chase camera tightly behind the guard's back regardless of left/right turning!
-    const targetAlpha = -this.guardYaw - Math.PI / 2;
-    cam.alpha = lerpAngle(cam.alpha, targetAlpha, Math.min(1, dt * 8.5));
-    cam.beta = mixNum(cam.beta, TPV_DEFAULT_BETA, Math.min(1, dt * 8.0));
-    cam.radius = mixNum(cam.radius, TPV_DEFAULT_RADIUS, Math.min(1, dt * 8.0));
-    cam.setTarget(this.guardPos.add(new Vector3(sx, TPV_TARGET_Y + sy, 0)));
+    // Free-look orbit drag smoothly snaps back behind the guard once touchscreen/mouse is released!
+    if (!this.camLookDragging) {
+      const returnRate = Math.min(1, dt * 6.5);
+      this.camLookOffsetYaw = lerpAngle(this.camLookOffsetYaw, 0, returnRate);
+      this.camLookOffsetPitch = mixNum(this.camLookOffsetPitch, 0, returnRate);
+      if (Math.abs(this.camLookOffsetYaw) < 0.002) this.camLookOffsetYaw = 0;
+      if (Math.abs(this.camLookOffsetPitch) < 0.002) this.camLookOffsetPitch = 0;
+    }
+
+    // Lock chase camera tightly behind the guard's back every single frame!
+    // CRITICAL: cloneAlphaBetaRadius=true keeps ArcRotateCamera from freezing cam.position!
+    const baseAlpha = -this.guardYaw - Math.PI / 2;
+    const targetAlpha = baseAlpha + this.camLookOffsetYaw;
+    const targetBeta = Math.max(0.45, Math.min(1.48, TPV_DEFAULT_BETA + this.camLookOffsetPitch));
+    const followRate = this.camLookDragging ? 1 : Math.min(1, dt * 11.0);
+    cam.alpha = lerpAngle(cam.alpha, targetAlpha, followRate);
+    cam.beta = mixNum(cam.beta, targetBeta, followRate);
+    cam.radius = mixNum(cam.radius, TPV_DEFAULT_RADIUS, Math.min(1, dt * 10.0));
+    const pivot = new Vector3(
+      this.guardPos.x + sx,
+      this.guardPos.y + TPV_TARGET_Y + sy,
+      this.guardPos.z,
+    );
+    cam.setTarget(pivot, false, true, true);
+    cam.getViewMatrix(true);
   }
 
   private updateAlliedGuards(dt: number): void {
@@ -2631,6 +2799,36 @@ export class MyrenthiaEngine {
     this.touchMoveY = Math.max(-1, Math.min(1, y));
   }
 
+  beginCameraOrbit(): void {
+    if (this.introPhase !== 'gameplay' || this.threatPhase === 'combat' || this.sleeping || this.paused) return;
+    this.camLookDragging = true;
+  }
+
+  orbitCameraTouch(dx: number, dy: number): void {
+    if (this.introPhase !== 'gameplay' || this.threatPhase === 'combat' || this.sleeping || this.paused) return;
+    this.camLookDragging = true;
+    this.camLookOffsetYaw -= dx * 0.0068;
+    this.camLookOffsetPitch = Math.max(-0.78, Math.min(0.2, this.camLookOffsetPitch - dy * 0.0052));
+  }
+
+  endCameraOrbit(): void {
+    this.camLookDragging = false;
+  }
+
+  setWaypoint(id: MapLocationId | null): void {
+    this.activeWaypoint = id;
+    if (id) {
+      const loc = MAP_LOCATIONS.find((l) => l.id === id);
+      if (loc) this.setBanner(`Guiding to ${loc.name}`);
+    }
+    this.emitHud();
+  }
+
+  clearWaypoint(): void {
+    this.activeWaypoint = null;
+    this.emitHud();
+  }
+
   lookTouch(dx: number, dy: number): void {
     if (this.threatPhase !== 'combat') return;
     this.fpvYaw += dx * 0.0052;
@@ -2647,6 +2845,13 @@ export class MyrenthiaEngine {
     const d = this.kingdom.data;
     const tierSpec = getCastleTierSpec(d.castleTier);
     const maxCd = getWeaponCooldown(d.selectedWeapon, d.weaponLevels[d.selectedWeapon]);
+    let waypointDistance = 0;
+    if (this.activeWaypoint) {
+      const loc = MAP_LOCATIONS.find((l) => l.id === this.activeWaypoint);
+      if (loc) {
+        waypointDistance = Math.round(Math.hypot(loc.x - this.guardPos.x, loc.z - this.guardPos.z));
+      }
+    }
 
     this.onHud({
       totalHours: d.totalHours,
@@ -2686,6 +2891,11 @@ export class MyrenthiaEngine {
       enemiesRemaining: this.enemies.length + this.pendingSpawns.length,
       nearbyLandmark: this.getNearbyLandmark(),
       openLandmark: this.openLandmark,
+      playerX: this.guardPos.x,
+      playerZ: this.guardPos.z,
+      playerYaw: this.guardYaw,
+      activeWaypoint: this.activeWaypoint,
+      waypointDistance,
       sleeping: this.sleeping,
       sleepLabel: this.sleepLabel,
       gameOver: this.gameOver,
