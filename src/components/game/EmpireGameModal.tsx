@@ -1,5 +1,5 @@
 import {forwardRef, useEffect, useRef, useState} from 'react';
-import type {CSSProperties, ReactNode} from 'react';
+import type {CSSProperties, PointerEvent as ReactPointerEvent, ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {
   ArrowLeft,
@@ -50,6 +50,10 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
     const engineRef = useRef<EmpireDefenseEngine | null>(null);
     const [hud, setHud] = useState(initialHud);
     const [notice, setNotice] = useState(initialHud.message);
+    const [touchMode, setTouchMode] = useState(false);
+    const [stickOffset, setStickOffset] = useState({x: 0, y: 0});
+    const joystickPointer = useRef<number | null>(null);
+    const joystickRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
       const canvas = canvasRef.current;
@@ -60,6 +64,14 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
         engineRef.current = null;
         game.dispose();
       };
+    }, []);
+
+    useEffect(() => {
+      const media = window.matchMedia('(pointer: coarse), (max-width: 760px)');
+      const updateTouchMode = () => setTouchMode(media.matches);
+      updateTouchMode();
+      media.addEventListener('change', updateTouchMode);
+      return () => media.removeEventListener('change', updateTouchMode);
     }, []);
 
     useEffect(() => {
@@ -74,6 +86,28 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
     const upgradeCost = 100 * hud.weaponLevel;
     const canUpgrade = hud.gold >= upgradeCost && hud.weaponLevel < 5;
     const canRepair = hud.gold >= 60 && hud.kingdom.defense < 100;
+    const moveJoystick = (event: ReactPointerEvent<HTMLDivElement>) => {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const radius = rect.width * 0.36;
+      let x = (event.clientX - (rect.left + rect.width / 2)) / radius;
+      let y = (event.clientY - (rect.top + rect.height / 2)) / radius;
+      const length = Math.hypot(x, y);
+      if (length > 1) { x /= length; y /= length; }
+      setStickOffset({x: x * 30, y: y * 30});
+      engineRef.current?.setTouchMove(x, -y);
+    };
+    const startJoystick = (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      joystickPointer.current = event.pointerId;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      moveJoystick(event);
+    };
+    const stopJoystick = (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (joystickPointer.current !== event.pointerId) return;
+      joystickPointer.current = null;
+      setStickOffset({x: 0, y: 0});
+      engineRef.current?.setTouchMove(0, 0);
+    };
 
     return createPortal(
       <div
@@ -110,15 +144,16 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
           style={{
             ...panelStyle,
             position: 'absolute',
-            top: 18,
-            left: 20,
-            right: 20,
-            minHeight: 58,
-            display: 'flex',
+            top: touchMode ? 8 : 18,
+            left: touchMode ? 8 : 20,
+            right: touchMode ? 8 : 20,
+            minHeight: touchMode ? 48 : 58,
+            display: touchMode ? 'grid' : 'flex',
+            gridTemplateColumns: touchMode ? '1fr auto' : undefined,
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 16,
-            padding: '9px 14px',
+            gap: touchMode ? 5 : 16,
+            padding: touchMode ? '6px 8px' : '9px 14px',
             borderRadius: 13,
             pointerEvents: 'auto',
           }}
@@ -129,10 +164,10 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             </button>
             <div>
               <div style={{fontSize: 12, letterSpacing: '.22em', color: '#d4ad69', fontWeight: 800}}>EMPIRE OF CROWNS</div>
-              <div style={{fontSize: 11, color: 'rgba(243,231,202,.64)', marginTop: 3}}>Castle guard · South wall watch</div>
+              <div style={{fontSize: 11, color: 'rgba(243,231,202,.64)', marginTop: 3, display: touchMode ? 'none' : undefined}}>Castle guard · South wall watch</div>
             </div>
           </div>
-          <div style={{display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', justifyContent: 'center'}}>
+          <div style={{display: 'flex', alignItems: 'center', gap: touchMode ? 8 : 16, flexWrap: 'wrap', justifyContent: touchMode ? 'flex-start' : 'center', gridColumn: touchMode ? '1 / -1' : undefined}}>
             <Stat icon={<Clock3 size={15} />} label={`DAY ${hud.day} · ${hud.season.toUpperCase()} · MONTH ${hud.month} · YEAR ${hud.year}`} />
             <Stat icon={<Shield size={15} />} label={`CASTLE ${hud.kingdom.castleTier}`} />
             <Stat icon={<Coins size={15} />} label={`${hud.gold} COINS`} accent />
@@ -140,7 +175,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
           <button onClick={onClose} aria-label="Close game" style={iconButton}><X size={18} /></button>
         </header>
 
-        <div style={{position: 'absolute', left: 22, top: 96, width: 228, pointerEvents: 'none'}}>
+        <div style={{position: 'absolute', left: touchMode ? 8 : 22, top: touchMode ? 66 : 96, width: touchMode ? 'min(154px, 43vw)' : 228, pointerEvents: 'none'}}>
           <div style={{...panelStyle, borderRadius: 12, padding: 14}}>
             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, letterSpacing: '.13em', color: '#d4ad69', fontWeight: 800}}>
               <span>WATCH STATUS</span><span>WAVE {hud.wave || '—'}</span>
@@ -173,7 +208,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
           </div>
         </div>
 
-        <div style={{position: 'absolute', right: 22, top: 96, width: 224, pointerEvents: 'auto'}}>
+        <div style={{position: 'absolute', right: touchMode ? 8 : 22, top: touchMode ? 66 : 96, width: touchMode ? 'min(154px, 43vw)' : 224, pointerEvents: 'auto'}}>
           <div style={{...panelStyle, borderRadius: 12, padding: 13}}>
             <div style={{fontSize: 10, color: '#d4ad69', letterSpacing: '.15em', fontWeight: 800}}>ARMORY · YOUR KIT</div>
             <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, marginTop: 12}}>
@@ -207,13 +242,41 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
               <Shield size={14} /> Help repair wall · 60g
             </button>
           </div>
-          <div style={{...panelStyle, borderRadius: 12, padding: '11px 13px', marginTop: 10, fontSize: 11, lineHeight: 1.5}}>
+          <div style={{...panelStyle, borderRadius: 12, padding: '11px 13px', marginTop: 10, fontSize: 11, lineHeight: 1.5, display: touchMode ? 'none' : undefined}}>
             <div style={{display: 'flex', alignItems: 'center', gap: 7, color: '#d4ad69', fontWeight: 800, letterSpacing: '.12em', fontSize: 10}}>
               <Crosshair size={14} /> AIM AND FIRE
             </div>
             <div style={{marginTop: 6, color: 'rgba(243,231,202,.68)'}}>Move: WASD · Run: Shift · Jump: Space · Talk: F · Aim: drag · Fire: click</div>
           </div>
         </div>
+
+        {touchMode && !hud.gameOver && (
+          <div style={{position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 4}}>
+            <div
+              ref={joystickRef}
+              role="application"
+              aria-label="Movement joystick"
+              onPointerDown={startJoystick}
+              onPointerMove={(event) => { if (joystickPointer.current === event.pointerId) moveJoystick(event); }}
+              onPointerUp={stopJoystick}
+              onPointerCancel={stopJoystick}
+              style={{position: 'absolute', left: 16, bottom: 18, width: 112, height: 112, borderRadius: '50%', border: '1px solid rgba(243,231,202,.42)', background: 'rgba(12,17,15,.48)', boxShadow: '0 8px 26px rgba(0,0,0,.28)', pointerEvents: 'auto', touchAction: 'none', display: 'grid', placeItems: 'center'}}
+            >
+              <div style={{width: 48, height: 48, borderRadius: '50%', border: '1px solid rgba(243,231,202,.55)', background: 'rgba(212,173,105,.42)', transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`, transition: joystickPointer.current === null ? 'transform .12s ease' : 'none'}} />
+            </div>
+            <div style={{position: 'absolute', right: 16, bottom: 20, display: 'flex', flexDirection: 'column', gap: 10, pointerEvents: 'auto'}}>
+              <button aria-label="Jump" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.jump(); }} style={{...actionButton, width: 68, height: 58, fontSize: 11, touchAction: 'none', background: 'rgba(20,24,22,.82)'}}>
+                <ChevronUp size={18} /> JUMP
+              </button>
+              <button aria-label="Fire weapon" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.fire(); }} style={{...actionButton, width: 68, height: 58, fontSize: 11, touchAction: 'none', background: 'rgba(141,54,39,.84)'}}>
+                <Crosshair size={18} /> FIRE
+              </button>
+            </div>
+            <div style={{position: 'absolute', right: 92, bottom: 25, maxWidth: 118, padding: '7px 9px', borderRadius: 8, color: 'rgba(243,231,202,.78)', background: 'rgba(12,17,15,.52)', fontSize: 9, lineHeight: 1.35, textAlign: 'right'}}>
+              Drag open screen to aim. Tap F near a resident to talk.
+            </div>
+          </div>
+        )}
 
         <div
           aria-hidden="true"
@@ -236,7 +299,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             ...panelStyle,
             position: 'absolute',
             left: '50%',
-            bottom: 22,
+            bottom: touchMode ? 148 : 22,
             transform: 'translateX(-50%)',
             maxWidth: 'min(660px, calc(100% - 32px))',
             padding: '11px 17px',
