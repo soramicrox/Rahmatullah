@@ -2,8 +2,8 @@
 
 ## Next
 
-1. Build and play the affected portfolio/game flow in a browser; fix integration errors.
-2. Verify guard, three resident NPCs, visible weapons, ranged hits, player respawn, wave timing, and autonomous castle growth.
+1. Verify portrait and landscape touch controls, camera drag, firing, jumping, and HUD fit on a real mobile browser.
+2. Play through NPC routines, collisions, ranged hits, player respawn, wave timing, and autonomous castle growth on desktop and mobile.
 3. Add dedicated bow aim, draw, release, and arrow recovery animations.
 4. Replace the cinder-wraith blockout with a rigged enemy asset.
 5. Give residents distinct occupation clothes, identities, and persistent daily schedules.
