@@ -1,3 +1,4 @@
+import {addCreatureFace, addGuardArmor, makeCreatureLimb, makeCreatureTorso, makeDrapedCape, makeGuardBelt, makeGuardHelmet, makeShoulderPlate} from './creatureSurfaces';
 import {addHumanFeatures, addHumanHand, makeClothedTorso, makeLimb} from './humanSurfaces';
 import type {Material} from '@babylonjs/core/Materials/material';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
@@ -198,13 +199,6 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
   const armMat =
     archetype === 'player_guard' || archetype === 'soldier' ? mats.guardTunic : bodyMat;
 
-  const headMat =
-    archetype === 'soldier'
-      ? mats.ironMetal
-      : archetype === 'enemy'
-        ? mats.enemyBody
-        : mats.skin;
-
   const human = archetype === 'player_guard' || archetype === 'soldier' ||
     archetype === 'citizen' || archetype === 'artisan' || archetype === 'enemy_rival';
   if (human) {
@@ -214,105 +208,37 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     shadowMeshes.push(chest);
     makeLimb(name + '-arm-l', scene, shoulderL, armMat, armLen, armW, armW * 1.05, false);
     makeLimb(name + '-arm-r', scene, shoulderR, armMat, armLen, armW, armW * 1.05, false);
-    addHumanFeatures(name, scene, head, headSize, mats.skin, mats.timberDark, mats.timberDark);
-    addHumanHand(name + '-hand-l', scene, shoulderL, armLen, s, mats.skin, -1);
-    addHumanHand(name + '-hand-r', scene, shoulderR, armLen, s, mats.skin, 1);
+    const toneIndex = archetype === 'player_guard' ? 0 :
+      Array.from(name).reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % mats.skinTones.length;
+    const skin = mats.skinTones[toneIndex];
+    addHumanFeatures(name, scene, head, headSize, skin, mats.hairTones[toneIndex % mats.hairTones.length], mats.eyeWhite);
+    addHumanHand(name + '-hand-l', scene, shoulderL, armLen, s, skin, -1);
+    addHumanHand(name + '-hand-r', scene, shoulderR, armLen, s, skin, 1);
   } else {
-    const legL = MeshBuilder.CreateBox(`${name}-leg-l`, {width: legW, height: legLen, depth: legW * 1.08}, scene);
-    legL.position.set(0, -legLen * 0.5, 0);
-    legL.material = legMat;
-    legL.parent = hipL;
-
-    const legR = MeshBuilder.CreateBox(`${name}-leg-r`, {width: legW, height: legLen, depth: legW * 1.08}, scene);
-    legR.position.set(0, -legLen * 0.5, 0);
-    legR.material = legMat;
-    legR.parent = hipR;
-
-    const chest =
-      archetype === 'citizen' || archetype === 'artisan'
-        ? MeshBuilder.CreateCylinder(
-            `${name}-chest`,
-            {diameterTop: torsoW * 0.92, diameterBottom: torsoW * 1.12, height: torsoH, tessellation: 6},
-            scene,
-          )
-        : MeshBuilder.CreateBox(`${name}-chest`, {width: torsoW, height: torsoH, depth: torsoD}, scene);
-    chest.position.set(0, torsoH * 0.5, 0);
-    chest.material = bodyMat;
-    chest.parent = torso;
+    makeCreatureLimb(name + '-leg-l', scene, hipL, legMat, legLen, legW, true);
+    makeCreatureLimb(name + '-leg-r', scene, hipR, legMat, legLen, legW, true);
+    const chest = makeCreatureTorso(name + '-chest', scene, torso, bodyMat, torsoW, torsoH, torsoD, variant);
     shadowMeshes.push(chest);
-
-    const armL = MeshBuilder.CreateBox(`${name}-arm-l`, {width: armW, height: armLen, depth: armW * 1.05}, scene);
-    armL.position.set(0, -armLen * 0.5, 0);
-    armL.material = armMat;
-    armL.parent = shoulderL;
-
-    const armR = MeshBuilder.CreateBox(`${name}-arm-r`, {width: armW, height: armLen, depth: armW * 1.05}, scene);
-    armR.position.set(0, -armLen * 0.5, 0);
-    armR.material = armMat;
-    armR.parent = shoulderR;
-
-    const headMesh = MeshBuilder.CreateSphere(
-      `${name}-head-mesh`,
-      {diameter: headSize, segments: archetype === 'player_guard' ? 8 : 6},
-      scene,
-    );
-    headMesh.material = headMat;
-    headMesh.parent = head;
-
-
+    makeCreatureLimb(name + '-arm-l', scene, shoulderL, armMat, armLen, armW, false);
+    makeCreatureLimb(name + '-arm-r', scene, shoulderR, armMat, armLen, armW, false);
+    glowMeshes.push(addCreatureFace(name, scene, head, headSize, mats.enemyBody, mats.enemyEye, variant));
   }
 
   // Archetype-specific attachments parented strictly to the right joint pivot
   if (archetype === 'player_guard' || archetype === 'soldier') {
-    const belt = MeshBuilder.CreateBox(`${name}-belt`, {width: torsoW * 1.06, height: 0.1 * s, depth: torsoD * 1.08}, scene);
-    belt.position.set(0, 0.08 * s, 0);
-    belt.material = mats.goldMetal;
-    belt.parent = torso;
-
+    addGuardArmor(name, scene, torso, torsoW, torsoH, torsoD, mats.ironMetal, mats.goldMetal);
+    makeGuardBelt(name + '-belt', scene, torso, torsoW, torsoH, torsoD, mats.timberDark);
     [-1, 1].forEach((side) => {
-      const pauldron = MeshBuilder.CreateSphere(`${name}-pauldron-${side}`, {diameter: 0.26 * s, segments: 6}, scene);
-      pauldron.position.set(0, 0.02 * s, 0);
-      pauldron.material = mats.ironMetal;
-      pauldron.parent = side < 0 ? shoulderL : shoulderR;
+      makeShoulderPlate(name + '-pauldron-' + side, scene, side < 0 ? shoulderL : shoulderR, 0.26 * s, mats.ironMetal);
     });
-
-    if (archetype === 'player_guard') {
-      const helm = MeshBuilder.CreateCylinder(
-        `${name}-helm`,
-        {diameterTop: 0.26 * s, diameterBottom: 0.52 * s, height: 0.22 * s, tessellation: 10},
-        scene,
-      );
-      helm.position.set(0, 0.13 * s, 0);
-      helm.material = mats.ironMetal;
-      helm.parent = head;
-
-      const plume = MeshBuilder.CreateBox(`${name}-plume`, {width: 0.08 * s, height: 0.22 * s, depth: 0.28 * s}, scene);
-      plume.position.set(0, 0.3 * s, -0.05 * s);
-      plume.material = mats.guardCloak;
-      plume.parent = head;
-    }
+    makeGuardHelmet(name + '-helm', scene, head, headSize, mats.ironMetal);
 
     if (cloakPivot) {
       const capeH = (archetype === 'player_guard' ? 0.92 : 0.74) * s;
       const capeW = (archetype === 'player_guard' ? 0.54 : 0.46) * s;
-      const cape = MeshBuilder.CreateBox(`${name}-cloak`, {width: capeW, height: capeH, depth: 0.05 * s}, scene);
-      cape.position.set(0, -capeH * 0.5, 0);
-      cape.material = opts.cloakMat ?? (archetype === 'player_guard' ? mats.guardCloak : mats.goldMetal);
-      cape.parent = cloakPivot;
+      makeDrapedCape(name + '-cloak', scene, cloakPivot, capeW, capeH,
+        opts.cloakMat ?? (archetype === 'player_guard' ? mats.guardCloak : mats.goldMetal));
     }
-  } else if (archetype === 'enemy') {
-    const eyeScale = variant === 'kroco' ? 1.45 : variant === 'boss' ? 1.3 : 1.0;
-    [-0.12 * s, 0.12 * s].forEach((ex, i) => {
-      const eye = MeshBuilder.CreateBox(
-        `${name}-eye-${i}`,
-        {width: 0.09 * s * eyeScale, height: 0.05 * s * eyeScale, depth: 0.06 * s},
-        scene,
-      );
-      eye.position.set(ex, 0.03 * s, -headSize * 0.48);
-      eye.material = mats.enemyEye;
-      eye.parent = head;
-      glowMeshes.push(eye);
-    });
   } else if (archetype === 'enemy_rival') {
     const helm = MeshBuilder.CreateCylinder(
       `${name}-helm`,
@@ -330,10 +256,7 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     glowMeshes.push(pennant);
 
     if (cloakPivot) {
-      const cape = MeshBuilder.CreateBox(`${name}-cloak`, {width: 0.48 * s, height: 0.78 * s, depth: 0.05 * s}, scene);
-      cape.position.set(0, -0.39 * s, 0);
-      cape.material = opts.bannerMat ?? mats.rivalBanner;
-      cape.parent = cloakPivot;
+      makeDrapedCape(name + '-cloak', scene, cloakPivot, 0.48 * s, 0.78 * s, opts.bannerMat ?? mats.rivalBanner);
     }
   } else if (archetype === 'artisan') {
     const apron = MeshBuilder.CreateBox(`${name}-apron`, {width: torsoW * 0.72, height: torsoH * 0.78, depth: 0.06 * s}, scene);
@@ -688,7 +611,7 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     shadowMeshes,
     glowMeshes,
     dispose: () => {
-      root.dispose(false, true);
+      root.dispose(false, false);
     },
   };
 }
