@@ -1,3 +1,4 @@
+import {DracoCompression} from '@babylonjs/core/Meshes/Compression/dracoCompression';
 import '@babylonjs/loaders/glTF';
 import {SceneLoader} from '@babylonjs/core/Loading/sceneLoader';
 import type {AssetContainer} from '@babylonjs/core/assetContainer';
@@ -297,6 +298,7 @@ export class MyrenthiaEngine {
   private mats: MyrenthiaMaterials | null = null;
   private cottageAssets: AssetContainer | null = null;
   private alpineAssets: AssetContainer | null = null;
+  private fortressAssets: AssetContainer | null = null;
   private kingdom: KingdomSimulation;
   private showcase: MyrenthiaShowcaseRig | null = null;
   private aoMat: StandardMaterial | null = null;
@@ -818,6 +820,23 @@ export class MyrenthiaEngine {
         }
       }
       if (!this.alpineAssets) console.warn('Using existing mountain geometry because Blender assets failed to load.');
+      // The benchmark is visual-only. Keep the existing geometry as a load fallback.
+      const dracoRoot = new URL(artRoot + 'draco/', window.location.href).href;
+      DracoCompression.Configuration = {decoder: {
+        wasmUrl: dracoRoot + 'draco_wasm_wrapper_gltf.js',
+        wasmBinaryUrl: dracoRoot + 'draco_decoder_gltf.wasm',
+        fallbackUrl: dracoRoot + 'draco_decoder_gltf.js',
+      }};
+      for (const profile of artProfile === 'desktop' ? ['desktop', 'mobile'] : ['mobile']) {
+        try {
+          const assets = await SceneLoader.LoadAssetContainerAsync('', artRoot + 'southern-gate-' + profile + '.glb', scene);
+          if (this.disposed) { assets.dispose(); return; }
+          this.fortressAssets = assets;
+          break;
+        } catch (error) {
+          console.warn('Myrenthia southern gate profile could not be loaded:', profile, error);
+        }
+      }
       // Safety fallback: if any PBR shader ever fails to compile with dynamic shadows, disable shadows immediately
       const allMats = [
         this.mats.stoneWall,
@@ -1252,6 +1271,30 @@ export class MyrenthiaEngine {
   private buildKingdomWalls(scene: Scene): void {
     const mats = this.mats!;
     const walls = new TransformNode('kingdom-walls', scene);
+    let fortressVisualReady = false;
+    if (this.fortressAssets) {
+      const visual = new TransformNode('southern-fortress-visual', scene);
+      visual.parent = walls;
+      visual.position.z = 35.5;
+      try {
+        const instances = this.fortressAssets.instantiateModelsToScene(
+          source => 'southern-fortress-' + source, false, {doNotInstantiate: false},
+        );
+        for (const root of instances.rootNodes) {
+          root.parent = visual;
+          for (const mesh of root.getChildMeshes(false)) {
+            mesh.isPickable = false;
+            mesh.receiveShadows = Boolean(this.shadowGen);
+            this.shadowGen?.addShadowCaster(mesh);
+          }
+        }
+        fortressVisualReady = true;
+      } catch (error) {
+        visual.dispose();
+        console.warn('Myrenthia southern gate visual could not be instantiated:', error);
+      }
+    }
+
 
     // Wide cobblestone ground inside the entire walled town (~82 x 78)
     const cobbleGround = MeshBuilder.CreateBox('town-cobble', {width: 82, height: 0.16, depth: 78}, scene);
@@ -1308,6 +1351,7 @@ export class MyrenthiaEngine {
     const mergedGate = Mesh.MergeMeshes(gateParts, true, true, undefined, false, false);
     if (mergedGate) {
       mergedGate.name = 'gate-arch-merged';
+      if (fortressVisualReady) mergedGate.isVisible = false;
       mergedGate.parent = walls;
       mergedGate.receiveShadows = Boolean(this.shadowGen);
       this.shadowGen?.addShadowCaster(mergedGate);
@@ -1344,18 +1388,21 @@ export class MyrenthiaEngine {
     const bridge = MeshBuilder.CreateBox('moat-bridge', {width: 9.8, height: 0.42, depth: 12.2}, scene);
     bridge.position.set(0, -0.17, 41.2);
     bridge.material = mats.cobble;
+    if (fortressVisualReady) bridge.isVisible = false;
     bridge.receiveShadows = Boolean(this.shadowGen);
     bridge.parent = walls;
     [-4.65, 4.65].forEach((px, i) => {
       const parapet = MeshBuilder.CreateBox(`bridge-par-${i}`, {width: 0.58, height: 0.92, depth: 12.0}, scene);
       parapet.position.set(px, 0.46, 41.2);
       parapet.material = mats.stoneDark;
+      if (fortressVisualReady) parapet.isVisible = false;
       parapet.parent = walls;
     });
 
     // Procedural Crenellations: merlons + sloped capstones + machicolation corbels (merged!)
     const merlons: Mesh[] = [];
     for (let x = -38; x <= 38; x += 2.6) {
+      if (fortressVisualReady && (Math.abs(x) < 5.5 || (x > -14.5 && x < -8.5))) continue;
       const m = MeshBuilder.CreateBox(`merlon-s-${x}`, {width: 1.35, height: 1.05, depth: 0.68}, scene);
       m.position.set(x, KINGDOM_LAYOUT.wallY + 0.52, 35.05);
       m.material = mats.stoneDark;
@@ -6133,6 +6180,8 @@ export class MyrenthiaEngine {
     this.particleSystems = [];
     this.glowLayer?.dispose();
     this.shadowGen?.dispose();
+    this.fortressAssets?.dispose();
+    this.fortressAssets = null;
     this.alpineAssets?.dispose();
     this.alpineAssets = null;
     this.cottageAssets?.dispose();
