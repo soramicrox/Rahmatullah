@@ -30,6 +30,13 @@ import {
   playWaveHorn,
 } from './audio';
 import {
+  createCharacterRig,
+  triggerRigAttack,
+  triggerRigHit,
+  updateCharacterRig,
+  type CharacterRig,
+} from './characterRig';
+import {
   ARMOR_MAX_LEVEL,
   DIPLOMACY_GIFT_COST,
   GATE_REPAIR_AMOUNT,
@@ -96,7 +103,7 @@ interface Projectile {
 interface EnemyEntity {
   id: number;
   root: TransformNode;
-  body: Mesh;
+  rig: CharacterRig;
   hpBarBg: Mesh;
   hpBarFill: Mesh;
   kind: 'scout' | 'brute' | 'hulker' | 'rival_soldier' | 'rival_knight';
@@ -122,8 +129,7 @@ interface Spark {
 
 interface AlliedGuard {
   root: TransformNode;
-  legL: Mesh;
-  legR: Mesh;
+  rig: CharacterRig;
   wallX: number;
   patrol: Vector3[];
   patrolIdx: number;
@@ -134,8 +140,7 @@ interface AlliedGuard {
 
 interface CitizenNpc {
   root: TransformNode;
-  legL: Mesh;
-  legR: Mesh;
+  rig: CharacterRig;
   homePos: Vector3;
   target: Vector3;
   waitTimer: number;
@@ -238,12 +243,8 @@ export class MyrenthiaEngine {
 
   // Player guard state (starts in the sunny town square facing north toward fountain & keep!)
   private guardRoot: TransformNode | null = null;
-  private guardTorso: TransformNode | null = null;
-  private guardLeftLeg: Mesh | null = null;
-  private guardRightLeg: Mesh | null = null;
-  private guardLeftArm: Mesh | null = null;
-  private guardRightArm: TransformNode | null = null;
-  private guardCloak: Mesh | null = null;
+  private guardRig: CharacterRig | null = null;
+  private landmarkRigs: CharacterRig[] = [];
   private tpvWeaponMeshes: Record<WeaponId, TransformNode | null> = {
     longbow: null,
     crossbow: null,
@@ -1569,30 +1570,20 @@ export class MyrenthiaEngine {
     tunicMat: Material,
   ): void {
     const mats = this.mats!;
-    const root = new TransformNode(name, scene);
-    root.position.set(x, 0, z);
-    root.rotation.y = rotY;
-    root.parent = parent;
-
-    const legL = MeshBuilder.CreateBox(`${name}-ll`, {width: 0.19, height: 0.64, depth: 0.19}, scene);
-    legL.position.set(-0.12, 0.32, 0);
-    legL.material = mats.timberDark;
-    legL.parent = root;
-
-    const legR = MeshBuilder.CreateBox(`${name}-lr`, {width: 0.19, height: 0.64, depth: 0.19}, scene);
-    legR.position.set(0.12, 0.32, 0);
-    legR.material = mats.timberDark;
-    legR.parent = root;
-
-    const torso = MeshBuilder.CreateCylinder(`${name}-t`, {diameterTop: 0.48, diameterBottom: 0.6, height: 0.88, tessellation: 6}, scene);
-    torso.position.y = 0.98;
-    torso.material = tunicMat;
-    torso.parent = root;
-
-    const head = MeshBuilder.CreateSphere(`${name}-h`, {diameter: 0.36, segments: 6}, scene);
-    head.position.y = 1.58;
-    head.material = mats.skin;
-    head.parent = root;
+    const hasTool = name.includes('blacksmith') ? 'hammer' : 'none';
+    const rig = createCharacterRig({
+      name,
+      scene,
+      mats,
+      archetype: 'artisan',
+      parent,
+      tunicMat,
+      hasTool,
+      phase: x * 0.6 + z * 0.5,
+    });
+    rig.root.position.set(x, 0, z);
+    rig.root.rotation.y = rotY;
+    this.landmarkRigs.push(rig);
   }
 
   private buildGrowthTiers(scene: Scene): void {
@@ -1846,86 +1837,21 @@ export class MyrenthiaEngine {
 
   private buildPlayerGuard(scene: Scene): void {
     const mats = this.mats!;
-    const root = new TransformNode('player-guard', scene);
-    root.position.copyFrom(this.guardPos);
-    root.rotation.y = this.guardYaw;
-    this.guardRoot = root;
-
-    const legL = MeshBuilder.CreateBox('guard-leg-l', {width: 0.24, height: 0.78, depth: 0.26}, scene);
-    legL.position.set(-0.16, 0.39, 0);
-    legL.material = mats.ironMetal;
-    legL.parent = root;
-    this.guardLeftLeg = legL;
-
-    const legR = MeshBuilder.CreateBox('guard-leg-r', {width: 0.24, height: 0.78, depth: 0.26}, scene);
-    legR.position.set(0.16, 0.39, 0);
-    legR.material = mats.ironMetal;
-    legR.parent = root;
-    this.guardRightLeg = legR;
-
-    const torso = new TransformNode('guard-torso', scene);
-    torso.position.set(0, 0.78, 0);
-    torso.parent = root;
-    this.guardTorso = torso;
-
-    const chest = MeshBuilder.CreateBox('guard-chest', {width: 0.62, height: 0.72, depth: 0.38}, scene);
-    chest.position.y = 0.36;
-    chest.material = mats.guardTunic;
-    chest.parent = torso;
-    this.shadowGen?.addShadowCaster(chest);
-
-    const belt = MeshBuilder.CreateBox('guard-belt', {width: 0.65, height: 0.1, depth: 0.41}, scene);
-    belt.position.y = 0.08;
-    belt.material = mats.goldMetal;
-    belt.parent = torso;
-
-    [-0.36, 0.36].forEach((px, i) => {
-      const p = MeshBuilder.CreateSphere(`guard-pauldron-${i}`, {diameter: 0.28, segments: 6}, scene);
-      p.position.set(px, 0.64, 0);
-      p.material = mats.ironMetal;
-      p.parent = torso;
+    const rig = createCharacterRig({
+      name: 'player-guard',
+      scene,
+      mats,
+      archetype: 'player_guard',
+      scale: 1,
+      hasTool: 'none',
     });
+    rig.root.position.copyFrom(this.guardPos);
+    rig.root.rotation.y = this.guardYaw;
+    rig.shadowMeshes.forEach((m) => this.shadowGen?.addShadowCaster(m));
+    this.guardRoot = rig.root;
+    this.guardRig = rig;
 
-    const head = MeshBuilder.CreateSphere('guard-head', {diameter: 0.38, segments: 8}, scene);
-    head.position.y = 0.94;
-    head.material = mats.skin;
-    head.parent = torso;
-
-    const helm = MeshBuilder.CreateCylinder('guard-helm', {diameterTop: 0.26, diameterBottom: 0.52, height: 0.22, tessellation: 10}, scene);
-    helm.position.y = 1.07;
-    helm.material = mats.ironMetal;
-    helm.parent = torso;
-
-    const plume = MeshBuilder.CreateBox('guard-plume', {width: 0.08, height: 0.22, depth: 0.28}, scene);
-    plume.position.set(0, 1.24, -0.05);
-    plume.material = mats.guardCloak;
-    plume.parent = torso;
-
-    const cloak = MeshBuilder.CreateBox('guard-cloak', {width: 0.56, height: 0.95, depth: 0.06}, scene);
-    cloak.position.set(0, 0.22, -0.24);
-    cloak.rotation.x = 0.14;
-    cloak.material = mats.guardCloak;
-    cloak.parent = torso;
-    this.guardCloak = cloak;
-
-    const armL = MeshBuilder.CreateBox('guard-arm-l', {width: 0.19, height: 0.62, depth: 0.2}, scene);
-    armL.position.set(-0.42, 0.42, 0.04);
-    armL.material = mats.guardTunic;
-    armL.parent = torso;
-    this.guardLeftArm = armL;
-
-    const armRPivot = new TransformNode('guard-arm-r-pivot', scene);
-    armRPivot.position.set(0.42, 0.58, 0.06);
-    armRPivot.parent = torso;
-    this.guardRightArm = armRPivot;
-
-    const armR = MeshBuilder.CreateBox('guard-arm-r', {width: 0.19, height: 0.56, depth: 0.2}, scene);
-    armR.position.set(0, -0.18, 0.18);
-    armR.rotation.x = -1.25;
-    armR.material = mats.guardTunic;
-    armR.parent = armRPivot;
-
-    this.tpvWeaponMeshes = this.buildWeaponRig(scene, 'tpv-w', armRPivot);
+    this.tpvWeaponMeshes = this.buildWeaponRig(scene, 'tpv-w', rig.weaponPivot);
     this.syncWeaponMesh();
   }
 
@@ -1977,42 +1903,24 @@ export class MyrenthiaEngine {
       const wallX = wallSlots[idx % wallSlots.length];
       const patrol = GUARD_PATROLS[idx % GUARD_PATROLS.length];
 
-      const root = new TransformNode(`ally-guard-${idx}`, this.scene);
+      const rig = createCharacterRig({
+        name: `ally-guard-${idx}`,
+        scene: this.scene,
+        mats: this.mats,
+        archetype: 'soldier',
+        cloakMat: this.mats.goldMetal,
+        hasTool: 'bow',
+        phase: idx * 1.1,
+      });
       if (isSentry) {
-        root.position.set(wallX, KINGDOM_LAYOUT.wallY, 32.8);
+        rig.root.position.set(wallX, KINGDOM_LAYOUT.wallY, 32.8);
       } else {
-        root.position.copyFrom(patrol[0]);
+        rig.root.position.copyFrom(patrol[0]);
       }
 
-      const legL = MeshBuilder.CreateBox(`ag-ll-${idx}`, {width: 0.22, height: 0.72, depth: 0.22}, this.scene);
-      legL.position.set(-0.14, 0.36, 0);
-      legL.material = this.mats.ironMetal;
-      legL.parent = root;
-
-      const legR = MeshBuilder.CreateBox(`ag-lr-${idx}`, {width: 0.22, height: 0.72, depth: 0.22}, this.scene);
-      legR.position.set(0.14, 0.36, 0);
-      legR.material = this.mats.ironMetal;
-      legR.parent = root;
-
-      const body = MeshBuilder.CreateBox(`ag-b-${idx}`, {width: 0.58, height: 0.78, depth: 0.34}, this.scene);
-      body.position.y = 1.08;
-      body.material = this.mats.guardTunic;
-      body.parent = root;
-
-      const head = MeshBuilder.CreateSphere(`ag-h-${idx}`, {diameter: 0.38, segments: 6}, this.scene);
-      head.position.y = 1.66;
-      head.material = this.mats.ironMetal;
-      head.parent = root;
-
-      const cape = MeshBuilder.CreateBox(`ag-c-${idx}`, {width: 0.48, height: 0.72, depth: 0.05}, this.scene);
-      cape.position.set(0, 1.02, -0.2);
-      cape.material = this.mats.goldMetal;
-      cape.parent = root;
-
       this.guards.push({
-        root,
-        legL,
-        legR,
+        root: rig.root,
+        rig,
         wallX,
         patrol,
         patrolIdx: 1 % patrol.length,
@@ -2057,33 +1965,19 @@ export class MyrenthiaEngine {
       start.x += (Math.random() - 0.5) * 3;
       start.z += (Math.random() - 0.5) * 3;
 
-      const root = new TransformNode(`citizen-${i}`, this.scene);
-      root.position.copyFrom(start);
-
-      const legL = MeshBuilder.CreateBox(`cz-ll-${i}`, {width: 0.18, height: 0.62, depth: 0.18}, this.scene);
-      legL.position.set(-0.12, 0.31, 0);
-      legL.material = mats.timberDark;
-      legL.parent = root;
-
-      const legR = MeshBuilder.CreateBox(`cz-lr-${i}`, {width: 0.18, height: 0.62, depth: 0.18}, this.scene);
-      legR.position.set(0.12, 0.31, 0);
-      legR.material = mats.timberDark;
-      legR.parent = root;
-
-      const tunic = MeshBuilder.CreateCylinder(`cz-t-${i}`, {diameterTop: 0.44, diameterBottom: 0.56, height: 0.85, tessellation: 6}, this.scene);
-      tunic.position.y = 0.96;
-      tunic.material = mats.citizenColors[i % mats.citizenColors.length];
-      tunic.parent = root;
-
-      const head = MeshBuilder.CreateSphere(`cz-h-${i}`, {diameter: 0.34, segments: 6}, this.scene);
-      head.position.y = 1.54;
-      head.material = mats.skin;
-      head.parent = root;
+      const rig = createCharacterRig({
+        name: `citizen-${i}`,
+        scene: this.scene,
+        mats,
+        archetype: 'citizen',
+        tunicMat: mats.citizenColors[i % mats.citizenColors.length],
+        phase: Math.random() * Math.PI * 2,
+      });
+      rig.root.position.copyFrom(start);
 
       this.citizens.push({
-        root,
-        legL,
-        legR,
+        root: rig.root,
+        rig,
         homePos: start.clone(),
         target: districtWaypoints[(i + 3) % districtWaypoints.length].clone(),
         waitTimer: Math.random() * 2,
@@ -2646,41 +2540,32 @@ export class MyrenthiaEngine {
     const speed = activeRid === 'frostpeak' ? baseSpeed * 1.15 : baseSpeed;
     const damage = kind === 'hulker' ? 24 : kind === 'rival_knight' ? 16 : kind === 'brute' ? 11 : 7;
     const gold = kind === 'hulker' ? 50 : kind === 'rival_knight' ? 32 : kind === 'brute' ? 18 : 12;
-    const body = MeshBuilder.CreateBox(`eb-${this.nextEnemyId}`, {width: 0.9 * scale, height: 1.55 * scale, depth: 0.72 * scale}, this.scene);
-    body.position.y = 0.8 * scale;
     const baseMat =
       activeRid && this.rivalBodyMats[activeRid]
         ? this.rivalBodyMats[activeRid]!
         : isWar
           ? this.mats.rivalBody
           : this.mats.enemyBody;
-    body.material = baseMat.clone(`emat-${this.nextEnemyId}`);
-    body.parent = root;
+    const bannerMat =
+      activeRid && this.rivalBannerMats[activeRid]
+        ? this.rivalBannerMats[activeRid]!
+        : this.mats.rivalBanner;
 
-    if (isWar) {
-      const helm = MeshBuilder.CreateCylinder(`eh-${this.nextEnemyId}`, {diameterTop: 0.35 * scale, diameterBottom: 0.55 * scale, height: 0.35 * scale, tessellation: 6}, this.scene);
-      helm.position.y = 1.72 * scale;
-      helm.material = this.mats.ironMetal;
-      helm.parent = root;
-      const pennant = MeshBuilder.CreateBox(`ep-${this.nextEnemyId}`, {width: 0.14, height: 0.85 * scale, depth: 0.45 * scale}, this.scene);
-      pennant.position.set(0.32 * scale, 1.95 * scale, -0.1);
-      pennant.material =
-        activeRid && this.rivalBannerMats[activeRid]
-          ? this.rivalBannerMats[activeRid]!
-          : this.mats.rivalBanner;
-      pennant.parent = root;
-      this.glowMeshes.add(pennant);
-    } else {
-      [-0.18 * scale, 0.18 * scale].forEach((ex, i) => {
-        const eye = MeshBuilder.CreateBox(`eye-${this.nextEnemyId}-${i}`, {width: 0.14 * scale, height: 0.08 * scale, depth: 0.08 * scale}, this.scene);
-        eye.position.set(ex, 1.24 * scale, -0.36 * scale);
-        eye.material = this.mats.enemyEye;
-        eye.parent = root;
-        this.glowMeshes.add(eye);
-      });
-    }
+    const rig = createCharacterRig({
+      name: `enemy-rig-${this.nextEnemyId}`,
+      scene: this.scene,
+      mats: this.mats,
+      archetype: isWar ? 'enemy_rival' : 'enemy',
+      parent: root,
+      scale,
+      tunicMat: baseMat,
+      bannerMat,
+      hasTool: isWar ? 'blade' : 'none',
+      phase: Math.random() * Math.PI * 2,
+    });
+    rig.glowMeshes.forEach((m) => this.glowMeshes.add(m));
     if (kind === 'hulker' || kind === 'rival_knight') {
-      this.shadowGen?.addShadowCaster(body);
+      rig.shadowMeshes.forEach((m) => this.shadowGen?.addShadowCaster(m));
     }
 
     const hpBg = MeshBuilder.CreateBox(`hpbg-${this.nextEnemyId}`, {width: 1.15 * scale, height: 0.13, depth: 0.05}, this.scene);
@@ -2704,7 +2589,7 @@ export class MyrenthiaEngine {
     this.enemies.push({
       id: this.nextEnemyId++,
       root,
-      body,
+      rig,
       hpBarBg: hpBg,
       hpBarFill: hpFill,
       kind,
@@ -2965,6 +2850,7 @@ export class MyrenthiaEngine {
     }
     this.updateCitizens(dt);
     this.updateAlliedGuards(dt);
+    this.updateLandmarkRigs(dt);
 
     // 4. Active Combat wave progression & variable timer
     if (this.threatPhase === 'combat') {
@@ -3096,26 +2982,15 @@ export class MyrenthiaEngine {
     root.position.copyFrom(this.guardPos);
     root.rotation.y = this.guardYaw;
 
-    // Articulated TPV walk animation
-    if (speed > 0.1) {
-      const animDir = fwdIn >= 0 ? 1 : -1;
-      this.walkAnim += dt * (speed > 7 ? 12.0 : 8.2) * animDir;
-      const swing = Math.sin(this.walkAnim) * 0.52;
-      if (this.guardLeftLeg) this.guardLeftLeg.rotation.x = swing;
-      if (this.guardRightLeg) this.guardRightLeg.rotation.x = -swing;
-      if (this.guardLeftArm) this.guardLeftArm.rotation.x = -swing * 0.6;
-      if (this.guardCloak) this.guardCloak.rotation.x = 0.24 + Math.abs(swing) * 0.3;
-      if (this.guardTorso) this.guardTorso.position.y = 0.78 + Math.abs(Math.sin(this.walkAnim)) * 0.045;
-    } else {
-      if (this.guardLeftLeg) this.guardLeftLeg.rotation.x *= 0.82;
-      if (this.guardRightLeg) this.guardRightLeg.rotation.x *= 0.82;
-      if (this.guardLeftArm) this.guardLeftArm.rotation.x *= 0.82;
-      if (this.guardCloak) this.guardCloak.rotation.x = 0.14 + Math.sin(this.elapsed * 2.2) * 0.05;
-      if (this.guardTorso) this.guardTorso.position.y = 0.78 + Math.sin(this.elapsed * 2.4) * 0.02;
-    }
-
-    if (this.guardRightArm) {
-      this.guardRightArm.rotation.x = -0.15;
+    // Hierarchical rig animation state blending (walk / idle / aim / attack / hit)
+    if (this.guardRig) {
+      updateCharacterRig(this.guardRig, {
+        dt,
+        state: speed > 0.1 ? 'walk' : this.threatPhase === 'warning' ? 'aim' : 'idle',
+        speedFactor: speed / 5.2,
+        isPlayer: true,
+        ignoreCulling: true,
+      });
     }
 
     // Free-look orbit stays where the user left it while standing still;
@@ -3152,16 +3027,48 @@ export class MyrenthiaEngine {
     cam.getViewMatrix(true);
   }
 
+  private updateLandmarkRigs(dt: number): void {
+    const camPos = this.camera?.position;
+    const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
+    if (!this.activeInterior) {
+      for (let i = 0; i < this.landmarkRigs.length; i += 1) {
+        updateCharacterRig(this.landmarkRigs[i], {
+          dt,
+          state: 'idle',
+          camPos,
+          camForward: camFwd,
+        });
+      }
+    } else if (this.interiors) {
+      const activeRigs = this.interiors.npcRigs.get(this.activeInterior);
+      if (activeRigs) {
+        for (let i = 0; i < activeRigs.length; i += 1) {
+          updateCharacterRig(activeRigs[i], {
+            dt,
+            state: 'idle',
+            camPos,
+            camForward: camFwd,
+            ignoreCulling: true,
+          });
+        }
+      }
+    }
+  }
+
   private updateAlliedGuards(dt: number): void {
+    const camPos = this.camera?.position;
+    const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
     for (let i = 0; i < this.guards.length; i += 1) {
       const g = this.guards[i];
+      let rigState: 'idle' | 'walk' | 'aim' = 'idle';
+      let speedFactor = 1;
+
       if (this.threatPhase === 'combat' && this.enemies.length > 0) {
         // Rally all allied guards onto the south wall battlements during combat!
         g.root.position.x = mixNum(g.root.position.x, g.wallX, Math.min(1, dt * 3));
         g.root.position.z = mixNum(g.root.position.z, 32.6, Math.min(1, dt * 3));
         g.root.position.y = KINGDOM_LAYOUT.wallY;
-        g.legL.rotation.x *= 0.8;
-        g.legR.rotation.x *= 0.8;
+        rigState = 'aim';
 
         g.fireCooldown -= dt;
         if (g.fireCooldown <= 0) {
@@ -3178,6 +3085,7 @@ export class MyrenthiaEngine {
             const aim = nearest.root.position.add(new Vector3(0, 1.1, 0)).subtract(origin);
             g.root.rotation.y = Math.atan2(aim.x, aim.z);
             this.spawnProjectile(origin, aim, 'longbow', true);
+            triggerRigAttack(g.rig, 0.34);
             g.fireCooldown = 1.65 + Math.random() * 0.9;
           }
         }
@@ -3185,8 +3093,7 @@ export class MyrenthiaEngine {
         if (g.isWallSentry) {
           g.root.position.set(g.wallX, KINGDOM_LAYOUT.wallY, 32.8);
           g.root.rotation.y = Math.sin(this.elapsed * 0.4 + g.phase) * 0.35;
-          g.legL.rotation.x *= 0.8;
-          g.legR.rotation.x *= 0.8;
+          rigState = 'idle';
         } else {
           const target = g.patrol[g.patrolIdx];
           const dx = target.x - g.root.position.x;
@@ -3200,13 +3107,19 @@ export class MyrenthiaEngine {
             g.root.position.z += (dz / dist) * spd * dt;
             g.root.position.y = 0;
             g.root.rotation.y = Math.atan2(dx, dz);
-            g.phase += dt * 6;
-            const sw = Math.sin(g.phase) * 0.4;
-            g.legL.rotation.x = sw;
-            g.legR.rotation.x = -sw;
+            rigState = 'walk';
+            speedFactor = 0.95;
           }
         }
       }
+
+      updateCharacterRig(g.rig, {
+        dt,
+        state: rigState,
+        speedFactor,
+        camPos,
+        camForward: camFwd,
+      });
     }
   }
 
@@ -3215,6 +3128,8 @@ export class MyrenthiaEngine {
     const isNight = h >= 22 || h < 5.5;
     const activeFestival = this.kingdom.getActiveFestivalName();
     const alertState = this.threatPhase !== 'peace';
+    const camPos = this.camera?.position;
+    const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
 
     for (let i = 0; i < this.citizens.length; i += 1) {
       const c = this.citizens[i];
@@ -3225,9 +3140,8 @@ export class MyrenthiaEngine {
       const dx = c.target.x - c.root.position.x;
       const dz = c.target.z - c.root.position.z;
       const dist = Math.hypot(dx, dz);
+      let rigState: 'idle' | 'walk' = 'idle';
       if (dist < 0.65) {
-        c.legL.rotation.x *= 0.8;
-        c.legR.rotation.x *= 0.8;
         c.waitTimer -= dt;
         if (c.waitTimer <= 0 && !isNight && !alertState) {
           c.waitTimer = 1.6 + Math.random() * 4.2;
@@ -3241,26 +3155,28 @@ export class MyrenthiaEngine {
         c.root.position.x += (dx / dist) * c.speed * dt;
         c.root.position.z += (dz / dist) * c.speed * dt;
         c.root.rotation.y = Math.atan2(dx, dz);
-        c.phase += dt * c.speed * 3.8;
-        const sw = Math.sin(c.phase) * 0.45;
-        c.legL.rotation.x = sw;
-        c.legR.rotation.x = -sw;
+        rigState = 'walk';
       }
+
+      updateCharacterRig(c.rig, {
+        dt,
+        state: rigState,
+        speedFactor: c.speed / 1.85,
+        camPos,
+        camForward: camFwd,
+      });
     }
   }
 
   private updateEnemies(dt: number): void {
     const gateZ = KINGDOM_LAYOUT.gateZ + 0.8;
+    const camPos = this.camera?.position;
+    const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
 
     for (let i = this.enemies.length - 1; i >= 0; i -= 1) {
       const e = this.enemies[i];
       if (e.hitFlash > 0) {
-        e.hitFlash -= dt * 5;
-        const m = e.body.material as StandardMaterial;
-        if (m) {
-          m.emissiveColor =
-            e.hitFlash > 0 ? new Color3(0.92, 0.72, 0.45) : new Color3(0.06, 0.02, 0.02);
-        }
+        e.hitFlash = Math.max(0, e.hitFlash - dt * 5);
       }
 
       if (this.camera) {
@@ -3269,16 +3185,14 @@ export class MyrenthiaEngine {
       }
 
       const dz = e.root.position.z - gateZ;
+      let rigState: 'idle' | 'walk' = 'idle';
       if (dz > 0.35) {
         const dx = e.targetX - e.root.position.x;
         const dist = Math.hypot(dx, dz);
         e.root.position.x += (dx / dist) * e.speed * dt;
         e.root.position.z -= (dz / dist) * e.speed * dt;
-        e.phase += dt * e.speed * 2.2;
-        e.body.position.y =
-          Math.abs(Math.sin(e.phase)) * 0.14 +
-          (e.kind === 'hulker' ? 1.28 : e.kind === 'rival_knight' ? 0.96 : 0.72);
         e.root.rotation.y = Math.atan2(dx, -dz) + Math.PI;
+        rigState = 'walk';
 
         // Enemies hurl ranged bolts/rocks at the player on the south wall!
         if (this.threatPhase === 'combat' && e.root.position.z < 74 && e.root.position.z > 37) {
@@ -3292,12 +3206,14 @@ export class MyrenthiaEngine {
               new Vector3(e.root.position.x, 1.5, e.root.position.z),
               Math.max(5, Math.round(e.damage * 0.7)),
             );
+            triggerRigAttack(e.rig, 0.32);
           }
         }
       } else {
         e.attackCooldown -= dt;
         if (e.attackCooldown <= 0) {
           e.attackCooldown = e.kind === 'hulker' ? 1.6 : 1.15;
+          triggerRigAttack(e.rig, 0.38);
           const remaining = this.kingdom.damageGate(e.damage);
           playGateImpact();
           this.screenShake = 0.65;
@@ -3314,6 +3230,15 @@ export class MyrenthiaEngine {
           }
         }
       }
+
+      updateCharacterRig(e.rig, {
+        dt,
+        state: rigState,
+        speedFactor: e.speed / 3.0,
+        camPos,
+        camForward: camFwd,
+        ignoreCulling: dz <= 12,
+      });
     }
 
     // Update enemy projectiles flying toward the player's wall post
@@ -3355,6 +3280,7 @@ export class MyrenthiaEngine {
     this.kingdom.data.playerHp = Math.round(this.guardHp);
     this.damageFlash = 1.0;
     this.screenShake = Math.max(this.screenShake, 0.55);
+    if (this.guardRig) triggerRigHit(this.guardRig, 0.3);
     playGateImpact();
 
     if (this.guardHp <= 0) {
@@ -3375,7 +3301,7 @@ export class MyrenthiaEngine {
   }
 
   private disposeEnemy(e: EnemyEntity): void {
-    e.body.material?.dispose();
+    e.rig.glowMeshes.forEach((m) => this.glowMeshes.delete(m));
     e.hpBarBg.material?.dispose();
     e.hpBarFill.material?.dispose();
     e.root.dispose(false, true);
@@ -3419,6 +3345,7 @@ export class MyrenthiaEngine {
           if (Vector3.Distance(p.mesh.position, center) < e.radius + 0.62) {
             e.hp -= p.damage;
             e.hitFlash = 1;
+            triggerRigHit(e.rig, 0.28);
             e.hpBarFill.scaling.x = Math.max(0.01, e.hp / e.maxHp);
             playEnemyHit();
             this.spawnBurst(p.mesh.position.clone(), new Color3(1.0, 0.72, 0.3), 6);
@@ -3812,6 +3739,7 @@ export class MyrenthiaEngine {
     }
 
     this.spawnProjectile(origin, bestDir, id, false);
+    if (this.guardRig) triggerRigAttack(this.guardRig, 0.3);
     this.screenShake = id === 'crossbow' ? 0.22 : 0.1;
     playBowRelease(id !== 'longbow');
   }

@@ -4,6 +4,7 @@ import type {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import type {Scene} from '@babylonjs/core/scene';
+import {createCharacterRig, type CharacterRig} from './characterRig';
 import {KINGDOM_LAYOUT} from './constants';
 import type {MyrenthiaMaterials} from './proceduralTextures';
 import type {ActiveLandmark, InteriorId} from './types';
@@ -198,6 +199,7 @@ export const INTERIOR_ORDER: readonly InteriorId[] = [
 
 export interface BuiltInteriors {
   rooms: Map<InteriorId, TransformNode>;
+  npcRigs: Map<InteriorId, CharacterRig[]>;
   dispose: () => void;
 }
 
@@ -207,6 +209,7 @@ export function buildAllInteriors(
   glowMeshes: Set<Mesh>,
 ): BuiltInteriors {
   const rooms = new Map<InteriorId, TransformNode>();
+  const npcRigs = new Map<InteriorId, CharacterRig[]>();
   const extraMats: StandardMaterial[] = [];
 
   const mkMat = (
@@ -235,41 +238,30 @@ export function buildAllInteriors(
   const matWelcome = mkMat('int-mat-welcome', [0.56, 0.4, 0.22]);
 
   const addNpc = (
+    roomId: InteriorId,
     parent: TransformNode,
     tag: string,
     x: number,
     z: number,
     rotY: number,
     tunic: StandardMaterial,
+    hasTool: 'hammer' | 'none' = 'none',
   ) => {
-    const root = new TransformNode(tag, parent.getScene());
-    root.position.set(x, 0, z);
-    root.rotation.y = rotY;
-    root.parent = parent;
-
-    const ll = MeshBuilder.CreateBox(`${tag}-ll`, {width: 0.19, height: 0.64, depth: 0.19}, scene);
-    ll.position.set(-0.12, 0.32, 0);
-    ll.material = mats.timberDark;
-    ll.parent = root;
-
-    const lr = MeshBuilder.CreateBox(`${tag}-lr`, {width: 0.19, height: 0.64, depth: 0.19}, scene);
-    lr.position.set(0.12, 0.32, 0);
-    lr.material = mats.timberDark;
-    lr.parent = root;
-
-    const body = MeshBuilder.CreateCylinder(
-      `${tag}-b`,
-      {diameterTop: 0.48, diameterBottom: 0.62, height: 0.9, tessellation: 6},
+    const rig = createCharacterRig({
+      name: tag,
       scene,
-    );
-    body.position.y = 0.98;
-    body.material = tunic;
-    body.parent = root;
-
-    const head = MeshBuilder.CreateSphere(`${tag}-h`, {diameter: 0.36, segments: 6}, scene);
-    head.position.y = 1.58;
-    head.material = mats.skin;
-    head.parent = root;
+      mats,
+      archetype: 'artisan',
+      parent,
+      tunicMat: tunic,
+      hasTool,
+      phase: x * 0.7 + z * 0.4,
+    });
+    rig.root.position.set(x, 0, z);
+    rig.root.rotation.y = rotY;
+    const list = npcRigs.get(roomId) ?? [];
+    list.push(rig);
+    npcRigs.set(roomId, list);
   };
 
   const addBed = (parent: TransformNode, tag: string, x: number, z: number, sheet: StandardMaterial) => {
@@ -414,7 +406,7 @@ export function buildAllInteriors(
     counter.material = mats.timberDark;
     counter.parent = r;
 
-    addNpc(r, 'npc-int-blacksmith', 0.6, -2.7, 0, mats.ironMetal as unknown as StandardMaterial);
+    addNpc('blacksmith', r, 'npc-int-blacksmith', 0.6, -2.7, 0, mats.ironMetal as unknown as StandardMaterial, 'hammer');
   }
 
   // 3. Tavern & Bar — Long bar counter, ale barrels, tables, Bartender NPC
@@ -447,7 +439,7 @@ export function buildAllInteriors(
       tbl.parent = r;
     });
 
-    addNpc(r, 'npc-int-tavern', 0, -2.9, 0, mats.awningGold as unknown as StandardMaterial);
+    addNpc('tavern', r, 'npc-int-tavern', 0, -2.9, 0, mats.awningGold as unknown as StandardMaterial);
   }
 
   // 4. Traveler's Inn — Reception desk, 2 guest beds, blue rug, Innkeeper NPC
@@ -466,7 +458,7 @@ export function buildAllInteriors(
     desk.material = mats.timberDark;
     desk.parent = r;
 
-    addNpc(r, 'npc-int-inn', 2.4, -2.85, 0, mats.awningBlue as unknown as StandardMaterial);
+    addNpc('inn', r, 'npc-int-inn', 2.4, -2.85, 0, mats.awningBlue as unknown as StandardMaterial);
   }
 
   // 5. Hospital / Infirmary — Clean pale floor, emerald cross, 2 patient beds, potion shelf, Doctor NPC
@@ -505,7 +497,7 @@ export function buildAllInteriors(
       glowMeshes.add(pot);
     });
 
-    addNpc(r, 'npc-int-doctor', 0, -2.75, 0, doctorRobe);
+    addNpc('hospital', r, 'npc-int-doctor', 0, -2.75, 0, doctorRobe);
   }
 
   // 6. Market Hall — Supply crates, merchant counter, Merchant NPC
@@ -528,7 +520,7 @@ export function buildAllInteriors(
       crate.parent = r;
     });
 
-    addNpc(r, 'npc-int-market', 0, -2.75, 0, mats.awningGold as unknown as StandardMaterial);
+    addNpc('market', r, 'npc-int-market', 0, -2.75, 0, mats.awningGold as unknown as StandardMaterial);
   }
 
   // 7. Lord's Keep / Great Hall — Crimson carpet, pillars, raised stone throne, Steward NPC
@@ -562,12 +554,14 @@ export function buildAllInteriors(
     throne.material = mats.timberDark;
     throne.parent = r;
 
-    addNpc(r, 'npc-int-steward', 0, -2.35, 0, rugRed);
+    addNpc('keep', r, 'npc-int-steward', 0, -2.35, 0, rugRed);
   }
 
   return {
     rooms,
+    npcRigs,
     dispose: () => {
+      npcRigs.forEach((list) => list.forEach((rig) => rig.dispose()));
       for (const m of extraMats) m.dispose();
     },
   };

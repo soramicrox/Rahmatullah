@@ -131,7 +131,6 @@ export interface MyrenthiaMaterials {
   lampGlass: StandardMaterial;
   windowGlow: StandardMaterial;
   flame: StandardMaterial;
-  pineLeaf: PBRMaterial;
   leafCard: PBRMaterial;
   trunk: PBRMaterial;
   hay: StandardMaterial;
@@ -913,12 +912,6 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   flame.disableLighting = true;
   flame.freeze();
 
-  const pineLeaf = track(new PBRMaterial('mat-pine', scene));
-  pineLeaf.albedoColor = new Color3(0.15, 0.26, 0.15);
-  pineLeaf.metallic = 0;
-  pineLeaf.roughness = 0.92;
-  pineLeaf.freeze();
-
   // Alpha-masked foliage cluster material for procedural fractal trees!
   const leafCard = track(new PBRMaterial('mat-leaf-card', scene));
   leafCard.albedoTexture = leafClusterTex;
@@ -1002,7 +995,6 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
     lampGlass,
     windowGlow,
     flame,
-    pineLeaf,
     leafCard,
     trunk,
     hay,
