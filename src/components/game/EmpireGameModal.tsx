@@ -31,6 +31,7 @@ const initialHud: DefenseHud = {
   day: 1,
   month: 1,
   year: 1,
+  season: 'Spring',
   message: 'Loading the guard and preparing the castle...',
   modelReady: false,
   gameOver: false,
@@ -132,7 +133,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             </div>
           </div>
           <div style={{display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', justifyContent: 'center'}}>
-            <Stat icon={<Clock3 size={15} />} label={`DAY ${hud.day} · MONTH ${hud.month} · YEAR ${hud.year}`} />
+            <Stat icon={<Clock3 size={15} />} label={`DAY ${hud.day} · ${hud.season.toUpperCase()} · MONTH ${hud.month} · YEAR ${hud.year}`} />
             <Stat icon={<Shield size={15} />} label={`CASTLE ${hud.kingdom.castleTier}`} />
             <Stat icon={<Coins size={15} />} label={`${hud.gold} COINS`} accent />
           </div>
