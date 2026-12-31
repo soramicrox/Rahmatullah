@@ -130,31 +130,32 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
   const handleLaunchGame = async () => {
     flushSync(() => setIsGameOpen(true));
     try {
+      if (!document.fullscreenElement && typeof document.documentElement.requestFullscreen === 'function') {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Fixed viewport styling remains full-screen where browser fullscreen is unavailable.
+    }
+    try {
+      const orientation = screen.orientation as unknown as {lock?: (type: string) => Promise<void>};
+      if (orientation?.lock) await orientation.lock('landscape');
+    } catch {
+      // CSS rotates the game surface on mobile browsers without orientation locking.
+    }
+    try {
       const gameModule = await import('./game/EmpireGameModal');
       flushSync(() => setGameModal(() => gameModule.EmpireGameModal));
     } catch {
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
       setIsGameOpen(false);
-      return;
     }
+  };
 
-    try {
-      const el = modalRef.current ?? document.documentElement;
-      if (!document.fullscreenElement && typeof el.requestFullscreen === 'function') {
-        await el.requestFullscreen();
-      }
-    } catch {
-      // Fallback for browsers without Fullscreen API (e.g., iOS Safari)
-    }
-
-    try {
-      const orientation = screen.orientation as unknown as {
-        lock?: (type: string) => Promise<void>;
-      };
-      if (orientation && typeof orientation.lock === 'function') {
-        await orientation.lock('landscape');
-      }
-    } catch {
-      // Fallback keeps the game usable when orientation locking is unavailable
+  const handleCloseGame = () => {
+    setIsGameOpen(false);
+    try { screen.orientation?.unlock?.(); } catch { /* Browser may not expose orientation unlock. */ }
+    if (document.fullscreenElement === document.documentElement) {
+      void document.exitFullscreen().catch(() => undefined);
     }
   };
 
@@ -592,10 +593,11 @@ export function ProjectsView({onSelectSection}: ProjectsViewProps) {
 
       {/* Fullscreen Empire of Crowns game portal */}
       {isGameOpen && (GameModal ? (
-        <GameModal ref={modalRef} onClose={() => setIsGameOpen(false)} />
+        <GameModal onClose={handleCloseGame} />
       ) : (
-        <div ref={modalRef} role="status" aria-live="polite" style={{position:'fixed',inset:0,zIndex:10000,display:'grid',placeItems:'center',background:'#111713',color:'#f3e7ca',fontFamily:'Inter,system-ui,sans-serif'}}>
-          <div style={{textAlign:'center',padding:24}}><div style={{color:'#d4ad69',fontSize:12,letterSpacing:'.22em',fontWeight:800}}>EMPIRE OF CROWNS</div><div style={{marginTop:14,fontSize:14}}>Preparing the watch menu…</div><div style={{margin:'18px auto 0',width:180,height:3,background:'rgba(243,231,202,.15)',overflow:'hidden'}}><div style={{width:'45%',height:'100%',background:'#d4ad69',animation:'empire-loading 1s ease-in-out infinite alternate'}} /></div></div>
+        <div role="status" aria-live="polite" style={{position:'fixed',inset:0,zIndex:10000,display:'grid',placeItems:'center',background:'#111713',color:'#f3e7ca',fontFamily:'Inter,system-ui,sans-serif'}}>
+          <style>{'@media (orientation:portrait) and (max-width:900px){.empire-launch-loading{width:100dvh!important;height:100vw!important;left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%) rotate(90deg)!important}}'}</style>
+          <div className="empire-launch-loading" style={{position:'absolute',inset:0,display:'grid',placeItems:'center',background:'#111713'}}><div style={{textAlign:'center',padding:24}}><div style={{color:'#d4ad69',fontSize:12,letterSpacing:'.22em',fontWeight:800}}>EMPIRE OF CROWNS</div><div style={{marginTop:14,fontSize:14}}>Preparing the watch menu…</div><div style={{margin:'18px auto 0',width:180,height:3,background:'rgba(243,231,202,.15)',overflow:'hidden'}}><div style={{width:'45%',height:'100%',background:'#d4ad69'}} /></div></div></div>
         </div>
       ))}
     </div>
