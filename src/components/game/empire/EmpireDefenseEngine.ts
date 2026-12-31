@@ -8,7 +8,7 @@ import {DirectionalLight} from '@babylonjs/core/Lights/directionalLight';
 import {Engine} from '@babylonjs/core/Engines/engine';
 import {Scene} from '@babylonjs/core/scene';
 import type {AbstractMesh} from '@babylonjs/core/Meshes/abstractMesh';
-import type {TransformNode} from '@babylonjs/core/Meshes/transformNode';
+import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import type {LoadedGuardModel} from './character/GuardModelLoader';
 import {loadGuardModel} from './character/GuardModelLoader';
 import {GuardController} from './character/GuardController';
