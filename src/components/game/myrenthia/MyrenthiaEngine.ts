@@ -296,6 +296,7 @@ export class MyrenthiaEngine {
   private glowMeshes = new Set<Mesh>();
   private mats: MyrenthiaMaterials | null = null;
   private cottageAssets: AssetContainer | null = null;
+  private alpineAssets: AssetContainer | null = null;
   private kingdom: KingdomSimulation;
   private showcase: MyrenthiaShowcaseRig | null = null;
   private aoMat: StandardMaterial | null = null;
@@ -806,6 +807,17 @@ export class MyrenthiaEngine {
         }
       }
       if (!this.cottageAssets) console.warn('Using existing cottage geometry because Blender assets failed to load.');
+      for (const profile of artProfile === 'desktop' ? ['desktop', 'mobile'] : ['mobile']) {
+        try {
+          const assets = await SceneLoader.LoadAssetContainerAsync('', artRoot + 'alpine-' + profile + '.glb', scene);
+          if (this.disposed) { assets.dispose(); return; }
+          this.alpineAssets = assets;
+          break;
+        } catch (error) {
+          console.warn('Myrenthia alpine profile could not be loaded:', profile, error);
+        }
+      }
+      if (!this.alpineAssets) console.warn('Using existing mountain geometry because Blender assets failed to load.');
       // Safety fallback: if any PBR shader ever fails to compile with dynamic shadows, disable shadows immediately
       const allMats = [
         this.mats.stoneWall,
@@ -1193,6 +1205,19 @@ export class MyrenthiaEngine {
     ];
     hills.forEach(([x, z, r], i) => {
       const span = r * 2.35;
+      if (this.alpineAssets) {
+        const massif = new TransformNode('alpine-massif-' + i, scene);
+        massif.parent = env;
+        massif.position.set(x, -8, z);
+        massif.scaling.set(span / 100, r * 1.8 / 72, span / 100);
+        massif.rotation.y = i * 2.399963;
+        const instances = this.alpineAssets.instantiateModelsToScene((source) => 'massif-' + i + '-' + source, false, {doNotInstantiate: false});
+        for (const root of instances.rootNodes) {
+          root.parent = massif;
+          root.getChildMeshes(false).forEach((mesh) => { mesh.receiveShadows = Boolean(this.shadowGen); });
+        }
+        return;
+      }
       const peak = MeshBuilder.CreateGround(
         'hill-' + i,
         {width: span, height: span, subdivisions: this.isTouch ? 28 : 44, updatable: true},
@@ -6108,6 +6133,8 @@ export class MyrenthiaEngine {
     this.particleSystems = [];
     this.glowLayer?.dispose();
     this.shadowGen?.dispose();
+    this.alpineAssets?.dispose();
+    this.alpineAssets = null;
     this.cottageAssets?.dispose();
     this.cottageAssets = null;
     this.mats?.dispose();
