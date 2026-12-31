@@ -1,3 +1,5 @@
+export type KingdomSeason = 'Spring' | 'Summer' | 'Autumn' | 'Winter';
+
 export interface KingdomSnapshot {
   totalHours: number;
   population: number;
@@ -5,6 +7,7 @@ export interface KingdomSnapshot {
   food: number;
   castleTier: number;
   defense: number;
+  season: KingdomSeason;
 }
 
 const STORAGE_KEY = 'empire-of-crowns-kingdom-v1';
@@ -17,6 +20,7 @@ const defaultState: KingdomSnapshot = {
   food: 410,
   castleTier: 1,
   defense: 54,
+  season: 'Spring',
 };
 
 export class KingdomSimulation {
@@ -40,8 +44,16 @@ export class KingdomSimulation {
     return Math.floor((this.day - 1) / 360) + 1;
   }
 
+  get season(): KingdomSeason {
+    const month = this.month;
+    if (month <= 3) return 'Spring';
+    if (month <= 6) return 'Summer';
+    if (month <= 9) return 'Autumn';
+    return 'Winter';
+  }
+
   get snapshot(): KingdomSnapshot {
-    return {...this.state};
+    return {...this.state, season: this.season};
   }
 
   /** One real second advances one in-game hour. Kingdom choices remain autonomous. */
@@ -58,6 +70,7 @@ export class KingdomSimulation {
   }
 
   private onNewDay(day: number): void {
+    this.state.season = this.season;
     // The kingdom's own production, upkeep, and growth continue without player input.
     this.state.treasury += 8 + this.state.castleTier * 2;
     this.state.food -= Math.max(3, Math.ceil(this.state.population / 32));
