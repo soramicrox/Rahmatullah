@@ -1,3 +1,6 @@
+import '@babylonjs/loaders/glTF';
+import {SceneLoader} from '@babylonjs/core/Loading/sceneLoader';
+import type {AssetContainer} from '@babylonjs/core/assetContainer';
 import {addValleyDetail, landscapeNoise, makeConifer, makeCrown, paintValleyGround, shapeMountain} from './landscapeDetail';
 import {addWildlife} from './wildlife';
 import {addTownFacade, makeTownRoof} from './townArchitecture';
@@ -292,6 +295,7 @@ export class MyrenthiaEngine {
   private glowLayer: GlowLayer | null = null;
   private glowMeshes = new Set<Mesh>();
   private mats: MyrenthiaMaterials | null = null;
+  private cottageAssets: AssetContainer | null = null;
   private kingdom: KingdomSimulation;
   private showcase: MyrenthiaShowcaseRig | null = null;
   private aoMat: StandardMaterial | null = null;
@@ -787,6 +791,21 @@ export class MyrenthiaEngine {
 
       if (!(await report(1, 26, 'Generating PBR stone, timber & normal maps'))) return;
       this.mats = createMyrenthiaMaterials(scene);
+      // Both profiles come from the same Blender master. Keep one shared container.
+      const lowMemory = ((navigator as Navigator & {deviceMemory?: number}).deviceMemory ?? 8) <= 4;
+      const artProfile = this.isTouch || lowMemory || engine.getCaps().maxTextureSize < 8192 ? 'mobile' : 'desktop';
+      const artRoot = import.meta.env.BASE_URL + 'assets/myrenthia/';
+      for (const profile of artProfile === 'desktop' ? ['desktop', 'mobile'] : ['mobile']) {
+        try {
+          const assets = await SceneLoader.LoadAssetContainerAsync('', artRoot + 'cottage-' + profile + '.glb', scene);
+          if (this.disposed) { assets.dispose(); return; }
+          this.cottageAssets = assets;
+          break;
+        } catch (error) {
+          console.warn('Myrenthia cottage profile could not be loaded:', profile, error);
+        }
+      }
+      if (!this.cottageAssets) console.warn('Using existing cottage geometry because Blender assets failed to load.');
       // Safety fallback: if any PBR shader ever fails to compile with dynamic shadows, disable shadows immediately
       const allMats = [
         this.mats.stoneWall,
@@ -995,6 +1014,19 @@ export class MyrenthiaEngine {
     const group = new TransformNode(name, scene);
     group.position.set(x, 0, z);
     group.parent = parent;
+
+    if (this.cottageAssets) {
+      const instances = this.cottageAssets.instantiateModelsToScene((source) => name + '-' + source, false, {doNotInstantiate: false});
+      for (const root of instances.rootNodes) {
+        root.parent = group;
+        root.getChildMeshes(false).forEach((mesh) => {
+          mesh.metadata = {...mesh.metadata, myrenthiaCottage: true};
+          mesh.receiveShadows = Boolean(this.shadowGen);
+        });
+      }
+      group.scaling.set(w / 10, h / 3.6, d / 8);
+      return;
+    }
 
     const plinth = MeshBuilder.CreateBox(`${name}-base`, {width: w + 0.3, height: 0.75, depth: d + 0.3}, scene);
     plinth.position.y = 0.375;
@@ -1857,6 +1889,7 @@ export class MyrenthiaEngine {
       const groups = new Map<string, Mesh[]>();
       const children = tierNode.getChildMeshes(false) as Mesh[];
       for (const m of children) {
+        if (m.metadata?.myrenthiaCottage) continue;
         if (
           this.banners.some((b) => b.mesh === m) ||
           this.flames.some((f) => f.mesh === m) ||
@@ -6075,6 +6108,8 @@ export class MyrenthiaEngine {
     this.particleSystems = [];
     this.glowLayer?.dispose();
     this.shadowGen?.dispose();
+    this.cottageAssets?.dispose();
+    this.cottageAssets = null;
     this.mats?.dispose();
     this.scene?.dispose();
     this.engine?.dispose();
