@@ -1,15 +1,23 @@
 import '@babylonjs/core/Culling/ray';
+import '@babylonjs/core/Layers/effectLayerSceneComponent';
+import '@babylonjs/core/Lights/Shadows/shadowGeneratorSceneComponent';
+import '@babylonjs/core/Particles/particleSystemComponent';
 import {ArcRotateCamera} from '@babylonjs/core/Cameras/arcRotateCamera';
 import {Engine} from '@babylonjs/core/Engines/engine';
+import {GlowLayer} from '@babylonjs/core/Layers/glowLayer';
 import {DirectionalLight} from '@babylonjs/core/Lights/directionalLight';
 import {HemisphericLight} from '@babylonjs/core/Lights/hemisphericLight';
 import {PointLight} from '@babylonjs/core/Lights/pointLight';
+import {ShadowGenerator} from '@babylonjs/core/Lights/Shadows/shadowGenerator';
+import {ImageProcessingConfiguration} from '@babylonjs/core/Materials/imageProcessingConfiguration';
 import {StandardMaterial} from '@babylonjs/core/Materials/standardMaterial';
 import {Color3, Color4} from '@babylonjs/core/Maths/math.color';
 import {Vector3} from '@babylonjs/core/Maths/math.vector';
-import type {Mesh} from '@babylonjs/core/Meshes/mesh';
+import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
+import {VertexBuffer} from '@babylonjs/core/Buffers/buffer';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
+import {ParticleSystem} from '@babylonjs/core/Particles/particleSystem';
 import {Scene} from '@babylonjs/core/scene';
 import {
   playBowRelease,
@@ -173,8 +181,15 @@ export class MyrenthiaEngine {
   private hemi: HemisphericLight | null = null;
   private townGlowLight: PointLight | null = null;
   private wallGlowLight: PointLight | null = null;
+  private shadowGen: ShadowGenerator | null = null;
+  private glowLayer: GlowLayer | null = null;
+  private glowMeshes = new Set<Mesh>();
   private mats: MyrenthiaMaterials | null = null;
   private kingdom: KingdomSimulation;
+  private particleSystems: ParticleSystem[] = [];
+  private fpsAccum = 0;
+  private fpsFrames = 0;
+  private hwScale = 1;
 
   // Player guard state (starts in the sunny town square facing north toward fountain & keep!)
   private guardRoot: TransformNode | null = null;
@@ -219,7 +234,7 @@ export class MyrenthiaEngine {
 
   // World entities
   private tierNodes: Map<number, TransformNode> = new Map();
-  private banners: Mesh[] = [];
+  private banners: Array<{mesh: Mesh; basePositions: Float32Array; phase: number}> = [];
   private flames: Array<{mesh: Mesh; phase: number}> = [];
   private guards: AlliedGuard[] = [];
   private citizens: CitizenNpc[] = [];
@@ -228,7 +243,13 @@ export class MyrenthiaEngine {
   // Combat & threat state (organic — zero manual wave button!)
   private enemies: EnemyEntity[] = [];
   private projectiles: Projectile[] = [];
+  private projectilePool: Mesh[] = [];
   private sparks: Spark[] = [];
+  private sparkPool: Mesh[] = [];
+  private coins: Array<{mesh: Mesh; velocity: Vector3; life: number}> = [];
+  private coinPool: Mesh[] = [];
+  private arrowMatCache: Record<string, StandardMaterial> = {};
+  private sparkMatCache: Record<string, StandardMaterial> = {};
   private waveActive = false;
   private threatType: ThreatType = 'none';
   private pendingSpawns: Array<{
@@ -371,24 +392,59 @@ export class MyrenthiaEngine {
         antialias: !this.isTouch,
         powerPreference: 'high-performance',
       });
-      engine.setHardwareScalingLevel(this.isTouch ? 1.35 : 1);
+      this.hwScale = this.isTouch ? 1.35 : 1.0;
+      engine.setHardwareScalingLevel(this.hwScale);
       this.engine = engine;
 
       const scene = new Scene(engine);
       scene.fogMode = Scene.FOGMODE_EXP2;
+
+      // 1. ACES Filmic tone mapping for cinematic contrast
+      scene.imageProcessingConfiguration.toneMappingEnabled = true;
+      scene.imageProcessingConfiguration.toneMappingType = ImageProcessingConfiguration.TONEMAPPING_ACES;
+      scene.imageProcessingConfiguration.exposure = 1.08;
+      scene.imageProcessingConfiguration.contrast = 1.08;
       this.scene = scene;
 
       this.mats = createMyrenthiaMaterials(scene);
 
-      // Lighting
+      // Selective GlowLayer (intensity: 0.3) ONLY for flames, glowing eyes, projectiles & coins
+      const glow = new GlowLayer('selective-glow', scene, {
+        mainTextureSamples: 1,
+        blurKernelSize: this.isTouch ? 16 : 24,
+      });
+      glow.intensity = 0.3;
+      glow.customEmissiveColorSelector = (mesh, _subMesh, _material, result) => {
+        if (this.glowMeshes.has(mesh as Mesh) && mesh.isEnabled()) {
+          const mat = mesh.material as StandardMaterial | null;
+          if (mat && mat.emissiveColor) {
+            result.set(mat.emissiveColor.r, mat.emissiveColor.g, mat.emissiveColor.b, 1);
+            return;
+          }
+        }
+        result.set(0, 0, 0, 0);
+      };
+      this.glowLayer = glow;
+
+      // 1 cool HemisphericLight for ambient sky fill + 1 warm golden-hour DirectionalLight with soft PCF shadows
       const hemi = new HemisphericLight('hemi', new Vector3(0.1, 1, -0.2), scene);
       hemi.intensity = 0.72;
-      hemi.groundColor = new Color3(0.16, 0.15, 0.14);
+      hemi.diffuse = new Color3(0.76, 0.84, 0.96);
+      hemi.groundColor = new Color3(0.18, 0.16, 0.13);
       this.hemi = hemi;
 
       const sun = new DirectionalLight('sun', new Vector3(-0.45, -0.78, 0.42), scene);
       sun.position = new Vector3(38, 56, -28);
       this.sun = sun;
+
+      const shadowGen = new ShadowGenerator(this.isTouch ? 512 : 1024, sun);
+      shadowGen.usePercentageCloserFiltering = true;
+      shadowGen.filteringQuality = this.isTouch
+        ? ShadowGenerator.QUALITY_LOW
+        : ShadowGenerator.QUALITY_MEDIUM;
+      shadowGen.bias = 0.0025;
+      shadowGen.normalBias = 0.025;
+      this.shadowGen = shadowGen;
 
       // Two warm shared PointLights (town square lanterns + south gate braziers) — super fast on mobile!
       const townGlow = new PointLight('townGlow', new Vector3(0, 5.5, 4.0), scene);
@@ -426,9 +482,11 @@ export class MyrenthiaEngine {
       this.buildKingdomWalls(scene);
       this.buildTownAndLandmarks(scene);
       this.buildGrowthTiers(scene);
+      this.mergeStaticTierMeshes();
       this.buildPlayerGuard(scene);
       this.buildFpvViewmodel(scene);
       this.buildDawnDustParticles(scene);
+      this.initObjectPools(scene);
       this.applyTierVisibility(this.activeTier, false);
       this.syncAlliedGuards();
       this.buildCitizens(scene);
@@ -444,6 +502,7 @@ export class MyrenthiaEngine {
       engine.runRenderLoop(() => {
         if (this.disposed) return;
         const dt = Math.min(0.05, Math.max(0.001, engine.getDeltaTime() / 1000));
+        this.updateAdaptiveScaling(dt);
         if (!this.paused) {
           this.update(dt);
         }
@@ -471,6 +530,29 @@ export class MyrenthiaEngine {
     f.position.set(x, y + scale * 0.9, z);
     f.material = mats.flame;
     f.parent = parent;
+    this.glowMeshes.add(f);
+
+    // Lightweight ParticleSystem embers & flame lick on gate braziers
+    if (this.flames.length < (this.isTouch ? 4 : 8)) {
+      const ps = new ParticleSystem(`ps-torch-${this.flames.length}`, this.isTouch ? 18 : 28, scene);
+      ps.particleTexture = mats.particleTex;
+      ps.emitter = new Vector3(x, y + scale * 0.7, z);
+      ps.minEmitBox = new Vector3(-0.18, 0, -0.18);
+      ps.maxEmitBox = new Vector3(0.18, 0.08, 0.18);
+      ps.color1 = new Color4(1.0, 0.85, 0.35, 0.9);
+      ps.color2 = new Color4(1.0, 0.42, 0.1, 0.8);
+      ps.colorDead = new Color4(0.35, 0.1, 0.02, 0);
+      ps.minSize = 0.22;
+      ps.maxSize = 0.48;
+      ps.minLifeTime = 0.3;
+      ps.maxLifeTime = 0.65;
+      ps.emitRate = this.isTouch ? 14 : 24;
+      ps.gravity = new Vector3(0, 2.2, 0);
+      ps.direction1 = new Vector3(-0.35, 1.4, -0.35);
+      ps.direction2 = new Vector3(0.35, 2.2, 0.35);
+      ps.start();
+      this.particleSystems.push(ps);
+    }
 
     this.flames.push({mesh: f, phase: this.flames.length * 1.37});
   }
@@ -482,11 +564,20 @@ export class MyrenthiaEngine {
     pole.material = mats.ironMetal;
     pole.parent = parent;
 
-    const cloth = MeshBuilder.CreateBox(`banner-${this.banners.length}`, {width: 1.0, height: 2.0, depth: 0.06}, scene);
-    cloth.position.set(x, y + height * 0.62, z + 0.12);
+    // Subdivided updatable cloth mesh for smooth vertex-animated fluttering!
+    const cloth = MeshBuilder.CreateGround(
+      `banner-${this.banners.length}`,
+      {width: 1.05, height: 2.0, subdivisions: 5, updatable: true},
+      scene,
+    );
+    cloth.rotation.x = Math.PI / 2;
+    cloth.position.set(x, y + height * 0.62, z + 0.14);
     cloth.material = mats.bannerCloth;
     cloth.parent = parent;
-    this.banners.push(cloth);
+
+    const rawPos = cloth.getVerticesData(VertexBuffer.PositionKind);
+    const basePositions = rawPos ? new Float32Array(rawPos) : new Float32Array();
+    this.banners.push({mesh: cloth, basePositions, phase: this.banners.length * 1.7});
   }
 
   private addLampPost(scene: Scene, parent: TransformNode, x: number, z: number): void {
@@ -505,6 +596,7 @@ export class MyrenthiaEngine {
     glass.position.set(x + 0.52, 3.16, z);
     glass.material = mats.lampGlass;
     glass.parent = parent;
+    this.glowMeshes.add(glass);
   }
 
   private addHouse(
@@ -664,29 +756,40 @@ export class MyrenthiaEngine {
     ewRoad.material = mats.road;
     ewRoad.parent = walls;
 
-    // Front south wall (walkable battlements at y = 4.0)
+    // Front south wall (walkable battlements at y = 4.0) — casts soft PCF shadows
     const southWall = MeshBuilder.CreateBox('south-wall', {width: 83, height: KINGDOM_LAYOUT.wallY, depth: 5.2}, scene);
     southWall.position.set(0, KINGDOM_LAYOUT.wallY * 0.5, 32.8);
     southWall.material = mats.stoneWall;
+    southWall.receiveShadows = true;
     southWall.parent = walls;
+    this.shadowGen?.addShadowCaster(southWall);
 
     // Gatehouse stone frame & heavy oak double gate
     const gateFrame = MeshBuilder.CreateBox('gate-frame', {width: 9.2, height: 5.2, depth: 1.8}, scene);
     gateFrame.position.set(0, 2.6, 35.1);
     gateFrame.material = mats.stoneDark;
     gateFrame.parent = walls;
+    this.shadowGen?.addShadowCaster(gateFrame);
 
     const gateDoor = MeshBuilder.CreateBox('gate-door', {width: 6.2, height: 4.1, depth: 0.45}, scene);
     gateDoor.position.set(0, 2.05, 35.82);
     gateDoor.material = mats.timberDark;
     gateDoor.parent = walls;
 
-    // Front battlements merlons
+    // Front battlements merlons (merged into single draw call!)
+    const merlons: Mesh[] = [];
     for (let x = -38; x <= 38; x += 2.6) {
       const m = MeshBuilder.CreateBox(`merlon-s-${x}`, {width: 1.35, height: 1.05, depth: 0.65}, scene);
       m.position.set(x, KINGDOM_LAYOUT.wallY + 0.52, 35.05);
       m.material = mats.stoneDark;
       m.parent = walls;
+      merlons.push(m);
+    }
+    const mergedMerlons = Mesh.MergeMeshes(merlons, true, true, undefined, false, false);
+    if (mergedMerlons) {
+      mergedMerlons.name = 'merlons-merged';
+      mergedMerlons.parent = walls;
+      mergedMerlons.receiveShadows = true;
     }
 
     // West, East, and North perimeter curtain walls
@@ -926,6 +1029,95 @@ export class MyrenthiaEngine {
     this.tierNodes.set(5, t5);
   }
 
+  /** Merges static meshes sharing the same material inside each castle evolution stage to cut draw calls */
+  private mergeStaticTierMeshes(): void {
+    this.tierNodes.forEach((tierNode, tierNum) => {
+      const groups = new Map<string, Mesh[]>();
+      const children = tierNode.getChildMeshes(false) as Mesh[];
+      for (const m of children) {
+        if (this.banners.some((b) => b.mesh === m) || this.flames.some((f) => f.mesh === m)) continue;
+        const matName = m.material?.name;
+        if (!matName) continue;
+        const list = groups.get(matName) ?? [];
+        list.push(m);
+        groups.set(matName, list);
+      }
+      groups.forEach((list, matName) => {
+        if (list.length < 2) return;
+        const merged = Mesh.MergeMeshes(list, true, true, undefined, false, false);
+        if (merged) {
+          merged.name = `tier-${tierNum}-merged-${matName}`;
+          merged.parent = tierNode;
+          merged.receiveShadows = true;
+          this.shadowGen?.addShadowCaster(merged);
+        }
+      });
+    });
+  }
+
+  /** Pre-allocates pooled meshes for arrows, impact/trail sparks & gold coins (zero GC hitch on mobile!) */
+  private initObjectPools(scene: Scene): void {
+    const mats = this.mats!;
+    const projCap = this.isTouch ? 24 : 40;
+    for (let i = 0; i < projCap; i += 1) {
+      const m = MeshBuilder.CreateCylinder(
+        `pool-proj-${i}`,
+        {diameterTop: 0.02, diameterBottom: 0.12, height: 1.1, tessellation: 5},
+        scene,
+      );
+      m.setEnabled(false);
+      this.glowMeshes.add(m);
+      this.projectilePool.push(m);
+    }
+
+    const sparkCap = this.isTouch ? 36 : 64;
+    for (let i = 0; i < sparkCap; i += 1) {
+      const m = MeshBuilder.CreateBox(`pool-sp-${i}`, {size: 0.18}, scene);
+      m.setEnabled(false);
+      this.glowMeshes.add(m);
+      this.sparkPool.push(m);
+    }
+
+    const coinCap = 16;
+    for (let i = 0; i < coinCap; i += 1) {
+      const c = MeshBuilder.CreateCylinder(
+        `pool-coin-${i}`,
+        {diameter: 0.42, height: 0.08, tessellation: 8},
+        scene,
+      );
+      c.material = mats.coinGold;
+      c.rotation.z = Math.PI / 2;
+      c.setEnabled(false);
+      this.glowMeshes.add(c);
+      this.coinPool.push(c);
+    }
+  }
+
+  /** Adaptive hardware scaling so frame rates remain smooth on mobile & older laptops */
+  private updateAdaptiveScaling(dt: number): void {
+    if (!this.engine) return;
+    this.fpsAccum += dt;
+    this.fpsFrames += 1;
+    if (this.fpsAccum < 1.5) return;
+
+    const fps = this.fpsFrames / this.fpsAccum;
+    this.fpsAccum = 0;
+    this.fpsFrames = 0;
+
+    const minScale = this.isTouch ? 1.15 : 1.0;
+    const maxScale = this.isTouch ? 1.95 : 1.55;
+    let nextScale = this.hwScale;
+    if (fps < 36 && this.hwScale < maxScale) {
+      nextScale = Math.min(maxScale, this.hwScale + 0.12);
+    } else if (fps > 55 && this.hwScale > minScale) {
+      nextScale = Math.max(minScale, this.hwScale - 0.08);
+    }
+    if (Math.abs(nextScale - this.hwScale) > 0.01) {
+      this.hwScale = nextScale;
+      this.engine.setHardwareScalingLevel(this.hwScale);
+    }
+  }
+
   private buildWeaponRig(scene: Scene, namePrefix: string, parent: TransformNode): Record<WeaponId, TransformNode> {
     const mats = this.mats!;
 
@@ -991,6 +1183,7 @@ export class MyrenthiaEngine {
     chest.position.y = 0.36;
     chest.material = mats.guardTunic;
     chest.parent = torso;
+    this.shadowGen?.addShadowCaster(chest);
 
     const belt = MeshBuilder.CreateBox('guard-belt', {width: 0.65, height: 0.1, depth: 0.41}, scene);
     belt.position.y = 0.08;
@@ -1281,10 +1474,10 @@ export class MyrenthiaEngine {
     this.sun.direction = new Vector3(-Math.cos(sunAngle) * 0.72, -Math.max(0.28, Math.sin(sunAngle) * 0.85), 0.42);
     this.hemi.intensity = mixNum(0.34, 0.76, dayF);
 
-    this.mats.ground.diffuseColor = new Color3(
-      mixNum(0.12, sv.groundTint[0], dayF),
-      mixNum(0.14, sv.groundTint[1], dayF),
-      mixNum(0.16, sv.groundTint[2], dayF),
+    this.mats.ground.albedoColor = new Color3(
+      mixNum(0.28, sv.groundTint[0] * 2.1, dayF),
+      mixNum(0.32, sv.groundTint[1] * 2.1, dayF),
+      mixNum(0.36, sv.groundTint[2] * 2.1, dayF),
     );
 
     // Night lamps & cozy cottage windows glow warmly at dusk/night!
@@ -1518,13 +1711,18 @@ export class MyrenthiaEngine {
       pennant.position.set(0.32 * scale, 1.95 * scale, -0.1);
       pennant.material = this.mats.rivalBanner;
       pennant.parent = root;
+      this.glowMeshes.add(pennant);
     } else {
       [-0.18 * scale, 0.18 * scale].forEach((ex, i) => {
         const eye = MeshBuilder.CreateBox(`eye-${this.nextEnemyId}-${i}`, {width: 0.14 * scale, height: 0.08 * scale, depth: 0.08 * scale}, this.scene);
         eye.position.set(ex, 1.24 * scale, -0.36 * scale);
         eye.material = this.mats.enemyEye;
         eye.parent = root;
+        this.glowMeshes.add(eye);
       });
+    }
+    if (kind === 'hulker' || kind === 'rival_knight') {
+      this.shadowGen?.addShadowCaster(body);
     }
 
     const hpBg = MeshBuilder.CreateBox(`hpbg-${this.nextEnemyId}`, {width: 1.15 * scale, height: 0.13, depth: 0.05}, this.scene);
@@ -1569,18 +1767,23 @@ export class MyrenthiaEngine {
     const level = fromAlly ? Math.max(1, this.kingdom.data.castleTier - 1) : this.kingdom.data.weaponLevels[weaponId];
     const damage = fromAlly ? 15 + this.kingdom.data.castleTier * 5 : getWeaponDamage(weaponId, level);
 
-    const mesh = MeshBuilder.CreateCylinder(
-      `proj-${performance.now()}`,
-      {diameterTop: 0.02, diameterBottom: 0.12, height: fromAlly ? 0.95 : 1.15, tessellation: 5},
-      this.scene,
-    );
-    mesh.position.copyFrom(origin);
-    const mat = new StandardMaterial(`pmat-${mesh.name}`, this.scene);
-    mat.emissiveColor = fromAlly
-      ? new Color3(0.96, 0.88, 0.56)
-      : new Color3(spec.boltColor[0], spec.boltColor[1], spec.boltColor[2]);
-    mat.disableLighting = true;
+    const mesh = this.projectilePool.pop();
+    if (!mesh) return;
+
+    const key = fromAlly ? 'ally' : weaponId;
+    let mat = this.arrowMatCache[key];
+    if (!mat) {
+      mat = new StandardMaterial(`pmat-${key}`, this.scene);
+      mat.emissiveColor = fromAlly
+        ? new Color3(0.96, 0.88, 0.56)
+        : new Color3(spec.boltColor[0], spec.boltColor[1], spec.boltColor[2]);
+      mat.disableLighting = true;
+      mat.freeze();
+      this.arrowMatCache[key] = mat;
+    }
     mesh.material = mat;
+    mesh.position.copyFrom(origin);
+    mesh.setEnabled(true);
 
     const velocity = direction.normalize().scale(fromAlly ? 52 : spec.projectileSpeed);
     mesh.lookAt(origin.add(velocity));
@@ -1598,13 +1801,23 @@ export class MyrenthiaEngine {
 
   private spawnBurst(pos: Vector3, color: Color3, count = 7): void {
     if (!this.scene) return;
-    for (let i = 0; i < count; i += 1) {
-      const m = MeshBuilder.CreateBox(`sp-${i}-${performance.now()}`, {size: 0.18}, this.scene);
-      m.position.copyFrom(pos);
-      const mat = new StandardMaterial(`spmat-${m.name}`, this.scene);
+    const key = `${Math.round(color.r * 10)}-${Math.round(color.g * 10)}-${Math.round(color.b * 10)}`;
+    let mat = this.sparkMatCache[key];
+    if (!mat) {
+      mat = new StandardMaterial(`spmat-${key}`, this.scene);
       mat.emissiveColor = color;
       mat.disableLighting = true;
+      mat.freeze();
+      this.sparkMatCache[key] = mat;
+    }
+
+    for (let i = 0; i < count; i += 1) {
+      const m = this.sparkPool.pop();
+      if (!m) break;
       m.material = mat;
+      m.position.copyFrom(pos);
+      m.scaling.setAll(1);
+      m.setEnabled(true);
       this.sparks.push({
         mesh: m,
         velocity: new Vector3(
@@ -1618,6 +1831,18 @@ export class MyrenthiaEngine {
     }
   }
 
+  private spawnCoinDrop(pos: Vector3): void {
+    const coin = this.coinPool.pop();
+    if (!coin) return;
+    coin.position.copyFrom(pos);
+    coin.setEnabled(true);
+    this.coins.push({
+      mesh: coin,
+      velocity: new Vector3((Math.random() - 0.5) * 3, 5.2, (Math.random() - 0.5) * 3),
+      life: 1.0,
+    });
+  }
+
   private update(dt: number): void {
     this.elapsed += dt;
     if (this.bannerTimer > 0) {
@@ -1625,11 +1850,23 @@ export class MyrenthiaEngine {
       if (this.bannerTimer <= 0) this.bannerMessage = null;
     }
 
-    // Alive banners, braziers & floating golden motes in every phase
-    this.banners.forEach((b, i) => {
-      b.rotation.x = 0.08 + Math.sin(this.elapsed * 2.5 + i) * 0.11;
-      b.rotation.z = Math.sin(this.elapsed * 1.9 + i * 1.2) * 0.05;
-    });
+    // Vertex-animated fluttering castle banners!
+    for (let bIdx = 0; bIdx < this.banners.length; bIdx += 1) {
+      const b = this.banners[bIdx];
+      const base = b.basePositions;
+      if (base.length === 0 || !b.mesh.isEnabled()) continue;
+      const arr = new Float32Array(base);
+      for (let i = 0; i < arr.length; i += 3) {
+        const yOff = 1.0 - base[i + 2]; // top pinned along z=-1 in rotated plane
+        const sway = Math.max(0, yOff) * 0.16;
+        arr[i + 1] =
+          base[i + 1] +
+          Math.sin(this.elapsed * 4.2 + base[i] * 2.1 + b.phase) * sway +
+          Math.sin(this.elapsed * 2.4 + b.phase) * sway * 0.4;
+      }
+      b.mesh.updateVerticesData(VertexBuffer.PositionKind, arr);
+    }
+
     this.flames.forEach((f) => {
       const s = 0.88 + Math.sin(this.elapsed * 8.5 + f.phase) * 0.14;
       f.mesh.scaling.set(s, 0.9 + Math.sin(this.elapsed * 11.2 + f.phase) * 0.18, s);
@@ -2061,6 +2298,7 @@ export class MyrenthiaEngine {
 
             if (e.hp <= 0) {
               this.spawnBurst(center, new Color3(1.0, 0.45, 0.16), 12);
+              this.spawnCoinDrop(center);
               this.kingdom.recordEnemyKill(p.fromAlly ? Math.ceil(e.gold * 0.6) : e.gold);
               if (!p.fromAlly) playCoinReward();
               e.root.dispose(false, true);
@@ -2072,8 +2310,13 @@ export class MyrenthiaEngine {
         }
       }
 
+      if (Math.random() < (this.isTouch ? 0.25 : 0.45)) {
+        this.spawnBurst(p.mesh.position.clone(), new Color3(1.0, 0.78, 0.36), 1);
+      }
+
       if (remove) {
-        p.mesh.dispose(false, true);
+        p.mesh.setEnabled(false);
+        this.projectilePool.push(p.mesh);
         this.projectiles.splice(i, 1);
       }
     }
@@ -2087,8 +2330,23 @@ export class MyrenthiaEngine {
       s.mesh.position.addInPlace(s.velocity.scale(dt));
       s.mesh.scaling.setAll(Math.max(0.01, 1 - s.life / s.maxLife));
       if (s.life >= s.maxLife) {
-        s.mesh.dispose(false, true);
+        s.mesh.setEnabled(false);
+        this.sparkPool.push(s.mesh);
         this.sparks.splice(i, 1);
+      }
+    }
+
+    // Update pooled spinning gold coin drops arcing up on enemy defeat
+    for (let i = this.coins.length - 1; i >= 0; i -= 1) {
+      const c = this.coins[i];
+      c.life -= dt;
+      c.velocity.y -= 10 * dt;
+      c.mesh.position.addInPlace(c.velocity.scale(dt));
+      c.mesh.rotation.y += dt * 10;
+      if (c.life <= 0) {
+        c.mesh.setEnabled(false);
+        this.coinPool.push(c.mesh);
+        this.coins.splice(i, 1);
       }
     }
   }
@@ -2199,8 +2457,16 @@ export class MyrenthiaEngine {
   retryAfterDefeat(): void {
     for (const e of this.enemies) e.root.dispose(false, true);
     this.enemies = [];
-    for (const p of this.projectiles) p.mesh.dispose(false, true);
+    for (const p of this.projectiles) {
+      p.mesh.setEnabled(false);
+      this.projectilePool.push(p.mesh);
+    }
     this.projectiles = [];
+    for (const c of this.coins) {
+      c.mesh.setEnabled(false);
+      this.coinPool.push(c.mesh);
+    }
+    this.coins = [];
     this.pendingSpawns = [];
     this.waveActive = false;
     this.threatType = 'none';
@@ -2307,6 +2573,10 @@ export class MyrenthiaEngine {
     this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     this.canvas.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
+    for (const ps of this.particleSystems) ps.dispose();
+    this.particleSystems = [];
+    this.glowLayer?.dispose();
+    this.shadowGen?.dispose();
     this.mats?.dispose();
     this.scene?.dispose();
     this.engine?.dispose();
