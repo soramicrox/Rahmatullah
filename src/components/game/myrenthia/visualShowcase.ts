@@ -8,6 +8,7 @@ import {Vector3} from '@babylonjs/core/Maths/math.vector';
 import {Mesh} from '@babylonjs/core/Meshes/mesh';
 import {MeshBuilder} from '@babylonjs/core/Meshes/meshBuilder';
 import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
+import '@babylonjs/core/Particles/webgl2ParticleSystem';
 import {GPUParticleSystem} from '@babylonjs/core/Particles/gpuParticleSystem';
 import {ParticleSystem} from '@babylonjs/core/Particles/particleSystem';
 import type {Scene} from '@babylonjs/core/scene';
@@ -515,11 +516,18 @@ export function createTorchParticleSystem(
   particleTex: Texture,
   isTouch: boolean,
 ): AnyParticleSystem {
-  const useGpu = GPUParticleSystem.IsSupported;
-  const capacity = useGpu ? (isTouch ? 70 : 120) : isTouch ? 18 : 28;
-  const ps = useGpu
-    ? new GPUParticleSystem(name, {capacity}, scene)
-    : new ParticleSystem(name, capacity, scene);
+  let useGpu = GPUParticleSystem.IsSupported;
+  let ps: GPUParticleSystem | ParticleSystem;
+  if (useGpu) {
+    try {
+      ps = new GPUParticleSystem(name, {capacity: isTouch ? 70 : 120}, scene);
+    } catch {
+      useGpu = false;
+      ps = new ParticleSystem(name, isTouch ? 18 : 28, scene);
+    }
+  } else {
+    ps = new ParticleSystem(name, isTouch ? 18 : 28, scene);
+  }
 
   ps.particleTexture = particleTex;
   ps.emitter = emitterPos;
