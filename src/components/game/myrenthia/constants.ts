@@ -1,4 +1,12 @@
-import type {RivalKingdomId, RivalKingdomState, Season, TimePeriod, WeaponId} from './types';
+import type {SolidCollider} from './collision';
+import type {
+  EnemyArchetypeId,
+  RivalKingdomId,
+  RivalKingdomState,
+  Season,
+  TimePeriod,
+  WeaponId,
+} from './types';
 
 export interface WeaponSpec {
   id: WeaponId;
@@ -448,6 +456,296 @@ export function getMaxAmmo(quiverLevel: number): number {
 
 export function getQuiverUpgradeCost(quiverLevel: number): number {
   return Math.round(55 * Math.pow(1.42, Math.max(0, quiverLevel - 1)));
+}
+
+/**
+ * Explicit solid colliders for push-out + tangent slide (used by player, citizens,
+ * patrolling guards, and ground enemies). Fountain & windmills use true circle colliders;
+ * keep, houses, stalls, gate piers & bridge parapets use AABBs.
+ */
+export const TOWN_SOLID_COLLIDERS: readonly SolidCollider[] = [
+  // Central town fountain (true circle matching cylinder basin diameter 6.2m at (0, 4.0))
+  {kind: 'circle', x: 0, z: 4.0, radius: 3.25, label: 'fountain', interiorOnly: true},
+  // Inner courtyard trees (trunk colliders)
+  {kind: 'circle', x: -17.5, z: -26.5, radius: 0.55, label: 'tree-in-1', interiorOnly: true},
+  {kind: 'circle', x: 14.5, z: -29.0, radius: 0.55, label: 'tree-in-2', interiorOnly: true},
+  {kind: 'circle', x: -35.5, z: 19.5, radius: 0.55, label: 'tree-in-3', interiorOnly: true},
+  {kind: 'circle', x: 35.5, z: 19.5, radius: 0.55, label: 'tree-in-4', interiorOnly: true},
+  // Town noticeboard
+  {kind: 'aabb', minX: -7.5, maxX: -5.5, minZ: 10.15, maxZ: 10.85, label: 'noticeboard', interiorOnly: true},
+  // Base Tier 1 buildings derived from TOWN_OBSTACLES (skipping fountain since it's a circle above)
+  ...TOWN_OBSTACLES.filter((b) => b.label !== 'fountain').map((b): SolidCollider => ({
+    kind: 'aabb',
+    minX: b.minX,
+    maxX: b.maxX,
+    minZ: b.minZ,
+    maxZ: b.maxZ,
+    label: b.label ?? 'building',
+    interiorOnly: true,
+  })),
+  // Expansion Tier 2–7 buildings derived from GROWTH_BUILDINGS (windmills use circle colliders)
+  ...GROWTH_BUILDINGS.map((b): SolidCollider =>
+    b.kind === 'windmill'
+      ? {
+          kind: 'circle',
+          x: b.x,
+          z: b.z,
+          radius: Math.max(b.w, b.d) * 0.45,
+          label: b.id,
+          minTier: b.minTier,
+          interiorOnly: true,
+        }
+      : {
+          kind: 'aabb',
+          minX: b.x - b.w * 0.5,
+          maxX: b.x + b.w * 0.5,
+          minZ: b.z - b.d * 0.5,
+          maxZ: b.z + b.d * 0.5,
+          label: b.id,
+          minTier: b.minTier,
+          interiorOnly: true,
+        },
+  ),
+  // Exterior castle south wall wings, arched gate piers & moat bridge parapets (for ground attackers)
+  {kind: 'aabb', minX: -41.7, maxX: -3.2, minZ: 30.1, maxZ: 35.5, label: 'south-wall-west', exteriorOnly: true},
+  {kind: 'aabb', minX: 3.2, maxX: 41.7, minZ: 30.1, maxZ: 35.5, label: 'south-wall-east', exteriorOnly: true},
+  {kind: 'aabb', minX: -4.8, maxX: -2.6, minZ: 34.05, maxZ: 36.25, label: 'gate-pier-w', exteriorOnly: true},
+  {kind: 'aabb', minX: 2.6, maxX: 4.8, minZ: 34.05, maxZ: 36.25, label: 'gate-pier-e', exteriorOnly: true},
+  {kind: 'aabb', minX: -4.94, maxX: -4.36, minZ: 35.2, maxZ: 47.2, label: 'bridge-parapet-w', exteriorOnly: true},
+  {kind: 'aabb', minX: 4.36, maxX: 4.94, minZ: 35.2, maxZ: 47.2, label: 'bridge-parapet-e', exteriorOnly: true},
+] as const;
+
+export interface EnemyArchetypeSpec {
+  id: EnemyArchetypeId;
+  name: string;
+  role: string;
+  scale: number;
+  baseHp: number;
+  baseSpeed: number;
+  damage: number;
+  /** Base gold reward per kill (scaled per tier/wave by getEnemyGoldReward). */
+  goldBase: number;
+  /** Extra gold per wave step (before optional cap). */
+  goldPerWave: number;
+  /** Optional hard cap on gold payout (keeps Kroco strictly within 1–2g). */
+  goldMax?: number;
+  /** Relative spawn weight in monster waves (0 = milestone/boss slot only). */
+  monsterSpawnWeight: number;
+  /** Relative spawn weight in rival invasion waves (0 = monster-only / boss slot). */
+  invasionSpawnWeight: number;
+  /** 0 = easily staggered, 1 = immune to stagger. */
+  staggerResist: number;
+  /** Telegraph duration before ranged/aerial/heavy attack lands (seconds). */
+  telegraphSec: number;
+  /** Preferred firing stop distance on Z-axis (null for melee/climber). */
+  stopZMin?: number;
+  stopZMax?: number;
+  /** Flight altitude above ground for fliers. */
+  flightAltitude?: number;
+  /** True for boss-tier entities that grant WAVE_BOSS_BONUS_GOLD. */
+  isBoss?: boolean;
+  /** Whether entity bypasses ground colliders (fliers overhead). */
+  isAerial?: boolean;
+  /** Whether entity uses explicit climbing state on the south castle wall. */
+  isClimber?: boolean;
+  /** Radius multiplier relative to scale for collision & hit detection. */
+  radiusFactor: number;
+  /** Primary behavior summary for clarity & HUD/audit tables. */
+  behaviorSummary: string;
+}
+
+/** Bonus gold granted when the wave boss is defeated. */
+export const WAVE_BOSS_BONUS_GOLD = 60;
+
+/** Centralized single source of truth for all enemy archetypes, stats, spawn weights & rewards. */
+export const ENEMY_ARCHETYPES: Record<EnemyArchetypeId, EnemyArchetypeSpec> = {
+  kroco: {
+    id: 'kroco',
+    name: 'Kroco Swarmer',
+    role: 'Fast swarm fodder',
+    scale: 0.68,
+    baseHp: 22,
+    baseSpeed: 5.8,
+    damage: 5,
+    goldBase: 1,
+    goldPerWave: 0.35,
+    goldMax: 2,
+    monsterSpawnWeight: 40,
+    invasionSpawnWeight: 14,
+    staggerResist: 0.0,
+    telegraphSec: 0,
+    radiusFactor: 0.85,
+    behaviorSummary: 'approaching -> attacking (rush gate)',
+  },
+  climber: {
+    id: 'climber',
+    name: 'Wall Climber',
+    role: 'Scales castle walls',
+    scale: 0.86,
+    baseHp: 46,
+    baseSpeed: 3.9,
+    damage: 9,
+    goldBase: 9,
+    goldPerWave: 1.0,
+    monsterSpawnWeight: 18,
+    invasionSpawnWeight: 16,
+    staggerResist: 0.2,
+    telegraphSec: 0.5,
+    isClimber: true,
+    radiusFactor: 0.82,
+    behaviorSummary: 'approaching -> climbing -> attacking (wall top)',
+  },
+  ranged: {
+    id: 'ranged',
+    name: 'Dread Marksman',
+    role: 'Long-range telegraph caster/archer',
+    scale: 0.95,
+    baseHp: 38,
+    baseSpeed: 3.3,
+    damage: 11,
+    goldBase: 11,
+    goldPerWave: 1.2,
+    monsterSpawnWeight: 16,
+    invasionSpawnWeight: 14,
+    staggerResist: 0.1,
+    telegraphSec: 1.15,
+    stopZMin: 49,
+    stopZMax: 58,
+    radiusFactor: 0.84,
+    behaviorSummary: 'approaching -> telegraphing -> attacking (ranged)',
+  },
+  flier: {
+    id: 'flier',
+    name: 'Ashwing Flier',
+    role: 'Aerial flank attacker',
+    scale: 0.92,
+    baseHp: 42,
+    baseSpeed: 4.4,
+    damage: 10,
+    goldBase: 15,
+    goldPerWave: 1.5,
+    monsterSpawnWeight: 12,
+    invasionSpawnWeight: 12,
+    staggerResist: 0.15,
+    telegraphSec: 0.95,
+    stopZMin: 42,
+    stopZMax: 49,
+    flightAltitude: 8.2,
+    isAerial: true,
+    radiusFactor: 0.95,
+    behaviorSummary: 'approaching (air lane) -> telegraphing -> attacking',
+  },
+  brute: {
+    id: 'brute',
+    name: 'Iron Brute',
+    role: 'Heavy melee vanguard',
+    scale: 1.24,
+    baseHp: 88,
+    baseSpeed: 2.8,
+    damage: 14,
+    goldBase: 17,
+    goldPerWave: 1.8,
+    monsterSpawnWeight: 14,
+    invasionSpawnWeight: 0,
+    staggerResist: 0.45,
+    telegraphSec: 0.72,
+    radiusFactor: 0.9,
+    behaviorSummary: 'approaching -> telegraphing -> attacking (heavy slam)',
+  },
+  hulker: {
+    id: 'hulker',
+    name: 'Siege Hulker',
+    role: 'Towering gate-breaker',
+    scale: 1.68,
+    baseHp: 210,
+    baseSpeed: 2.0,
+    damage: 26,
+    goldBase: 40,
+    goldPerWave: 4.0,
+    monsterSpawnWeight: 6,
+    invasionSpawnWeight: 8,
+    staggerResist: 0.75,
+    telegraphSec: 1.05,
+    radiusFactor: 0.92,
+    behaviorSummary: 'approaching -> telegraphing -> attacking (siege slam)',
+  },
+  boss: {
+    id: 'boss',
+    name: 'Dread Warlord',
+    role: 'Wave/siege boss',
+    scale: 2.18,
+    baseHp: 440,
+    baseSpeed: 1.75,
+    damage: 38,
+    goldBase: 95,
+    goldPerWave: 10.0,
+    monsterSpawnWeight: 0,
+    invasionSpawnWeight: 0,
+    staggerResist: 0.9,
+    telegraphSec: 1.25,
+    isBoss: true,
+    radiusFactor: 0.96,
+    behaviorSummary: 'approaching -> telegraphing -> attacking (slam + volley)',
+  },
+  rival_soldier: {
+    id: 'rival_soldier',
+    name: 'Rival Infantry',
+    role: 'Invasion line soldier',
+    scale: 0.95,
+    baseHp: 62,
+    baseSpeed: 3.8,
+    damage: 10,
+    goldBase: 13,
+    goldPerWave: 1.2,
+    monsterSpawnWeight: 0,
+    invasionSpawnWeight: 28,
+    staggerResist: 0.25,
+    telegraphSec: 0.85,
+    radiusFactor: 0.86,
+    behaviorSummary: 'approaching -> telegraphing -> attacking (blade/bolt)',
+  },
+  rival_knight: {
+    id: 'rival_knight',
+    name: 'Rival Knight',
+    role: 'Invasion armored knight',
+    scale: 1.28,
+    baseHp: 130,
+    baseSpeed: 2.75,
+    damage: 18,
+    goldBase: 26,
+    goldPerWave: 2.5,
+    monsterSpawnWeight: 0,
+    invasionSpawnWeight: 16,
+    staggerResist: 0.55,
+    telegraphSec: 0.8,
+    radiusFactor: 0.9,
+    behaviorSummary: 'approaching -> telegraphing -> attacking (shield bash)',
+  },
+};
+
+export const ENEMY_ARCHETYPE_ORDER: readonly EnemyArchetypeId[] = [
+  'kroco',
+  'climber',
+  'ranged',
+  'flier',
+  'brute',
+  'hulker',
+  'boss',
+  'rival_soldier',
+  'rival_knight',
+] as const;
+
+/** Computes scaled gold reward per archetype/wave from centralized config. */
+export function getEnemyGoldReward(archetype: EnemyArchetypeId, waveNumber: number): number {
+  const spec = ENEMY_ARCHETYPES[archetype];
+  const waveIdx = Math.max(0, waveNumber - 1);
+  const raw = Math.round(spec.goldBase + waveIdx * spec.goldPerWave);
+  return spec.goldMax !== undefined ? Math.min(spec.goldMax, Math.max(spec.goldBase, raw)) : Math.max(1, raw);
+}
+
+/** Computes boss bonus gold scaled lightly by wave tier. */
+export function getWaveBossBonusGold(waveNumber: number): number {
+  return WAVE_BOSS_BONUS_GOLD + Math.max(0, waveNumber - 1) * 15;
 }
 
 export const CASTLE_LAYOUT = KINGDOM_LAYOUT;

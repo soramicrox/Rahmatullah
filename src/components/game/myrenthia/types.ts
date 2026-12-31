@@ -109,11 +109,29 @@ export interface AmbientBark {
   text: string;
 }
 
+export type EnemyArchetypeId =
+  | 'kroco'
+  | 'climber'
+  | 'ranged'
+  | 'flier'
+  | 'brute'
+  | 'hulker'
+  | 'boss'
+  | 'rival_soldier'
+  | 'rival_knight';
+
+export type EnemyBehaviorState =
+  | 'approaching'
+  | 'climbing'
+  | 'telegraphing'
+  | 'attacking';
+
 export interface VictorySummary {
   threatType: ThreatType;
   rivalName: string | null;
   waveNumber: number;
   bonusGold: number;
+  bossBonusGold?: number;
   realmBonus: number;
   dayAdvanced: number;
   tierExpanded: number | null;

@@ -39,6 +39,8 @@ import {
 import {
   ARMOR_MAX_LEVEL,
   DIPLOMACY_GIFT_COST,
+  ENEMY_ARCHETYPES,
+  ENEMY_ARCHETYPE_ORDER,
   GATE_REPAIR_AMOUNT,
   GATE_REPAIR_COST,
   GROWTH_BUILDINGS,
@@ -50,25 +52,33 @@ import {
   MARKET_STONE_COST,
   MARKET_TIMBER_COST,
   MARKET_TONIC_COST,
+  QUIVER_MAX_LEVEL,
+  RELOAD_DURATION_SEC,
   RIVAL_KINGDOMS,
   RIVAL_ORDER,
   SEASON_VISUALS,
   TAVERN_DRINK_COST,
-  TOWN_OBSTACLES,
-  QUIVER_MAX_LEVEL,
-  RELOAD_DURATION_SEC,
+  TOWN_SOLID_COLLIDERS,
   WEAPONS,
   getArmorUpgradeCost,
   getCastleTierSpec,
+  getEnemyGoldReward,
   getMaxAmmo,
   getPlayerMaxHp,
   getQuiverUpgradeCost,
   getUpgradeCost,
+  getWaveBossBonusGold,
   getWeaponCooldown,
   getWeaponDamage,
 } from './constants';
+import {
+  createCollisionResolveOut,
+  isPointClearOfColliders,
+  resolveObstacleOverlap,
+} from './collision';
 import {getNpcDialogueLine, pickAmbientBanter, type BanterContext} from './dialogue';
 import {
+  INTERIOR_COLLIDERS,
   INTERIOR_ORDER,
   INTERIOR_SPECS,
   buildAllInteriors,
@@ -87,6 +97,8 @@ import {
 import type {
   ActiveLandmark,
   AmbientBark,
+  EnemyArchetypeId,
+  EnemyBehaviorState,
   InteriorId,
   MapLocationId,
   MyrenthiaHudSnapshot,
@@ -113,18 +125,32 @@ interface EnemyEntity {
   rig: CharacterRig;
   hpBarBg: Mesh;
   hpBarFill: Mesh;
-  kind: 'scout' | 'brute' | 'hulker' | 'rival_soldier' | 'rival_knight';
+  kind: EnemyArchetypeId;
+  behavior: EnemyBehaviorState;
   hp: number;
   maxHp: number;
   speed: number;
   damage: number;
   gold: number;
+  scale: number;
+  staggerResist: number;
+  telegraphSec: number;
+  telegraphTimer: number;
+  pendingAttack: 'none' | 'ranged' | 'air' | 'melee' | 'boss_volley';
   attackCooldown: number;
   rangedCooldown: number;
   phase: number;
   hitFlash: number;
   radius: number;
   targetX: number;
+  stopZ: number;
+  flightAlt: number;
+  isAerial: boolean;
+  isClimber: boolean;
+  isBoss: boolean;
+  climbProgress: number;
+  wallReached: boolean;
+  slideSign: number;
 }
 
 interface Spark {
@@ -197,13 +223,13 @@ const TOWN_WAYPOINTS: Vector3[] = [
   new Vector3(-16.0, 0, -6.5),
   new Vector3(15.5, 0, -6.0),
   new Vector3(-7.0, 0, -14.5),
-  new Vector3(8.5, 0, -14.0),
+  new Vector3(6.4, 0, -14.5),
   new Vector3(0, 0, 22.5),
   new Vector3(-5.0, 0, 21.0),
   new Vector3(5.0, 0, 21.0),
   new Vector3(-17.5, 0, 13.5),
   new Vector3(16.0, 0, 14.0),
-  new Vector3(12.0, 0, -22.0),
+  new Vector3(13.8, 0, -22.0),
 ];
 
 const EVENT_SPOTS: Vector3[] = [
@@ -218,7 +244,7 @@ const EVENT_SPOTS: Vector3[] = [
 ];
 
 const GUARD_PATROLS: Vector3[][] = [
-  [new Vector3(-14, 0, 13), new Vector3(14, 0, 13), new Vector3(14, 0, -8), new Vector3(-14, 0, -8)],
+  [new Vector3(-14, 0, 13), new Vector3(14, 0, 13), new Vector3(14, 0, -4.6), new Vector3(-14, 0, -4.6)],
   [new Vector3(0, 0, 25), new Vector3(0, 0, 11), new Vector3(-8, 0, 11), new Vector3(-8, 0, 25)],
   [new Vector3(-6, 0, -18), new Vector3(6, 0, -18), new Vector3(14, 0, -10), new Vector3(-16, 0, -10)],
 ];
@@ -304,9 +330,12 @@ export class MyrenthiaEngine {
   private activeInterior: InteriorId | null = null;
   private interiorLight: PointLight | null = null;
 
-  // Enemy ranged attacks toward player during combat
+  // Enemy ranged attacks toward player during combat (pooled to avoid mobile GC churn)
   private enemyAttacks: Array<{mesh: Mesh; velocity: Vector3; damage: number; life: number}> = [];
+  private enemyAttackPool: Mesh[] = [];
   private enemyAttackMat: StandardMaterial | null = null;
+  private colOut = createCollisionResolveOut();
+  private waveBossBonusEarned = 0;
 
   // Death respawn state
   private respawning = false;
@@ -339,7 +368,7 @@ export class MyrenthiaEngine {
   private waveTotalEnemies = 0;
   private openLandmark: ActiveLandmark = 'none';
   private pendingSpawns: Array<{
-    kind: EnemyEntity['kind'];
+    kind: EnemyArchetypeId;
     delay: number;
   }> = [];
   private spawnTimer = 0;
@@ -1807,6 +1836,14 @@ export class MyrenthiaEngine {
       this.glowMeshes.add(c);
       this.coinPool.push(c);
     }
+
+    const enemyBoltCap = this.isTouch ? 14 : 22;
+    for (let i = 0; i < enemyBoltCap; i += 1) {
+      const b = MeshBuilder.CreateSphere(`pool-ebolt-${i}`, {diameter: 0.36, segments: 5}, scene);
+      b.setEnabled(false);
+      this.glowMeshes.add(b);
+      this.enemyAttackPool.push(b);
+    }
   }
 
   /** Adaptive hardware scaling so frame rates remain smooth on mobile & older laptops */
@@ -2029,17 +2066,22 @@ export class MyrenthiaEngine {
   }
 
   /** Dynamically grows visible 3D citizens as population & castle tier expand! */
-  private syncCitizens(): void {
-    if (!this.scene || !this.mats) return;
-    const mats = this.mats;
-    const tierSpec = getCastleTierSpec(this.kingdom.data.castleTier);
-    const cap = this.isTouch ? tierSpec.citizenCapTouch : tierSpec.citizenCapDesktop;
-    const targetFromPop = Math.floor(this.kingdom.data.population / 3);
-    const desired = Math.max(this.isTouch ? 12 : 16, Math.min(cap, Math.max(targetFromPop, cap - 3)));
+  private pickSafeWaypoint(pool: readonly Vector3[], clearance: number): Vector3 {
+    const startIdx = Math.floor(Math.random() * pool.length);
+    for (let k = 0; k < pool.length; k += 1) {
+      const cand = pool[(startIdx + k) % pool.length];
+      if (isPointClearOfColliders(cand.x, cand.z, clearance, TOWN_SOLID_COLLIDERS, this.activeTier, 'town')) {
+        return cand;
+      }
+    }
+    return pool[0];
+  }
 
-    const districtWaypoints: Vector3[] = [...TOWN_WAYPOINTS];
+  private getCitizenWaypoints(): Vector3[] {
+    const tierSpec = getCastleTierSpec(this.kingdom.data.castleTier);
+    const list: Vector3[] = [...TOWN_WAYPOINTS];
     if (tierSpec.tier >= 3) {
-      districtWaypoints.push(
+      list.push(
         new Vector3(-40.5, 0, 2.0),
         new Vector3(40.5, 0, 2.0),
         new Vector3(-39.0, 0, -14.0),
@@ -2048,19 +2090,49 @@ export class MyrenthiaEngine {
       );
     }
     if (tierSpec.tier >= 5) {
-      districtWaypoints.push(
+      list.push(
         new Vector3(-51.0, 0, -8.0),
         new Vector3(51.0, 0, -8.0),
         new Vector3(-26.0, 0, -49.5),
         new Vector3(26.0, 0, -49.5),
       );
     }
+    return list;
+  }
+
+  private syncCitizens(): void {
+    if (!this.scene || !this.mats) return;
+    const mats = this.mats;
+    const tierSpec = getCastleTierSpec(this.kingdom.data.castleTier);
+    const cap = this.isTouch ? tierSpec.citizenCapTouch : tierSpec.citizenCapDesktop;
+    const targetFromPop = Math.floor(this.kingdom.data.population / 3);
+    const desired = Math.max(this.isTouch ? 12 : 16, Math.min(cap, Math.max(targetFromPop, cap - 3)));
+
+    const districtWaypoints = this.getCitizenWaypoints();
+    const safePool = districtWaypoints.filter((wp) =>
+      isPointClearOfColliders(wp.x, wp.z, 0.52, TOWN_SOLID_COLLIDERS, this.activeTier, 'town'),
+    );
+    const spawnPool = safePool.length > 0 ? safePool : TOWN_WAYPOINTS;
 
     while (this.citizens.length < desired) {
       const i = this.citizens.length;
-      const start = districtWaypoints[i % districtWaypoints.length].clone();
-      start.x += (Math.random() - 0.5) * 3;
-      start.z += (Math.random() - 0.5) * 3;
+      const start = spawnPool[i % spawnPool.length].clone();
+      start.x += (Math.random() - 0.5) * 2.2;
+      start.z += (Math.random() - 0.5) * 2.2;
+      // Push spawn strictly outside fountain/buildings/trees
+      resolveObstacleOverlap(
+        start.x,
+        start.z,
+        0.48,
+        0,
+        0,
+        TOWN_SOLID_COLLIDERS,
+        this.activeTier,
+        'town',
+        this.colOut,
+      );
+      start.x = Math.max(-tierSpec.boundsHalfW + 1.0, Math.min(tierSpec.boundsHalfW - 1.0, this.colOut.x));
+      start.z = Math.max(tierSpec.boundsMinZ + 1.0, Math.min(29.2, this.colOut.z));
 
       const rig = createCharacterRig({
         name: `citizen-${i}`,
@@ -2077,7 +2149,7 @@ export class MyrenthiaEngine {
         root: rig.root,
         rig,
         homePos: start.clone(),
-        target: districtWaypoints[(i + 3) % districtWaypoints.length].clone(),
+        target: spawnPool[(i + 3) % spawnPool.length].clone(),
         waitTimer: Math.random() * 2,
         speed: 1.45 + Math.random() * 0.65,
         phase: Math.random() * Math.PI * 2,
@@ -2267,31 +2339,13 @@ export class MyrenthiaEngine {
       const lz = z - s.centerZ;
       if (Math.abs(lx) > s.halfW - 0.55) return false;
       if (Math.abs(lz) > s.halfD - 0.35) return false;
-      return true;
+      return isPointClearOfColliders(lx, lz, 0.42, INTERIOR_COLLIDERS[this.activeInterior], this.activeTier, 'interior');
     }
 
     const tierSpec = getCastleTierSpec(this.activeTier);
     if (Math.abs(x) > tierSpec.boundsHalfW) return false;
     if (z < tierSpec.boundsMinZ || z > KINGDOM_LAYOUT.innerMaxZ) return false;
-    for (let i = 0; i < TOWN_OBSTACLES.length; i += 1) {
-      const b = TOWN_OBSTACLES[i];
-      if (x > b.minX - 0.5 && x < b.maxX + 0.5 && z > b.minZ - 0.5 && z < b.maxZ + 0.5) {
-        return false;
-      }
-    }
-    for (let i = 0; i < GROWTH_BUILDINGS.length; i += 1) {
-      const b = GROWTH_BUILDINGS[i];
-      if (b.minTier > this.activeTier) continue;
-      if (
-        x > b.x - b.w * 0.5 - 0.45 &&
-        x < b.x + b.w * 0.5 + 0.45 &&
-        z > b.z - b.d * 0.5 - 0.45 &&
-        z < b.z + b.d * 0.5 + 0.45
-      ) {
-        return false;
-      }
-    }
-    return true;
+    return isPointClearOfColliders(x, z, 0.46, TOWN_SOLID_COLLIDERS, this.activeTier, 'town');
   }
 
   private getNearbyDoorBuilding(): InteriorId | null {
@@ -2561,6 +2615,25 @@ export class MyrenthiaEngine {
     this.spawnThreat(threat);
   }
 
+  private pickWeightedArchetype(isWar: boolean): EnemyArchetypeId {
+    let totalWeight = 0;
+    for (let i = 0; i < ENEMY_ARCHETYPE_ORDER.length; i += 1) {
+      const spec = ENEMY_ARCHETYPES[ENEMY_ARCHETYPE_ORDER[i]];
+      totalWeight += isWar ? spec.invasionSpawnWeight : spec.monsterSpawnWeight;
+    }
+    if (totalWeight <= 0) return isWar ? 'rival_soldier' : 'kroco';
+    let roll = Math.random() * totalWeight;
+    for (let i = 0; i < ENEMY_ARCHETYPE_ORDER.length; i += 1) {
+      const id = ENEMY_ARCHETYPE_ORDER[i];
+      const spec = ENEMY_ARCHETYPES[id];
+      const w = isWar ? spec.invasionSpawnWeight : spec.monsterSpawnWeight;
+      if (w <= 0) continue;
+      roll -= w;
+      if (roll <= 0) return id;
+    }
+    return isWar ? 'rival_soldier' : 'kroco';
+  }
+
   private spawnThreat(threat: ThreatType): void {
     if (threat === 'none') return;
     const waveNum = this.kingdom.markThreatStarted();
@@ -2569,40 +2642,58 @@ export class MyrenthiaEngine {
     this.victorySummary = null;
     this.pendingSpawns = [];
     this.waveElapsedSec = 0;
+    this.waveBossBonusEarned = 0;
     this.maxAmmo = getMaxAmmo(this.kingdom.data.quiverLevel ?? 1);
     this.ammo = this.maxAmmo;
     this.reloadTimer = 0;
 
     const isWar = threat === 'invasion';
-    // Variable wave size & duration so some raids are brief skirmishes and others long sieges
     const isHeavy = Math.random() < 0.45;
+    const hasBoss = isWar || isHeavy || waveNum >= 3;
     const count = isWar
-      ? (isHeavy ? 18 : 12) + Math.floor(waveNum * 1.4) + Math.floor(Math.random() * 4)
+      ? (isHeavy ? 18 : 14) + Math.floor(waveNum * 1.4) + Math.floor(Math.random() * 4)
       : isHeavy
-        ? 11 + Math.floor(waveNum * 1.6) + Math.floor(Math.random() * 5)
-        : 5 + Math.floor(waveNum * 0.7) + Math.floor(Math.random() * 3);
+        ? 13 + Math.floor(waveNum * 1.6) + Math.floor(Math.random() * 4)
+        : 9 + Math.floor(waveNum * 0.9) + Math.floor(Math.random() * 3);
 
-    const delayMin = isHeavy ? 1.05 : 0.85;
-    const delaySpan = isHeavy ? 1.35 : 0.9;
+    const delayMin = isHeavy ? 0.9 : 0.8;
+    const delaySpan = isHeavy ? 1.15 : 0.85;
+
+    // Guaranteed multi-archetype core roster so every wave showcases distinct silhouettes & lanes
+    const guaranteed: EnemyArchetypeId[] = isWar
+      ? ['rival_soldier', 'kroco', 'climber', 'ranged', 'flier', 'rival_knight', 'hulker']
+      : ['kroco', 'kroco', 'climber', 'ranged', 'flier', 'brute'];
+    const queue: EnemyArchetypeId[] = [];
+    for (let i = 0; i < guaranteed.length && queue.length < Math.max(1, count - 1); i += 1) {
+      queue.push(guaranteed[i]);
+    }
+    while (queue.length < count - 1) {
+      queue.push(this.pickWeightedArchetype(isWar));
+    }
+    // Fisher-Yates shuffle on non-boss slots for organic wave pacing
+    for (let i = queue.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = queue[i];
+      queue[i] = queue[j];
+      queue[j] = tmp;
+    }
+    // Finale slot: Boss on heavy/invasion/wave 3+ waves, otherwise Hulker!
+    queue.push(hasBoss ? 'boss' : 'hulker');
+
     let estimatedTotal = 16;
-    for (let i = 0; i < count; i += 1) {
-      let kind: EnemyEntity['kind'] = isWar ? 'rival_soldier' : 'scout';
-      if (isWar) {
-        if (i % 4 === 3) kind = 'rival_knight';
-        else if (i === count - 1) kind = 'hulker';
-      } else {
-        if ((waveNum >= 3 || isHeavy) && i === count - 1) kind = 'hulker';
-        else if (i % 3 === 1) kind = 'brute';
-      }
-      const d = Number((delayMin + Math.random() * delaySpan).toFixed(2));
+    for (let i = 0; i < queue.length; i += 1) {
+      const kind = queue[i];
+      // Swarm Krocos trickle in briskly; bosses arrive with a dramatic beat
+      const baseD = delayMin + Math.random() * delaySpan;
+      const d = Number((kind === 'kroco' ? baseD * 0.65 : kind === 'boss' ? baseD + 0.8 : baseD).toFixed(2));
       estimatedTotal += d;
       this.pendingSpawns.push({kind, delay: d});
     }
-    this.waveTotalEnemies = count;
+    this.waveTotalEnemies = queue.length;
     this.waveDurationSec = Math.round(
-      Math.max(isWar ? 75 : isHeavy ? 68 : 38, estimatedTotal + (isHeavy ? 28 : 18)),
+      Math.max(isWar ? 78 : isHeavy ? 72 : 46, estimatedTotal + (hasBoss ? 32 : 20)),
     );
-    this.spawnTimer = 0.5;
+    this.spawnTimer = 0.45;
 
     // Exit any interior cleanly before rallying to the south wall battlements
     if (this.activeInterior) {
@@ -2630,55 +2721,63 @@ export class MyrenthiaEngine {
     this.setBanner(
       isWar
         ? `${rivalName} Invasion — hold the south gate!`
-        : `Wave ${waveNum} — ${count} hostiles incoming!`,
+        : hasBoss
+          ? `Wave ${waveNum} — Dread Warlord & ${queue.length - 1} raiders incoming!`
+          : `Wave ${waveNum} — ${queue.length} hostiles incoming!`,
     );
     this.emitHud();
   }
 
-  private spawnEnemy(kind: EnemyEntity['kind']): void {
+  private spawnEnemy(kind: EnemyArchetypeId): void {
     if (!this.scene || !this.mats) return;
+    const spec = ENEMY_ARCHETYPES[kind];
     const isWar = kind === 'rival_soldier' || kind === 'rival_knight';
     const activeRid = isWar ? this.kingdom.data.activeRivalId ?? 'ironvale' : null;
-    const waveScale = 1 + (this.kingdom.data.waveNumber - 1) * 0.2;
+    const waveNum = this.kingdom.data.waveNumber;
+    const waveScale = 1 + (waveNum - 1) * 0.2;
     const root = new TransformNode(`enemy-${this.nextEnemyId}`, this.scene);
-    const sx = (Math.random() - 0.5) * 20;
-    const sz = 78 + Math.random() * 14;
-    root.position.set(sx, this.getFloorHeight(sx, sz), sz);
 
-    const scale =
-      kind === 'hulker'
-        ? 1.65
-        : kind === 'rival_knight'
-          ? 1.25
-          : kind === 'brute'
-            ? 1.15
-            : 0.9;
-    const baseHp =
-      kind === 'hulker'
-        ? 190
-        : kind === 'rival_knight'
-          ? activeRid === 'ironvale'
-            ? 128
-            : 110
-          : kind === 'brute'
-            ? 70
-            : kind === 'rival_soldier'
-              ? 60
-              : 36;
-    const maxHp = Math.round(baseHp * waveScale);
-    const baseSpeed =
-      kind === 'scout'
-        ? 4.8
-        : kind === 'rival_soldier'
-          ? 3.8
-          : kind === 'brute'
-            ? 3.0
-            : kind === 'rival_knight'
-              ? 2.8
-              : 2.1;
-    const speed = activeRid === 'frostpeak' ? baseSpeed * 1.15 : baseSpeed;
-    const damage = kind === 'hulker' ? 24 : kind === 'rival_knight' ? 16 : kind === 'brute' ? 11 : 7;
-    const gold = kind === 'hulker' ? 50 : kind === 'rival_knight' ? 32 : kind === 'brute' ? 18 : 12;
+    // Pick archetype-specific spawn lane & target X (fliers wide high flanks; climbers outside gatehouse piers!)
+    const laneSide = Math.random() < 0.5 ? -1 : 1;
+    let sx = (Math.random() - 0.5) * 20;
+    let sz = 78 + Math.random() * 14;
+    let targetX = (Math.random() - 0.5) * 4.4;
+    let stopZ = spec.stopZMin !== undefined && spec.stopZMax !== undefined
+      ? spec.stopZMin + Math.random() * (spec.stopZMax - spec.stopZMin)
+      : KINGDOM_LAYOUT.gateZ + 0.8;
+    const flightAlt = spec.isAerial
+      ? (spec.flightAltitude ?? 8.2) + (Math.random() - 0.5) * 2.2
+      : 0;
+
+    if (spec.isAerial) {
+      sx = laneSide * (12 + Math.random() * 10);
+      targetX = laneSide * (9 + Math.random() * 11);
+      sz = 82 + Math.random() * 10;
+    } else if (spec.isClimber) {
+      targetX = laneSide * (7.2 + Math.random() * 13.5);
+      sx = targetX + (Math.random() - 0.5) * 6.0;
+      sz = 76 + Math.random() * 10;
+      stopZ = 36.15;
+    } else if (kind === 'ranged') {
+      sx = laneSide * (5 + Math.random() * 10);
+      targetX = sx * 0.85;
+    } else if (kind === 'kroco') {
+      sx = (Math.random() - 0.5) * 14;
+      targetX = (Math.random() - 0.5) * 4.2;
+    } else if (kind === 'boss') {
+      sx = (Math.random() - 0.5) * 4;
+      targetX = 0;
+      sz = 88;
+    }
+
+    const spawnY = spec.isAerial ? flightAlt : this.getFloorHeight(sx, sz);
+    root.position.set(sx, spawnY, sz);
+
+    const maxHp = Math.round(
+      spec.baseHp * (activeRid === 'ironvale' && kind === 'rival_knight' ? 1.15 : 1.0) * waveScale,
+    );
+    const speed = activeRid === 'frostpeak' ? spec.baseSpeed * 1.15 : spec.baseSpeed;
+    const gold = getEnemyGoldReward(kind, waveNum);
     const baseMat =
       activeRid && this.rivalBodyMats[activeRid]
         ? this.rivalBodyMats[activeRid]!
@@ -2688,27 +2787,44 @@ export class MyrenthiaEngine {
     const bannerMat =
       activeRid && this.rivalBannerMats[activeRid]
         ? this.rivalBannerMats[activeRid]!
-        : this.mats.rivalBanner;
+        : kind === 'boss'
+          ? this.mats.flame
+          : this.mats.rivalBanner;
+
+    const rigVariant = isWar ? 'standard' : kind;
+    const hasTool: 'hammer' | 'bow' | 'blade' | 'none' =
+      kind === 'ranged'
+        ? 'bow'
+        : kind === 'hulker' || kind === 'brute'
+          ? 'hammer'
+          : isWar || kind === 'boss'
+            ? 'blade'
+            : 'none';
 
     const rig = createCharacterRig({
       name: `enemy-rig-${this.nextEnemyId}`,
       scene: this.scene,
       mats: this.mats,
       archetype: isWar ? 'enemy_rival' : 'enemy',
+      variant: rigVariant,
       parent: root,
-      scale,
+      scale: spec.scale,
       tunicMat: baseMat,
       bannerMat,
-      hasTool: isWar ? 'blade' : 'none',
+      hasTool,
       phase: Math.random() * Math.PI * 2,
     });
     rig.glowMeshes.forEach((m) => this.glowMeshes.add(m));
-    if (kind === 'hulker' || kind === 'rival_knight') {
+    if (kind === 'hulker' || kind === 'rival_knight' || kind === 'boss') {
       rig.shadowMeshes.forEach((m) => this.shadowGen?.addShadowCaster(m));
     }
 
-    const hpBg = MeshBuilder.CreateBox(`hpbg-${this.nextEnemyId}`, {width: 1.15 * scale, height: 0.13, depth: 0.05}, this.scene);
-    hpBg.position.y = 2.08 * scale;
+    const hpBg = MeshBuilder.CreateBox(
+      `hpbg-${this.nextEnemyId}`,
+      {width: (kind === 'boss' ? 1.45 : 1.12) * spec.scale, height: kind === 'boss' ? 0.17 : 0.13, depth: 0.05},
+      this.scene,
+    );
+    hpBg.position.y = (kind === 'boss' ? 2.38 : 2.08) * spec.scale;
     const bgMat = new StandardMaterial(`hpbgmat-${this.nextEnemyId}`, this.scene);
     bgMat.diffuseColor = new Color3(0.08, 0.08, 0.08);
     bgMat.disableLighting = true;
@@ -2716,10 +2832,24 @@ export class MyrenthiaEngine {
     hpBg.material = bgMat;
     hpBg.parent = root;
 
-    const hpFill = MeshBuilder.CreateBox(`hpfill-${this.nextEnemyId}`, {width: 1.08 * scale, height: 0.09, depth: 0.07}, this.scene);
-    hpFill.position.y = 2.08 * scale;
+    const hpFill = MeshBuilder.CreateBox(
+      `hpfill-${this.nextEnemyId}`,
+      {width: (kind === 'boss' ? 1.38 : 1.05) * spec.scale, height: kind === 'boss' ? 0.13 : 0.09, depth: 0.07},
+      this.scene,
+    );
+    hpFill.position.y = hpBg.position.y;
     const fillMat = new StandardMaterial(`hpfillmat-${this.nextEnemyId}`, this.scene);
-    fillMat.emissiveColor = isWar ? new Color3(0.95, 0.32, 0.28) : new Color3(0.96, 0.58, 0.18);
+    fillMat.emissiveColor = kind === 'boss'
+      ? new Color3(1.0, 0.2, 0.16)
+      : kind === 'flier'
+        ? new Color3(0.76, 0.48, 1.0)
+        : kind === 'climber'
+          ? new Color3(0.45, 0.92, 0.56)
+          : kind === 'ranged'
+            ? new Color3(0.36, 0.82, 1.0)
+            : isWar
+              ? new Color3(0.95, 0.32, 0.28)
+              : new Color3(0.96, 0.58, 0.18);
     fillMat.disableLighting = true;
     fillMat.freeze();
     hpFill.material = fillMat;
@@ -2732,17 +2862,31 @@ export class MyrenthiaEngine {
       hpBarBg: hpBg,
       hpBarFill: hpFill,
       kind,
+      behavior: 'approaching',
       hp: maxHp,
       maxHp,
       speed,
-      damage,
+      damage: spec.damage,
       gold,
-      attackCooldown: 0.6,
-      rangedCooldown: 2.8 + Math.random() * 3.8,
+      scale: spec.scale,
+      staggerResist: spec.staggerResist,
+      telegraphSec: spec.telegraphSec,
+      telegraphTimer: 0,
+      pendingAttack: 'none',
+      attackCooldown: 0.55,
+      rangedCooldown: kind === 'ranged' || spec.isAerial ? 1.2 + Math.random() * 0.9 : 2.8 + Math.random() * 2.5,
       phase: Math.random() * Math.PI * 2,
       hitFlash: 0,
-      radius: 0.88 * scale,
-      targetX: (Math.random() - 0.5) * 6.0,
+      radius: spec.radiusFactor * spec.scale,
+      targetX,
+      stopZ,
+      flightAlt,
+      isAerial: Boolean(spec.isAerial),
+      isClimber: Boolean(spec.isClimber),
+      isBoss: Boolean(spec.isBoss),
+      climbProgress: 0,
+      wallReached: false,
+      slideSign: laneSide,
     });
   }
 
@@ -3030,6 +3174,7 @@ export class MyrenthiaEngine {
           rivalName,
           waveNumber: this.kingdom.data.waveNumber,
           bonusGold,
+          bossBonusGold: this.waveBossBonusEarned,
           realmBonus,
           dayAdvanced: daysPassed,
           tierExpanded: victoryTick.tierExpanded,
@@ -3039,10 +3184,11 @@ export class MyrenthiaEngine {
         this.guardPos.set(0, 0, 14.5);
         this.guardYaw = Math.PI;
         this.applyLockedCameraMode('peace');
+        const bossNote = this.waveBossBonusEarned > 0 ? ` · +${this.waveBossBonusEarned}g Boss Bonus` : '';
         this.setBanner(
           finishedThreat === 'invasion'
-            ? `Victory! ${rivalName ?? 'Rival army'} repelled · +${bonusGold}g`
-            : `Wave cleared! Dawn rises on Day ${this.kingdom.day} · +${bonusGold}g`,
+            ? `Victory! ${rivalName ?? 'Rival army'} repelled · +${bonusGold}g${bossNote}`
+            : `Wave cleared! Dawn rises on Day ${this.kingdom.day} · +${bonusGold}g${bossNote}`,
         );
         this.emitHud();
       }
@@ -3130,21 +3276,58 @@ export class MyrenthiaEngine {
       const moveX = Math.sin(this.guardYaw) * dirSign;
       const moveZ = Math.cos(this.guardYaw) * dirSign;
 
-      const nx = this.guardPos.x + moveX * speed * dt;
-      const nz = this.guardPos.z + moveZ * speed * dt;
+      const dxStep = moveX * speed * dt;
+      const dzStep = moveZ * speed * dt;
+      const nx = prevX + dxStep;
+      const nz = prevZ + dzStep;
 
-      if (this.canStandAt(nx, nz)) {
-        const nextFloor = this.getFloorHeight(nx, nz);
+      if (this.activeInterior) {
+        const s = INTERIOR_SPECS[this.activeInterior];
+        const res = resolveObstacleOverlap(
+          nx - s.centerX,
+          nz - s.centerZ,
+          0.42,
+          dxStep,
+          dzStep,
+          INTERIOR_COLLIDERS[this.activeInterior],
+          this.activeTier,
+          'interior',
+          this.colOut,
+        );
+        const clampedX = Math.max(-(s.halfW - 0.55), Math.min(s.halfW - 0.55, res.x));
+        const clampedZ = Math.max(-(s.halfD - 0.35), Math.min(s.halfD - 0.35, res.z));
+        this.guardPos.x = s.centerX + clampedX;
+        this.guardPos.z = s.centerZ + clampedZ;
+      } else {
+        const tierSpec = getCastleTierSpec(this.activeTier);
+        const res = resolveObstacleOverlap(
+          nx,
+          nz,
+          0.46,
+          dxStep,
+          dzStep,
+          TOWN_SOLID_COLLIDERS,
+          this.activeTier,
+          'town',
+          this.colOut,
+        );
+        const clampedX = Math.max(-tierSpec.boundsHalfW, Math.min(tierSpec.boundsHalfW, res.x));
+        const clampedZ = Math.max(tierSpec.boundsMinZ, Math.min(KINGDOM_LAYOUT.innerMaxZ, res.z));
+        const nextFloor = this.getFloorHeight(clampedX, clampedZ);
         if (Math.abs(nextFloor - prevFloor) <= 0.85) {
-          this.guardPos.x = nx;
-          this.guardPos.z = nz;
+          this.guardPos.x = clampedX;
+          this.guardPos.z = clampedZ;
+        } else {
+          // Allow sliding along wall/ramp edge when elevation step is too steep
+          const slideX = Math.max(-tierSpec.boundsHalfW, Math.min(tierSpec.boundsHalfW, prevX + res.slideX));
+          if (Math.abs(this.getFloorHeight(slideX, prevZ) - prevFloor) <= 0.85) {
+            this.guardPos.x = slideX;
+          }
+          const slideZ = Math.max(tierSpec.boundsMinZ, Math.min(KINGDOM_LAYOUT.innerMaxZ, prevZ + res.slideZ));
+          if (Math.abs(this.getFloorHeight(prevX, slideZ) - prevFloor) <= 0.85) {
+            this.guardPos.z = slideZ;
+          }
         }
-      } else if (this.canStandAt(nx, prevZ)) {
-        const nextFloor = this.getFloorHeight(nx, prevZ);
-        if (Math.abs(nextFloor - prevFloor) <= 0.85) this.guardPos.x = nx;
-      } else if (this.canStandAt(prevX, nz)) {
-        const nextFloor = this.getFloorHeight(prevX, nz);
-        if (Math.abs(nextFloor - prevFloor) <= 0.85) this.guardPos.z = nz;
       }
     }
 
@@ -3311,9 +3494,32 @@ export class MyrenthiaEngine {
             g.patrolIdx = (g.patrolIdx + 1) % g.patrol.length;
           } else {
             const spd = 2.0;
-            g.root.position.x += (dx / dist) * spd * dt;
-            g.root.position.z += (dz / dist) * spd * dt;
-            g.root.rotation.y = Math.atan2(dx, dz);
+            const moveX = (dx / dist) * spd * dt;
+            const moveZ = (dz / dist) * spd * dt;
+            const res = resolveObstacleOverlap(
+              g.root.position.x + moveX,
+              g.root.position.z + moveZ,
+              0.48,
+              moveX,
+              moveZ,
+              TOWN_SOLID_COLLIDERS,
+              this.activeTier,
+              'town',
+              this.colOut,
+            );
+            g.root.position.x = res.x;
+            g.root.position.z = res.z;
+            if (res.hit) {
+              // Steer along tangent slide so patrolling guards smoothly round corners & fountain
+              const slideLen = Math.hypot(res.slideX, res.slideZ);
+              if (slideLen < 0.002) {
+                g.patrolIdx = (g.patrolIdx + 1) % g.patrol.length;
+              } else {
+                g.root.rotation.y = Math.atan2(res.slideX, res.slideZ);
+              }
+            } else {
+              g.root.rotation.y = Math.atan2(dx, dz);
+            }
             rigState = 'walk';
             speedFactor = 0.95;
           }
@@ -3341,6 +3547,7 @@ export class MyrenthiaEngine {
     const alertState = this.threatPhase !== 'peace';
     const camPos = this.camera?.position;
     const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
+    const tierSpec = getCastleTierSpec(this.activeTier);
 
     for (let i = 0; i < this.citizens.length; i += 1) {
       const c = this.citizens[i];
@@ -3357,18 +3564,54 @@ export class MyrenthiaEngine {
         if (c.waitTimer <= 0 && !isNight && !alertState) {
           c.waitTimer = 1.6 + Math.random() * 4.2;
           if (activeFestival && Math.random() < 0.72) {
-            c.target.copyFrom(EVENT_SPOTS[Math.floor(Math.random() * EVENT_SPOTS.length)]);
+            c.target.copyFrom(this.pickSafeWaypoint(EVENT_SPOTS, 0.55));
           } else {
-            c.target.copyFrom(TOWN_WAYPOINTS[Math.floor(Math.random() * TOWN_WAYPOINTS.length)]);
+            c.target.copyFrom(this.pickSafeWaypoint(TOWN_WAYPOINTS, 0.55));
           }
         }
       } else {
-        c.root.position.x += (dx / dist) * c.speed * dt;
-        c.root.position.z += (dz / dist) * c.speed * dt;
-        c.root.rotation.y = Math.atan2(dx, dz);
+        const moveX = (dx / dist) * c.speed * dt;
+        const moveZ = (dz / dist) * c.speed * dt;
+        const res = resolveObstacleOverlap(
+          c.root.position.x + moveX,
+          c.root.position.z + moveZ,
+          0.42,
+          moveX,
+          moveZ,
+          TOWN_SOLID_COLLIDERS,
+          this.activeTier,
+          'town',
+          this.colOut,
+        );
+        c.root.position.x = res.x;
+        c.root.position.z = res.z;
+        if (res.hit) {
+          // Tangent detour nudges citizens cleanly around the fountain/houses instead of pressing straight in
+          const tangentX = -res.nz;
+          const tangentZ = res.nx;
+          const sign = tangentX * dx + tangentZ * dz >= 0 ? 1 : -1;
+          c.root.position.x += tangentX * sign * c.speed * dt * 0.45;
+          c.root.position.z += tangentZ * sign * c.speed * dt * 0.45;
+          c.root.rotation.y = Math.atan2(res.slideX + tangentX * sign * 0.2, res.slideZ + tangentZ * sign * 0.2);
+          // Re-project once so tangent nudge cannot enter a corner neighbor
+          const res2 = resolveObstacleOverlap(
+            c.root.position.x,
+            c.root.position.z,
+            0.42,
+            0,
+            0,
+            TOWN_SOLID_COLLIDERS,
+            this.activeTier,
+            'town',
+            this.colOut,
+          );
+          c.root.position.x = res2.x;
+          c.root.position.z = res2.z;
+        } else {
+          c.root.rotation.y = Math.atan2(dx, dz);
+        }
         rigState = 'walk';
       }
-      const tierSpec = getCastleTierSpec(this.activeTier);
       c.root.position.x = Math.max(-tierSpec.boundsHalfW + 1.0, Math.min(tierSpec.boundsHalfW - 1.0, c.root.position.x));
       c.root.position.z = Math.max(tierSpec.boundsMinZ + 1.0, Math.min(29.2, c.root.position.z));
       c.root.position.y = this.getFloorHeight(c.root.position.x, c.root.position.z);
@@ -3385,6 +3628,7 @@ export class MyrenthiaEngine {
 
   private updateEnemies(dt: number): void {
     const gateZ = KINGDOM_LAYOUT.gateZ + 0.8;
+    const wallOuterZ = 35.95;
     const camPos = this.camera?.position;
     const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
 
@@ -3399,50 +3643,290 @@ export class MyrenthiaEngine {
         e.hpBarFill.lookAt(this.camera.position);
       }
 
-      const dz = e.root.position.z - gateZ;
-      let rigState: 'idle' | 'walk' = 'idle';
-      if (dz > 0.35) {
-        const dx = e.targetX - e.root.position.x;
-        const dist = Math.hypot(dx, dz);
-        e.root.position.x += (dx / dist) * e.speed * dt;
-        e.root.position.z -= (dz / dist) * e.speed * dt;
-        e.root.position.y = this.getFloorHeight(e.root.position.x, e.root.position.z);
-        e.root.rotation.y = Math.atan2(dx, -dz) + Math.PI;
-        rigState = 'walk';
+      let rigState: 'idle' | 'walk' | 'climbing' | 'telegraph' | 'fly' = e.isAerial ? 'fly' : 'idle';
+      const distToGate = e.root.position.z - gateZ;
 
-        // Enemies hurl ranged bolts/rocks at the player on the south wall!
-        if (this.threatPhase === 'combat' && e.root.position.z < 74 && e.root.position.z > 37) {
-          e.rangedCooldown -= dt;
-          if (e.rangedCooldown <= 0) {
-            e.rangedCooldown =
-              e.kind === 'rival_soldier' || e.kind === 'rival_knight'
-                ? 3.2 + Math.random() * 2.4
-                : 4.5 + Math.random() * 3.5;
-            this.spawnEnemyAttack(
-              new Vector3(e.root.position.x, 1.5, e.root.position.z),
-              Math.max(5, Math.round(e.damage * 0.7)),
-            );
-            triggerRigAttack(e.rig, 0.32);
+      // ===== 1. FLIER (elevated flight altitude & distinct flank attack lane) =====
+      if (e.isAerial) {
+        const dzStop = e.root.position.z - e.stopZ;
+        const hoverBob = Math.sin(this.elapsed * 2.8 + e.phase) * 0.55;
+        if (dzStop > 0.6 && e.behavior !== 'telegraphing') {
+          e.behavior = 'approaching';
+          const dx = e.targetX - e.root.position.x;
+          const dist = Math.hypot(dx, dzStop);
+          e.root.position.x += (dx / dist) * e.speed * dt;
+          e.root.position.z -= (dzStop / dist) * e.speed * dt;
+          e.root.position.y = e.flightAlt + hoverBob;
+          e.root.rotation.y = Math.atan2(dx, -dzStop) + Math.PI;
+          rigState = 'fly';
+        } else {
+          // Strafe gently in aerial lane above ground crowd
+          e.root.position.x += Math.sin(this.elapsed * 1.15 + e.phase) * 2.2 * dt;
+          e.root.position.x = Math.max(-24, Math.min(24, e.root.position.x));
+          e.root.position.y = e.flightAlt + hoverBob;
+          e.root.rotation.y = Math.atan2(-e.root.position.x, -(e.root.position.z - 32.8)) + Math.PI;
+
+          if (e.behavior === 'telegraphing') {
+            e.telegraphTimer -= dt;
+            rigState = 'telegraph';
+            if (e.telegraphTimer <= 0) {
+              this.spawnEnemyAttack(
+                new Vector3(e.root.position.x, e.root.position.y + 0.5, e.root.position.z),
+                e.damage,
+              );
+              triggerRigAttack(e.rig, 0.36);
+              e.behavior = 'attacking';
+              e.rangedCooldown = 2.6 + Math.random() * 1.2;
+            }
+          } else {
+            e.rangedCooldown -= dt;
+            rigState = 'fly';
+            if (e.rangedCooldown <= 0 && this.threatPhase === 'combat') {
+              e.behavior = 'telegraphing';
+              e.telegraphTimer = e.telegraphSec;
+              e.pendingAttack = 'air';
+            }
           }
         }
-      } else {
-        e.attackCooldown -= dt;
-        if (e.attackCooldown <= 0) {
-          e.attackCooldown = e.kind === 'hulker' ? 1.6 : 1.15;
-          triggerRigAttack(e.rig, 0.38);
-          const remaining = this.kingdom.damageGate(e.damage);
-          playGateImpact();
-          this.screenShake = 0.65;
-          this.spawnBurst(
-            new Vector3(e.root.position.x, 1.4, KINGDOM_LAYOUT.gateZ + 0.1),
-            new Color3(0.9, 0.45, 0.2),
-            5,
+      }
+      // ===== 2. CLIMBER (explicit climbing state up outer castle wall face — never clips through!) =====
+      else if (e.isClimber) {
+        if (e.behavior === 'climbing') {
+          e.climbProgress = Math.min(1, e.climbProgress + dt * (e.speed / 7.2));
+          e.root.position.z = wallOuterZ;
+          e.root.position.y = e.climbProgress * KINGDOM_LAYOUT.wallY;
+          e.root.rotation.y = 0; // Face north straight against the stone masonry
+          rigState = 'climbing';
+          if (e.climbProgress >= 1) {
+            e.wallReached = true;
+            e.behavior = 'attacking';
+            e.attackCooldown = 0.5;
+          }
+        } else if (e.wallReached) {
+          // Perched atop south wall rampart attacking the defender & gate parapet
+          e.root.position.y = KINGDOM_LAYOUT.wallY;
+          e.root.position.z = 34.8;
+          e.root.rotation.y = Math.atan2(-e.root.position.x, -(e.root.position.z - 32.8)) + Math.PI;
+          e.attackCooldown -= dt;
+          if (e.behavior === 'telegraphing') {
+            e.telegraphTimer -= dt;
+            rigState = 'telegraph';
+            if (e.telegraphTimer <= 0) {
+              triggerRigAttack(e.rig, 0.34);
+              this.applyDamageToPlayer(e.damage);
+              this.kingdom.damageGate(Math.max(3, Math.round(e.damage * 0.45)));
+              e.behavior = 'attacking';
+              e.attackCooldown = 1.65;
+            }
+          } else if (e.attackCooldown <= 0) {
+            e.behavior = 'telegraphing';
+            e.telegraphTimer = e.telegraphSec;
+          }
+        } else {
+          const dzWall = e.root.position.z - wallOuterZ;
+          if (dzWall > 0.65) {
+            const dx = e.targetX - e.root.position.x;
+            const dist = Math.hypot(dx, dzWall);
+            const moveX = (dx / dist) * e.speed * dt;
+            const moveZ = -(dzWall / dist) * e.speed * dt;
+            const res = resolveObstacleOverlap(
+              e.root.position.x + moveX,
+              e.root.position.z + moveZ,
+              e.radius * 0.62,
+              moveX,
+              moveZ,
+              TOWN_SOLID_COLLIDERS,
+              this.activeTier,
+              'exterior',
+              this.colOut,
+            );
+            e.root.position.x = res.x;
+            e.root.position.z = res.z;
+            e.root.position.y = this.getFloorHeight(e.root.position.x, e.root.position.z);
+            e.root.rotation.y = Math.atan2(dx, -dzWall) + Math.PI;
+            rigState = 'walk';
+            // If pushed up against the outer south wall wing away from gate piers, start climbing!
+            if (res.hit && e.root.position.z <= 36.8 && Math.abs(e.root.position.x) > 5.0) {
+              e.behavior = 'climbing';
+              e.climbProgress = 0;
+              e.root.position.z = wallOuterZ;
+            }
+          } else {
+            e.behavior = 'climbing';
+            e.climbProgress = 0;
+            e.root.position.z = wallOuterZ;
+            rigState = 'climbing';
+          }
+        }
+      }
+      // ===== 3. RANGED (stops at range with visible telegraph before firing) =====
+      else if (e.kind === 'ranged') {
+        const dzStop = e.root.position.z - e.stopZ;
+        if (dzStop > 0.5 && e.behavior !== 'telegraphing') {
+          e.behavior = 'approaching';
+          const dx = e.targetX - e.root.position.x;
+          const dist = Math.hypot(dx, dzStop);
+          const moveX = (dx / dist) * e.speed * dt;
+          const moveZ = -(dzStop / dist) * e.speed * dt;
+          const res = resolveObstacleOverlap(
+            e.root.position.x + moveX,
+            e.root.position.z + moveZ,
+            e.radius * 0.65,
+            moveX,
+            moveZ,
+            TOWN_SOLID_COLLIDERS,
+            this.activeTier,
+            'exterior',
+            this.colOut,
           );
-          if (remaining <= 0) {
-            this.gameOver = true;
-            this.setBanner('The south gate has fallen');
-            this.emitHud();
-            return;
+          e.root.position.x = res.x;
+          e.root.position.z = res.z;
+          e.root.position.y = this.getFloorHeight(e.root.position.x, e.root.position.z);
+          e.root.rotation.y = Math.atan2(dx, -dzStop) + Math.PI;
+          rigState = 'walk';
+        } else {
+          e.root.position.y = this.getFloorHeight(e.root.position.x, e.root.position.z);
+          e.root.rotation.y = Math.atan2(-e.root.position.x, -(e.root.position.z - 32.8)) + Math.PI;
+          if (e.behavior === 'telegraphing') {
+            e.telegraphTimer -= dt;
+            rigState = 'telegraph';
+            if (e.telegraphTimer <= 0) {
+              this.spawnEnemyAttack(
+                new Vector3(e.root.position.x, 1.65 * e.scale, e.root.position.z),
+                e.damage,
+              );
+              triggerRigAttack(e.rig, 0.34);
+              e.behavior = 'attacking';
+              e.rangedCooldown = 2.4 + Math.random() * 1.1;
+            }
+          } else {
+            e.rangedCooldown -= dt;
+            rigState = 'idle';
+            if (e.rangedCooldown <= 0 && this.threatPhase === 'combat') {
+              e.behavior = 'telegraphing';
+              e.telegraphTimer = e.telegraphSec;
+              e.pendingAttack = 'ranged';
+            }
+          }
+        }
+      }
+      // ===== 4. GROUND MELEE (kroco, brute, hulker, boss, rival_soldier, rival_knight) =====
+      else {
+        if (e.behavior === 'telegraphing') {
+          e.telegraphTimer -= dt;
+          rigState = 'telegraph';
+          if (e.telegraphTimer <= 0) {
+            if (e.pendingAttack === 'boss_volley') {
+              // Boss fires a telegraphed 3-bolt dread volley!
+              for (let k = -1; k <= 1; k += 1) {
+                this.spawnEnemyAttack(
+                  new Vector3(e.root.position.x + k * 1.1, 2.2 * e.scale, e.root.position.z),
+                  Math.max(8, Math.round(e.damage * 0.42)),
+                );
+              }
+              triggerRigAttack(e.rig, 0.42);
+              this.screenShake = Math.max(this.screenShake, 0.5);
+              e.rangedCooldown = 4.6 + Math.random() * 1.6;
+              e.pendingAttack = 'none';
+              e.behavior = distToGate > 0.65 ? 'approaching' : 'attacking';
+            } else {
+              // Heavy telegraphed gate slam (brute / hulker / boss / rival_knight)
+              triggerRigAttack(e.rig, 0.42);
+              const remaining = this.kingdom.damageGate(e.damage);
+              playGateImpact();
+              this.screenShake = Math.max(this.screenShake, e.isBoss ? 1.0 : e.kind === 'hulker' ? 0.8 : 0.55);
+              this.spawnBurst(
+                new Vector3(e.root.position.x, 1.4, KINGDOM_LAYOUT.gateZ + 0.1),
+                e.isBoss ? new Color3(1.0, 0.28, 0.16) : new Color3(0.9, 0.45, 0.2),
+                e.isBoss ? 10 : 6,
+              );
+              e.pendingAttack = 'none';
+              e.behavior = 'attacking';
+              e.attackCooldown = e.isBoss ? 2.1 : e.kind === 'hulker' ? 1.7 : 1.25;
+              if (remaining <= 0) {
+                this.gameOver = true;
+                this.setBanner('The south gate has fallen');
+                this.emitHud();
+                return;
+              }
+            }
+          }
+        } else if (distToGate > 0.55) {
+          e.behavior = 'approaching';
+          const dx = e.targetX - e.root.position.x;
+          const dist = Math.hypot(dx, distToGate);
+          const moveX = (dx / dist) * e.speed * dt;
+          const moveZ = -(distToGate / dist) * e.speed * dt;
+          const res = resolveObstacleOverlap(
+            e.root.position.x + moveX,
+            e.root.position.z + moveZ,
+            e.radius * 0.65,
+            moveX,
+            moveZ,
+            TOWN_SOLID_COLLIDERS,
+            this.activeTier,
+            'exterior',
+            this.colOut,
+          );
+          e.root.position.x = res.x;
+          e.root.position.z = res.z;
+          if (res.hit) {
+            e.root.position.x += res.slideX * 0.35;
+          }
+          e.root.position.y = this.getFloorHeight(e.root.position.x, e.root.position.z);
+          e.root.rotation.y = Math.atan2(dx, -distToGate) + Math.PI;
+          rigState = 'walk';
+
+          // Boss & Rival Infantry telegraph ranged attacks while advancing down the road
+          if (
+            this.threatPhase === 'combat' &&
+            (e.isBoss || e.kind === 'rival_soldier') &&
+            e.root.position.z < 76 &&
+            e.root.position.z > 39
+          ) {
+            e.rangedCooldown -= dt;
+            if (e.rangedCooldown <= 0) {
+              if (e.isBoss) {
+                e.behavior = 'telegraphing';
+                e.telegraphTimer = e.telegraphSec;
+                e.pendingAttack = 'boss_volley';
+              } else {
+                e.rangedCooldown = 3.6 + Math.random() * 2.2;
+                this.spawnEnemyAttack(
+                  new Vector3(e.root.position.x, 1.5, e.root.position.z),
+                  Math.max(5, Math.round(e.damage * 0.68)),
+                );
+                triggerRigAttack(e.rig, 0.32);
+              }
+            }
+          }
+        } else {
+          // At the south gate!
+          e.attackCooldown -= dt;
+          if (e.attackCooldown <= 0) {
+            if (e.telegraphSec > 0) {
+              e.behavior = 'telegraphing';
+              e.telegraphTimer = e.telegraphSec;
+              e.pendingAttack = 'melee';
+            } else {
+              // Kroco swarms bite fast without wind-up telegraph
+              e.attackCooldown = 0.85;
+              triggerRigAttack(e.rig, 0.3);
+              const remaining = this.kingdom.damageGate(e.damage);
+              playGateImpact();
+              this.screenShake = Math.max(this.screenShake, 0.3);
+              this.spawnBurst(
+                new Vector3(e.root.position.x, 1.2, KINGDOM_LAYOUT.gateZ + 0.1),
+                new Color3(0.9, 0.45, 0.2),
+                3,
+              );
+              if (remaining <= 0) {
+                this.gameOver = true;
+                this.setBanner('The south gate has fallen');
+                this.emitHud();
+                return;
+              }
+            }
           }
         }
       }
@@ -3453,33 +3937,39 @@ export class MyrenthiaEngine {
         speedFactor: e.speed / 3.0,
         camPos,
         camForward: camFwd,
-        ignoreCulling: dz <= 12,
+        ignoreCulling: distToGate <= 12 || e.isBoss,
       });
     }
 
-    // Update enemy projectiles flying toward the player's wall post
+    // Update pooled enemy projectiles flying toward the player's wall post
+    const playerEyeY = KINGDOM_LAYOUT.wallY + 1.4;
     for (let i = this.enemyAttacks.length - 1; i >= 0; i -= 1) {
       const a = this.enemyAttacks[i];
       a.life -= dt;
       a.mesh.position.addInPlace(a.velocity.scale(dt));
-      const playerEye = new Vector3(0, KINGDOM_LAYOUT.wallY + 1.4, 32.8);
-      if (a.mesh.position.z <= 34.4 || Vector3.Distance(a.mesh.position, playerEye) < 1.9) {
+      const pdx = a.mesh.position.x;
+      const pdy = a.mesh.position.y - playerEyeY;
+      const pdz = a.mesh.position.z - 32.8;
+      if (a.mesh.position.z <= 34.4 || pdx * pdx + pdy * pdy + pdz * pdz < 1.9 * 1.9) {
         this.applyDamageToPlayer(a.damage);
-        a.mesh.dispose();
+        a.mesh.setEnabled(false);
+        this.enemyAttackPool.push(a.mesh);
         this.enemyAttacks.splice(i, 1);
       } else if (a.life <= 0) {
-        a.mesh.dispose();
+        a.mesh.setEnabled(false);
+        this.enemyAttackPool.push(a.mesh);
         this.enemyAttacks.splice(i, 1);
       }
     }
   }
 
   private spawnEnemyAttack(origin: Vector3, damage: number): void {
-    if (!this.scene || !this.enemyAttackMat || this.enemyAttacks.length >= 14) return;
-    const mesh = MeshBuilder.CreateSphere(`ebolt-${Math.random()}`, {diameter: 0.34, segments: 5}, this.scene);
+    if (!this.scene || !this.enemyAttackMat) return;
+    const mesh = this.enemyAttackPool.pop();
+    if (!mesh) return;
     mesh.position.copyFrom(origin);
     mesh.material = this.enemyAttackMat;
-    this.glowMeshes.add(mesh);
+    mesh.setEnabled(true);
 
     const target = new Vector3(
       (Math.random() - 0.5) * 1.1,
@@ -3531,7 +4021,10 @@ export class MyrenthiaEngine {
       this.projectilePool.push(p.mesh);
     }
     this.projectiles = [];
-    for (const a of this.enemyAttacks) a.mesh.dispose();
+    for (const a of this.enemyAttacks) {
+      a.mesh.setEnabled(false);
+      this.enemyAttackPool.push(a.mesh);
+    }
     this.enemyAttacks = [];
     for (const c of this.coins) {
       c.mesh.setEnabled(false);
@@ -3557,22 +4050,47 @@ export class MyrenthiaEngine {
       if (!remove) {
         for (let j = this.enemies.length - 1; j >= 0; j -= 1) {
           const e = this.enemies[j];
-          const center = e.root.position.add(new Vector3(0, e.kind === 'hulker' ? 1.4 : 1.0, 0));
-          if (Vector3.Distance(p.mesh.position, center) < e.radius + 0.62) {
+          const centerY = e.root.position.y + e.scale * 1.02;
+          const dx = p.mesh.position.x - e.root.position.x;
+          const dy = p.mesh.position.y - centerY;
+          const dz = p.mesh.position.z - e.root.position.z;
+          const hitR = e.radius + (e.isAerial ? 0.85 : 0.62);
+          if (dx * dx + dy * dy + dz * dz < hitR * hitR) {
             e.hp -= p.damage;
             e.hitFlash = 1;
-            triggerRigHit(e.rig, 0.28);
+            // Apply archetype stagger resistance (heavy brutes, hulkers & bosses resist flinching!)
+            const resist = e.staggerResist;
+            const staggerScale = Math.max(0, 1 - resist);
+            const staggerDur = 0.3 * staggerScale;
+            if (staggerDur >= 0.06 || p.damage >= 90) {
+              triggerRigHit(e.rig, Math.max(0.08, staggerDur));
+              if (!e.isBoss && e.kind !== 'hulker' && e.behavior !== 'climbing') {
+                e.root.position.z += 0.35 * staggerScale;
+              }
+            }
             e.hpBarFill.scaling.x = Math.max(0.01, e.hp / e.maxHp);
             playEnemyHit();
             this.spawnBurst(p.mesh.position.clone(), new Color3(1.0, 0.72, 0.3), 6);
             this.dustBurst?.trigger(p.mesh.position, this.isTouch ? 5 : 9);
 
             if (e.hp <= 0) {
-              this.spawnBurst(center, new Color3(1.0, 0.45, 0.16), 12);
+              const center = new Vector3(e.root.position.x, centerY, e.root.position.z);
+              this.spawnBurst(center, e.isBoss ? new Color3(1.0, 0.28, 0.14) : new Color3(1.0, 0.45, 0.16), e.isBoss ? 18 : 12);
               this.dustBurst?.trigger(center, this.isTouch ? 9 : 16);
               this.spawnCoinDrop(center);
-              this.kingdom.recordEnemyKill(p.fromAlly ? Math.ceil(e.gold * 0.6) : e.gold);
-              if (!p.fromAlly) playCoinReward();
+              const killGold = p.fromAlly ? Math.max(1, Math.ceil(e.gold * 0.6)) : e.gold;
+              this.kingdom.recordEnemyKill(killGold);
+              if (e.isBoss) {
+                const bossBonus = getWaveBossBonusGold(this.kingdom.data.waveNumber);
+                this.waveBossBonusEarned += bossBonus;
+                this.kingdom.data.gold += bossBonus;
+                this.kingdom.data.treasury += Math.round(bossBonus * 0.5);
+                this.setBanner(`Dread Warlord slain! +${killGold}g · +${bossBonus}g Boss Bonus!`);
+                this.spawnCoinDrop(center.add(new Vector3(0.5, 0.4, 0)));
+                playCastleExpand();
+              } else if (!p.fromAlly) {
+                playCoinReward();
+              }
               this.disposeEnemy(e);
               this.enemies.splice(j, 1);
             }
@@ -4078,7 +4596,7 @@ export class MyrenthiaEngine {
     let bestDir = lookDir.clone();
     let bestDot = this.isTouch ? 0.94 : 0.96;
     for (const e of this.enemies) {
-      const target = e.root.position.add(new Vector3(0, e.kind === 'hulker' ? 1.4 : 1.0, 0));
+      const target = e.root.position.add(new Vector3(0, e.scale * 1.02, 0));
       const toEnemy = target.subtract(origin).normalize();
       const dot = Vector3.Dot(lookDir, toEnemy);
       if (dot > bestDot) {

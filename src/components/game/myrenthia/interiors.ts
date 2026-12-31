@@ -6,6 +6,7 @@ import {TransformNode} from '@babylonjs/core/Meshes/transformNode';
 import type {Scene} from '@babylonjs/core/scene';
 import {createCharacterRig, type CharacterRig} from './characterRig';
 import {KINGDOM_LAYOUT} from './constants';
+import type {SolidCollider} from './collision';
 import type {MyrenthiaMaterials} from './proceduralTextures';
 import type {ActiveLandmark, InteriorId} from './types';
 
@@ -196,6 +197,54 @@ export const INTERIOR_ORDER: readonly InteriorId[] = [
   'market',
   'keep',
 ] as const;
+
+/** Local-space solid colliders inside each interior room (circle for pillars/tables/barrels, AABB for furniture/walls). */
+export const INTERIOR_COLLIDERS: Record<InteriorId, readonly SolidCollider[]> = {
+  home: [
+    {kind: 'aabb', minX: -3.98, maxX: -2.42, minZ: -3.68, maxZ: -1.32, label: 'home-bed'},
+    {kind: 'aabb', minX: -1.9, maxX: -0.7, minZ: -3.86, maxZ: -3.14, label: 'home-chest'},
+    {kind: 'aabb', minX: 1.3, maxX: 3.5, minZ: -1.0, maxZ: 0.2, label: 'home-table'},
+    {kind: 'aabb', minX: 1.5, maxX: 3.7, minZ: -4.55, maxZ: -3.45, label: 'home-hearth'},
+  ],
+  blacksmith: [
+    {kind: 'aabb', minX: -4.6, maxX: -1.8, minZ: -4.5, maxZ: -3.05, label: 'bs-furnace'},
+    {kind: 'aabb', minX: -2.95, maxX: -2.05, minZ: -1.85, maxZ: -1.35, label: 'bs-anvil'},
+    {kind: 'aabb', minX: -1.6, maxX: 2.8, minZ: -2.2, maxZ: -1.2, label: 'bs-counter'},
+  ],
+  tavern: [
+    {kind: 'aabb', minX: -3.1, maxX: 3.1, minZ: -2.33, maxZ: -1.27, label: 'tv-bar'},
+    {kind: 'circle', x: -3.4, z: 1.2, radius: 0.85, label: 'tv-table-w'},
+    {kind: 'circle', x: 3.4, z: 1.2, radius: 0.85, label: 'tv-table-e'},
+    {kind: 'circle', x: -2.4, z: -4.0, radius: 0.45, label: 'tv-barrel-0'},
+    {kind: 'circle', x: -1.2, z: -4.0, radius: 0.45, label: 'tv-barrel-1'},
+    {kind: 'circle', x: 1.2, z: -4.0, radius: 0.45, label: 'tv-barrel-2'},
+    {kind: 'circle', x: 2.4, z: -4.0, radius: 0.45, label: 'tv-barrel-3'},
+  ],
+  inn: [
+    {kind: 'aabb', minX: -4.38, maxX: -2.82, minZ: -3.78, maxZ: -1.42, label: 'in-bed-1'},
+    {kind: 'aabb', minX: -4.38, maxX: -2.82, minZ: -0.38, maxZ: 1.98, label: 'in-bed-2'},
+    {kind: 'aabb', minX: 0.8, maxX: 4.0, minZ: -2.3, maxZ: -1.3, label: 'in-desk'},
+  ],
+  hospital: [
+    {kind: 'aabb', minX: -4.58, maxX: -3.02, minZ: -2.78, maxZ: -0.42, label: 'hs-bed-1'},
+    {kind: 'aabb', minX: 3.02, maxX: 4.58, minZ: -2.78, maxZ: -0.42, label: 'hs-bed-2'},
+    {kind: 'aabb', minX: -1.8, maxX: 1.8, minZ: -2.2, maxZ: -1.2, label: 'hs-desk'},
+  ],
+  market: [
+    {kind: 'aabb', minX: -2.4, maxX: 2.4, minZ: -2.25, maxZ: -1.15, label: 'mk-counter'},
+    {kind: 'aabb', minX: -4.45, maxX: -3.35, minZ: -3.65, maxZ: -2.55, label: 'mk-crate-0'},
+    {kind: 'aabb', minX: -3.65, maxX: -2.55, minZ: -3.95, maxZ: -2.85, label: 'mk-crate-1'},
+    {kind: 'aabb', minX: 3.35, maxX: 4.45, minZ: -3.55, maxZ: -2.45, label: 'mk-crate-2'},
+    {kind: 'aabb', minX: 3.15, maxX: 4.25, minZ: -2.35, maxZ: -1.25, label: 'mk-crate-3'},
+  ],
+  keep: [
+    {kind: 'circle', x: -3.8, z: -2.0, radius: 0.48, label: 'kp-pillar-nw'},
+    {kind: 'circle', x: -3.8, z: 1.8, radius: 0.48, label: 'kp-pillar-sw'},
+    {kind: 'circle', x: 3.8, z: -2.0, radius: 0.48, label: 'kp-pillar-ne'},
+    {kind: 'circle', x: 3.8, z: 1.8, radius: 0.48, label: 'kp-pillar-se'},
+    {kind: 'aabb', minX: -2.2, maxX: 2.2, minZ: -5.2, maxZ: -2.8, label: 'kp-dais-throne'},
+  ],
+};
 
 export interface BuiltInteriors {
   rooms: Map<InteriorId, TransformNode>;

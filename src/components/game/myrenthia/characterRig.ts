@@ -14,11 +14,22 @@ export type RigArchetype =
   | 'enemy'
   | 'enemy_rival';
 
-export type RigState = 'idle' | 'walk' | 'aim' | 'attack' | 'hit';
+export type RigState = 'idle' | 'walk' | 'aim' | 'attack' | 'hit' | 'climbing' | 'telegraph' | 'fly';
+
+export type RigVariant =
+  | 'standard'
+  | 'kroco'
+  | 'climber'
+  | 'ranged'
+  | 'flier'
+  | 'brute'
+  | 'hulker'
+  | 'boss';
 
 export interface CharacterRig {
   name: string;
   archetype: RigArchetype;
+  variant: RigVariant;
   root: TransformNode;
   pelvis: TransformNode;
   torso: TransformNode;
@@ -29,6 +40,9 @@ export interface CharacterRig {
   hipL: TransformNode;
   hipR: TransformNode;
   cloakPivot: TransformNode | null;
+  wingPivotL: TransformNode | null;
+  wingPivotR: TransformNode | null;
+  telegraphOrb: Mesh | null;
   pivotCount: number;
   basePelvisY: number;
   baseWeaponPos: Vector3;
@@ -47,6 +61,7 @@ export interface CharacterRigOptions {
   scene: Scene;
   mats: MyrenthiaMaterials;
   archetype: RigArchetype;
+  variant?: RigVariant;
   parent?: TransformNode;
   scale?: number;
   tunicMat?: Material;
@@ -85,17 +100,28 @@ function damp(current: number, target: number, rate: number, dt: number): number
  */
 export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
   const {name, scene, mats, archetype, parent} = opts;
+  const variant: RigVariant = opts.variant ?? 'standard';
   const s = opts.scale ?? 1;
-  const isHeavy = archetype === 'player_guard' || archetype === 'soldier' || archetype === 'enemy_rival';
-  const hasCloak = archetype === 'player_guard' || archetype === 'soldier' || archetype === 'enemy_rival';
+  const isHeavy =
+    archetype === 'player_guard' ||
+    archetype === 'soldier' ||
+    archetype === 'enemy_rival' ||
+    variant === 'brute' ||
+    variant === 'hulker' ||
+    variant === 'boss';
+  const hasCloak =
+    archetype === 'player_guard' ||
+    archetype === 'soldier' ||
+    archetype === 'enemy_rival' ||
+    variant === 'boss';
 
-  const legLen = (isHeavy ? 0.78 : archetype === 'enemy' ? 0.74 : 0.64) * s;
-  const legW = (isHeavy ? 0.22 : 0.18) * s;
-  const hipX = (isHeavy ? 0.15 : 0.12) * s;
-  const torsoH = (isHeavy ? 0.74 : archetype === 'enemy' ? 0.84 : 0.82) * s;
-  const torsoW = (isHeavy ? 0.6 : archetype === 'enemy' ? 0.64 : 0.5) * s;
-  const torsoD = (isHeavy ? 0.37 : archetype === 'enemy' ? 0.42 : 0.32) * s;
-  const armLen = (isHeavy ? 0.58 : 0.54) * s;
+  const legLen = (isHeavy ? 0.78 : variant === 'kroco' ? 0.56 : archetype === 'enemy' ? 0.74 : 0.64) * s;
+  const legW = (variant === 'hulker' || variant === 'boss' ? 0.25 : isHeavy ? 0.22 : 0.18) * s;
+  const hipX = (variant === 'hulker' || variant === 'boss' ? 0.21 : isHeavy ? 0.15 : 0.12) * s;
+  const torsoH = (variant === 'kroco' ? 0.66 : variant === 'brute' || variant === 'hulker' || variant === 'boss' ? 0.88 : isHeavy ? 0.74 : archetype === 'enemy' ? 0.84 : 0.82) * s;
+  const torsoW = (variant === 'hulker' || variant === 'boss' ? 0.78 : variant === 'brute' ? 0.7 : isHeavy ? 0.6 : variant === 'flier' ? 0.48 : archetype === 'enemy' ? 0.64 : 0.5) * s;
+  const torsoD = (variant === 'hulker' || variant === 'boss' ? 0.52 : variant === 'brute' ? 0.46 : isHeavy ? 0.37 : archetype === 'enemy' ? 0.42 : 0.32) * s;
+  const armLen = (variant === 'climber' ? 0.66 : isHeavy ? 0.58 : 0.54) * s;
   const armW = (isHeavy ? 0.18 : 0.15) * s;
   const shoulderX = torsoW * 0.5 + armW * 0.62;
   const headSize = (archetype === 'player_guard' || archetype === 'soldier' ? 0.38 : 0.35) * s;
@@ -256,8 +282,13 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
       cape.parent = cloakPivot;
     }
   } else if (archetype === 'enemy') {
+    const eyeScale = variant === 'kroco' ? 1.45 : variant === 'boss' ? 1.3 : 1.0;
     [-0.12 * s, 0.12 * s].forEach((ex, i) => {
-      const eye = MeshBuilder.CreateBox(`${name}-eye-${i}`, {width: 0.09 * s, height: 0.05 * s, depth: 0.06 * s}, scene);
+      const eye = MeshBuilder.CreateBox(
+        `${name}-eye-${i}`,
+        {width: 0.09 * s * eyeScale, height: 0.05 * s * eyeScale, depth: 0.06 * s},
+        scene,
+      );
       eye.position.set(ex, 0.03 * s, -headSize * 0.48);
       eye.material = mats.enemyEye;
       eye.parent = head;
@@ -290,6 +321,209 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     apron.position.set(0, torsoH * 0.34, torsoD * 0.56);
     apron.material = mats.timberDark;
     apron.parent = torso;
+  }
+
+  // Distinct silhouette attachments for multi-archetype wave enemies (reusing shared materials)
+  let wingPivotL: TransformNode | null = null;
+  let wingPivotR: TransformNode | null = null;
+  let telegraphOrb: Mesh | null = null;
+
+  if (variant === 'kroco') {
+    [-0.08 * s, 0.08 * s].forEach((sx, i) => {
+      const spike = MeshBuilder.CreateCylinder(
+        `${name}-kspike-${i}`,
+        {diameterTop: 0.02 * s, diameterBottom: 0.12 * s, height: 0.24 * s, tessellation: 4},
+        scene,
+      );
+      spike.position.set(sx, torsoH * 0.78, torsoD * 0.52);
+      spike.rotation.x = 0.85;
+      spike.material = mats.ironMetal;
+      spike.parent = torso;
+    });
+  } else if (variant === 'climber') {
+    [shoulderL, shoulderR].forEach((sh, i) => {
+      const claw = MeshBuilder.CreateBox(
+        `${name}-claw-${i}`,
+        {width: 0.14 * s, height: 0.26 * s, depth: 0.24 * s},
+        scene,
+      );
+      claw.position.set(0, -armLen - 0.04 * s, -0.06 * s);
+      claw.rotation.x = 0.5;
+      claw.material = mats.ironMetal;
+      claw.parent = sh;
+    });
+    const ridge = MeshBuilder.CreateBox(
+      `${name}-ridge`,
+      {width: 0.1 * s, height: torsoH * 0.75, depth: 0.22 * s},
+      scene,
+    );
+    ridge.position.set(0, torsoH * 0.55, torsoD * 0.52);
+    ridge.material = mats.ironMetal;
+    ridge.parent = torso;
+  } else if (variant === 'ranged') {
+    const hood = MeshBuilder.CreateCylinder(
+      `${name}-hood`,
+      {diameterTop: 0.06 * s, diameterBottom: headSize * 1.45, height: 0.34 * s, tessellation: 5},
+      scene,
+    );
+    hood.position.set(0, 0.14 * s, 0.04 * s);
+    hood.rotation.x = 0.22;
+    hood.material = mats.timberDark;
+    hood.parent = head;
+  } else if (variant === 'flier') {
+    wingPivotL = new TransformNode(`${name}-wing-l`, scene);
+    wingPivotL.position.set(-torsoW * 0.48, torsoH * 0.76, 0.06 * s);
+    wingPivotL.parent = torso;
+
+    wingPivotR = new TransformNode(`${name}-wing-r`, scene);
+    wingPivotR.position.set(torsoW * 0.48, torsoH * 0.76, 0.06 * s);
+    wingPivotR.parent = torso;
+
+    [-1, 1].forEach((side) => {
+      const wp = side < 0 ? wingPivotL! : wingPivotR!;
+      const wingMain = MeshBuilder.CreateBox(
+        `${name}-wm-${side}`,
+        {width: 1.15 * s, height: 0.05 * s, depth: 0.54 * s},
+        scene,
+      );
+      wingMain.position.set(side * 0.58 * s, 0.06 * s, 0.08 * s);
+      wingMain.rotation.z = side * 0.12;
+      wingMain.material = mats.enemyBody;
+      wingMain.parent = wp;
+
+      const wingTip = MeshBuilder.CreateBox(
+        `${name}-wt-${side}`,
+        {width: 0.65 * s, height: 0.04 * s, depth: 0.32 * s},
+        scene,
+      );
+      wingTip.position.set(side * 1.32 * s, 0.14 * s, 0.2 * s);
+      wingTip.rotation.z = side * -0.1;
+      wingTip.rotation.y = side * -0.25;
+      wingTip.material = opts.bannerMat ?? mats.rivalBanner;
+      wingTip.parent = wp;
+      glowMeshes.push(wingTip);
+    });
+
+    const tail = MeshBuilder.CreateCylinder(
+      `${name}-tail`,
+      {diameterTop: 0.04 * s, diameterBottom: 0.18 * s, height: 0.75 * s, tessellation: 4},
+      scene,
+    );
+    tail.position.set(0, -0.12 * s, torsoD * 0.9);
+    tail.rotation.x = 1.1;
+    tail.material = mats.enemyBody;
+    tail.parent = pelvis;
+  } else if (variant === 'brute' || variant === 'hulker' || variant === 'boss') {
+    const pScale = variant === 'boss' ? 1.4 : variant === 'hulker' ? 1.25 : 1.0;
+    [-1, 1].forEach((side) => {
+      const pauldron = MeshBuilder.CreateSphere(
+        `${name}-epd-${side}`,
+        {diameter: 0.34 * s * pScale, segments: 6},
+        scene,
+      );
+      pauldron.position.set(0, 0.04 * s, 0);
+      pauldron.material = variant === 'boss' ? mats.goldMetal : mats.ironMetal;
+      pauldron.parent = side < 0 ? shoulderL : shoulderR;
+
+      if (variant === 'hulker' || variant === 'boss') {
+        const horn = MeshBuilder.CreateCylinder(
+          `${name}-shorn-${side}`,
+          {diameterTop: 0.02 * s, diameterBottom: 0.12 * s, height: 0.38 * s, tessellation: 5},
+          scene,
+        );
+        horn.position.set(side * 0.06 * s, 0.24 * s, 0);
+        horn.rotation.z = side * -0.45;
+        horn.material = variant === 'boss' ? mats.goldMetal : mats.ironMetal;
+        horn.parent = pauldron;
+      }
+    });
+
+    if (variant === 'hulker' || variant === 'boss') {
+      const core = MeshBuilder.CreateSphere(
+        `${name}-core`,
+        {diameter: (variant === 'boss' ? 0.34 : 0.24) * s, segments: 6},
+        scene,
+      );
+      core.position.set(0, torsoH * 0.56, -torsoD * 0.5);
+      core.material = mats.flame;
+      core.parent = torso;
+      glowMeshes.push(core);
+    }
+
+    if (variant === 'boss') {
+      const crown = MeshBuilder.CreateCylinder(
+        `${name}-crown`,
+        {diameterTop: headSize * 1.18, diameterBottom: headSize * 0.96, height: 0.22 * s, tessellation: 6},
+        scene,
+      );
+      crown.position.set(0, 0.18 * s, 0);
+      crown.material = mats.goldMetal;
+      crown.parent = head;
+
+      [-1, 1].forEach((side) => {
+        const bHorn = MeshBuilder.CreateCylinder(
+          `${name}-bhorn-${side}`,
+          {diameterTop: 0.02 * s, diameterBottom: 0.1 * s, height: 0.42 * s, tessellation: 5},
+          scene,
+        );
+        bHorn.position.set(side * headSize * 0.52, 0.26 * s, 0);
+        bHorn.rotation.z = side * -0.58;
+        bHorn.material = mats.ironMetal;
+        bHorn.parent = head;
+      });
+
+      const stdPole = MeshBuilder.CreateCylinder(
+        `${name}-std-p`,
+        {diameter: 0.07 * s, height: 1.5 * s, tessellation: 5},
+        scene,
+      );
+      stdPole.position.set(0, torsoH + 0.55 * s, torsoD * 0.56);
+      stdPole.material = mats.ironMetal;
+      stdPole.parent = torso;
+
+      const stdFlag = MeshBuilder.CreateBox(
+        `${name}-std-f`,
+        {width: 0.56 * s, height: 0.72 * s, depth: 0.05 * s},
+        scene,
+      );
+      stdFlag.position.set(0, 0.48 * s, 0.08 * s);
+      stdFlag.material = opts.bannerMat ?? mats.flame;
+      stdFlag.parent = stdPole;
+      glowMeshes.push(stdFlag);
+
+      if (cloakPivot) {
+        const cape = MeshBuilder.CreateBox(
+          `${name}-boss-cape`,
+          {width: torsoW * 0.96, height: 1.12 * s, depth: 0.06 * s},
+          scene,
+        );
+        cape.position.set(0, -0.56 * s, 0);
+        cape.material = opts.bannerMat ?? mats.guardCloak;
+        cape.parent = cloakPivot;
+      }
+    }
+  }
+
+  // Shared telegraph orb (hidden until enemy enters 'telegraphing' state)
+  if (
+    variant === 'ranged' ||
+    variant === 'flier' ||
+    variant === 'brute' ||
+    variant === 'hulker' ||
+    variant === 'boss' ||
+    archetype === 'enemy_rival'
+  ) {
+    const orb = MeshBuilder.CreateSphere(
+      `${name}-tgb`,
+      {diameter: (variant === 'boss' ? 0.58 : variant === 'hulker' ? 0.48 : 0.34) * s, segments: 6},
+      scene,
+    );
+    orb.position.set(0, torsoH + headSize * 1.45, -0.18 * s);
+    orb.material = mats.flame;
+    orb.setEnabled(false);
+    orb.parent = torso;
+    glowMeshes.push(orb);
+    telegraphOrb = orb;
   }
 
   // Optional tool / weapon mounted on weaponPivot
@@ -345,11 +579,12 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     blade.parent = weaponPivot;
   }
 
-  const pivotCount = hasCloak ? 10 : 9;
+  const pivotCount = (hasCloak ? 10 : 9) + (wingPivotL ? 2 : 0);
 
   return {
     name,
     archetype,
+    variant,
     root,
     pelvis,
     torso,
@@ -360,6 +595,9 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     hipL,
     hipR,
     cloakPivot,
+    wingPivotL,
+    wingPivotR,
+    telegraphOrb,
     pivotCount,
     basePelvisY: legLen,
     baseWeaponPos,
@@ -439,11 +677,17 @@ export function updateCharacterRig(rig: CharacterRig, ctx: RigUpdateContext): vo
   const speedFactor = ctx.speedFactor ?? 1;
   rig.phase +=
     stepDt *
-    (effectiveState === 'walk'
-      ? Math.max(4.5, speedFactor * 6.8)
-      : simplifiedIdle
-        ? 1.0
-        : 2.2);
+    (effectiveState === 'climbing'
+      ? Math.max(6.2, speedFactor * 8.5)
+      : effectiveState === 'fly'
+        ? 8.4
+        : effectiveState === 'telegraph'
+          ? 13.0
+          : effectiveState === 'walk'
+            ? Math.max(4.5, speedFactor * 6.8)
+            : simplifiedIdle
+              ? 1.0
+              : 2.2);
 
   // Target pivot poses for each state
   let pelvisY = rig.basePelvisY;
@@ -529,6 +773,44 @@ export function updateCharacterRig(rig: CharacterRig, ctx: RigUpdateContext): vo
     hipRRotX = -0.2 * stag;
     cloakRotX = 0.45 * stag;
     blendRate = 26;
+  } else if (effectiveState === 'climbing') {
+    const sc = Math.sin(rig.phase);
+    torsoRotX = 0.28 + Math.sin(rig.phase * 2) * 0.05;
+    torsoRotZ = sc * 0.08;
+    headRotX = -0.35;
+    shLRotX = -1.75 + sc * 0.62;
+    shRRotX = -1.75 - sc * 0.62;
+    shLRotZ = -0.22;
+    shRRotZ = 0.22;
+    hipLRotX = -0.58 - sc * 0.42;
+    hipRRotX = -0.58 + sc * 0.42;
+    pelvisY = rig.basePelvisY + Math.abs(sc) * 0.06;
+    blendRate = 16;
+  } else if (effectiveState === 'telegraph') {
+    const tremble = Math.sin(rig.phase * 2.1) * 0.05;
+    torsoRotX = -0.24 + tremble;
+    torsoRotY = 0.14;
+    headRotX = 0.12;
+    shLRotX = -2.15 + tremble;
+    shRRotX = -2.35 - tremble;
+    shLRotZ = -0.28;
+    shRRotZ = 0.28;
+    hipLRotX = -0.18;
+    hipRRotX = 0.16;
+    pelvisY = rig.basePelvisY + 0.08;
+    cloakRotX = 0.36;
+    blendRate = 18;
+  } else if (effectiveState === 'fly') {
+    torsoRotX = 0.36;
+    headRotX = -0.28;
+    shLRotX = -0.35;
+    shRRotX = -0.35;
+    shLRotZ = -0.45;
+    shRRotZ = 0.45;
+    hipLRotX = 0.58 + Math.sin(rig.phase * 0.5) * 0.12;
+    hipRRotX = 0.58 - Math.sin(rig.phase * 0.5) * 0.12;
+    pelvisY = rig.basePelvisY + Math.sin(rig.phase) * 0.1;
+    blendRate = 12;
   }
 
   rig.pelvis.position.y = damp(rig.pelvis.position.y, pelvisY, blendRate, stepDt);
@@ -554,5 +836,20 @@ export function updateCharacterRig(rig: CharacterRig, ctx: RigUpdateContext): vo
   );
   if (rig.cloakPivot) {
     rig.cloakPivot.rotation.x = damp(rig.cloakPivot.rotation.x, cloakRotX, blendRate, stepDt);
+  }
+  if (rig.wingPivotL && rig.wingPivotR) {
+    const flap = Math.sin(rig.phase * (effectiveState === 'telegraph' ? 1.4 : 1.0)) * 0.62;
+    rig.wingPivotL.rotation.z = -0.15 + flap;
+    rig.wingPivotR.rotation.z = 0.15 - flap;
+  }
+  if (rig.telegraphOrb) {
+    const showTelegraph = effectiveState === 'telegraph';
+    if (rig.telegraphOrb.isEnabled() !== showTelegraph) {
+      rig.telegraphOrb.setEnabled(showTelegraph);
+    }
+    if (showTelegraph) {
+      const pulse = 0.85 + Math.sin(rig.phase * 2.4) * 0.35;
+      rig.telegraphOrb.scaling.setAll(pulse);
+    }
   }
 }
