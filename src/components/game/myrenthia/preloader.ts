@@ -1,4 +1,5 @@
-import menuBgUrl from '../../../assets/images/myrenthia_menu_bg_1798692136147.jpg';
+import bootBgUrl from '../../../assets/images/myrenthia_boot_bg_1798692606731.jpg';
+import menuBgUrl from '../../../assets/images/myrenthia_menu_bg_clean_1798692607649.jpg';
 import worldLoadingBgUrl from '../../../assets/images/myrenthia_world_loading_bg_1798692136100.jpg';
 import {
   createNewMyrenthiaSave,
@@ -18,7 +19,7 @@ interface PipelineTask {
   run: (signal: AbortSignal) => Promise<void>;
 }
 
-/** Yields one animation frame so the browser can actually paint progress updates. */
+/** Yields one animation frame so the browser paints real progress transitions. */
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => {
     window.requestAnimationFrame(() => resolve());
@@ -66,9 +67,9 @@ function createSoftGlowSprite(): HTMLCanvasElement {
     size / 2,
     size / 2,
   );
-  grad.addColorStop(0, 'rgba(255, 206, 122, 0.72)');
-  grad.addColorStop(0.28, 'rgba(229, 152, 54, 0.34)');
-  grad.addColorStop(0.62, 'rgba(176, 92, 24, 0.1)');
+  grad.addColorStop(0, 'rgba(255, 206, 122, 0.78)');
+  grad.addColorStop(0.28, 'rgba(229, 152, 54, 0.36)');
+  grad.addColorStop(0.62, 'rgba(176, 92, 24, 0.11)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
@@ -88,13 +89,13 @@ function createFogSprite(width: number, height: number, seed: number): HTMLCanva
     return s / 0xffffffff;
   };
 
-  for (let i = 0; i < 28; i += 1) {
+  for (let i = 0; i < 30; i += 1) {
     const cx = rand() * width;
     const cy = rand() * height;
-    const rx = width * (0.14 + rand() * 0.24);
-    const alpha = 0.035 + rand() * 0.06;
+    const rx = width * (0.14 + rand() * 0.25);
+    const alpha = 0.038 + rand() * 0.062;
     const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
-    grad.addColorStop(0, `rgba(216, 224, 232, ${alpha})`);
+    grad.addColorStop(0, `rgba(218, 224, 232, ${alpha})`);
     grad.addColorStop(0.55, `rgba(182, 194, 206, ${alpha * 0.45})`);
     grad.addColorStop(1, 'rgba(182, 194, 206, 0)');
     ctx.fillStyle = grad;
@@ -180,8 +181,9 @@ async function runPipeline(
 }
 
 /**
- * Loading Screen 1: Actually loads & decodes menu typography, artwork,
- * offscreen fog/glow sprites for the live ambient canvas, and save status.
+ * Loading Screen 1: Real boot preloader.
+ * Decodes the highland beacon backdrop, seamless citadel title screen painting,
+ * display typography, offscreen mist/watchfire sprites, and saved chronicle status.
  */
 export async function preloadMenuAssets(
   onProgress: (progress: LoadProgress) => void,
@@ -193,8 +195,15 @@ export async function preloadMenuAssets(
 
   const tasks: PipelineTask[] = [
     {
+      label: 'Decoding highland beacon artwork',
+      weight: 22,
+      run: async (sig) => {
+        await decodeImageAsset(bootBgUrl, sig);
+      },
+    },
+    {
       label: 'Loading display typography',
-      weight: 18,
+      weight: 16,
       run: async () => {
         if (!document.fonts) return;
         await Promise.allSettled([
@@ -205,29 +214,29 @@ export async function preloadMenuAssets(
       },
     },
     {
-      label: 'Decoding citadel artwork',
-      weight: 38,
+      label: 'Decoding citadel title panorama',
+      weight: 30,
       run: async (sig) => {
         await decodeImageAsset(menuBgUrl, sig);
       },
     },
     {
       label: 'Rendering atmospheric mist layers',
-      weight: 20,
+      weight: 14,
       run: async () => {
         fogCanvas = createFogSprite(640, 260, 1409);
       },
     },
     {
       label: 'Caching watchfire light sprites',
-      weight: 14,
+      weight: 10,
       run: async () => {
         glowCanvas = createSoftGlowSprite();
       },
     },
     {
       label: 'Checking saved chronicles',
-      weight: 10,
+      weight: 8,
       run: async () => {
         saveData = readMyrenthiaSave();
       },
@@ -237,6 +246,7 @@ export async function preloadMenuAssets(
   await runPipeline(tasks, onProgress, signal);
 
   return {
+    bootBgUrl,
     menuBgUrl,
     fogCanvas: fogCanvas ?? document.createElement('canvas'),
     glowCanvas: glowCanvas ?? document.createElement('canvas'),
@@ -246,7 +256,7 @@ export async function preloadMenuAssets(
 
 /**
  * Loading Screen 2: Extensible world asset preloader.
- * Future gameplay sprites, tilesets, audio clips, and map chunks register right here
+ * Register future gameplay sprites, tilesets, audio clips, and map chunks here
  * so every asset is decoded and GPU-ready before entering active gameplay.
  */
 export async function preloadWorldAssets(
@@ -262,7 +272,7 @@ export async function preloadWorldAssets(
 
   const tasks: PipelineTask[] = [
     {
-      label: 'Decoding frontier world backdrop',
+      label: 'Decoding frontier outpost panorama',
       weight: 26,
       run: async (sig) => {
         await decodeImageAsset(worldLoadingBgUrl, sig);
@@ -337,4 +347,4 @@ export async function preloadWorldAssets(
   };
 }
 
-export {menuBgUrl, worldLoadingBgUrl};
+export {bootBgUrl, menuBgUrl, worldLoadingBgUrl};

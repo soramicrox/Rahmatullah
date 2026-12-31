@@ -28,6 +28,7 @@ export interface MyrenthiaSaveData {
 }
 
 export interface MenuAssets {
+  bootBgUrl: string;
   menuBgUrl: string;
   fogCanvas: HTMLCanvasElement;
   glowCanvas: HTMLCanvasElement;

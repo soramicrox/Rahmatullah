@@ -19,25 +19,345 @@
     radial-gradient(circle at 12% 52%, rgba(20, 33, 61, 0.045) 0%, rgba(20, 33, 61, 0) 42%);
 }
 
+/* ================================================================
+   MYRENTHIA — AAA FORGED METAL, STONE & LIQUID-GOLD UI SYSTEM
+   ================================================================ */
+
 @keyframes myrenthia-kenburns {
   0% {
     transform: scale(1) translate3d(0, 0, 0);
   }
   50% {
-    transform: scale(1.045) translate3d(-0.6%, -0.35%, 0);
+    transform: scale(1.055) translate3d(-0.75%, -0.45%, 0);
   }
   100% {
     transform: scale(1) translate3d(0, 0, 0);
   }
 }
 
+@keyframes myrenthia-title-sheen {
+  0% {
+    background-position: 140% 50%;
+  }
+  100% {
+    background-position: -60% 50%;
+  }
+}
+
+@keyframes myrenthia-bar-sheen {
+  0% {
+    background-position: -180% 0;
+  }
+  100% {
+    background-position: 180% 0;
+  }
+}
+
 .myrenthia-kenburns {
-  animation: myrenthia-kenburns 28s ease-in-out infinite;
+  animation: myrenthia-kenburns 30s ease-in-out infinite;
   will-change: transform;
 }
 
 .myrenthia-font-display {
   font-family: 'Cinzel', Georgia, 'Times New Roman', serif;
+}
+
+/* Forged brushed antique-gold serif wordmark */
+.myrenthia-title-gold {
+  font-family: 'Cinzel', Georgia, 'Times New Roman', serif;
+  background-image: linear-gradient(
+    108deg,
+    #cfa95c 0%,
+    #f9ebbf 24%,
+    #b7893a 42%,
+    #f4dc9e 58%,
+    #d2ad62 78%,
+    #a87c31 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.88)) drop-shadow(0 1px 0 rgba(20, 14, 6, 0.95));
+  animation: myrenthia-title-sheen 12s linear infinite;
+}
+
+/* Ornate horizontal diamond divider */
+.myrenthia-ornament-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.myrenthia-ornament-rule::before,
+.myrenthia-ornament-rule::after {
+  content: '';
+  height: 1px;
+  flex: 1;
+  background: linear-gradient(90deg, rgba(212, 173, 98, 0.72), rgba(212, 173, 98, 0.08));
+}
+
+.myrenthia-ornament-rule::before {
+  background: linear-gradient(90deg, rgba(212, 173, 98, 0.08), rgba(212, 173, 98, 0.72));
+}
+
+/* Primary tactile forged-gold plate button (physically depresses downward!) */
+.myrenthia-btn-gold {
+  position: relative;
+  overflow: hidden;
+  border-radius: 5px;
+  border: 1px solid #f2d896;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 246, 212, 0.34) 0%,
+      rgba(255, 246, 212, 0) 32%,
+      rgba(74, 46, 8, 0.24) 100%
+    ),
+    linear-gradient(180deg, #e7c67d 0%, #c99b47 52%, #9d7128 100%);
+  color: #161108;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.75),
+    inset 0 -1px 0 rgba(78, 49, 10, 0.55),
+    0 5px 0 #5b3d11,
+    0 6px 0 #090c10,
+    0 18px 34px rgba(0, 0, 0, 0.62);
+  transform: translateY(0);
+  transition:
+    transform 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 140ms ease,
+    border-color 140ms ease;
+}
+
+.myrenthia-btn-gold::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1px solid rgba(58, 37, 9, 0.24);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.myrenthia-btn-gold::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: -60%;
+  width: 48%;
+  transform: skewX(-24deg) translateX(0);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 250, 225, 0) 0%,
+    rgba(255, 250, 225, 0.42) 50%,
+    rgba(255, 250, 225, 0) 100%
+  );
+  pointer-events: none;
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .myrenthia-btn-gold:hover {
+    filter: brightness(1.07);
+    border-color: #fff0be;
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 252, 232, 0.88),
+      inset 0 -1px 0 rgba(78, 49, 10, 0.45),
+      0 6px 0 #5b3d11,
+      0 7px 0 #090c10,
+      0 22px 38px rgba(0, 0, 0, 0.68),
+      0 0 26px rgba(226, 178, 86, 0.28);
+  }
+  .myrenthia-btn-gold:hover::after {
+    transform: skewX(-24deg) translateX(390%);
+  }
+}
+
+.myrenthia-btn-gold:active {
+  transform: translateY(4px) scale(0.992);
+  filter: brightness(0.95);
+  box-shadow:
+    inset 0 3px 8px rgba(54, 33, 6, 0.45),
+    inset 0 1px 0 rgba(255, 240, 200, 0.25),
+    0 1px 0 #4d320c,
+    0 2px 0 #090c10,
+    0 5px 14px rgba(0, 0, 0, 0.65);
+}
+
+/* Secondary tactile tempered-iron & brass inlay button */
+.myrenthia-btn-iron {
+  position: relative;
+  overflow: hidden;
+  border-radius: 5px;
+  border: 1px solid rgba(208, 170, 96, 0.48);
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 240, 205, 0.1) 0%,
+      rgba(255, 240, 205, 0) 35%,
+      rgba(0, 0, 0, 0.28) 100%
+    ),
+    linear-gradient(180deg, #212a34 0%, #151c24 55%, #0e1319 100%);
+  color: #f3ede0;
+  box-shadow:
+    inset 0 1px 0 rgba(242, 215, 152, 0.26),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    0 4px 0 #070a0e,
+    0 5px 0 rgba(0, 0, 0, 0.7),
+    0 14px 28px rgba(0, 0, 0, 0.56);
+  transform: translateY(0);
+  transition:
+    transform 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 95ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms ease,
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.myrenthia-btn-iron::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1px solid rgba(212, 173, 98, 0.14);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.myrenthia-btn-iron::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: -60%;
+  width: 44%;
+  transform: skewX(-24deg) translateX(0);
+  background: linear-gradient(
+    90deg,
+    rgba(242, 215, 152, 0) 0%,
+    rgba(242, 215, 152, 0.18) 50%,
+    rgba(242, 215, 152, 0) 100%
+  );
+  pointer-events: none;
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .myrenthia-btn-iron:not(:disabled):hover {
+    border-color: rgba(242, 215, 148, 0.82);
+    color: #fff8e8;
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 232, 180, 0.36),
+      0 5px 0 #070a0e,
+      0 6px 0 rgba(0, 0, 0, 0.72),
+      0 18px 34px rgba(0, 0, 0, 0.64),
+      0 0 20px rgba(208, 170, 96, 0.16);
+  }
+  .myrenthia-btn-iron:not(:disabled):hover::after {
+    transform: skewX(-24deg) translateX(400%);
+  }
+}
+
+.myrenthia-btn-iron:not(:disabled):active {
+  transform: translateY(4px) scale(0.992);
+  box-shadow:
+    inset 0 3px 9px rgba(0, 0, 0, 0.75),
+    0 1px 0 #070a0e,
+    0 4px 12px rgba(0, 0, 0, 0.62);
+}
+
+.myrenthia-btn-iron:disabled {
+  cursor: not-allowed;
+  border-color: rgba(255, 255, 255, 0.1);
+  background: linear-gradient(180deg, rgba(18, 24, 30, 0.74) 0%, rgba(11, 15, 20, 0.8) 100%);
+  color: rgba(184, 194, 202, 0.56);
+  box-shadow:
+    inset 0 2px 5px rgba(0, 0, 0, 0.52),
+    0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+/* Tertiary dark weathered edge button (Exit) */
+.myrenthia-btn-exit {
+  position: relative;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, rgba(24, 30, 38, 0.62) 0%, rgba(12, 16, 22, 0.76) 100%);
+  color: #cbd3da;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 3px 0 rgba(6, 9, 13, 0.92),
+    0 10px 22px rgba(0, 0, 0, 0.48);
+  transform: translateY(0);
+  transition:
+    transform 90ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 90ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 140ms ease,
+    color 140ms ease,
+    background 140ms ease;
+}
+
+@media (hover: hover) {
+  .myrenthia-btn-exit:hover {
+    border-color: rgba(212, 173, 98, 0.5);
+    color: #f4eee2;
+    background: linear-gradient(180deg, rgba(32, 39, 49, 0.78) 0%, rgba(16, 21, 28, 0.88) 100%);
+    transform: translateY(-1px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 236, 198, 0.14),
+      0 4px 0 rgba(6, 9, 13, 0.92),
+      0 14px 26px rgba(0, 0, 0, 0.56);
+  }
+}
+
+.myrenthia-btn-exit:active {
+  transform: translateY(3px) scale(0.994);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.68),
+    0 1px 0 rgba(6, 9, 13, 0.92),
+    0 4px 10px rgba(0, 0, 0, 0.5);
+}
+
+/* Ornate AAA bottom-anchored progress rail */
+.myrenthia-rail-track {
+  position: relative;
+  height: 7px;
+  border-radius: 2px;
+  border: 1px solid rgba(208, 170, 96, 0.44);
+  background: linear-gradient(180deg, rgba(6, 9, 12, 0.94) 0%, rgba(17, 22, 28, 0.86) 100%);
+  box-shadow:
+    inset 0 1px 4px rgba(0, 0, 0, 0.88),
+    0 0 0 2px rgba(9, 12, 16, 0.55),
+    0 4px 16px rgba(0, 0, 0, 0.58);
+}
+
+.myrenthia-rail-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(
+    90deg,
+    #7e5820 0%,
+    #c69641 34%,
+    #f5e0a3 52%,
+    #d2a44e 72%,
+    #f9ebbf 100%
+  );
+  background-size: 200% 100%;
+  animation: myrenthia-bar-sheen 2.6s linear infinite;
+  box-shadow: 0 0 14px rgba(235, 190, 98, 0.65);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.myrenthia-diamond {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  border: 1px solid rgba(226, 188, 112, 0.85);
+  background: rgba(20, 24, 28, 0.9);
+  box-shadow: 0 0 8px rgba(226, 188, 112, 0.35);
 }
 
 @media (orientation: portrait) and (max-width: 900px) {
@@ -59,7 +379,9 @@
   .projects-page-root * {
     scroll-behavior: auto;
   }
-  .myrenthia-kenburns {
+  .myrenthia-kenburns,
+  .myrenthia-title-gold,
+  .myrenthia-rail-fill {
     animation: none;
   }
 }
