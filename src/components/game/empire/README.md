@@ -1,51 +1,36 @@
-# Empire of Crowns — Guard Defense Rebuild
+# Empire of Crowns — Guard Defense
 
-This folder contains the active third-person game slice. The Projects page launches this game directly; the former Crusader strategy engines, game UI modules, and dedicated unit/terrain assets have been removed from this branch.
+## Player role
 
-## Player role and direction
-
-- The player is a castle guard, not a ruler, city builder, or RTS commander.
-- Babylon.js provides the 3D scene and runtime.
-- The kingdom calendar and resources advance autonomously while the player patrols and defends.
-- The first arena is a compact courtyard, wall walk, gate, and ramp.
-- Future character and environment assets should use game-ready models and skeletal animation.
+The player is an ordinary castle guard, not a king or city builder. Babylon.js runs the browser game; the kingdom simulation continues autonomously.
 
 ## Current playable slice
 
-- Third-person WASD movement, Shift to run, and Space to jump.
-- A rigged GLB guard with idle, walk, run, and jump animation clips.
-- Longbow and crossbow selection, projectile hits, cinder-wraith waves, and coin rewards.
-- Weapon upgrades and optional castle repairs bought with the guard's reward coins.
-- Kingdom time advances through days, months, years, and seasons. Food, treasury, population, defense, and castle tier change without player construction controls.
-- A barracks, quartermaster workshop, market counter, well, and kitchen garden establish the first working courtyard.
-- Three rigged residents (guard, farmer, and quartermaster) move between job locations and return home outside working hours.
-- Nearby enemies can injure the player; death returns the guard to the inner yard.
-- Longbow and crossbow props appear beside the player and follow weapon selection.
-- Guard coins and kingdom state persist in browser local storage.
+- Third-person WASD movement, Shift running, Space jumping, and an orbit camera.
+- A rigged GLB guard with idle, walk, run, and jump animations.
+- Visible longbow and crossbow props, weapon selection, ranged projectiles, enemy waves, kill rewards, upgrades, player damage, and respawn.
+- A working castle yard with a barracks, workshop and market counter, well, and kitchen garden.
+- Three rigged residents (guard, farmer, quartermaster) move between job locations and use available animations on daily schedules.
+- Food, treasury, population, castle defense, castle tiers, days, months, years, and seasons progress autonomously.
+- Player and kingdom progress persist in browser local storage.
 
 ## Character asset
 
-The runtime still loads the original guard model stored at:
-
-`public/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb`
-
-It contains a skinned mesh, a 25-joint skeleton, and 24 animation groups. The available clips include `idle`, `walk`, `run`, and `jump_air`; bow-specific animation clips are not included in this asset.
-
-The GLB loader dependency is `@babylonjs/loaders`, matching the repository's Babylon.js 9.40 line.
+The branch currently loads public/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb. It has a 25-joint skeleton and 24 animation clips. The new local enhanced export is not yet included in the repository.
 
 ## Controls
 
 - WASD or arrow keys: move
 - Shift: run
 - Space: jump
-- Drag the scene: rotate the view
-- Click the scene or use its crosshair: fire
-- Escape or the close button: leave the game
+- Drag: orbit camera
+- Click: fire
+- Escape: close the game
 
-## Next development steps
+## Remaining work
 
-1. Improve wall collision and locomotion across castle surfaces.
-2. Add bow-specific aim and release animations and a visible weapon model.
-3. Replace the wraith blockout with rigged enemy assets.
-4. Add patrol NPCs, schedule/occupation behavior, and more siege encounter types.
-5. Expand autonomous kingdom persistence and add more visible long-term castle changes.
+1. Validate the browser build and play through NPC routines, combat, respawn, seasons, and castle expansion.
+2. Add dedicated bow animations and a rigged enemy model.
+3. Give NPCs unique outfits, persistent identities, and richer schedules.
+4. Improve castle collision and expand village/world systems.
+5. Commit and integrate EmpireGuard_Enhanced.glb from the local workspace.
