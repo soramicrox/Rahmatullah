@@ -169,6 +169,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
           fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
         }}
       >
+        <style>{'@media (orientation:portrait) and (max-width:900px){.empire-defense-modal{width:100vh!important;height:100vw!important;width:100dvh!important;left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%) rotate(90deg)!important;transform-origin:center center!important}}'}</style>
         {screen !== 'game' ? (
           <div style={{position:'absolute',inset:0,display:'grid',placeItems:'center',padding:20,background:'linear-gradient(135deg,rgba(14,20,17,.95),rgba(23,27,23,.9)),url(/assets/aistudio/empire-fortress-preview-400w.webp) center/cover',textAlign:'center'}}>
             <div style={{...panelStyle,width:'min(460px,100%)',padding:'clamp(24px,6vw,42px)',borderRadius:18}}>
