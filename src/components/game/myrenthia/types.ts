@@ -195,8 +195,12 @@ export interface MyrenthiaHudSnapshot {
   nearExitDoor: boolean;
   nearbyLandmark: ActiveLandmark;
   openLandmark: ActiveLandmark;
+  dialogueSpeaker: string | null;
   dialogueLine: string | null;
+  dialogueIndex: number;
+  dialogueTotal: number;
   activeBark: AmbientBark | null;
+  barksMuted: boolean;
   victorySummary: VictorySummary | null;
   playerX: number;
   playerZ: number;

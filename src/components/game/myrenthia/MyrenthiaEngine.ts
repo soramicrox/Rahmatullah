@@ -77,7 +77,12 @@ import {
   isPointClearOfColliders,
   resolveObstacleOverlap,
 } from './collision';
-import {getNpcDialogueLine, pickAmbientBanter, type BanterContext} from './dialogue';
+import {
+  getNpcDialogueLines,
+  getNpcSpeakerName,
+  pickAmbientBanter,
+  type BanterContext,
+} from './dialogue';
 import {
   INTERIOR_COLLIDERS,
   INTERIOR_ORDER,
@@ -386,8 +391,19 @@ export class MyrenthiaEngine {
   private guardJumpOffset = 0;
 
   // Proximity dialogue & anti-spam ambient banter state
+  private dialogueSpeaker: string | null = null;
+  private dialogueLines: string[] = [];
+  private dialogueIndex = 0;
   private dialogueLine: string | null = null;
+  private activeDialogueNpc: {
+    kind: 'guard' | 'interior';
+    rig: CharacterRig;
+    guardIndex?: number;
+    originalYaw: number;
+  } | null = null;
+  private returningNpcYaws: Array<{rig: CharacterRig; targetYaw: number; ttl: number}> = [];
   private activeBark: AmbientBark | null = null;
+  private barksMuted = false;
   private barkTimer = 0;
   private barkCooldown = 9;
   private nextBarkId = 1;
@@ -478,6 +494,16 @@ export class MyrenthiaEngine {
       } else {
         this.interactNearby();
       }
+    }
+    if (
+      (key === ' ' || key === 'enter') &&
+      !this.paused &&
+      !this.gameOver &&
+      (this.openLandmark === 'guard' || this.openLandmark === 'tavern' || this.openLandmark === 'inn')
+    ) {
+      e.preventDefault();
+      this.advanceDialogue();
+      return;
     }
     if (key === ' ' && !this.paused && !this.gameOver && this.openLandmark === 'none') {
       e.preventDefault();
@@ -2628,7 +2654,7 @@ export class MyrenthiaEngine {
     }
     this.openLandmark = 'none';
     this.inventoryOpen = false;
-    this.dialogueLine = null;
+    this.releaseDialogueNpc();
     this.syncWeaponMesh();
     playWaveHorn();
     this.emitAmbientBark(threat === 'invasion' ? 'invasion' : 'warning', true);
@@ -3456,9 +3482,132 @@ export class MyrenthiaEngine {
     cam.getViewMatrix(true);
   }
 
+  private stepYawToward(current: number, target: number, maxRadPerSec: number, dt: number): number {
+    let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+    if (diff < -Math.PI) diff += Math.PI * 2;
+    const maxStep = maxRadPerSec * dt;
+    if (Math.abs(diff) <= maxStep) return target;
+    return current + Math.sign(diff) * maxStep;
+  }
+
+  private releaseDialogueNpc(): void {
+    const active = this.activeDialogueNpc;
+    if (active) {
+      // Patrolling guards seamlessly re-orient via patrol steering; sentries and interior NPCs ease back to saved yaw
+      const isPatrollingGuard =
+        active.kind === 'guard' &&
+        active.guardIndex !== undefined &&
+        this.guards[active.guardIndex] &&
+        !this.guards[active.guardIndex].isWallSentry;
+      if (!isPatrollingGuard) {
+        const existingIdx = this.returningNpcYaws.findIndex((r) => r.rig === active.rig);
+        if (existingIdx >= 0) {
+          this.returningNpcYaws[existingIdx].targetYaw = active.originalYaw;
+          this.returningNpcYaws[existingIdx].ttl = 1.6;
+        } else {
+          this.returningNpcYaws.push({rig: active.rig, targetYaw: active.originalYaw, ttl: 1.6});
+        }
+      }
+      this.activeDialogueNpc = null;
+    }
+    this.dialogueSpeaker = null;
+    this.dialogueLines = [];
+    this.dialogueIndex = 0;
+    this.dialogueLine = null;
+  }
+
+  private openLandmarkDialogue(landmark: Exclude<ActiveLandmark, 'none'>): void {
+    this.releaseDialogueNpc();
+    this.openLandmark = landmark;
+    this.activeBark = null;
+    this.dialogueSpeaker = getNpcSpeakerName(landmark);
+    this.dialogueLines = getNpcDialogueLines(landmark, {
+      castleTier: this.kingdom.data.castleTier,
+      timePeriod: this.kingdom.timePeriod,
+      season: this.kingdom.season,
+      gateRatio: this.kingdom.data.gateHp / Math.max(1, this.kingdom.data.gateMaxHp),
+      threatType: this.threatType,
+      nextMonsterDays: this.kingdom.data.nextMonsterDay - this.kingdom.day,
+    });
+    this.dialogueIndex = 0;
+    this.dialogueLine = this.dialogueLines[0] ?? null;
+
+    if (landmark === 'guard') {
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < this.guards.length; i += 1) {
+        const g = this.guards[i];
+        if (Math.abs(g.root.position.y - this.guardPos.y) >= 1.8) continue;
+        const d = Math.hypot(this.guardPos.x - g.root.position.x, this.guardPos.z - g.root.position.z);
+        if (d < bestDist && d <= 3.8) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        const g = this.guards[bestIdx];
+        this.returningNpcYaws = this.returningNpcYaws.filter((r) => r.rig !== g.rig);
+        this.activeDialogueNpc = {
+          kind: 'guard',
+          rig: g.rig,
+          guardIndex: bestIdx,
+          originalYaw: g.root.rotation.y,
+        };
+      }
+    } else if (this.activeInterior && this.interiors) {
+      const rigs = this.interiors.npcRigs.get(this.activeInterior);
+      if (rigs && rigs.length > 0) {
+        const spec = INTERIOR_SPECS[this.activeInterior];
+        let bestRig = rigs[0];
+        let bestDist = Infinity;
+        for (let i = 0; i < rigs.length; i += 1) {
+          const r = rigs[i];
+          const d = Math.hypot(r.root.position.x - spec.interactLocalX, r.root.position.z - spec.interactLocalZ);
+          if (d < bestDist) {
+            bestDist = d;
+            bestRig = r;
+          }
+        }
+        this.returningNpcYaws = this.returningNpcYaws.filter((r) => r.rig !== bestRig);
+        this.activeDialogueNpc = {
+          kind: 'interior',
+          rig: bestRig,
+          originalYaw: bestRig.root.rotation.y,
+        };
+      }
+    }
+  }
+
   private updateLandmarkRigs(dt: number): void {
     const camPos = this.camera?.position;
     const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
+
+    // Smoothly turn active interior NPC toward player (no snapping)
+    if (this.activeDialogueNpc?.kind === 'interior' && this.activeInterior) {
+      const spec = INTERIOR_SPECS[this.activeInterior];
+      const npcRig = this.activeDialogueNpc.rig;
+      const plx = this.guardPos.x - spec.centerX;
+      const plz = this.guardPos.z - spec.centerZ;
+      const dx = plx - npcRig.root.position.x;
+      const dz = plz - npcRig.root.position.z;
+      if (dx * dx + dz * dz > 0.04) {
+        const targetYaw = Math.atan2(dx, dz);
+        npcRig.root.rotation.y = this.stepYawToward(npcRig.root.rotation.y, targetYaw, 5.2, dt);
+      }
+    }
+
+    // Smoothly restore yaw on NPCs after dialogue closes
+    for (let i = this.returningNpcYaws.length - 1; i >= 0; i -= 1) {
+      const item = this.returningNpcYaws[i];
+      item.ttl -= dt;
+      item.rig.root.rotation.y = this.stepYawToward(item.rig.root.rotation.y, item.targetYaw, 4.4, dt);
+      let diff = ((item.targetYaw - item.rig.root.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) < 0.015 || item.ttl <= 0) {
+        this.returningNpcYaws.splice(i, 1);
+      }
+    }
+
     if (!this.activeInterior) {
       for (let i = 0; i < this.landmarkRigs.length; i += 1) {
         const rig = this.landmarkRigs[i];
@@ -3523,11 +3672,25 @@ export class MyrenthiaEngine {
             g.fireCooldown = 1.65 + Math.random() * 0.9;
           }
         }
+      } else if (this.activeDialogueNpc?.kind === 'guard' && this.activeDialogueNpc.guardIndex === i) {
+        // Pause patrol/sentry sweep and smoothly turn toward the player while conversing
+        const dxP = this.guardPos.x - g.root.position.x;
+        const dzP = this.guardPos.z - g.root.position.z;
+        if (dxP * dxP + dzP * dzP > 0.04) {
+          const targetYaw = Math.atan2(dxP, dzP);
+          g.root.rotation.y = this.stepYawToward(g.root.rotation.y, targetYaw, 5.2, dt);
+        }
+        g.root.position.y = this.getFloorHeight(g.root.position.x, g.root.position.z);
+        rigState = 'idle';
       } else {
         if (g.isWallSentry) {
           const clampedWallX = Math.max(KINGDOM_LAYOUT.wallWalkMinX, Math.min(KINGDOM_LAYOUT.wallWalkMaxX, g.wallX));
           g.root.position.set(clampedWallX, this.getFloorHeight(clampedWallX, 32.0), 32.0);
-          g.root.rotation.y = Math.sin(this.elapsed * 0.4 + g.phase) * 0.35;
+          const isReturning = this.returningNpcYaws.some((r) => r.rig === g.rig);
+          if (!isReturning) {
+            const swayYaw = Math.sin(this.elapsed * 0.4 + g.phase) * 0.35;
+            g.root.rotation.y = this.stepYawToward(g.root.rotation.y, swayYaw, 2.2, dt);
+          }
           rigState = 'idle';
         } else {
           const target = g.patrol[g.patrolIdx];
@@ -4245,6 +4408,7 @@ export class MyrenthiaEngine {
     this.interiorLight?.setEnabled(false);
     this.showcase?.setActiveInterior(false);
     this.openLandmark = 'none';
+    this.releaseDialogueNpc();
     this.touchMoveX = 0;
     this.touchMoveY = 0;
 
@@ -4283,15 +4447,7 @@ export class MyrenthiaEngine {
     }
     const nearby = this.getNearbyLandmark();
     if (nearby !== 'none') {
-      this.openLandmark = nearby;
-      this.dialogueLine = getNpcDialogueLine(nearby, {
-        castleTier: this.kingdom.data.castleTier,
-        timePeriod: this.kingdom.timePeriod,
-        season: this.kingdom.season,
-        gateRatio: this.kingdom.data.gateHp / Math.max(1, this.kingdom.data.gateMaxHp),
-        threatType: this.threatType,
-        nextMonsterDays: this.kingdom.data.nextMonsterDay - this.kingdom.day,
-      });
+      this.openLandmarkDialogue(nearby);
       this.emitHud();
       return;
     }
@@ -4301,10 +4457,29 @@ export class MyrenthiaEngine {
     }
   }
 
+  advanceDialogue(): void {
+    if (this.openLandmark === 'none') return;
+    if (this.dialogueIndex + 1 < this.dialogueLines.length) {
+      this.dialogueIndex += 1;
+      this.dialogueLine = this.dialogueLines[this.dialogueIndex] ?? null;
+      this.emitHud();
+      return;
+    }
+    this.closeLandmark();
+  }
+
+  toggleBarksMuted(): void {
+    this.barksMuted = !this.barksMuted;
+    if (this.barksMuted) {
+      this.activeBark = null;
+    }
+    this.emitHud();
+  }
+
   closeLandmark(): void {
     if (this.openLandmark !== 'none') {
       this.openLandmark = 'none';
-      this.dialogueLine = null;
+      this.releaseDialogueNpc();
       if (!this.getInventoryAccessState().allowed) {
         this.inventoryOpen = false;
       }
@@ -4393,25 +4568,19 @@ export class MyrenthiaEngine {
     this.inventoryOpen = false;
     this.syncWeaponMesh();
     if (action === 'forge') {
-      this.openLandmark = 'blacksmith';
-      this.dialogueLine = getNpcDialogueLine('blacksmith', {
-        castleTier: this.kingdom.data.castleTier,
-        timePeriod: this.kingdom.timePeriod,
-        season: this.kingdom.season,
-        gateRatio: this.kingdom.data.gateHp / Math.max(1, this.kingdom.data.gateMaxHp),
-        threatType: this.threatType,
-        nextMonsterDays: this.kingdom.data.nextMonsterDay - this.kingdom.day,
-      });
+      this.openLandmarkDialogue('blacksmith');
     }
     this.emitHud();
   }
 
   private emitAmbientBark(ctx: BanterContext, force = false): void {
+    if (this.barksMuted) return;
     if (!force) {
       if (
         this.threatPhase === 'combat' ||
         this.threatPhase === 'victory' ||
         this.openLandmark !== 'none' ||
+        this.inventoryOpen ||
         this.sleeping ||
         this.respawning ||
         this.paused
@@ -4912,8 +5081,12 @@ export class MyrenthiaEngine {
       nearExitDoor: this.isNearExitDoor(),
       nearbyLandmark: this.getNearbyLandmark(),
       openLandmark: this.openLandmark,
+      dialogueSpeaker: this.dialogueSpeaker,
       dialogueLine: this.dialogueLine,
+      dialogueIndex: this.dialogueIndex,
+      dialogueTotal: this.dialogueLines.length,
       activeBark: this.activeBark,
+      barksMuted: this.barksMuted,
       victorySummary: this.victorySummary,
       playerX: this.activeInterior ? INTERIOR_SPECS[this.activeInterior].doorX : this.guardPos.x,
       playerZ: this.activeInterior ? INTERIOR_SPECS[this.activeInterior].doorZ : this.guardPos.z,

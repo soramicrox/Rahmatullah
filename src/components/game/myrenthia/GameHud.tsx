@@ -9,6 +9,7 @@ import {
   BedDouble,
   Beer,
   Calendar,
+  ChevronRight,
   Coins,
   Crosshair,
   Crown,
@@ -38,6 +39,8 @@ import {
   Sun,
   Swords,
   Timer,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -418,6 +421,8 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
   const activeGrowthBuildings = GROWTH_BUILDINGS.filter((b) => b.minTier <= hud.castleTier);
 
   const openLandmarkMeta = hud.openLandmark !== 'none' ? LANDMARK_META[hud.openLandmark] : null;
+  const isBottomDialogue =
+    hud.openLandmark === 'guard' || hud.openLandmark === 'tavern' || hud.openLandmark === 'inn';
   const nearbyMeta = hud.nearbyLandmark !== 'none' ? LANDMARK_META[hud.nearbyLandmark] : null;
 
   return (
@@ -1476,32 +1481,69 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
         </div>
       )}
 
-      {/* ===== AMBIENT NPC-TO-NPC BANTER BUBBLE (Single non-overlapping slot with cooldown) ===== */}
+      {/* ===== AMBIENT NPC BARK PILL (Subtle, non-blocking, distinct from active dialogue) ===== */}
       <AnimatePresence>
         {hud.introPhase === 'gameplay' &&
           hud.activeBark &&
+          !hud.barksMuted &&
           hud.openLandmark === 'none' &&
+          !hud.inventoryOpen &&
           hud.threatPhase !== 'combat' &&
           hud.threatPhase !== 'victory' &&
           !hud.paused &&
           !hud.gameOver && (
             <motion.div
               key={`bark-${hud.activeBark.id}`}
-              initial={prefersReducedMotion ? false : {opacity: 0, y: 8}}
+              initial={prefersReducedMotion ? false : {opacity: 0, y: 6}}
               animate={{opacity: 1, y: 0}}
-              exit={prefersReducedMotion ? undefined : {opacity: 0, y: 6}}
-              transition={{duration: 0.22}}
-              className="pointer-events-none absolute bottom-20 left-1/2 z-25 w-[min(360px,calc(100%-2rem))] -translate-x-1/2 rounded-sm border border-[#E5C17A]/30 bg-[#0A0E14]/78 px-3.5 py-2 text-center shadow-[0_8px_24px_rgba(0,0,0,0.48)] backdrop-blur-md"
+              exit={prefersReducedMotion ? undefined : {opacity: 0, y: 4}}
+              transition={{duration: 0.2}}
+              className="pointer-events-none absolute bottom-[124px] left-1/2 z-25 flex w-fit max-w-[min(360px,calc(100%-2rem))] -translate-x-1/2 items-center gap-2 rounded-full border border-white/15 bg-[#0A0E14]/56 py-1 pl-3 pr-1.5 backdrop-blur-sm sm:bottom-5 sm:max-w-[min(360px,calc(100%-17rem))]"
             >
-              <span className="text-[9.5px] font-bold uppercase tracking-[0.12em] text-[#E5C17A]">
+              <span className="shrink-0 text-[9px] font-semibold uppercase tracking-[0.1em] text-[#9FB2C5]">
                 {hud.activeBark.speaker}
               </span>
-              <p className="mt-0.5 text-[11px] italic leading-snug text-[#F0E8D6]">
+              <span className="h-2.5 w-px shrink-0 bg-white/18" aria-hidden="true" />
+              <p className="truncate text-[10.5px] italic leading-tight text-[#E3DED3]/90">
                 “{hud.activeBark.text}”
               </p>
+              <button
+                type="button"
+                aria-label="Mute ambient NPC barks"
+                title="Mute ambient chatter"
+                onClick={() => {
+                  playMenuPress();
+                  engineRef.current?.toggleBarksMuted();
+                }}
+                className="pointer-events-auto flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#9FB2C5] transition hover:bg-white/10 hover:text-[#ECE4D2]"
+              >
+                <Volume2 className="h-3 w-3" aria-hidden="true" />
+              </button>
             </motion.div>
           )}
       </AnimatePresence>
+
+      {/* Tiny unmute chip only when ambient barks are muted */}
+      {hud.introPhase === 'gameplay' &&
+        hud.barksMuted &&
+        hud.openLandmark === 'none' &&
+        !hud.inventoryOpen &&
+        hud.threatPhase === 'peace' &&
+        !hud.paused &&
+        !hud.gameOver && (
+          <button
+            type="button"
+            aria-label="Unmute ambient NPC barks"
+            title="Enable ambient chatter"
+            onClick={() => {
+              playMenuPress();
+              engineRef.current?.toggleBarksMuted();
+            }}
+            className="pointer-events-auto absolute top-14 left-3 z-25 inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-white/15 bg-[#0A0E14]/45 text-[#9BA3AC] backdrop-blur-sm transition hover:border-[#E5C17A]/45 hover:text-[#F4E6C4] sm:left-5"
+          >
+            <VolumeX className="h-3 w-3" aria-hidden="true" />
+          </button>
+        )}
 
       {/* ===== WAVE VICTORY / REPAIR PHASE MODAL ===== */}
       <AnimatePresence>
@@ -1593,9 +1635,140 @@ export function GameHud({hud, launchMode, engineRef, onReturnToMenu, onExit}: Ga
           )}
       </AnimatePresence>
 
-      {/* ===== LANDMARK DIALOG MODAL (tap backdrop or X to close; scrollable on short mobile screens) ===== */}
+      {/* ===== COMPACT BOTTOM-ANCHORED RPG DIALOGUE BAR (Guard, Tavern, Inn — NO full-screen blur!) ===== */}
       <AnimatePresence>
-        {hud.introPhase === 'gameplay' && openLandmarkMeta && !hud.paused && !hud.gameOver && (
+        {hud.introPhase === 'gameplay' &&
+          isBottomDialogue &&
+          !hud.inventoryOpen &&
+          !hud.paused &&
+          !hud.gameOver && (
+            <motion.section
+              key={`dialogue-bar-${hud.openLandmark}`}
+              initial={prefersReducedMotion ? false : {opacity: 0, y: 14}}
+              animate={{opacity: 1, y: 0}}
+              exit={prefersReducedMotion ? undefined : {opacity: 0, y: 10}}
+              transition={{duration: 0.18, ease: [0.22, 1, 0.36, 1]}}
+              aria-label="NPC Dialogue"
+              className="pointer-events-auto absolute inset-x-0 bottom-3 z-40 mx-auto w-[min(640px,calc(100%-1.5rem))] rounded-sm border border-[#E5C17A]/48 bg-[#0B1018]/90 px-4 py-3 shadow-[0_14px_38px_rgba(0,0,0,0.6)] backdrop-blur-md sm:bottom-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 border border-[#E5C17A]/38 bg-[#C9A052]/16 px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.09em] text-[#F6DFA2]">
+                    {hud.openLandmark === 'guard' && <MessageSquare className="h-3 w-3" aria-hidden="true" />}
+                    {hud.openLandmark === 'tavern' && <Beer className="h-3 w-3" aria-hidden="true" />}
+                    {hud.openLandmark === 'inn' && <BedDouble className="h-3 w-3" aria-hidden="true" />}
+                    {hud.dialogueSpeaker ?? openLandmarkMeta?.label}
+                  </span>
+                  {hud.dialogueTotal > 1 && (
+                    <span className="font-mono text-[10px] text-[#AEB6C0] tabular-nums">
+                      {hud.dialogueIndex + 1}/{hud.dialogueTotal}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close dialogue"
+                  onClick={() => {
+                    playMenuPress();
+                    engineRef.current?.closeLandmark();
+                  }}
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-sm border border-white/12 text-[#C8C0B2] transition hover:border-[#E5C17A]/50 hover:text-[#F6EBD4]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playMenuPress();
+                  engineRef.current?.advanceDialogue();
+                }}
+                className="mt-2 flex w-full cursor-pointer items-end justify-between gap-3 text-left"
+              >
+                <p className="text-[13px] leading-snug text-[#F2EBDC] sm:text-sm">
+                  {hud.dialogueLine}
+                </p>
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#E5C17A]">
+                  {hud.dialogueIndex + 1 < hud.dialogueTotal ? 'Next' : 'Done'}
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              </button>
+
+              {/* Inline compact action chips */}
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-2">
+                {hud.openLandmark === 'guard' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.setWaypoint('blacksmith');
+                        engineRef.current?.closeLandmark();
+                      }}
+                      className="myrenthia-btn-iron inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-3 py-1 text-[11px] font-semibold"
+                    >
+                      <Hammer className="h-3 w-3 text-[#E5C17A]" aria-hidden="true" />
+                      <span>Guide to Forge</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playMenuPress();
+                        engineRef.current?.setWaypoint('keep');
+                        engineRef.current?.closeLandmark();
+                      }}
+                      className="myrenthia-btn-iron inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-3 py-1 text-[11px] font-semibold"
+                    >
+                      <Crown className="h-3 w-3 text-[#E5C17A]" aria-hidden="true" />
+                      <span>Guide to Keep</span>
+                    </button>
+                  </>
+                )}
+                {hud.openLandmark === 'tavern' && (
+                  <button
+                    type="button"
+                    disabled={hud.gold < TAVERN_DRINK_COST}
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.buyTavernDrink();
+                    }}
+                    className="myrenthia-btn-gold inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-3 py-1 text-[11px] font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <Beer className="h-3 w-3" aria-hidden="true" />
+                    <span>Order Ale & Supper ({TAVERN_DRINK_COST}g · +1h · +15 HP)</span>
+                  </button>
+                )}
+                {hud.openLandmark === 'inn' && (
+                  <button
+                    type="button"
+                    disabled={hud.gold < INN_STAY_COST || isWarning}
+                    onClick={() => {
+                      playMenuPress();
+                      engineRef.current?.restAtInn();
+                    }}
+                    className="myrenthia-btn-gold inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-3 py-1 text-[11px] font-bold disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    <BedDouble className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      {isWarning
+                        ? 'Cannot sleep during alert'
+                        : `Rest Until Dawn (${INN_STAY_COST}g · +35 HP)`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </motion.section>
+          )}
+      </AnimatePresence>
+
+      {/* ===== LANDMARK MULTI-ACTION MODAL (Blacksmith, Market, Hospital, Keep, Home, Noticeboard) ===== */}
+      <AnimatePresence>
+        {hud.introPhase === 'gameplay' &&
+          openLandmarkMeta &&
+          !isBottomDialogue &&
+          !hud.paused &&
+          !hud.gameOver && (
           <motion.div
             key={`landmark-${hud.openLandmark}`}
             initial={prefersReducedMotion ? false : {opacity: 0}}
