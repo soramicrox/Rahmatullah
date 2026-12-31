@@ -211,7 +211,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             <div style={{display: 'flex', alignItems: 'center', gap: 7, color: '#d4ad69', fontWeight: 800, letterSpacing: '.12em', fontSize: 10}}>
               <Crosshair size={14} /> AIM AND FIRE
             </div>
-            <div style={{marginTop: 6, color: 'rgba(243,231,202,.68)'}}>Move: WASD · Run: Shift · Jump: Space · Aim: drag · Fire: click</div>
+            <div style={{marginTop: 6, color: 'rgba(243,231,202,.68)'}}>Move: WASD · Run: Shift · Jump: Space · Talk: F · Aim: drag · Fire: click</div>
           </div>
         </div>
 
