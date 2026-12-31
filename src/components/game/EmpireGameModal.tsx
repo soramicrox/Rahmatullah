@@ -55,8 +55,10 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
     const [notice, setNotice] = useState(initialHud.message);
     const [touchMode, setTouchMode] = useState(false);
     const [landscapeTouch, setLandscapeTouch] = useState(false);
+    const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
     const [stickOffset, setStickOffset] = useState({x: 0, y: 0});
     const joystickPointer = useRef<number | null>(null);
+    const lookPointer = useRef<{id: number; x: number; y: number} | null>(null);
     const joystickRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
@@ -105,11 +107,12 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
 
     useEffect(() => {
       const media = window.matchMedia('(max-height: 460px) and (orientation: landscape)');
-      const update = () => setLandscapeTouch(media.matches);
+      const update = () => setLandscapeTouch(media.matches || (touchMode && window.innerHeight > window.innerWidth));
       update();
       media.addEventListener('change', update);
-      return () => media.removeEventListener('change', update);
-    }, []);
+      window.addEventListener('resize', update);
+      return () => { media.removeEventListener('change', update); window.removeEventListener('resize', update); };
+    }, [touchMode]);
 
     useEffect(() => {
       const onKeyDown = (event: KeyboardEvent) => {
@@ -130,13 +133,14 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
       let y = (event.clientY - (rect.top + rect.height / 2)) / radius;
       const length = Math.hypot(x, y);
       if (length > 1) { x /= length; y /= length; }
+      if (touchMode && window.innerHeight > window.innerWidth) [x, y] = [y, -x];
       setStickOffset({x: x * 30, y: y * 30});
       engineRef.current?.setTouchMove(x, -y);
     };
     const startJoystick = (event: ReactPointerEvent<HTMLDivElement>) => {
       event.preventDefault();
       joystickPointer.current = event.pointerId;
-      event.currentTarget.setPointerCapture(event.pointerId);
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Continue with pointer events when capture is unavailable. */ }
       moveJoystick(event);
     };
     const stopJoystick = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -144,6 +148,24 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
       joystickPointer.current = null;
       setStickOffset({x: 0, y: 0});
       engineRef.current?.setTouchMove(0, 0);
+    };
+
+    const startLook = (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      lookPointer.current = {id: event.pointerId, x: event.clientX, y: event.clientY};
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Mobile browser may not support capture. */ }
+    };
+    const moveLook = (event: ReactPointerEvent<HTMLDivElement>) => {
+      const pointer = lookPointer.current;
+      if (!pointer || pointer.id !== event.pointerId) return;
+      const dx = event.clientX - pointer.x;
+      const dy = event.clientY - pointer.y;
+      lookPointer.current = {id: event.pointerId, x: event.clientX, y: event.clientY};
+      const portraitFallback = touchMode && window.innerHeight > window.innerWidth;
+      engineRef.current?.lookTouch(portraitFallback ? dy : dx, portraitFallback ? -dx : dy);
+    };
+    const stopLook = (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (lookPointer.current?.id === event.pointerId) lookPointer.current = null;
     };
 
     const startGame = (mode: 'new' | 'load') => {
@@ -191,42 +213,55 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
           }}
         />
 
+        {touchMode && !hud.gameOver && (
+          <div
+            aria-label="Drag to look around"
+            onPointerDown={startLook}
+            onPointerMove={moveLook}
+            onPointerUp={stopLook}
+            onPointerCancel={stopLook}
+            style={{position:'absolute',left:landscapeTouch?112:116,right:landscapeTouch?92:96,top:54,bottom:64,zIndex:2,pointerEvents:'auto',touchAction:'none',cursor:'grab'}}
+          />
+        )}
+
         <header
           style={{
             ...panelStyle,
             position: 'absolute',
-            top: touchMode ? 8 : 18,
-            left: touchMode ? 8 : 20,
-            right: touchMode ? 8 : 20,
-            minHeight: touchMode ? 48 : 58,
-            display: touchMode ? 'grid' : 'flex',
-            gridTemplateColumns: touchMode ? '1fr auto' : undefined,
+            top: touchMode ? (landscapeTouch ? 5 : 7) : 18,
+            left: touchMode ? 6 : 20,
+            right: touchMode ? 6 : 20,
+            minHeight: touchMode ? (landscapeTouch ? 38 : 44) : 58,
+            display: touchMode && !landscapeTouch ? 'grid' : 'flex',
+            gridTemplateColumns: touchMode && !landscapeTouch ? '1fr auto' : undefined,
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: touchMode ? 5 : 16,
-            padding: touchMode ? '6px 8px' : '9px 14px',
+            padding: touchMode ? '4px 6px' : '9px 14px',
             borderRadius: 13,
             pointerEvents: 'auto',
           }}
         >
-          <div style={{display: 'flex', alignItems: 'center', gap: 11, minWidth: 170}}>
+          <div style={{display: 'flex', alignItems: 'center', gap: touchMode ? 5 : 11, minWidth: touchMode ? 0 : 170}}>
             <button onClick={onClose} aria-label="Return to projects" style={iconButton}>
               <ArrowLeft size={18} />
             </button>
             <div>
-              <div style={{fontSize: 12, letterSpacing: '.22em', color: '#d4ad69', fontWeight: 800}}>EMPIRE OF CROWNS</div>
+              <div style={{fontSize: touchMode ? 9 : 12, letterSpacing: touchMode ? '.12em' : '.22em', color: '#d4ad69', fontWeight: 800}}>EMPIRE OF CROWNS</div>
               <div style={{fontSize: 11, color: 'rgba(243,231,202,.64)', marginTop: 3, display: touchMode ? 'none' : undefined}}>Castle guard · South wall watch</div>
             </div>
           </div>
-          <div style={{display: 'flex', alignItems: 'center', gap: touchMode ? 8 : 16, flexWrap: 'wrap', justifyContent: touchMode ? 'flex-start' : 'center', gridColumn: touchMode ? '1 / -1' : undefined}}>
-            <Stat icon={<Clock3 size={15} />} label={`DAY ${hud.day} · ${hud.season.toUpperCase()} · MONTH ${hud.month} · YEAR ${hud.year}`} />
-            <Stat icon={<Shield size={15} />} label={`CASTLE ${hud.kingdom.castleTier}`} />
-            <Stat icon={<Coins size={15} />} label={`${hud.gold} COINS`} accent />
+          <div style={{display: 'flex', alignItems: 'center', gap: touchMode ? 7 : 16, flexWrap: touchMode ? 'nowrap' : 'wrap', justifyContent: 'center', gridColumn: touchMode && !landscapeTouch ? '1 / -1' : undefined, minWidth: 0, overflow: 'hidden'}}>
+            <Stat icon={<Clock3 size={touchMode ? 11 : 15} />} label={touchMode ? `Y${hud.year} · D${hud.day}` : `DAY ${hud.day} · ${hud.season.toUpperCase()} · MONTH ${hud.month} · YEAR ${hud.year}`} />
+            {!touchMode && <Stat icon={<Shield size={15} />} label={`CASTLE ${hud.kingdom.castleTier}`} />}
+            <Stat icon={<Swords size={touchMode ? 11 : 15} />} label={touchMode ? `W${hud.wave || '—'}` : `WAVE ${hud.wave || '—'}`} />
+            <Stat icon={<Heart size={touchMode ? 11 : 15} />} label={`${hud.health}%`} />
+            <Stat icon={<Coins size={touchMode ? 11 : 15} />} label={touchMode ? `${hud.gold}g` : `${hud.gold} COINS`} accent />
           </div>
           <button onClick={onClose} aria-label="Close game" style={iconButton}><X size={18} /></button>
         </header>
 
-        <div style={{position: 'absolute', left: touchMode ? 8 : 22, top: touchMode ? 66 : 96, width: touchMode ? 'min(154px, 43vw)' : 228, pointerEvents: 'none'}}>
+        <div style={{position: 'absolute', left: 22, top: 96, width: 228, pointerEvents: 'none', display: touchMode ? 'none' : undefined}}>
           <div style={{...panelStyle, borderRadius: 12, padding: 14}}>
             <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, letterSpacing: '.13em', color: '#d4ad69', fontWeight: 800}}>
               <span>WATCH STATUS</span><span>WAVE {hud.wave || '—'}</span>
@@ -259,8 +294,9 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
           </div>
         </div>
 
-        <div style={{position: 'absolute', right: touchMode ? 8 : 22, top: touchMode ? 66 : 96, width: touchMode ? 'min(154px, 43vw)' : 224, pointerEvents: 'auto'}}>
-          <div style={{...panelStyle, borderRadius: 12, padding: 13}}>
+        <div style={{position: 'absolute', right: touchMode ? 6 : 22, top: touchMode ? (landscapeTouch ? 47 : 58) : 96, width: touchMode ? 172 : 224, pointerEvents: 'auto', zIndex: 6}}>
+          {touchMode && <button onClick={() => setMobileToolsOpen((open) => !open)} style={{...actionButton,minHeight:32,width:'100%',padding:'5px 9px',background:'rgba(20,24,22,.86)'}} aria-expanded={mobileToolsOpen}>{mobileToolsOpen ? 'CLOSE KIT' : `KIT · ${hud.weapon} Lv.${hud.weaponLevel}`}</button>}
+          <div style={{...panelStyle, borderRadius: 12, padding: touchMode ? 8 : 13, display: touchMode && !mobileToolsOpen ? 'none' : undefined, marginTop: touchMode ? 4 : undefined}}>
             <div style={{fontSize: 10, color: '#d4ad69', letterSpacing: '.15em', fontWeight: 800}}>ARMORY · YOUR KIT</div>
             <div style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, marginTop: 12}}>
               {(['Longbow', 'Crossbow'] as const).map((weapon) => (
@@ -302,7 +338,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
         </div>
 
         {touchMode && !hud.gameOver && (
-          <div style={{position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 4}}>
+          <div style={{position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 5}}>
             <div
               ref={joystickRef}
               role="application"
@@ -311,22 +347,22 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
               onPointerMove={(event) => { if (joystickPointer.current === event.pointerId) moveJoystick(event); }}
               onPointerUp={stopJoystick}
               onPointerCancel={stopJoystick}
-              style={{position: 'absolute', left: landscapeTouch ? 12 : 16, bottom: landscapeTouch ? 12 : 18, width: landscapeTouch ? 92 : 112, height: landscapeTouch ? 92 : 112, borderRadius: '50%', border: '1px solid rgba(243,231,202,.42)', background: 'rgba(12,17,15,.48)', boxShadow: '0 8px 26px rgba(0,0,0,.28)', pointerEvents: 'auto', touchAction: 'none', display: 'grid', placeItems: 'center'}}
+              style={{position: 'absolute', left: 8, bottom: 8, width: landscapeTouch ? 78 : 90, height: landscapeTouch ? 78 : 90, borderRadius: '50%', border: '1px solid rgba(243,231,202,.42)', background: 'rgba(12,17,15,.48)', boxShadow: '0 8px 26px rgba(0,0,0,.28)', pointerEvents: 'auto', touchAction: 'none', display: 'grid', placeItems: 'center'}}
             >
               <div style={{width: 48, height: 48, borderRadius: '50%', border: '1px solid rgba(243,231,202,.55)', background: 'rgba(212,173,105,.42)', transform: `translate(${stickOffset.x}px, ${stickOffset.y}px)`, transition: joystickPointer.current === null ? 'transform .12s ease' : 'none'}} />
             </div>
-            <div style={{position: 'absolute', right: landscapeTouch ? 12 : 16, bottom: landscapeTouch ? 12 : 20, display: 'flex', flexDirection: landscapeTouch ? 'row' : 'column', gap: landscapeTouch ? 6 : 10, pointerEvents: 'auto'}}>
-              <button aria-label="Jump" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.jump(); }} style={{...actionButton, width: 68, height: 58, fontSize: 11, touchAction: 'none', background: 'rgba(20,24,22,.82)'}}>
+            <div style={{position: 'absolute', right: 8, bottom: 8, display: 'flex', flexDirection: 'row', gap: 5, pointerEvents: 'auto'}}>
+              <button aria-label="Jump" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.jump(); }} style={{...actionButton, width: landscapeTouch ? 52 : 58, height: landscapeTouch ? 48 : 54, fontSize: 10, touchAction: 'none', background: 'rgba(20,24,22,.82)'}}>
                 <ChevronUp size={18} /> JUMP
               </button>
-              <button aria-label="Fire weapon" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.fire(); }} style={{...actionButton, width: 68, height: 58, fontSize: 11, touchAction: 'none', background: 'rgba(141,54,39,.84)'}}>
+              <button aria-label="Fire weapon" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.fire(); }} style={{...actionButton, width: landscapeTouch ? 52 : 58, height: landscapeTouch ? 48 : 54, fontSize: 10, touchAction: 'none', background: 'rgba(141,54,39,.84)'}}>
                 <Crosshair size={18} /> FIRE
               </button>
-              <button aria-label="Talk to nearby resident" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.interactWithNearestNpc(); }} style={{...actionButton, width: 68, height: 48, fontSize: 10, touchAction: 'none', background: 'rgba(20,24,22,.82)'}}>
+              <button aria-label="Talk to nearby resident" onPointerDown={(event) => { event.preventDefault(); engineRef.current?.interactWithNearestNpc(); }} style={{...actionButton, width: landscapeTouch ? 52 : 58, height: landscapeTouch ? 48 : 54, fontSize: 9, touchAction: 'none', background: 'rgba(20,24,22,.82)'}}>
                 <Users size={16} /> TALK
               </button>
             </div>
-            <div style={{position: 'absolute', right: landscapeTouch ? 230 : 92, bottom: landscapeTouch ? 15 : 25, maxWidth: landscapeTouch ? 140 : 118, display: landscapeTouch ? 'none' : undefined, padding: '7px 9px', borderRadius: 8, color: 'rgba(243,231,202,.78)', background: 'rgba(12,17,15,.52)', fontSize: 9, lineHeight: 1.35, textAlign: 'right'}}>
+            <div style={{position: 'absolute', right: landscapeTouch ? 200 : 92, bottom: landscapeTouch ? 15 : 25, maxWidth: landscapeTouch ? 140 : 118, display: 'none', padding: '7px 9px', borderRadius: 8, color: 'rgba(243,231,202,.78)', background: 'rgba(12,17,15,.52)', fontSize: 9, lineHeight: 1.35, textAlign: 'right'}}>
               Drag open screen to aim. Tap TALK beside a resident.
             </div>
           </div>
@@ -353,15 +389,16 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             ...panelStyle,
             position: 'absolute',
             left: '50%',
-            bottom: touchMode ? (landscapeTouch ? 74 : 210) : 22,
+            bottom: touchMode ? 62 : 22,
             transform: 'translateX(-50%)',
             maxWidth: 'min(660px, calc(100% - 32px))',
-            padding: '11px 17px',
+            padding: touchMode ? '5px 9px' : '11px 17px',
             borderRadius: 11,
             textAlign: 'center',
             fontSize: 12,
             lineHeight: 1.45,
             pointerEvents: 'none',
+            display: touchMode ? 'none' : undefined,
           }}
         >
           {notice}
