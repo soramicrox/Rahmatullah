@@ -551,6 +551,9 @@ export class MyrenthiaEngine {
 
       const scene = new Scene(engine);
       scene.fogMode = Scene.FOGMODE_EXP2;
+      scene.fogStart = 110;
+      scene.fogEnd = 380;
+      scene.fogDensity = 0.002;
 
       // 1. ACES Filmic tone mapping + ColorCurves grading for cinematic medieval contrast
       scene.imageProcessingConfiguration.toneMappingEnabled = true;
@@ -633,6 +636,8 @@ export class MyrenthiaEngine {
         new Vector3(0, 4.5, 2.0),
         scene,
       );
+      camera.minZ = 0.25;
+      camera.maxZ = 950;
       camera.lowerBetaLimit = 0.42;
       camera.upperBetaLimit = 1.5;
       camera.lowerRadiusLimit = 3.2;
@@ -881,7 +886,9 @@ export class MyrenthiaEngine {
   private addTree(scene: Scene, parent: TransformNode, id: string, x: number, z: number, scale: number): void {
     const mats = this.mats!;
     const tree = new TransformNode(`tree-${id}`, scene);
-    tree.position.set(x, 0, z);
+    const isOuter = id.startsWith('out-');
+    const groundY = isOuter ? this.sampleValleyTerrainY(x, z) - 0.22 : 0;
+    tree.position.set(x, groundY, z);
     tree.parent = parent;
 
     const hashSeed = id.split('').reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) | 0, 17) >>> 0;
@@ -971,21 +978,7 @@ export class MyrenthiaEngine {
     const gIdx = ground.getIndices();
     if (gPos && gIdx) {
       for (let i = 0; i < gPos.length; i += 3) {
-        const vx = gPos[i];
-        const vz = gPos[i + 2];
-        const plateauDist = Math.max(Math.abs(vx) - 82, Math.abs(vz + 4) - 80, 0);
-        const roadMask = Math.abs(vx) < 11 && vz > 20 && vz < 135 ? 0 : 1;
-        const blend = Math.min(1, plateauDist / 46) * roadMask;
-        if (blend > 0.001) {
-          const ridge =
-            Math.sin(vx * 0.042) * Math.cos(vz * 0.038) * 5.2 +
-            Math.sin(vx * 0.095 + vz * 0.072) * 2.1 +
-            Math.cos(vx * 0.023 - vz * 0.029) * 3.4;
-          const rimLift = Math.pow(Math.min(1, plateauDist / 85), 1.65) * 14.5;
-          gPos[i + 1] = -0.06 + (ridge + rimLift) * blend;
-        } else {
-          gPos[i + 1] = -0.06;
-        }
+        gPos[i + 1] = this.sampleValleyTerrainY(gPos[i], gPos[i + 2]);
       }
       ground.updateVerticesData(VertexBuffer.PositionKind, gPos);
       const gNorm = new Float32Array(gPos.length);
@@ -1004,21 +997,21 @@ export class MyrenthiaEngine {
 
     // Sculpted ridged highland mountain peaks surrounding the valley (heightfield VertexData)
     const hills: Array<[number, number, number]> = [
-      [-78, 92, 42],
-      [78, 95, 44],
-      [0, 128, 52],
-      [-105, 18, 42],
-      [108, 18, 44],
-      [-86, -86, 46],
-      [84, -88, 45],
-      [0, -112, 54],
+      [-86, 102, 58],
+      [86, 106, 60],
+      [0, 146, 72],
+      [-118, 16, 60],
+      [120, 16, 62],
+      [-98, -98, 66],
+      [96, -100, 64],
+      [0, -128, 74],
     ];
     hills.forEach(([x, z, r], i) => {
-      const span = r * 2.15;
-      const peakH = r * 0.88;
+      const span = r * 2.35;
+      const peakH = r * 1.25;
       const peak = MeshBuilder.CreateGround(
         `hill-${i}`,
-        {width: span, height: span, subdivisions: this.isTouch ? 10 : 14, updatable: true},
+        {width: span, height: span, subdivisions: this.isTouch ? 12 : 16, updatable: true},
         scene,
       );
       const pPos = peak.getVerticesData(VertexBuffer.PositionKind);
@@ -1031,9 +1024,9 @@ export class MyrenthiaEngine {
           const dist = Math.hypot(lx, lz) / (span * 0.5);
           const falloff = Math.max(0, 1 - dist);
           const crag =
-            Math.abs(Math.sin(lx * 0.085 + seed) * Math.cos(lz * 0.092 - seed)) * 0.34 +
-            Math.sin(lx * 0.16 - lz * 0.13 + seed * 2) * 0.14;
-          pPos[k + 1] = Math.pow(falloff, 1.55) * peakH * (0.78 + crag) - 1.5;
+            Math.abs(Math.sin(lx * 0.068 + seed) * Math.cos(lz * 0.074 - seed)) * 0.36 +
+            Math.sin(lx * 0.13 - lz * 0.11 + seed * 2) * 0.14;
+          pPos[k + 1] = Math.pow(falloff, 1.32) * peakH * (0.82 + crag) - 8.0;
         }
         peak.updateVerticesData(VertexBuffer.PositionKind, pPos);
         const pNorm = new Float32Array(pPos.length);
@@ -1085,9 +1078,9 @@ export class MyrenthiaEngine {
     ewRoad.material = mats.road;
     ewRoad.parent = walls;
 
-    // Front south wall (walkable battlements at y = 4.0) — casts soft PCF shadows
-    const southWall = MeshBuilder.CreateBox('south-wall', {width: 83, height: KINGDOM_LAYOUT.wallY, depth: 5.2}, scene);
-    southWall.position.set(0, KINGDOM_LAYOUT.wallY * 0.5, 32.8);
+    // Front south wall (walkable battlements at y = 4.0; extended below y=0 to seal base) — casts soft PCF shadows
+    const southWall = MeshBuilder.CreateBox('south-wall', {width: 83.4, height: KINGDOM_LAYOUT.wallY + 0.6, depth: 5.4}, scene);
+    southWall.position.set(0, KINGDOM_LAYOUT.wallY * 0.5 - 0.3, 32.8);
     southWall.material = mats.stoneWall;
     southWall.receiveShadows = true;
     southWall.parent = walls;
@@ -1150,8 +1143,8 @@ export class MyrenthiaEngine {
       mergedPort.parent = walls;
     }
 
-    const gateDoor = MeshBuilder.CreateBox('gate-door', {width: 5.5, height: 4.15, depth: 0.45}, scene);
-    gateDoor.position.set(0, 2.08, 35.62);
+    const gateDoor = MeshBuilder.CreateBox('gate-door', {width: 5.8, height: 5.05, depth: 0.95}, scene);
+    gateDoor.position.set(0, 2.35, 35.25);
     gateDoor.material = mats.timberDark;
     gateDoor.parent = walls;
 
@@ -1236,14 +1229,14 @@ export class MyrenthiaEngine {
       addWallGroundAO(scene, walls, this.aoMat, 'ao-south-outer', 0, 36.2, 82, 1.8, 0);
     }
 
-    // Dual stone access ramps up to the front south wall battlements
+    // Dual stone access ramps up to the front south wall battlements (top surface aligned exactly to y=0..wallY)
     [KINGDOM_LAYOUT.eastRamp, KINGDOM_LAYOUT.westRamp].forEach((r, idx) => {
       const len = Math.hypot(r.endZ - r.startZ, KINGDOM_LAYOUT.wallY);
       const angle = Math.atan2(KINGDOM_LAYOUT.wallY, r.endZ - r.startZ);
       const ramp = MeshBuilder.CreateBox(`ramp-${idx}`, {width: r.maxX - r.minX, height: 0.5, depth: len}, scene);
       ramp.position.set(
         (r.minX + r.maxX) * 0.5,
-        KINGDOM_LAYOUT.wallY * 0.5 - 0.25,
+        KINGDOM_LAYOUT.wallY * 0.5 - 0.25 * Math.cos(angle),
         (r.startZ + r.endZ) * 0.5,
       );
       ramp.rotation.x = -angle;
@@ -1251,12 +1244,12 @@ export class MyrenthiaEngine {
       ramp.parent = walls;
     });
 
-    // Front wall braziers & banners
-    [-16, -6, 6, 16, -30, 30].forEach((bx) => {
-      this.addFlame(scene, walls, bx, KINGDOM_LAYOUT.wallY + 0.25, 34.1, 0.5);
+    // Front wall braziers & banners spaced inside open battlement bays (clear of Tier 2/4/7 turrets & walkway lane)
+    [-24.8, -12.5, -2.5, 2.5, 12.5, 24.8].forEach((bx) => {
+      this.addFlame(scene, walls, bx, KINGDOM_LAYOUT.wallY + 0.21, 33.95, 0.5);
     });
-    this.addBanner(scene, walls, -4.6, KINGDOM_LAYOUT.wallY + 0.4, 34.6, 3.2);
-    this.addBanner(scene, walls, 4.6, KINGDOM_LAYOUT.wallY + 0.4, 34.6, 3.2);
+    this.addBanner(scene, walls, -3.1, KINGDOM_LAYOUT.wallY + 0.4, 34.45, 3.2);
+    this.addBanner(scene, walls, 3.1, KINGDOM_LAYOUT.wallY + 0.4, 34.45, 3.2);
 
     // Static inner South-side ramp anchors stay inside South wall;
     // West/East/North perimeter walls & corner towers are swapped per Tier in buildExpandingPerimeters()!
@@ -1300,18 +1293,18 @@ export class MyrenthiaEngine {
         });
       }
 
-      const west = MeshBuilder.CreateBox(`p-w-${st.key}`, {width: 3.2, height: st.wallH, depth}, scene);
-      west.position.set(-wallX, st.wallH * 0.5, midZ);
+      const west = MeshBuilder.CreateBox(`p-w-${st.key}`, {width: 4.2, height: st.wallH + 0.6, depth: depth + 1.2}, scene);
+      west.position.set(-wallX, st.wallH * 0.5 - 0.3, midZ);
       west.material = mats.stoneWall;
       west.parent = grp;
 
-      const east = MeshBuilder.CreateBox(`p-e-${st.key}`, {width: 3.2, height: st.wallH, depth}, scene);
-      east.position.set(wallX, st.wallH * 0.5, midZ);
+      const east = MeshBuilder.CreateBox(`p-e-${st.key}`, {width: 4.2, height: st.wallH + 0.6, depth: depth + 1.2}, scene);
+      east.position.set(wallX, st.wallH * 0.5 - 0.3, midZ);
       east.material = mats.stoneWall;
       east.parent = grp;
 
-      const north = MeshBuilder.CreateBox(`p-n-${st.key}`, {width: widthN, height: st.wallH + 0.3, depth: 3.2}, scene);
-      north.position.set(0, (st.wallH + 0.3) * 0.5, wallMinZ);
+      const north = MeshBuilder.CreateBox(`p-n-${st.key}`, {width: widthN + 1.2, height: st.wallH + 0.9, depth: 4.2}, scene);
+      north.position.set(0, (st.wallH + 0.3) * 0.5 - 0.3, wallMinZ);
       north.material = mats.stoneWall;
       north.parent = grp;
 
@@ -1432,17 +1425,21 @@ export class MyrenthiaEngine {
     spire.material = mats.stoneWall;
     spire.parent = town;
 
-    // 2. Northern Lord's Keep & Great Hall
-    const keep = MeshBuilder.CreateBox('keep-main', {width: 22.5, height: 10.5, depth: 11.5}, scene);
-    keep.position.set(0, 5.25, -30.5);
+    // 2. Northern Lord's Keep & Great Hall (base embedded below y=0; roof scaled to overhang full 22.5x11.5 footprint)
+    const keep = MeshBuilder.CreateBox('keep-main', {width: 22.5, height: 11.1, depth: 11.5}, scene);
+    keep.position.set(0, 5.05, -30.5);
     keep.material = mats.stoneWall;
     keep.parent = town;
 
-    const keepRoof = MeshBuilder.CreateCylinder('keep-roof', {diameterTop: 1.2, diameterBottom: 24.5, height: 5.4, tessellation: 4}, scene);
-    keepRoof.position.set(0, 13.1, -30.5);
+    const keepRoofWrap = new TransformNode('keep-roof-wrap', scene);
+    keepRoofWrap.position.set(0, 13.1, -30.5);
+    keepRoofWrap.scaling.set(1.38, 1.0, 0.76);
+    keepRoofWrap.parent = town;
+
+    const keepRoof = MeshBuilder.CreateCylinder('keep-roof', {diameterTop: 1.4, diameterBottom: 24.5, height: 5.4, tessellation: 4}, scene);
     keepRoof.rotation.y = Math.PI / 4;
     keepRoof.material = mats.roofSlate;
-    keepRoof.parent = town;
+    keepRoof.parent = keepRoofWrap;
 
     const keepDoor = MeshBuilder.CreateBox('keep-door', {width: 3.6, height: 4.2, depth: 0.5}, scene);
     keepDoor.position.set(0, 2.1, -24.6);
@@ -1612,7 +1609,7 @@ export class MyrenthiaEngine {
       hasTool,
       phase: x * 0.6 + z * 0.5,
     });
-    rig.root.position.set(x, 0, z);
+    rig.root.position.set(x, this.getFloorHeight(x, z), z);
     rig.root.rotation.y = rotY;
     this.landmarkRigs.push(rig);
   }
@@ -1817,13 +1814,32 @@ export class MyrenthiaEngine {
     const mats = this.mats!;
 
     const bow = new TransformNode(`${namePrefix}-longbow`, scene);
-    bow.position.set(0, -0.06, 0.52);
+    const bowOffsetZ = namePrefix.startsWith('fpv') ? 0.42 : 0.05;
+    bow.position.set(0, 0, bowOffsetZ);
     bow.parent = parent;
-    const bowArc = MeshBuilder.CreateTorus(`${namePrefix}-bow-arc`, {diameter: 1.05, thickness: 0.06, tessellation: 12}, scene);
-    bowArc.rotation.y = Math.PI / 2;
-    bowArc.scaling.z = 0.6;
-    bowArc.material = mats.timber;
-    bowArc.parent = bow;
+
+    const bowGrip = MeshBuilder.CreateCylinder(`${namePrefix}-bow-grip`, {diameter: 0.075, height: 0.22, tessellation: 6}, scene);
+    bowGrip.material = mats.timberDark;
+    bowGrip.parent = bow;
+
+    [-1, 1].forEach((dir) => {
+      const limb = MeshBuilder.CreateCylinder(`${namePrefix}-bow-limb-${dir}`, {diameterTop: 0.032, diameterBottom: 0.058, height: 0.48, tessellation: 6}, scene);
+      limb.position.set(0, dir * 0.29, -0.05);
+      limb.rotation.x = dir * -0.42;
+      limb.material = mats.timber;
+      limb.parent = bow;
+    });
+
+    const bowString = MeshBuilder.CreateCylinder(`${namePrefix}-bow-str`, {diameter: 0.012, height: 0.96, tessellation: 4}, scene);
+    bowString.position.set(0, 0, -0.15);
+    bowString.material = mats.hay;
+    bowString.parent = bow;
+
+    const arrow = MeshBuilder.CreateCylinder(`${namePrefix}-bow-arr`, {diameter: 0.022, height: 0.72, tessellation: 5}, scene);
+    arrow.rotation.x = Math.PI / 2;
+    arrow.position.set(0, 0.02, 0.18);
+    arrow.material = mats.timber;
+    arrow.parent = bow;
 
     const xbow = new TransformNode(`${namePrefix}-crossbow`, scene);
     xbow.position.set(0, -0.08, 0.55);
@@ -1920,13 +1936,38 @@ export class MyrenthiaEngine {
       playCastleExpand();
       this.spawnBurst(new Vector3(0, 12, -26), new Color3(0.95, 0.82, 0.5), 14);
     }
+    this.snapAllCharactersToSurface();
+  }
+
+  private snapAllCharactersToSurface(): void {
+    for (let i = 0; i < this.landmarkRigs.length; i += 1) {
+      const r = this.landmarkRigs[i];
+      r.root.position.y = this.getFloorHeight(r.root.position.x, r.root.position.z);
+    }
+    for (let i = 0; i < this.guards.length; i += 1) {
+      const g = this.guards[i];
+      if (g.isWallSentry) {
+        g.root.position.x = Math.max(KINGDOM_LAYOUT.wallWalkMinX, Math.min(KINGDOM_LAYOUT.wallWalkMaxX, g.wallX));
+        g.root.position.z = 32.0;
+      }
+      g.root.position.y = this.getFloorHeight(g.root.position.x, g.root.position.z);
+    }
+    for (let i = 0; i < this.citizens.length; i += 1) {
+      const c = this.citizens[i];
+      c.root.position.y = this.getFloorHeight(c.root.position.x, c.root.position.z);
+    }
+    for (let i = 0; i < this.enemies.length; i += 1) {
+      const e = this.enemies[i];
+      e.root.position.y = this.getFloorHeight(e.root.position.x, e.root.position.z);
+    }
   }
 
   /** Starts with 6 living allied guards on Day 1 (wall sentries + town patrols!) */
   private syncAlliedGuards(): void {
     if (!this.scene || !this.mats) return;
     const desired = getCastleTierSpec(this.kingdom.data.castleTier).garrisonGuards;
-    const wallSlots = [-12, -5.5, 5.5, 12, -20, 20, -28, 28];
+    // Open battlement bays that never clip into Tier 2/4/7 turrets or bastions
+    const wallSlots = [-14.2, -9.8, 9.8, 14.2, -23.4, 23.4, -35.2, 35.2];
 
     while (this.guards.length < desired) {
       const idx = this.guards.length;
@@ -1944,9 +1985,10 @@ export class MyrenthiaEngine {
         phase: idx * 1.1,
       });
       if (isSentry) {
-        rig.root.position.set(wallX, KINGDOM_LAYOUT.wallY, 32.8);
+        rig.root.position.set(wallX, this.getFloorHeight(wallX, 32.0), 32.0);
       } else {
-        rig.root.position.copyFrom(patrol[0]);
+        const p0 = patrol[0];
+        rig.root.position.set(p0.x, this.getFloorHeight(p0.x, p0.z), p0.z);
       }
 
       this.guards.push({
@@ -2004,6 +2046,7 @@ export class MyrenthiaEngine {
         tunicMat: mats.citizenColors[i % mats.citizenColors.length],
         phase: Math.random() * Math.PI * 2,
       });
+      start.y = this.getFloorHeight(start.x, start.z);
       rig.root.position.copyFrom(start);
 
       this.citizens.push({
@@ -2104,7 +2147,7 @@ export class MyrenthiaEngine {
     const fogG = mixNum(0.1, sv.fogColor[1], dayF) + goldenF * 0.1;
     const fogB = mixNum(0.18, sv.fogColor[2], dayF);
     this.scene.fogColor = new Color3(Math.min(1, fogR), Math.min(1, fogG), Math.min(1, fogB));
-    this.scene.fogDensity = mixNum(0.0082, sv.fogDensity, dayF);
+    this.scene.fogDensity = mixNum(0.0024, sv.fogDensity, dayF);
 
     this.sun.diffuse = new Color3(
       mixNum(0.32, sv.sunColor[0], dayF) + goldenF * 0.22,
@@ -2148,6 +2191,22 @@ export class MyrenthiaEngine {
     this.lastSunDir = this.sun.direction.clone();
   }
 
+  /** Shared exact terrain displacement formula used by valley-ground, trees & enemies */
+  private sampleValleyTerrainY(vx: number, vz: number): number {
+    const plateauDist = Math.max(Math.abs(vx) - 82, Math.abs(vz + 4) - 80, 0);
+    const roadMask = Math.abs(vx) < 11 && vz > 20 && vz < 135 ? 0 : 1;
+    const blend = Math.min(1, plateauDist / 46) * roadMask;
+    if (blend > 0.001) {
+      const ridge =
+        Math.sin(vx * 0.042) * Math.cos(vz * 0.038) * 5.2 +
+        Math.sin(vx * 0.095 + vz * 0.072) * 2.1 +
+        Math.cos(vx * 0.023 - vz * 0.029) * 3.4;
+      const rimLift = Math.pow(Math.min(1, plateauDist / 85), 1.65) * 14.5;
+      return -0.06 + (ridge + rimLift) * blend;
+    }
+    return -0.06;
+  }
+
   private getFloorHeight(x: number, z: number): number {
     if (this.activeInterior) return 0;
     const checkRamp = (r: {minX: number; maxX: number; startZ: number; endZ: number}) => {
@@ -2163,13 +2222,18 @@ export class MyrenthiaEngine {
     if (w !== null) return w;
 
     if (
-      z >= KINGDOM_LAYOUT.wallWalkMinZ &&
-      z <= KINGDOM_LAYOUT.wallWalkMaxZ &&
-      Math.abs(x) <= KINGDOM_LAYOUT.wallWalkMaxX
+      z >= KINGDOM_LAYOUT.wallWalkMinZ - 0.35 &&
+      z <= KINGDOM_LAYOUT.wallWalkMaxZ + 1.8 &&
+      Math.abs(x) <= KINGDOM_LAYOUT.wallWalkMaxX + 2.5
     ) {
       return KINGDOM_LAYOUT.wallY;
     }
-    return 0;
+
+    const tierSpec = getCastleTierSpec(this.activeTier);
+    if (Math.abs(x) <= tierSpec.boundsHalfW + 3.0 && z >= tierSpec.boundsMinZ - 3.0 && z <= 35.5) {
+      return 0;
+    }
+    return this.sampleValleyTerrainY(x, z);
   }
 
   private canStandAt(x: number, z: number): boolean {
@@ -2525,9 +2589,14 @@ export class MyrenthiaEngine {
     }
 
     // Station player firmly on the south battlements in locked stationary FPV
-    this.guardPos.set(0, KINGDOM_LAYOUT.wallY, 32.8);
+    this.guardPos.set(0, KINGDOM_LAYOUT.wallY, 32.2);
     this.guardYaw = 0;
     this.applyLockedCameraMode('combat');
+    // Rally allied guards directly to clear battlement bays so none float across town
+    for (let i = 0; i < this.guards.length; i += 1) {
+      const g = this.guards[i];
+      g.root.position.set(g.wallX, KINGDOM_LAYOUT.wallY, 32.0);
+    }
 
     playWaveHorn();
     const rivalName =
@@ -2550,7 +2619,7 @@ export class MyrenthiaEngine {
     const root = new TransformNode(`enemy-${this.nextEnemyId}`, this.scene);
     const sx = (Math.random() - 0.5) * 20;
     const sz = 78 + Math.random() * 14;
-    root.position.set(sx, 0, sz);
+    root.position.set(sx, this.getFloorHeight(sx, sz), sz);
 
     const scale =
       kind === 'hulker'
@@ -3100,15 +3169,38 @@ export class MyrenthiaEngine {
     const targetAlpha = baseAlpha + this.camLookOffsetYaw;
     const targetBeta = Math.max(0.45, Math.min(1.48, TPV_DEFAULT_BETA + this.camLookOffsetPitch));
     const followRate = this.camLookDragging ? 1 : Math.min(1, dt * 11.0);
-    const targetRadius = this.activeInterior ? TPV_INTERIOR_RADIUS : TPV_DEFAULT_RADIUS;
-    cam.alpha = lerpAngle(cam.alpha, targetAlpha, followRate);
-    cam.beta = mixNum(cam.beta, targetBeta, followRate);
-    cam.radius = mixNum(cam.radius, targetRadius, Math.min(1, dt * 10.0));
+    // Clamp camera pullback so TPV never slices inside castle walls, gatehouse or keep
+    let desiredRadius = this.activeInterior ? TPV_INTERIOR_RADIUS : TPV_DEFAULT_RADIUS;
     const pivot = new Vector3(
       this.guardPos.x + sx,
       this.guardPos.y + TPV_TARGET_Y + sy,
       this.guardPos.z,
     );
+    if (!this.activeInterior) {
+      const sinB = Math.sin(targetBeta);
+      const camDirX = Math.cos(targetAlpha) * sinB;
+      const camDirZ = Math.sin(targetAlpha) * sinB;
+      const endX = pivot.x + camDirX * desiredRadius;
+      const endZ = pivot.z + camDirZ * desiredRadius;
+      const tierSpec = getCastleTierSpec(this.activeTier);
+      const maxXWall = tierSpec.boundsHalfW + 0.35;
+      const minZWall = tierSpec.boundsMinZ + 0.35;
+      if (Math.abs(endX) > maxXWall && Math.abs(camDirX) > 0.001) {
+        const hitR = ((endX > 0 ? maxXWall : -maxXWall) - pivot.x) / camDirX;
+        if (hitR > 1.2) desiredRadius = Math.min(desiredRadius, hitR);
+      }
+      if (endZ < minZWall && camDirZ < -0.001) {
+        const hitR = (minZWall - pivot.z) / camDirZ;
+        if (hitR > 1.2) desiredRadius = Math.min(desiredRadius, hitR);
+      }
+      if (endZ > 34.35 && camDirZ > 0.001) {
+        const hitR = (34.35 - pivot.z) / camDirZ;
+        if (hitR > 1.2) desiredRadius = Math.min(desiredRadius, hitR);
+      }
+    }
+    cam.alpha = lerpAngle(cam.alpha, targetAlpha, followRate);
+    cam.beta = mixNum(cam.beta, targetBeta, followRate);
+    cam.radius = mixNum(cam.radius, desiredRadius, Math.min(1, dt * 12.0));
     cam.setTarget(pivot, false, true, true);
     cam.getViewMatrix(true);
   }
@@ -3118,7 +3210,9 @@ export class MyrenthiaEngine {
     const camFwd = this.camera ? this.camera.getForwardRay().direction : undefined;
     if (!this.activeInterior) {
       for (let i = 0; i < this.landmarkRigs.length; i += 1) {
-        updateCharacterRig(this.landmarkRigs[i], {
+        const rig = this.landmarkRigs[i];
+        rig.root.position.y = this.getFloorHeight(rig.root.position.x, rig.root.position.z);
+        updateCharacterRig(rig, {
           dt,
           state: 'idle',
           camPos,
@@ -3129,7 +3223,9 @@ export class MyrenthiaEngine {
       const activeRigs = this.interiors.npcRigs.get(this.activeInterior);
       if (activeRigs) {
         for (let i = 0; i < activeRigs.length; i += 1) {
-          updateCharacterRig(activeRigs[i], {
+          const rig = activeRigs[i];
+          rig.root.position.y = 0;
+          updateCharacterRig(rig, {
             dt,
             state: 'idle',
             camPos,
@@ -3150,10 +3246,11 @@ export class MyrenthiaEngine {
       let speedFactor = 1;
 
       if (this.threatPhase === 'combat' && this.enemies.length > 0) {
-        // Rally all allied guards onto the south wall battlements during combat!
-        g.root.position.x = mixNum(g.root.position.x, g.wallX, Math.min(1, dt * 3));
-        g.root.position.z = mixNum(g.root.position.z, 32.6, Math.min(1, dt * 3));
-        g.root.position.y = KINGDOM_LAYOUT.wallY;
+        // Rally all allied guards onto open south wall battlement bays during combat
+        const clampedWallX = Math.max(KINGDOM_LAYOUT.wallWalkMinX, Math.min(KINGDOM_LAYOUT.wallWalkMaxX, g.wallX));
+        g.root.position.x = mixNum(g.root.position.x, clampedWallX, Math.min(1, dt * 3));
+        g.root.position.z = mixNum(g.root.position.z, 32.0, Math.min(1, dt * 3));
+        g.root.position.y = this.getFloorHeight(g.root.position.x, g.root.position.z);
         rigState = 'aim';
 
         g.fireCooldown -= dt;
@@ -3177,7 +3274,8 @@ export class MyrenthiaEngine {
         }
       } else {
         if (g.isWallSentry) {
-          g.root.position.set(g.wallX, KINGDOM_LAYOUT.wallY, 32.8);
+          const clampedWallX = Math.max(KINGDOM_LAYOUT.wallWalkMinX, Math.min(KINGDOM_LAYOUT.wallWalkMaxX, g.wallX));
+          g.root.position.set(clampedWallX, this.getFloorHeight(clampedWallX, 32.0), 32.0);
           g.root.rotation.y = Math.sin(this.elapsed * 0.4 + g.phase) * 0.35;
           rigState = 'idle';
         } else {
@@ -3191,11 +3289,11 @@ export class MyrenthiaEngine {
             const spd = 2.0;
             g.root.position.x += (dx / dist) * spd * dt;
             g.root.position.z += (dz / dist) * spd * dt;
-            g.root.position.y = 0;
             g.root.rotation.y = Math.atan2(dx, dz);
             rigState = 'walk';
             speedFactor = 0.95;
           }
+          g.root.position.y = this.getFloorHeight(g.root.position.x, g.root.position.z);
         }
       }
 
@@ -3243,6 +3341,7 @@ export class MyrenthiaEngine {
         c.root.rotation.y = Math.atan2(dx, dz);
         rigState = 'walk';
       }
+      c.root.position.y = this.getFloorHeight(c.root.position.x, c.root.position.z);
 
       updateCharacterRig(c.rig, {
         dt,
@@ -3277,6 +3376,7 @@ export class MyrenthiaEngine {
         const dist = Math.hypot(dx, dz);
         e.root.position.x += (dx / dist) * e.speed * dt;
         e.root.position.z -= (dz / dist) * e.speed * dt;
+        e.root.position.y = this.getFloorHeight(e.root.position.x, e.root.position.z);
         e.root.rotation.y = Math.atan2(dx, -dz) + Math.PI;
         rigState = 'walk';
 

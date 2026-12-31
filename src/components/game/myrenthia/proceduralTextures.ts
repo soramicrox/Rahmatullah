@@ -726,6 +726,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   stoneWall.useMetallnessFromMetallicTextureBlue = true;
   stoneWall.metallic = 0.04;
   stoneWall.roughness = 0.9;
+  stoneWall.backFaceCulling = false;
   stoneWall.freeze();
 
   const stoneDark = track(new PBRMaterial('mat-stone-dark', scene));
@@ -737,6 +738,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   stoneDark.useRoughnessFromMetallicTextureGreen = true;
   stoneDark.metallic = 0.05;
   stoneDark.roughness = 0.92;
+  stoneDark.backFaceCulling = false;
   stoneDark.freeze();
 
   const cobble = track(new PBRMaterial('mat-cobble', scene));
@@ -747,6 +749,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   cobble.useRoughnessFromMetallicTextureGreen = true;
   cobble.metallic = 0.06;
   cobble.roughness = 0.86;
+  cobble.backFaceCulling = false;
   cobble.freeze();
 
   const plaster = track(new PBRMaterial('mat-plaster', scene));
@@ -757,6 +760,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   plaster.useRoughnessFromMetallicTextureGreen = true;
   plaster.metallic = 0;
   plaster.roughness = 0.94;
+  plaster.backFaceCulling = false;
   plaster.freeze();
 
   const timber = track(new PBRMaterial('mat-timber', scene));
@@ -767,6 +771,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   timber.useRoughnessFromMetallicTextureGreen = true;
   timber.metallic = 0.02;
   timber.roughness = 0.82;
+  timber.backFaceCulling = false;
   timber.freeze();
 
   const timberDark = track(new PBRMaterial('mat-timber-dark', scene));
@@ -778,6 +783,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   timberDark.useRoughnessFromMetallicTextureGreen = true;
   timberDark.metallic = 0.02;
   timberDark.roughness = 0.86;
+  timberDark.backFaceCulling = false;
   timberDark.freeze();
 
   const roofSlate = track(new PBRMaterial('mat-roof', scene));
@@ -788,6 +794,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   roofSlate.useRoughnessFromMetallicTextureGreen = true;
   roofSlate.metallic = 0.14;
   roofSlate.roughness = 0.64;
+  roofSlate.backFaceCulling = false;
   roofSlate.freeze();
 
   const roofWarm = track(new PBRMaterial('mat-roof-warm', scene));
@@ -798,6 +805,7 @@ export function createMyrenthiaMaterials(scene: Scene): MyrenthiaMaterials {
   roofWarm.useRoughnessFromMetallicTextureGreen = true;
   roofWarm.metallic = 0.04;
   roofWarm.roughness = 0.8;
+  roofWarm.backFaceCulling = false;
   roofWarm.freeze();
 
   // Ground stays unfrozen so seasonal/day-night ground tint shifts smoothly

@@ -292,7 +292,7 @@ export function createMyrenthiaShowcase(
   // 1. Atmospheric Scattering Sky Dome (Rayleigh + Mie + Drifting fBM Clouds + Stars)
   const skyDome = MeshBuilder.CreateSphere(
     'sky-dome',
-    {diameter: 420, segments: isTouch ? 18 : 24},
+    {diameter: 560, segments: isTouch ? 18 : 24},
     scene,
   );
   skyDome.infiniteDistance = true;

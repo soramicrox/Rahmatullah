@@ -124,7 +124,7 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
   shoulderR.parent = torso;
 
   const weaponPivot = new TransformNode(`${name}-weapon-pivot`, scene);
-  const baseWeaponPos = new Vector3(0, -armLen * 0.68, 0.2 * s);
+  const baseWeaponPos = new Vector3(0, -armLen * 0.9, 0.04 * s);
   weaponPivot.position.copyFrom(baseWeaponPos);
   weaponPivot.parent = shoulderR;
 
@@ -297,14 +297,35 @@ export function createCharacterRig(opts: CharacterRigOptions): CharacterRig {
     opts.hasTool ??
     (archetype === 'soldier' ? 'bow' : archetype === 'enemy_rival' ? 'blade' : 'none');
   if (toolKind === 'bow') {
-    const bowArc = MeshBuilder.CreateCylinder(
-      `${name}-bow`,
-      {diameter: 0.08 * s, height: 1.0 * s, tessellation: 6},
+    const grip = MeshBuilder.CreateCylinder(
+      `${name}-bow-grip`,
+      {diameter: 0.075 * s, height: 0.2 * s, tessellation: 6},
       scene,
     );
-    bowArc.position.set(0, 0.06 * s, 0.16 * s);
-    bowArc.material = mats.timber;
-    bowArc.parent = weaponPivot;
+    grip.position.set(0, 0, 0.04 * s);
+    grip.material = mats.timberDark;
+    grip.parent = weaponPivot;
+
+    [-1, 1].forEach((dir) => {
+      const limb = MeshBuilder.CreateCylinder(
+        `${name}-bow-limb-${dir}`,
+        {diameterTop: 0.032 * s, diameterBottom: 0.056 * s, height: 0.44 * s, tessellation: 6},
+        scene,
+      );
+      limb.position.set(0, dir * 0.27 * s, -0.04 * s);
+      limb.rotation.x = dir * -0.44;
+      limb.material = mats.timber;
+      limb.parent = weaponPivot;
+    });
+
+    const bowStr = MeshBuilder.CreateCylinder(
+      `${name}-bow-str`,
+      {diameter: 0.012 * s, height: 0.9 * s, tessellation: 4},
+      scene,
+    );
+    bowStr.position.set(0, 0, -0.14 * s);
+    bowStr.material = mats.hay;
+    bowStr.parent = weaponPivot;
   } else if (toolKind === 'hammer') {
     const handle = MeshBuilder.CreateBox(`${name}-hm-h`, {width: 0.07 * s, height: 0.52 * s, depth: 0.07 * s}, scene);
     handle.position.set(0, 0.08 * s, 0.18 * s);
