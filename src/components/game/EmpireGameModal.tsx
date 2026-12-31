@@ -49,6 +49,9 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const engineRef = useRef<EmpireDefenseEngine | null>(null);
     const [hud, setHud] = useState(initialHud);
+    const [screen, setScreen] = useState<'boot' | 'menu' | 'game'>('boot');
+    const [launchMode, setLaunchMode] = useState<'new' | 'load'>('load');
+    const [hasSave, setHasSave] = useState(false);
     const [notice, setNotice] = useState(initialHud.message);
     const [touchMode, setTouchMode] = useState(false);
     const [landscapeTouch, setLandscapeTouch] = useState(false);
@@ -57,15 +60,40 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
     const joystickRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
+      let active = true;
+      const prepareMenu = async () => {
+        try {
+          await Promise.all([
+            document.fonts?.ready ?? Promise.resolve(),
+            new Promise<void>((resolve) => {
+              const image = new Image();
+              image.onload = () => resolve();
+              image.onerror = () => resolve();
+              image.src = '/assets/aistudio/empire-fortress-preview-400w.webp';
+            }),
+          ]);
+          const stored = window.localStorage.getItem('empire-of-crowns-guard-v1');
+          if (active) { setHasSave(Boolean(stored)); setScreen('menu'); }
+        } catch {
+          if (active) setScreen('menu');
+        }
+      };
+      void prepareMenu();
+      return () => { active = false; };
+    }, []);
+
+    useEffect(() => {
+      if (screen !== 'game') return;
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const game = new EmpireDefenseEngine(canvas, setHud, setNotice);
+      setHud(initialHud);
+      const game = new EmpireDefenseEngine(canvas, setHud, setNotice, launchMode);
       engineRef.current = game;
       return () => {
         engineRef.current = null;
         game.dispose();
       };
-    }, []);
+    }, [screen, launchMode]);
 
     useEffect(() => {
       const media = window.matchMedia('(pointer: coarse), (max-width: 760px)');
@@ -118,6 +146,12 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
       engineRef.current?.setTouchMove(0, 0);
     };
 
+    const startGame = (mode: 'new' | 'load') => {
+      setLaunchMode(mode);
+      setNotice('Building the courtyard and loading the guard, residents, and animation clips…');
+      setScreen('game');
+    };
+
     return createPortal(
       <div
         ref={forwardedRef}
@@ -135,6 +169,13 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
           fontFamily: 'Inter, ui-sans-serif, system-ui, sans-serif',
         }}
       >
+        {screen !== 'game' ? (
+          <div style={{position:'absolute',inset:0,display:'grid',placeItems:'center',padding:20,background:'linear-gradient(135deg,rgba(14,20,17,.95),rgba(23,27,23,.9)),url(/assets/aistudio/empire-fortress-preview-400w.webp) center/cover',textAlign:'center'}}>
+            <div style={{...panelStyle,width:'min(460px,100%)',padding:'clamp(24px,6vw,42px)',borderRadius:18}}>
+              {screen === 'boot' ? <><div style={{fontSize:11,letterSpacing:'.24em',color:'#d4ad69',fontWeight:800}}>EMPIRE OF CROWNS</div><h1 style={{fontSize:28,margin:'14px 0 8px',fontFamily:'Georgia,serif'}}>Preparing the watch</h1><p style={{fontSize:13,color:'rgba(243,231,202,.72)',lineHeight:1.6}}>Loading menu artwork, fonts, and local save data…</p><div style={{height:3,background:'rgba(255,255,255,.12)',marginTop:20,overflow:'hidden'}}><div style={{height:'100%',width:'65%',background:'#d4ad69',animation:'empire-loading 1s ease-in-out infinite alternate'}} /></div></> : <><div style={{fontSize:11,letterSpacing:'.24em',color:'#d4ad69',fontWeight:800}}>THE SOUTHERN WATCH</div><h1 style={{fontSize:34,margin:'12px 0 6px',fontFamily:'Georgia,serif'}}>Empire of Crowns</h1><p style={{fontSize:13,color:'rgba(243,231,202,.7)',margin:'0 0 24px'}}>Serve the realm. Hold the wall.</p><div style={{display:'grid',gap:10}}><button onClick={()=>startGame('new')} style={{...actionButton,minHeight:46,fontSize:13,background:'rgba(169,126,62,.3)'}}>New Game</button><button onClick={()=>startGame('load')} disabled={!hasSave} style={{...actionButton,minHeight:46,fontSize:13,opacity:hasSave?1:.42,cursor:hasSave?'pointer':'not-allowed'}}>Load Game {hasSave?'':'· No save yet'}</button><button onClick={onClose} style={{...actionButton,minHeight:42,fontSize:12}}>Exit to Projects</button></div><p style={{fontSize:10,color:'rgba(243,231,202,.48)',margin:'18px 0 0'}}>Progress is saved in this browser on this device.</p></>}
+            </div>
+          </div>
+        ) : <>
         <canvas
           ref={canvasRef}
           aria-label="Third-person castle defense game"
@@ -326,12 +367,11 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
         </div>
 
         {!hud.modelReady && (
-          <div style={{position: 'absolute', inset: 0, display: 'grid', placeItems: 'center', pointerEvents: 'none'}}>
-            <div style={{...panelStyle, maxWidth: 410, padding: 24, borderRadius: 15, textAlign: 'center'}}>
-              <div style={{color: '#d4ad69', letterSpacing: '.2em', fontSize: 11, fontWeight: 800}}>PREPARING THE WATCH</div>
-              <div style={{fontSize: 13, marginTop: 11, lineHeight: 1.55, color: 'rgba(243,231,202,.75)'}}>
-                {notice}
-              </div>
+          <div style={{position:'absolute',inset:0,display:'grid',placeItems:'center',pointerEvents:'auto',background:'rgba(5,8,7,.42)'}}>
+            <div style={{...panelStyle,maxWidth:410,padding:24,borderRadius:15,textAlign:'center'}}>
+              <div style={{color:'#d4ad69',letterSpacing:'.2em',fontSize:11,fontWeight:800}}>{notice.includes('could not load') ? 'ASSET LOAD FAILED' : 'LOADING THE WATCH'}</div>
+              <div style={{fontSize:13,marginTop:11,lineHeight:1.55,color:'rgba(243,231,202,.75)'}}>{notice}</div>
+              {notice.includes('could not load') && <button onClick={()=>setScreen('menu')} style={{...actionButton,marginTop:16,minHeight:40}}>Return to main menu</button>}
             </div>
           </div>
         )}
@@ -345,6 +385,7 @@ export const EmpireGameModal = forwardRef<HTMLDivElement, EmpireGameModalProps>(
             </div>
           </div>
         )}
+        </>}
       </div>,
       document.body,
     );
