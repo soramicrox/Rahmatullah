@@ -603,16 +603,20 @@ export class MyrenthiaEngine {
       sun.position = new Vector3(38, 56, -28);
       this.sun = sun;
 
-      const shadowGen = new ShadowGenerator(this.isTouch ? 512 : 1024, sun);
-      shadowGen.usePercentageCloserFiltering = true;
-      shadowGen.filteringQuality = this.isTouch
-        ? ShadowGenerator.QUALITY_MEDIUM
-        : ShadowGenerator.QUALITY_HIGH;
-      shadowGen.bias = 0.0022;
-      shadowGen.normalBias = 0.024;
-      sun.shadowMinZ = 1;
-      sun.shadowMaxZ = 180;
-      this.shadowGen = shadowGen;
+      // Avoid WebGL2 PCF sampler2DShadow failures on mobile GPUs that silently hide receiveShadows=true meshes
+      // (ground, south-wall, gate arch, merlons, moat bridge & hill-0..7). Keep baked AO strips on all devices!
+      if (!this.isTouch && engine._features?.supportShadowSamplers) {
+        const shadowGen = new ShadowGenerator(1024, sun);
+        shadowGen.usePoissonSampling = true;
+        shadowGen.bias = 0.0028;
+        shadowGen.normalBias = 0.03;
+        sun.shadowMinZ = 1;
+        sun.shadowMaxZ = 180;
+        this.shadowGen = shadowGen;
+      } else {
+        scene.shadowsEnabled = false;
+        this.shadowGen = null;
+      }
 
       // Two warm shared PointLights (town square lanterns + south gate braziers) — super fast on mobile!
       const townGlow = new PointLight('townGlow', new Vector3(0, 5.5, 4.0), scene);
@@ -650,6 +654,24 @@ export class MyrenthiaEngine {
 
       if (!(await report(1, 26, 'Generating PBR stone, timber & normal maps'))) return;
       this.mats = createMyrenthiaMaterials(scene);
+      // Safety fallback: if any PBR shader ever fails to compile with dynamic shadows, disable shadows immediately
+      const allMats = [
+        this.mats.stoneWall,
+        this.mats.stoneDark,
+        this.mats.cobble,
+        this.mats.ground,
+        this.mats.timber,
+        this.mats.timberDark,
+        this.mats.plaster,
+      ];
+      for (const m of allMats) {
+        m.onError = () => {
+          scene.shadowsEnabled = false;
+          scene.meshes.forEach((mesh) => {
+            mesh.receiveShadows = false;
+          });
+        };
+      }
 
       // Shared baked ambient occlusion material for wall-ground corner darkening
       const aoMat = new StandardMaterial('mat-wall-ao', scene);
@@ -984,9 +1006,10 @@ export class MyrenthiaEngine {
       const gNorm = new Float32Array(gPos.length);
       VertexData.ComputeNormals(gPos, gIdx, gNorm);
       ground.setVerticesData(VertexBuffer.NormalKind, gNorm);
+      ground.refreshBoundingInfo();
     }
     ground.material = mats.ground;
-    ground.receiveShadows = true;
+    ground.receiveShadows = Boolean(this.shadowGen);
     ground.parent = env;
 
     // Winding wide approach road outside south gate (+Z)
@@ -1032,10 +1055,11 @@ export class MyrenthiaEngine {
         const pNorm = new Float32Array(pPos.length);
         VertexData.ComputeNormals(pPos, pIdx, pNorm);
         peak.setVerticesData(VertexBuffer.NormalKind, pNorm);
+        peak.refreshBoundingInfo();
       }
       peak.position.set(x, 0, z);
       peak.material = mats.stoneDark;
-      peak.receiveShadows = true;
+      peak.receiveShadows = Boolean(this.shadowGen);
       peak.parent = env;
     });
 
@@ -1082,7 +1106,7 @@ export class MyrenthiaEngine {
     const southWall = MeshBuilder.CreateBox('south-wall', {width: 83.4, height: KINGDOM_LAYOUT.wallY + 0.6, depth: 5.4}, scene);
     southWall.position.set(0, KINGDOM_LAYOUT.wallY * 0.5 - 0.3, 32.8);
     southWall.material = mats.stoneWall;
-    southWall.receiveShadows = true;
+    southWall.receiveShadows = Boolean(this.shadowGen);
     southWall.parent = walls;
     this.shadowGen?.addShadowCaster(southWall);
 
@@ -1117,7 +1141,7 @@ export class MyrenthiaEngine {
     if (mergedGate) {
       mergedGate.name = 'gate-arch-merged';
       mergedGate.parent = walls;
-      mergedGate.receiveShadows = true;
+      mergedGate.receiveShadows = Boolean(this.shadowGen);
       this.shadowGen?.addShadowCaster(mergedGate);
     }
 
@@ -1152,7 +1176,7 @@ export class MyrenthiaEngine {
     const bridge = MeshBuilder.CreateBox('moat-bridge', {width: 9.8, height: 0.42, depth: 12.2}, scene);
     bridge.position.set(0, -0.17, 41.2);
     bridge.material = mats.cobble;
-    bridge.receiveShadows = true;
+    bridge.receiveShadows = Boolean(this.shadowGen);
     bridge.parent = walls;
     [-4.65, 4.65].forEach((px, i) => {
       const parapet = MeshBuilder.CreateBox(`bridge-par-${i}`, {width: 0.58, height: 0.92, depth: 12.0}, scene);
@@ -1188,7 +1212,7 @@ export class MyrenthiaEngine {
     if (mergedMerlons) {
       mergedMerlons.name = 'merlons-merged';
       mergedMerlons.parent = walls;
-      mergedMerlons.receiveShadows = true;
+      mergedMerlons.receiveShadows = Boolean(this.shadowGen);
     }
 
     // Wooden Hoardings: cantilevered medieval timber defense galleries on south wall flanks
@@ -1450,16 +1474,16 @@ export class MyrenthiaEngine {
     }
     this.addBanner(scene, town, -5.8, 5.5, -24.4, 4.2);
     this.addBanner(scene, town, 5.8, 5.5, -24.4, 4.2);
-    this.addFlame(scene, town, -3.2, 0.6, -23.5, 0.45);
-    this.addFlame(scene, town, 3.2, 0.6, -23.5, 0.45);
+    this.addFlame(scene, town, -3.2, 0.21, -23.5, 0.45);
+    this.addFlame(scene, town, 3.2, 0.21, -23.5, 0.45);
 
     // 3. Guard Barracks (SLEEP QUARTERS!) on West Square with warm lantern marker
     this.addHouse(scene, town, 'barracks', -25.5, 7.0, 11.2, 10.2, 4.2, false);
-    this.addFlame(scene, town, -19.2, 1.0, 7.0, 0.48);
+    this.addFlame(scene, town, -19.2, 0.21, 7.0, 0.48);
 
     // 4. Blacksmith Forge on East Square with glowing ember hearth
     this.addHouse(scene, town, 'blacksmith', 24.5, 7.5, 9.2, 8.2, 3.6, true);
-    this.addFlame(scene, town, 19.3, 0.9, 8.5, 0.56);
+    this.addFlame(scene, town, 19.3, 0.21, 8.5, 0.56);
 
     // 5. Living town cottages, bakery, tavern, granary & chapel
     this.addHouse(scene, town, 'cottage-nw1', -28.8, -12.2, 9.8, 7.6, 3.6, true);
@@ -1526,8 +1550,8 @@ export class MyrenthiaEngine {
     this.addTree(scene, town, 'in-4', 35.5, 19.5, 0.85);
 
     // Extra lantern markers beside Tavern, Inn, Hospital & Market doorways
-    this.addFlame(scene, town, 13.8, 0.9, 16.5, 0.42);
-    this.addFlame(scene, town, -13.5, 0.9, 16.6, 0.42);
+    this.addFlame(scene, town, 13.8, 0.21, 16.5, 0.42);
+    this.addFlame(scene, town, -13.5, 0.21, 16.6, 0.42);
 
     // Emerald cross Hospital sign above the Infirmary doorway (converted east building)
     const hospCrossMat = new StandardMaterial('mat-hosp-cross', scene);
@@ -1740,7 +1764,7 @@ export class MyrenthiaEngine {
         if (merged) {
           merged.name = `tier-${tierNum}-merged-${matName}`;
           merged.parent = tierNode;
-          merged.receiveShadows = true;
+          merged.receiveShadows = Boolean(this.shadowGen);
           this.shadowGen?.addShadowCaster(merged);
         }
       });
@@ -3293,6 +3317,9 @@ export class MyrenthiaEngine {
             rigState = 'walk';
             speedFactor = 0.95;
           }
+          const tierSpec = getCastleTierSpec(this.activeTier);
+          g.root.position.x = Math.max(-tierSpec.boundsHalfW + 1.0, Math.min(tierSpec.boundsHalfW - 1.0, g.root.position.x));
+          g.root.position.z = Math.max(tierSpec.boundsMinZ + 1.0, Math.min(29.2, g.root.position.z));
           g.root.position.y = this.getFloorHeight(g.root.position.x, g.root.position.z);
         }
       }
@@ -3341,6 +3368,9 @@ export class MyrenthiaEngine {
         c.root.rotation.y = Math.atan2(dx, dz);
         rigState = 'walk';
       }
+      const tierSpec = getCastleTierSpec(this.activeTier);
+      c.root.position.x = Math.max(-tierSpec.boundsHalfW + 1.0, Math.min(tierSpec.boundsHalfW - 1.0, c.root.position.x));
+      c.root.position.z = Math.max(tierSpec.boundsMinZ + 1.0, Math.min(29.2, c.root.position.z));
       c.root.position.y = this.getFloorHeight(c.root.position.x, c.root.position.z);
 
       updateCharacterRig(c.rig, {
