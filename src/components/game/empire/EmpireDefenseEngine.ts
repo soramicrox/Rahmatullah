@@ -62,7 +62,7 @@ export class EmpireDefenseEngine {
   readonly engine: Engine;
   readonly scene: Scene;
   readonly camera: ArcRotateCamera;
-  readonly kingdom = new KingdomSimulation();
+  readonly kingdom: KingdomSimulation;
   private readonly canvas: HTMLCanvasElement;
   private readonly mobile: boolean;
   private readonly onHud: (hud: DefenseHud) => void;
@@ -87,21 +87,33 @@ export class EmpireDefenseEngine {
   private playerHealth = 100;
   private shotClock = 0;
   private hudClock = 0;
+  private autosaveClock = 0;
+  private savedPosition = {x: 0, y: 0, z: 2.2};
   private gameOver = false;
   private message = 'Report to the south wall. First watch begins soon.';
   private disposed = false;
   private lastMotion = '';
+  private residentsReady = false;
 
   constructor(
     canvas: HTMLCanvasElement,
     onHud: (hud: DefenseHud) => void,
     onNotice: (message: string) => void,
+    mode: 'new' | 'load' = 'load',
   ) {
     this.canvas = canvas;
     this.onHud = onHud;
     this.onNotice = onNotice;
     this.mobile = window.matchMedia('(pointer: coarse), (max-width: 760px)').matches;
+    if (mode === 'new') {
+      window.localStorage.removeItem(PLAYER_SAVE_KEY);
+      window.localStorage.removeItem('empire-of-crowns-kingdom-v1');
+    }
     const playerSave = this.loadPlayerSave();
+    this.kingdom = new KingdomSimulation();
+    this.wave = playerSave.wave;
+    this.playerHealth = playerSave.health;
+    this.savedPosition = playerSave.position;
     this.gold = playerSave.gold;
     this.weaponLevel = playerSave.weaponLevel;
     this.weaponDamage = 42 + (this.weaponLevel - 1) * 18;
@@ -138,8 +150,10 @@ export class EmpireDefenseEngine {
     });
     window.addEventListener('resize', this.onResize);
 
-    void this.loadGuard();
-    void this.loadKingdomNpcs();
+    void Promise.all([this.loadGuard(), this.loadKingdomNpcs()]).then(() => {
+      this.residentsReady = true;
+      this.emitHud();
+    });
     this.emitHud();
   }
 
@@ -381,9 +395,9 @@ export class EmpireDefenseEngine {
       }
       this.guard = guard;
       this.guardRoot = guard.root;
-      guard.root.position.set(0, 0, 2.2);
+      guard.root.position.set(this.savedPosition.x, this.savedPosition.y, this.savedPosition.z);
       this.buildWeaponVisuals(guard.root);
-      this.camera.setTarget(new Vector3(0, 1.35, 2.2));
+      this.camera.setTarget(new Vector3(this.savedPosition.x, 1.35, this.savedPosition.z));
       guard.playAnimation('idle', true);
       this.controller = new GuardController({
         scene: this.scene,
@@ -610,6 +624,8 @@ export class EmpireDefenseEngine {
     const dt = Math.min(this.engine.getDeltaTime() / 1000, 0.05);
     if (dt <= 0) return;
     this.shotClock = Math.max(0, this.shotClock - dt);
+    this.autosaveClock += dt;
+    if (this.autosaveClock >= 20) { this.autosaveClock = 0; this.savePlayerState(); }
 
     const snapshot = this.kingdom.advance(dt);
     this.updateKingdomNpcs(snapshot.totalHours, dt);
@@ -726,28 +742,31 @@ export class EmpireDefenseEngine {
       year: this.kingdom.year,
       season: this.kingdom.season,
       message: this.message,
-      modelReady: Boolean(this.guard),
+      modelReady: Boolean(this.guard) && this.residentsReady,
       gameOver: this.gameOver,
     };
     this.onHud(hud);
   }
 
-  private loadPlayerSave(): {gold: number; weaponLevel: number; weapon: DefenseWeapon} {
+  private loadPlayerSave(): {gold: number; weaponLevel: number; weapon: DefenseWeapon; health: number; wave: number; position: {x: number; y: number; z: number}} {
     try {
       const raw = window.localStorage.getItem(PLAYER_SAVE_KEY);
-      if (!raw) return {gold: STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow'};
-      const saved = JSON.parse(raw) as Partial<{gold: number; weaponLevel: number; weapon: DefenseWeapon}>;
+      if (!raw) return {gold: STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow', health: 100, wave: 0, position: {x: 0, y: 0, z: 2.2}};
+      const saved = JSON.parse(raw) as Partial<{gold: number; weaponLevel: number; weapon: DefenseWeapon; health: number; wave: number; position: {x: number; y: number; z: number}}>;
       if (typeof saved.gold !== 'number') {
         const legacyGold = Number(raw);
-        return {gold: Number.isFinite(legacyGold) ? legacyGold : STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow'};
+        return {gold: Number.isFinite(legacyGold) ? legacyGold : STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow', health: 100, wave: 0, position: {x: 0, y: 0, z: 2.2}};
       }
       return {
         gold: Math.max(0, saved.gold),
         weaponLevel: Math.max(1, Math.min(5, saved.weaponLevel ?? 1)),
         weapon: saved.weapon === 'Crossbow' ? 'Crossbow' : 'Longbow',
+        health: Math.max(1, Math.min(100, saved.health ?? 100)),
+        wave: Math.max(0, saved.wave ?? 0),
+        position: saved.position ?? {x: 0, y: 0, z: 2.2},
       };
     } catch {
-      return {gold: STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow'};
+      return {gold: STARTING_GOLD, weaponLevel: 1, weapon: 'Longbow', health: 100, wave: 0, position: {x: 0, y: 0, z: 2.2}};
     }
   }
 
@@ -757,6 +776,9 @@ export class EmpireDefenseEngine {
         gold: this.gold,
         weaponLevel: this.weaponLevel,
         weapon: this.weapon,
+        health: this.playerHealth,
+        wave: this.wave,
+        position: this.guardRoot ? {x: this.guardRoot.position.x, y: this.guardRoot.position.y, z: this.guardRoot.position.z} : this.savedPosition,
       }));
     } catch {
       // Play remains available when local storage is disabled.
