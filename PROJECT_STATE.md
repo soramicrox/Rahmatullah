@@ -2,42 +2,32 @@
 
 ## Direction
 
-Empire of Crowns is a third-person medieval fantasy defense game. The player is a castle guard, not a ruler or builder. Kingdom time, resources, and castle growth progress autonomously.
+Empire of Crowns is a third-person medieval fantasy castle defense game. The player is an ordinary castle guard. The kingdom's calendar, economy, construction, and residents progress without player control.
 
-## Current branch
+## Current development
 
-- Development: `empire-of-crowns-rebuild`
-- Draft PR: [#3](https://github.com/soramicrox/Rahmatullah/pull/3)
-- PR is not merged. `main` remains unchanged.
+- Branch: empire-of-crowns-rebuild
+- Draft PR: #3, not merged.
+- Babylon.js scene launches from the Projects page.
+- Player movement, running, jumping, ranged combat, waves, weapon upgrades, kill rewards, player damage, and respawn are implemented.
+- Courtyard set dressing includes barracks, a workshop and market counter, a well, and a kitchen garden.
+- Three rigged residents (guard, farmer, quartermaster) move between work points and use available animation clips according to daily schedules.
+- Kingdom food, treasury, population, defense, castle tier, calendar, and seasons progress autonomously and persist in local storage.
+- A visible longbow or crossbow prop follows the player's selected weapon.
 
-## Current slice
+## Active files and asset
 
-- Projects launches the Babylon.js game through a dynamic import.
-- The guard can walk, run, jump, orbit the camera, and fire a longbow or crossbow.
-- Cinder-wraith waves, projectile hits, kill coins, weapon upgrades, castle defense, and repair purchases are implemented.
-- Kingdom days, months, resources, population, defense, and castle tier advance independently and persist locally.
-- The castle adds visible structures when autonomous growth increases its tier.
-- The yard now has a barracks, quartermaster workshop, market counter, well, and kitchen garden.
-- Three rigged residents (castle guard, farmer, and quartermaster) follow day/night work schedules and move between job locations.
-- Calendar seasons are derived from the autonomous month progression.
-- The player can be struck by nearby enemies and respawns in the inner yard; a visible longbow or crossbow prop follows weapon selection.
+- EmpireDefenseEngine.ts owns the Babylon scene, combat, castle, and resident NPC updates.
+- EmpireGameModal.tsx owns the game HUD and controls.
+- GuardController.ts owns third-person movement.
+- GuardModelLoader.ts imports the GLB and animation groups.
+- KingdomSimulation.ts owns calendar and autonomous economy.
+- Runtime still loads public/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb.
 
-## Main modules and asset
+## Known limits and validation
 
-- `src/components/game/EmpireGameModal.tsx`: fullscreen HUD and armory.
-- `src/components/game/empire/EmpireDefenseEngine.ts`: Babylon.js scene, castle, waves, projectiles, and player progression.
-- `src/components/game/empire/character/GuardController.ts`: third-person keyboard movement and surface height.
-- `src/components/game/empire/character/GuardModelLoader.ts`: GLB loader and animation groups.
-- `src/components/game/empire/simulation/KingdomSimulation.ts`: autonomous calendar and kingdom state.
-- `public/assets/empire-of-crowns/characters/guard/EmpireGuard_Base.glb`: 25-joint guard with 24 animation groups. The slice uses idle, walk, run, and jump clips; bow-specific clips are absent.
-
-## Known limits
-
-- This slice has not been built or runtime-tested in this session.
-- Enemies remain a gameplay blockout; replace them with rigged enemy assets.
-- NPCs currently reuse the guard GLB and do not have occupation-specific clothing, unique identities, or persistence.
-- The locally enhanced guard export is not yet in the repository; the game still loads `EmpireGuard_Base.glb`.
-- Add a visible bow/crossbow and bow-specific aim and release animations.
-- Review movement and wall collision in runtime before expanding the castle.
-
-The old Crusader game runtime and its gameplay assets were removed from this development branch. Portfolio preview and home portrait images remain.
+- Browser runtime validation is still required; the latest Vercel status has reported failure and no GitHub Actions workflow ran.
+- NPCs reuse the guard GLB and lack occupation-specific outfits, persistent identities, and social behavior.
+- The enemy remains a cinder-wraith blockout.
+- Bow props are visible, but the guard asset has no dedicated draw, aim, release, or recovery animations.
+- EmpireGuard_Enhanced.blend and EmpireGuard_Enhanced.glb were created locally in the Codex workspace; they are not committed to this repository yet.
