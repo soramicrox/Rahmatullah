@@ -6,10 +6,10 @@ const EASE_OUT_CUBIC = [0.16, 1, 0.3, 1] as const;
 const CURRENT_WORKS = [
   {
     index: '01',
-    title: 'Myrenthia',
-    description: 'Babylon.js 3D castle guard defense with an autonomous AI kingdom.',
+    title: 'Next Game',
+    description: 'Dedicated fullscreen space reserved for an upcoming browser game.',
     href: '#projects',
-    ctaLabel: 'View Project',
+    ctaLabel: 'Open Projects',
     icon: Gamepad2,
   },
   {
